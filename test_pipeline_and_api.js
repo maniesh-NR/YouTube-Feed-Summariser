@@ -134,6 +134,7 @@ export async function runPipelineAndApiTests() {
       const host = document.getElementById('yt-ai-summary-host');
       const win = window.__yt_summariser_test.activeWindows.get('D_quota_test');
       win.modelId = 'quota-fail-model';
+      win.opts.fallback = false;
       win.saveOpts();
       const startBtn = host?.shadowRoot?.querySelector('.yt-primary-btn');
       startBtn.click();

@@ -2760,7 +2760,7 @@ export async function runMenuAndUiTests() {
             }, 10);
             return;
           }
-          if (url.includes('gemini-3.7-flash')) {
+          if (url.includes('gemini-3.5-flash-lite')) {
             setTimeout(() => {
               opts.onload({
                 status: 200,
@@ -2802,7 +2802,7 @@ export async function runMenuAndUiTests() {
         cdRes2,
         has38Cooldown: Boolean(cooldownSnapshot['gemini-3.8-flash']?.until > Date.now()),
         flash38HitCount: hitModels.filter((u) => u.includes('gemini-3.8-flash')).length,
-        flash37HitCount: hitModels.filter((u) => u.includes('gemini-3.7-flash')).length
+        flash35LiteHitCount: hitModels.filter((u) => u.includes('gemini-3.5-flash-lite')).length
       };
     });
 
@@ -2815,10 +2815,10 @@ export async function runMenuAndUiTests() {
     assert.equal(stage2Hardening.recycleBtnCount, 1, 'AUD-04: Recycled card cleanly replaces button without duplicating .yt-alt-title-btn');
     assert.equal(stage2Hardening.scansAfterNoise, 0, `AUD-02: MutationObserver ignores #movie_player timer & yt-live-chat characterData noise (muts=${JSON.stringify(stage2Hardening.debugNoiseMuts)})`);
     assert.ok(stage2Hardening.scansAfterFeedCard >= 1, 'AUD-02: MutationObserver still triggers scan when genuine feed card is inserted');
-    assert.equal(stage2Hardening.cdRes1, 'Fallback Flash Factual Title Generated', 'Batch alt-title fails over cleanly on HTTP 429 to secondary flash model');
+    assert.equal(stage2Hardening.cdRes1, 'Fallback Flash Factual Title Generated', 'Batch alt-title fails over cleanly on HTTP 429 to secondary flash-lite model');
     assert.equal(stage2Hardening.has38Cooldown, true, 'HTTP 429 records per-model cooldown circuit breaker entry');
     assert.equal(stage2Hardening.flash38HitCount, 1, 'Circuit breaker skips cooled-down gemini-3.8-flash on subsequent batch card');
-    assert.equal(stage2Hardening.flash37HitCount, 2, 'Subsequent card routes directly to non-cooled gemini-3.7-flash');
+    assert.equal(stage2Hardening.flash35LiteHitCount, 2, 'Subsequent card routes directly to non-cooled gemini-3.5-flash-lite');
     passed += 13;
 
     // Check 44: Stage 3 Accessibility, Keyboard Window Ergonomics, Non-Blocking Toasts, ARIA Live Regions & Mobile (<400px) Hardening
@@ -3205,7 +3205,7 @@ export async function runMenuAndUiTests() {
         {
           q: 'How do ReadIndex leases help?',
           a: 'ReadIndex confirms leadership via heartbeat quorum [48:05].',
-          model: 'gemini-4-argon',
+          model: 'gemma-4-31b-it',
           sources: [{ uri: 'https://raft.github.io', title: 'Raft Dissertation' }]
         }
       ];
@@ -3831,7 +3831,7 @@ export async function runMenuAndUiTests() {
       const helper = window.__yt_summariser_test;
       helper.clearModelCooldowns();
 
-      // 51a: Real-key style fallback: primary models return 403 / 500 -> walks down ladder to gemini-3.6-flash (or discovered model)
+      // 51a: Real-key style fallback: primary models return 403 / 500 -> walks down ladder to gemini-3.1-flash-lite
       const savedKeys51 = window.GM_getValue('keys', []);
       window.GM_setValue('keys', [{ id: 'k51', name: 'LadderKey', key: 'AIzaSyLadder51' }]);
       window.GM_deleteValue?.('alt_title:LADDER_VID_01');
@@ -3851,8 +3851,8 @@ export async function runMenuAndUiTests() {
               responseText: JSON.stringify({
                 models: [
                   { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
-                  { name: 'models/gemini-3.7-flash', supportedGenerationMethods: ['generateContent'] },
-                  { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] }
+                  { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+                  { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'] }
                 ]
               })
             });
@@ -3866,11 +3866,11 @@ export async function runMenuAndUiTests() {
             setTimeout(() => opts.onload({ status: 403, responseText: JSON.stringify({ error: { message: 'Model disabled for key' } }) }), 5);
             return;
           }
-          if (m.includes('3.7')) {
+          if (m.includes('3.5-flash-lite')) {
             setTimeout(() => opts.onload({ status: 500, responseText: JSON.stringify({ error: { message: 'Internal backend error' } }) }), 5);
             return;
           }
-          if (m.includes('3.6')) {
+          if (m.includes('3.1-flash-lite')) {
             setTimeout(() => {
               opts.onload({
                 status: 200,
@@ -3977,7 +3977,7 @@ export async function runMenuAndUiTests() {
     );
     assert.deepEqual(
       ladderAndPlayerCheck.triedModels51,
-      ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash'],
+      ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
       'Alt-title ladder tries models in descending order until one succeeds'
     );
     assert.ok(
@@ -4336,8 +4336,8 @@ export async function runMenuAndUiTests() {
           const parsedBody = opts?.data ? JSON.parse(opts.data) : {};
           const promptText = JSON.stringify(parsedBody?.contents || []);
           capturedPrompts.push(promptText);
-          if (url.includes('gemini-4-argon')) {
-            followUpCalls.push('gemini-4-argon:404');
+          if (url.includes('gemma-4-26b-a4b-it')) {
+            followUpCalls.push('gemma-4-26b-a4b-it:404');
             setTimeout(() => opts.onload?.({ status: 404, responseText: JSON.stringify({ error: { message: 'Model not found' } }) }), 5);
             return { abort: () => {} };
           }
@@ -4365,7 +4365,7 @@ export async function runMenuAndUiTests() {
                 responseText: JSON.stringify({
                   models: [
                     { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
-                    { name: 'models/gemini-3.7-flash', supportedGenerationMethods: ['generateContent'] }
+                    { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }
                   ]
                 })
               }),
@@ -4421,7 +4421,7 @@ export async function runMenuAndUiTests() {
       const sendBtn = win54.windowBox?.querySelector('.yt-composer-send-btn');
       const modelNextToTextbox = Boolean(composerTa && composerModelSel && composerTa.nextElementSibling === composerModelSel);
       if (composerModelSel) {
-        composerModelSel.value = 'gemini-4-argon';
+        composerModelSel.value = 'gemma-4-26b-a4b-it';
         composerModelSel.dispatchEvent(new Event('change', { bubbles: true }));
       }
       if (composerTa) {
@@ -4429,7 +4429,9 @@ export async function runMenuAndUiTests() {
         composerTa.dispatchEvent(new Event('input', { bubbles: true }));
       }
       sendBtn?.click();
-      await new Promise((r) => setTimeout(r, 150));
+      for (let i = 0; i < 80 && (win54.busy || win54.turns.length === 0); i++) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
       const postFollowUpModel = win54.followUpModel;
       const postFollowUpSelectVal = win54.windowBox?.querySelector('.yt-composer-model-select')?.value || '';
       const notesText54 = win54.windowBox?.querySelector('.yt-notes-wrap')?.textContent || '';
@@ -4521,7 +4523,7 @@ export async function runMenuAndUiTests() {
     assert.ok(check54.hostGenFont.includes('JetBrains Mono'), 'Check 54: Generated formatting font updates --yt-gen-font CSS var');
     assert.equal(check54.bodyPlainClass, true, 'Check 54: Unchecking rich formatting toggles yt-gen-plain-text class');
     assert.equal(check54.modelNextToTextbox, true, 'Check 54: Follow-up model dropdown sits right next to composer textbox');
-    assert.ok(check54.followUpCalls.includes('gemini-4-argon:404') && check54.followUpCalls.includes('gemini-3.8-flash:200'), 'Check 54: Follow-up automatically steps down ladder on unavailable model');
+    assert.ok(check54.followUpCalls.includes('gemma-4-26b-a4b-it:404') && check54.followUpCalls.includes('gemini-3.8-flash:200'), 'Check 54: Follow-up automatically steps down ladder on unavailable model');
     assert.equal(check54.postFollowUpModel, 'gemini-3.8-flash', 'Check 54: Active follow-up model updates to working fallback rung');
     assert.equal(check54.postFollowUpSelectVal, 'gemini-3.8-flash', 'Check 54: Follow-up dropdown reflects fallback model');
     assert.ok(check54.notesText54.includes('gemini-3.8-flash'), 'Check 54: Follow-up records fallback notice in window notes');
@@ -4577,7 +4579,7 @@ export async function runMenuAndUiTests() {
 
       // Update Summary, Podcast, Voice Engine & Custom Model settings
       const modelSel = sBox?.querySelector('.yt-default-model-select');
-      if (modelSel) { modelSel.value = 'gemini-3.5-flash'; modelSel.dispatchEvent(new Event('change', { bubbles: true })); }
+      if (modelSel) { modelSel.value = 'gemini-3.5-flash-lite'; modelSel.dispatchEvent(new Event('change', { bubbles: true })); }
       const srcSel = sBox?.querySelector('.yt-default-source-select');
       if (srcSel) { srcSel.value = 'text'; srcSel.dispatchEvent(new Event('change', { bubbles: true })); }
       const langIn = sBox?.querySelector('.yt-output-language-input');
@@ -4699,7 +4701,7 @@ export async function runMenuAndUiTests() {
     assert.equal(check55.dockVisibleWhenDisabled, false, 'Check 55: Unchecking Show History tab hides lower-right History dock pill');
     assert.equal(check55.dockVisibleOnWatchWhenHomeOnly, false, 'Check 55: History dock pill is hidden on /watch video page when scoped to Home Feed Only');
     assert.equal(check55.dockVisibleBackOnHome, true, 'Check 55: History dock pill reappears when navigating back to Home feed');
-    assert.equal(check55.snapshotBeforeReset.model, 'gemini-3.5-flash', 'Check 55: Default summary model persists');
+    assert.equal(check55.snapshotBeforeReset.model, 'gemini-3.5-flash-lite', 'Check 55: Default summary model persists');
     assert.equal(check55.snapshotBeforeReset.source, 'text', 'Check 55: Default summary source persists');
     assert.equal(check55.snapshotBeforeReset.lang, 'Spanish', 'Check 55: Output language persists');
     assert.equal(check55.snapshotBeforeReset.fc, true, 'Check 55: Fact-check default persists');
@@ -4856,11 +4858,10 @@ export async function runMenuAndUiTests() {
               responseText: JSON.stringify({
                 models: [
                   { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
-                  { name: 'models/gemini-3.7-flash', supportedGenerationMethods: ['generateContent'] },
-                  { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
-                  { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] },
+                  { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+                  { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'] },
                   { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
-                  { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }
+                  { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] }
                 ]
               })
             });
@@ -4944,7 +4945,7 @@ export async function runMenuAndUiTests() {
 
           // Follow-up / Podcast script / Summary call
           if (promptText.includes('FOLLOW-UP QUESTION:')) {
-            if (failFollowPrimaryOnce && url.includes('gemini-3.5-flash')) {
+            if (failFollowPrimaryOnce && url.includes('gemini-3.5-flash-lite')) {
               failFollowPrimaryOnce = false;
               setTimeout(() => {
                 opts.onload({ status: 503, responseText: JSON.stringify({ error: { message: 'Model overloaded' } }) });
@@ -5065,9 +5066,9 @@ export async function runMenuAndUiTests() {
       ];
       winQna.renderAll();
 
-      // Edit submitted question -> triggers save & regenerate with currently chosen model (forced 503 fallback on gemini-3.5-flash)
+      // Edit submitted question -> triggers save & regenerate with currently chosen model (forced 503 fallback on gemini-3.5-flash-lite)
       if (winQna.composerModelSelect) {
-        winQna.composerModelSelect.value = 'gemini-3.5-flash';
+        winQna.composerModelSelect.value = 'gemini-3.5-flash-lite';
         winQna.composerModelSelect.dispatchEvent(new Event('change', { bubbles: true }));
       }
       winQna.bodyEl?.querySelector('.yt-turn-edit-btn')?.click();
@@ -5088,7 +5089,7 @@ export async function runMenuAndUiTests() {
       // Step forward & regenerate directly -> 3 / 3
       winQna.bodyEl?.querySelector('.yt-turn-ver-next')?.click();
       if (winQna.composerModelSelect) {
-        winQna.composerModelSelect.value = 'gemini-3.5-flash-lite';
+        winQna.composerModelSelect.value = 'gemini-flash-latest';
         winQna.composerModelSelect.dispatchEvent(new Event('change', { bubbles: true }));
       }
       await winQna.regenerateFollowUpTurn(0);
@@ -5174,8 +5175,8 @@ export async function runMenuAndUiTests() {
     assert.equal(check57.factHasStepDownNote, true, 'Check 57: Records step-down notice for Fact-Check fallback');
     assert.equal(check57.verLabelAfterEdit, '2 / 2', 'Check 57: Editing question & saving increments version pager to 2 / 2');
     assert.equal(check57.editedQuestionShown, 'Edited Q2 about cycle life?', 'Check 57: Active turn displays edited question');
-    assert.equal(check57.editFallbackFrom, 'gemini-3.5-flash', 'Check 57: Regenerate steps down follow-up ladder when selected model returns 503');
-    assert.notEqual(check57.editResolvedModel, 'gemini-3.5-flash', 'Check 57: Stepped-down follow-up model recorded on version');
+    assert.equal(check57.editFallbackFrom, 'gemini-3.5-flash-lite', 'Check 57: Regenerate steps down follow-up ladder when selected model returns 503');
+    assert.notEqual(check57.editResolvedModel, 'gemini-3.5-flash-lite', 'Check 57: Stepped-down follow-up model recorded on version');
     assert.equal(check57.verLabelAfterPrev, '1 / 2', 'Check 57: Previous arrow restores version 1 / 2');
     assert.equal(check57.prevQuestionShown, 'Original Q1?', 'Check 57: Original question text preserved in version 1 / 2');
     assert.ok(check57.prevAnswerShown.includes('Initial answer V1.'), 'Check 57: Original answer text preserved in version 1 / 2');
@@ -5395,6 +5396,1434 @@ export async function runMenuAndUiTests() {
     assert.equal(check58.podAfterMinimizeOff, 'idle', 'Check 58: Disabling continue_audio_on_minimize stops Podcast upon minimize');
     assert.equal(check58.podAfterClose, 'idle', 'Check 58: Closing window always stops Podcast regardless of minimize setting');
     passed += 24;
+
+    // Check 59: Fullscreen hides all minimized dock tabs & history tab + restores on exit; UI Accent Color at top of Appearance/All Settings
+    const check59 = await page.evaluate(async () => {
+      const helper = window.__yt_summariser_test;
+      const host = document.getElementById('yt-ai-summary-host');
+      const shadowRoot = host?.shadowRoot;
+      for (const [, w] of Array.from(helper.activeWindows.entries())) w.close();
+
+      // Ensure at least 1 cached summary exists so History tab renders in dock
+      helper.writeCache('CHECK59_HIST_ITEM', 'summary', 'video', { text: 'Cached item for fullscreen dock test' });
+      helper.setHistoryTabVisibility?.('always');
+      helper.setShowHistoryBottomTab?.(true);
+
+      // Open & minimize a window so both minimized dock tab & history tab are in the dock
+      helper.openForVideo({ videoId: 'CHECK59_FS', title: 'Fullscreen Dock Visibility Test' });
+      const win = helper.activeWindows.get('CHECK59_FS');
+      win.status = 'done';
+      win.text = 'Summary content for Check 59.';
+      win.minimize();
+      helper.syncFullscreenDockVisibility();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const dockEl = shadowRoot?.querySelector('.yt-dock');
+      const dockTabBefore = shadowRoot?.querySelector('.yt-dock-tab[data-dock-video-id="CHECK59_FS"]');
+      const historyTabBefore = shadowRoot?.querySelector('.yt-dock-history-tab');
+      const visibleBefore = {
+        dockDisplay: dockEl ? getComputedStyle(dockEl).display : '',
+        dockTabHidden: Boolean(dockTabBefore?.hidden),
+        hasHistoryTab: Boolean(historyTabBefore),
+        hostAttr: host?.getAttribute('data-ytais-fullscreen')
+      };
+
+      // 1) Guard: hidden ytd-watch-flexy[fullscreen] must NOT trigger false positive fullscreen
+      const hiddenFlexy = document.createElement('ytd-watch-flexy');
+      hiddenFlexy.setAttribute('hidden', '');
+      hiddenFlexy.setAttribute('fullscreen', '');
+      document.body.appendChild(hiddenFlexy);
+      helper.syncFullscreenDockVisibility();
+      const falsePosFromHidden = helper.isPageInFullscreen();
+      hiddenFlexy.remove();
+
+      // 2) YouTube watch/player DOM fullscreen markers hide dock tabs & history tab completely
+      const player = document.createElement('div');
+      player.className = 'html5-video-player ytp-fullscreen';
+      document.body.appendChild(player);
+      helper.attachFullscreenDomObservers?.();
+      helper.syncFullscreenDockVisibility();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const hiddenInDomFs = {
+        isFs: helper.isPageInFullscreen(),
+        hostAttr: host?.getAttribute('data-ytais-fullscreen'),
+        dockDisplay: dockEl ? getComputedStyle(dockEl).display : '',
+        dockVisibility: dockEl ? getComputedStyle(dockEl).visibility : '',
+        dockHiddenProp: Boolean(dockEl?.hidden),
+        dockTabHidden: Boolean(shadowRoot?.querySelector('.yt-dock-tab[data-dock-video-id="CHECK59_FS"]')?.hidden),
+        historyTabCount: shadowRoot?.querySelectorAll('.yt-dock-history-tab').length || 0
+      };
+
+      // Exit DOM fullscreen via class mutation -> observer automatically restores both tabs
+      player.classList.remove('ytp-fullscreen');
+      await new Promise((r) => setTimeout(r, 40));
+      player.remove();
+      const restoredAfterDomFs = {
+        isFs: helper.isPageInFullscreen(),
+        hostAttr: host?.getAttribute('data-ytais-fullscreen'),
+        dockDisplay: dockEl ? getComputedStyle(dockEl).display : '',
+        dockTabHidden: Boolean(shadowRoot?.querySelector('.yt-dock-tab[data-dock-video-id="CHECK59_FS"]')?.hidden),
+        dockTabDisplay: shadowRoot?.querySelector('.yt-dock-tab[data-dock-video-id="CHECK59_FS"]')?.style.display || '',
+        historyTabCount: shadowRoot?.querySelectorAll('.yt-dock-history-tab').length || 0
+      };
+
+      // 3) Native document.fullscreenElement + fullscreenchange event hide & restore
+      let mockFsEl = document.documentElement;
+      const origDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => mockFsEl
+      });
+      document.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 30));
+      const hiddenInNativeFs = {
+        dockDisplay: dockEl ? getComputedStyle(dockEl).display : '',
+        dockTabHidden: Boolean(shadowRoot?.querySelector('.yt-dock-tab[data-dock-video-id="CHECK59_FS"]')?.hidden),
+        historyTabCount: shadowRoot?.querySelectorAll('.yt-dock-history-tab').length || 0
+      };
+
+      mockFsEl = null;
+      document.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 30));
+      if (origDesc) Object.defineProperty(document, 'fullscreenElement', origDesc);
+      else delete document.fullscreenElement;
+
+      const restoredAfterNativeFs = {
+        dockDisplay: dockEl ? getComputedStyle(dockEl).display : '',
+        dockTabHidden: Boolean(shadowRoot?.querySelector('.yt-dock-tab[data-dock-video-id="CHECK59_FS"]')?.hidden),
+        historyTabCount: shadowRoot?.querySelectorAll('.yt-dock-history-tab').length || 0
+      };
+
+      win.close();
+
+      // 4) Settings UI Accent Color block at top of Appearance & All Settings tabs
+      helper.openSettingsDialog();
+      await new Promise((r) => setTimeout(r, 40));
+      const settingsBox = shadowRoot?.querySelector('.yt-settings-dialog-box');
+      const appSec = settingsBox?.querySelector('.yt-settings-section[data-settings-cat="appearance"]');
+      const accentCard = appSec?.querySelector('.yt-accent-picker-card');
+      const themeRow = appSec?.querySelector('.yt-app-theme-row');
+      const scrollBody = settingsBox?.querySelector('.yt-settings-scroll-body');
+      const childrenTags = Array.from(appSec?.children || []).map((c) => c.className);
+      const accentBeforeThemeInDom = Boolean(
+        accentCard && themeRow && (accentCard.compareDocumentPosition(themeRow) & Node.DOCUMENT_POSITION_FOLLOWING)
+      );
+      const accentRectAll = accentCard?.getBoundingClientRect();
+      const themeRectAll = themeRow?.getBoundingClientRect();
+
+      // Scroll down, then switch to Appearance tab -> scrolls back to top & accent card stays on top
+      if (scrollBody) scrollBody.scrollTop = 180;
+      settingsBox?.querySelector('.yt-settings-tab[data-settings-tab="appearance"]')?.click();
+      await new Promise((r) => setTimeout(r, 20));
+      const scrollTopAfterTabSwitch = scrollBody ? scrollBody.scrollTop : -1;
+      const accentRectApp = accentCard?.getBoundingClientRect();
+      const themeRectApp = themeRow?.getBoundingClientRect();
+      shadowRoot?.querySelector('.yt-settings-dialog-scrim .yt-win-close-btn')?.click();
+
+      return {
+        visibleBefore,
+        falsePosFromHidden,
+        hiddenInDomFs,
+        restoredAfterDomFs,
+        hiddenInNativeFs,
+        restoredAfterNativeFs,
+        childrenTags,
+        accentBeforeThemeInDom,
+        accentTopAll: accentRectAll?.top ?? 9999,
+        themeTopAll: themeRectAll?.top ?? 0,
+        scrollTopAfterTabSwitch,
+        accentTopApp: accentRectApp?.top ?? 9999,
+        themeTopApp: themeRectApp?.top ?? 0
+      };
+    });
+
+    assert.equal(check59.visibleBefore.dockDisplay !== 'none' && check59.visibleBefore.dockTabHidden === false && check59.visibleBefore.hasHistoryTab === true, true, 'Check 59: Minimized dock tab and History tab are both visible before entering fullscreen');
+    assert.equal(check59.falsePosFromHidden, false, 'Check 59: Hidden ytd-watch-flexy[hidden][fullscreen] does not falsely trigger fullscreen');
+    assert.equal(check59.hiddenInDomFs.isFs, true, 'Check 59: Detects YouTube player fullscreen DOM state');
+    assert.equal(check59.hiddenInDomFs.dockDisplay, 'none', 'Check 59: Dock container display is none during YouTube fullscreen');
+    assert.equal(check59.hiddenInDomFs.dockTabHidden, true, 'Check 59: Minimized window tab is hidden during fullscreen');
+    assert.equal(check59.hiddenInDomFs.historyTabCount, 0, 'Check 59: History tab is removed from dock during fullscreen');
+    assert.equal(check59.restoredAfterDomFs.isFs, false, 'Check 59: Detects exit from DOM fullscreen');
+    assert.equal(check59.restoredAfterDomFs.dockDisplay !== 'none' && !check59.restoredAfterDomFs.dockTabHidden && check59.restoredAfterDomFs.historyTabCount === 1, true, 'Check 59: Exited DOM fullscreen -> both minimized tab and History tab reappear immediately');
+    assert.equal(check59.hiddenInNativeFs.dockDisplay === 'none' && check59.hiddenInNativeFs.dockTabHidden && check59.hiddenInNativeFs.historyTabCount === 0, true, 'Check 59: Native document.fullscreenElement + fullscreenchange hides minimized tab & History tab');
+    assert.equal(check59.restoredAfterNativeFs.dockDisplay !== 'none' && !check59.restoredAfterNativeFs.dockTabHidden && check59.restoredAfterNativeFs.historyTabCount === 1, true, 'Check 59: Native fullscreen exit restores minimized tab & History tab');
+    assert.equal(check59.accentBeforeThemeInDom, true, 'Check 59: .yt-accent-picker-card precedes .yt-app-theme-row in Appearance section');
+    assert.ok(check59.accentTopAll < check59.themeTopAll, `Check 59: UI Accent Color visually renders above Material You Theme in All Settings (${check59.accentTopAll} < ${check59.themeTopAll})`);
+    assert.equal(check59.scrollTopAfterTabSwitch, 0, 'Check 59: Switching Settings tab resets scroll position to top');
+    assert.ok(check59.accentTopApp < check59.themeTopApp, `Check 59: UI Accent Color visually renders at top of Appearance tab (${check59.accentTopApp} < ${check59.themeTopApp})`);
+    passed += 14;
+
+    // Check 60: AI Synthetic Media Thumbnail Label (Upper-Right + Tooltip + Duration Font/Opacity Match) & Clean Overview Title Generation
+    const check60 = await page.evaluate(async () => {
+      const helper = window.__yt_summariser_test;
+      for (const [, w] of Array.from(helper.activeWindows.entries())) w.close();
+      helper.clearAltTitlesCache?.();
+
+      const savedKeys60 = window.GM_getValue('keys', []);
+      window.GM_setValue('keys', [{ id: 'k60', name: 'Check60Key', key: 'AIzaSyCheck60Key' }]);
+
+      const capturedAltPrompts = [];
+      const origReq = window.GM_xmlhttpRequest;
+      window.GM_xmlhttpRequest = (opts) => {
+        const url = String(opts.url || '');
+        if (url.includes('generativelanguage.googleapis.com/v1beta/models?')) {
+          setTimeout(() => {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [
+                  { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+                  { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }
+                ]
+              })
+            });
+          }, 5);
+          return { abort: () => {} };
+        }
+        if (url.includes(':generateContent')) {
+          let parsed = {};
+          try { parsed = JSON.parse(opts.data || '{}'); } catch (_) {}
+          const promptText = String((parsed?.contents?.[0]?.parts || []).map((p) => p?.text || '').join('\n'));
+          capturedAltPrompts.push(promptText);
+          setTimeout(() => {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                candidates: [{
+                  content: { parts: [{ text: 'Procedural urban flood and traffic simulation built with generative shaders' }] }
+                }]
+              })
+            });
+          }, 8);
+          return { abort: () => {} };
+        }
+        return origReq(opts);
+      };
+
+      // A) Mock feed card with realistic ytd-thumbnail + duration overlay + exact inspected AI badge DOM + >16k transcript
+      const longLines = [];
+      for (let i = 0; i < 240; i++) {
+        longLines.push(`[${String(i).padStart(2, '0')}:00] Detailed simulation step ${i} optimizing real-time urban traffic signal wave propagation.`);
+      }
+      longLines[0] = '[00:00] Hey guys welcome back! Opening calibration of procedural city grid.';
+      longLines[239] = '[239:00] Thanks for watching! Final conclusion confirming 60 FPS GPU stability.';
+      window.__yt_mock_transcripts = {
+        ...(window.__yt_mock_transcripts || {}),
+        CHECK60_AI_CARD: longLines.join('\n')
+      };
+
+      const card = document.createElement('ytd-rich-item-renderer');
+      card.style.cssText = 'display:block;width:320px;';
+      const ytdThumb = document.createElement('ytd-thumbnail');
+      const thumbAnchor = document.createElement('a');
+      thumbAnchor.id = 'thumbnail';
+      thumbAnchor.href = 'https://www.youtube.com/watch?v=CHECK60_AI_CARD';
+      thumbAnchor.style.cssText = 'position:relative;display:block;width:320px;height:180px;background:#111;';
+      const timeStatus = document.createElement('ytd-thumbnail-overlay-time-status-renderer');
+      timeStatus.style.cssText = 'position:absolute;bottom:8px;left:8px;';
+      const timeSpan = document.createElement('span');
+      timeSpan.id = 'text';
+      timeSpan.className = 'style-scope ytd-thumbnail-overlay-time-status-renderer';
+      timeSpan.style.cssText = 'font-family: "Roboto", Arial, sans-serif; font-size: 12px; font-weight: 500; background-color: rgba(0, 0, 0, 0.8); color: rgb(255, 255, 255); padding: 2px 4px;';
+      timeSpan.textContent = '12:34';
+      timeStatus.appendChild(timeSpan);
+      thumbAnchor.appendChild(timeStatus);
+      ytdThumb.appendChild(thumbAnchor);
+      card.appendChild(ytdThumb);
+
+      const link = document.createElement('a');
+      link.id = 'video-title-link';
+      link.href = 'https://www.youtube.com/watch?v=CHECK60_AI_CARD';
+      const titleEl = document.createElement('yt-formatted-string');
+      titleEl.id = 'video-title';
+      titleEl.textContent = 'YOU WONT BELIEVE WHAT ONE PROMPT BUILT!';
+      link.appendChild(titleEl);
+      card.appendChild(link);
+
+      // Exact inspected badge DOM hierarchy
+      const ytdBadge = document.createElement('ytd-badge-supported-renderer');
+      ytdBadge.className = 'style-scope ytd-watch-metadata';
+      const ytBadgeHost = document.createElement('yt-badge-supported-renderer');
+      ytBadgeHost.className = 'ytBadgeSupportedRendererHost';
+      const shapeWrap = document.createElement('div');
+      shapeWrap.className = 'badge-shape ytBadgeSupportedRendererBadgeShape';
+      const metaBadge = document.createElement('yt-metadata-badge-renderer');
+      metaBadge.className = 'ytMetadataBadgeRendererHost';
+      const badgeShape = document.createElement('badge-shape');
+      badgeShape.className = 'ytBadgeShapeHost ytBadgeShapeDefault ytBadgeShapeModern ytBadgeShapeTypography';
+      badgeShape.setAttribute('role', 'img');
+      badgeShape.setAttribute('aria-label', 'AI: Content was made with AI');
+      const badgeText = document.createElement('div');
+      badgeText.className = 'ytBadgeShapeText';
+      badgeText.setAttribute('aria-hidden', 'true');
+      badgeText.textContent = 'AI';
+      badgeShape.appendChild(badgeText);
+      metaBadge.appendChild(badgeShape);
+      shapeWrap.appendChild(metaBadge);
+      ytBadgeHost.appendChild(shapeWrap);
+      ytdBadge.appendChild(ytBadgeHost);
+      card.appendChild(ytdBadge);
+      document.body.appendChild(card);
+
+      await helper.processFeedCard(card, {
+        altTitlesEnabled: true,
+        altTitleMode: 'on',
+        channelRules: {},
+        isIntersectingViewport: true
+      });
+      await new Promise((r) => setTimeout(r, 120));
+
+      const cardDisplayed = card.querySelector('#video-title')?.textContent || '';
+      const cachedCardTitle = helper.getCachedAltTitle('CHECK60_AI_CARD') || '';
+      const promptUsed = capturedAltPrompts[0] || '';
+      const thumbLabel = thumbAnchor.querySelector('.yt-ai-synthetic-thumb-label');
+      const thumbRect = thumbAnchor.getBoundingClientRect();
+      const labelRect = thumbLabel ? thumbLabel.getBoundingClientRect() : null;
+      const labelStyle = thumbLabel ? window.getComputedStyle(thumbLabel) : null;
+      const durStyle = window.getComputedStyle(timeSpan);
+
+      // B) Late-mounted watch-page badge syncs feed card thumbnail label without mutating titles with [AI made]
+      const lateCard = document.createElement('ytd-rich-item-renderer');
+      lateCard.style.cssText = 'display:block;width:320px;';
+      const lateThumb = document.createElement('a');
+      lateThumb.id = 'thumbnail';
+      lateThumb.href = 'https://www.youtube.com/watch?v=CHECK60_WATCH_LATE';
+      lateThumb.style.cssText = 'position:relative;display:block;width:320px;height:180px;';
+      const lateTitleLink = document.createElement('a');
+      lateTitleLink.id = 'video-title-link';
+      lateTitleLink.href = 'https://www.youtube.com/watch?v=CHECK60_WATCH_LATE';
+      const lateTitleEl = document.createElement('yt-formatted-string');
+      lateTitleEl.id = 'video-title';
+      lateTitleEl.textContent = 'Shocking Earth Simulation';
+      lateTitleLink.appendChild(lateTitleEl);
+      lateCard.appendChild(lateThumb);
+      lateCard.appendChild(lateTitleLink);
+      document.body.appendChild(lateCard);
+
+      const origPath = window.location.pathname + window.location.search;
+      history.replaceState({}, '', '/watch?v=CHECK60_WATCH_LATE');
+      helper.setCachedAltTitle('CHECK60_WATCH_LATE', '[AI made] Synthetic climate ocean currents modeled across 50-year projections');
+      helper.openForVideo({ videoId: 'CHECK60_WATCH_LATE', title: 'Shocking Earth Simulation' });
+      const watchWin = helper.activeWindows.get('CHECK60_WATCH_LATE');
+      const titleBeforeLateBadge = watchWin?.windowBox?.querySelector('.yt-win-title-link')?.textContent || '';
+
+      const watchMeta = document.createElement('ytd-watch-metadata');
+      const lateBadgeClone = ytdBadge.cloneNode(true);
+      watchMeta.appendChild(lateBadgeClone);
+      document.body.appendChild(watchMeta);
+      await new Promise((r) => setTimeout(r, 260));
+      const titleAfterLateBadge = watchWin?.windowBox?.querySelector('.yt-win-title-link')?.textContent || '';
+      const lateThumbLabelCountBefore = lateThumb.querySelectorAll('.yt-ai-synthetic-thumb-label').length;
+
+      // Calling syncWatchPageAiMadeBadge repeatedly must keep title clean and never duplicate thumbnail label
+      helper.syncWatchPageAiMadeBadge?.();
+      const titleAfterReSync = watchWin?.windowBox?.querySelector('.yt-win-title-link')?.textContent || '';
+      const lateThumbLabelCountAfter = lateThumb.querySelectorAll('.yt-ai-synthetic-thumb-label').length;
+      const lateThumbLabelText = lateThumb.querySelector('.yt-ai-synthetic-thumb-label')?.textContent || '';
+
+      // C) Watch HTML containsSyntheticMedia detection
+      const htmlDetected = helper.isWatchHtmlTaggedAiGenerated('{"microformat":{"playerMicroformatRenderer":{"containsSyntheticMedia":true}}}');
+
+      // Cleanup
+      watchWin?.close();
+      watchMeta.remove();
+      lateCard.remove();
+      card.remove();
+      history.replaceState({}, '', origPath || '/');
+      window.GM_xmlhttpRequest = origReq;
+      window.GM_setValue('keys', savedKeys60);
+
+      return {
+        cardDisplayed,
+        cachedCardTitle,
+        thumbLabelText: thumbLabel?.textContent || '',
+        thumbLabelTooltipAttr: thumbLabel?.getAttribute('data-tooltip') || '',
+        thumbLabelTitleAttr: thumbLabel?.getAttribute('title') || '',
+        isUpperRight: Boolean(
+          labelRect &&
+          thumbRect.width > 0 &&
+          labelRect.top >= thumbRect.top &&
+          labelRect.top <= thumbRect.top + 30 &&
+          labelRect.right <= thumbRect.right + 1 &&
+          labelRect.right >= thumbRect.right - 30
+        ),
+        fontFamilyMatches: Boolean(labelStyle && labelStyle.fontFamily === durStyle.fontFamily),
+        fontSizeMatches: Boolean(labelStyle && labelStyle.fontSize === durStyle.fontSize),
+        fontWeightMatches: Boolean(labelStyle && labelStyle.fontWeight === durStyle.fontWeight),
+        bgColorMatches: Boolean(labelStyle && labelStyle.backgroundColor === durStyle.backgroundColor),
+        hasOpeningAndConclusion: promptUsed.includes('[OPENING]') && promptUsed.includes('[CONCLUSION]'),
+        forbidsDialogueCopying: /dialogue excerpts|never copy.*banter/i.test(promptUsed),
+        titleBeforeLateBadge,
+        titleAfterLateBadge,
+        titleAfterReSync,
+        lateThumbLabelCountBefore,
+        lateThumbLabelCountAfter,
+        lateThumbLabelText,
+        htmlDetected
+      };
+    });
+
+    assert.equal(check60.cardDisplayed.startsWith('[AI made]'), false, `Check 60: Feed card title must NOT start with [AI made] (${check60.cardDisplayed})`);
+    assert.equal(check60.cachedCardTitle.startsWith('[AI made]'), false, `Check 60: Cached alt title must NOT store [AI made] (${check60.cachedCardTitle})`);
+    assert.equal(check60.thumbLabelText, 'ⓘ AI: synthetic media', 'Check 60: Thumbnail displays exact "ⓘ AI: synthetic media" label');
+    assert.equal(check60.thumbLabelTooltipAttr, 'Ai: content was made with Ai', 'Check 60: Thumbnail label exposes "Ai: content was made with Ai" tooltip data');
+    assert.equal(check60.thumbLabelTitleAttr, 'Ai: content was made with Ai', 'Check 60: Thumbnail label sets native hover title tooltip');
+    assert.equal(check60.isUpperRight, true, 'Check 60: AI synthetic media label positioned in upper-right corner of thumbnail');
+    assert.equal(check60.fontFamilyMatches && check60.fontSizeMatches && check60.fontWeightMatches, true, 'Check 60: AI thumbnail label font matches duration badge');
+    assert.equal(check60.bgColorMatches, true, 'Check 60: AI thumbnail label background opacity matches duration badge');
+    assert.equal(check60.hasOpeningAndConclusion, true, 'Check 60: Long transcript prompts Gemini with [OPENING] and [CONCLUSION] overview windows');
+    assert.equal(check60.forbidsDialogueCopying, true, 'Check 60: Title generation prompt explicitly forbids transcript dialogue excerpts');
+    assert.equal(check60.titleBeforeLateBadge, 'Synthetic climate ocean currents modeled across 50-year projections', 'Check 60: Open SummaryWindow strips stale [AI made] prefix cleanly');
+    assert.equal(check60.titleAfterLateBadge, 'Synthetic climate ocean currents modeled across 50-year projections', 'Check 60: Late-mounted ytd-watch-metadata AI badge keeps SummaryWindow title clean');
+    assert.equal(check60.titleAfterReSync, 'Synthetic climate ocean currents modeled across 50-year projections', 'Check 60: Re-syncing watch badge keeps title clean');
+    assert.equal(check60.lateThumbLabelCountBefore, 1, 'Check 60: Late-mounted watch badge adds upper-right thumbnail label to card');
+    assert.equal(check60.lateThumbLabelCountAfter, 1, 'Check 60: Re-syncing watch badge never duplicates thumbnail label');
+    assert.equal(check60.lateThumbLabelText, 'ⓘ AI: synthetic media', 'Check 60: Synced card thumbnail label displays exact text');
+    assert.equal(check60.htmlDetected, true, 'Check 60: Watch HTML containsSyntheticMedia flag detected accurately');
+    passed += 17;
+
+    // Check 61: DeArrow cbShowOriginal button preservation when AI title shown, direct DeArrow switchback, Regenerate Title buttons & Focus scale transition
+    const check61 = await page.evaluate(async () => {
+      const helper = window.__yt_summariser_test;
+      for (const [, w] of Array.from(helper.activeWindows.entries())) w.close();
+      helper.clearAltTitlesCache?.();
+
+      const savedKeys61 = window.GM_getValue('keys', []);
+      window.GM_setValue('keys', [{ id: 'k61', name: 'Check61Key', key: 'AIzaSyCheck61Key' }]);
+
+      let genTitleCallCount = 0;
+      const origReq = window.GM_xmlhttpRequest;
+      window.GM_xmlhttpRequest = (opts) => {
+        const url = String(opts.url || '');
+        if (url.includes('generativelanguage.googleapis.com/v1beta/models?')) {
+          setTimeout(() => {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [
+                  { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+                  { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }
+                ]
+              })
+            });
+          }, 5);
+          return { abort: () => {} };
+        }
+        if (url.includes(':generateContent')) {
+          genTitleCallCount++;
+          const nextTitle =
+            genTitleCallCount === 1
+              ? 'RISC-V 128-core server processor performance benchmarks'
+              : `Regenerated variant #${genTitleCallCount}: open silicon power efficiency results`;
+          setTimeout(() => {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                candidates: [{ content: { parts: [{ text: nextTitle }] } }]
+              })
+            });
+          }, 8);
+          return { abort: () => {} };
+        }
+        return origReq(opts);
+      };
+
+      window.__yt_mock_transcripts = {
+        ...(window.__yt_mock_transcripts || {}),
+        XeGCkVz5dTc: '[00:05] New RISC-V 128-core server architecture benchmarked.\n[03:10] Power draw stays under 180 watts at full FP8 load.'
+      };
+
+      // Build DeArrow card matching exact user inspect-element source inside yt-formatted-string#video-title
+      const card = document.createElement('ytd-rich-item-renderer');
+      const link = document.createElement('a');
+      link.id = 'video-title-link';
+      link.href = 'https://www.youtube.com/watch?v=XeGCkVz5dTc';
+      const titleFmt = document.createElement('yt-formatted-string');
+      titleFmt.id = 'video-title';
+      titleFmt.className = 'style-scope ytd-rich-grid-media';
+      titleFmt.appendChild(document.createTextNode('DeArrow Clean Server Chip Review'));
+
+      const dearrowBtn = document.createElement('button');
+      dearrowBtn.className = 'cbShowOriginal cbButton';
+      dearrowBtn.setAttribute('draggable', 'false');
+      dearrowBtn.setAttribute('title', 'Show Original Details');
+      dearrowBtn.setAttribute('videoid', 'XeGCkVz5dTc');
+      const dearrowImg = document.createElement('img');
+      dearrowImg.className = 'cbShowOriginalImage cbAutoFormat';
+      dearrowImg.alt = 'DeArrow';
+      dearrowBtn.appendChild(dearrowImg);
+
+      let simulatedNativeDearrowOriginal = false;
+      dearrowBtn.addEventListener('click', () => {
+        if (card._currentTitleMode === 'ai') return;
+        simulatedNativeDearrowOriginal = !simulatedNativeDearrowOriginal;
+        const firstText = Array.from(titleFmt.childNodes).find((n) => n.nodeType === 3);
+        const textVal = simulatedNativeDearrowOriginal ? 'INSANE CHIP DESTROYS EVERYTHING!' : 'DeArrow Clean Server Chip Review';
+        if (firstText) firstText.textContent = textVal;
+        else titleFmt.insertBefore(document.createTextNode(textVal), dearrowBtn);
+      });
+
+      titleFmt.appendChild(dearrowBtn);
+      link.appendChild(titleFmt);
+      card.appendChild(link);
+      document.body.appendChild(card);
+
+      // Process card with altTitlesEnabled=true (since DeArrow is present, initial mode stays 'dearrow')
+      await helper.processFeedCard(card, {
+        altTitlesEnabled: true,
+        altTitleMode: 'on',
+        channelRules: {},
+        isIntersectingViewport: true
+      });
+
+      const altBtn = card.querySelector('.yt-alt-title-btn');
+      const initialMode = card._currentTitleMode || altBtn?.dataset?.ytaisBtnMode;
+      const hasRegenBtn = Boolean(card.querySelector('.yt-regen-title-btn'));
+
+      // 1) Toggle AI title on -> AI title displays, AND cbShowOriginal remains inside DOM & visible!
+      altBtn?.click();
+      await new Promise((r) => setTimeout(r, 120));
+      const modeAfterAiToggle = card._currentTitleMode || altBtn?.dataset?.ytaisBtnMode;
+      const aiTitleText = Array.from(titleFmt.childNodes)
+        .filter((n) => n.nodeType === 3)
+        .map((n) => n.textContent)
+        .join('')
+        .trim();
+      const dearrowStillInDom = card.contains(dearrowBtn) && getComputedStyle(dearrowBtn).display !== 'none';
+
+      // 2) Click cbShowOriginal while AI title is displayed -> switches card directly back to DeArrow title!
+      dearrowBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const modeAfterDearrowClick = card._currentTitleMode || altBtn?.dataset?.ytaisBtnMode;
+      const dearrowRestoredText = Array.from(titleFmt.childNodes)
+        .filter((n) => n.nodeType === 3)
+        .map((n) => n.textContent)
+        .join('')
+        .trim();
+
+      // 3) Click .yt-regen-title-btn -> switches back to AI & generates a fresh variant
+      const regenBtn = card.querySelector('.yt-regen-title-btn');
+      regenBtn?.click();
+      await new Promise((r) => setTimeout(r, 140));
+      const modeAfterRegen = card._currentTitleMode || altBtn?.dataset?.ytaisBtnMode;
+      const regenTitleText = Array.from(titleFmt.childNodes)
+        .filter((n) => n.nodeType === 3)
+        .map((n) => n.textContent)
+        .join('')
+        .trim();
+
+      // 4) Open SummaryWindow -> check .yt-win-title-regen-btn and focused scale transition styles
+      helper.openForVideo({ videoId: 'XeGCkVz5dTc', title: 'INSANE CHIP DESTROYS EVERYTHING!' });
+      const win = helper.activeWindows.get('XeGCkVz5dTc');
+      win?.focus();
+      const winHeaderBefore = win?.windowBox?.querySelector('.yt-win-title-link')?.textContent || '';
+      const winRegenBtn = win?.windowBox?.querySelector('.yt-win-title-regen-btn');
+      const winIsFocusedClass = Boolean(win?.windowBox?.classList?.contains('focused'));
+      const winFocusedStyle = win?.windowBox ? getComputedStyle(win.windowBox) : null;
+      const winTransition = winFocusedStyle?.transitionProperty || '';
+      const winTransform = winFocusedStyle?.transform || '';
+      winRegenBtn?.click();
+      await new Promise((r) => setTimeout(r, 140));
+      const winHeaderAfter = win?.windowBox?.querySelector('.yt-win-title-link')?.textContent || '';
+
+      win?.close();
+      card.remove();
+      window.GM_xmlhttpRequest = origReq;
+      window.GM_setValue('keys', savedKeys61);
+
+      return {
+        initialMode,
+        hasRegenBtn,
+        modeAfterAiToggle,
+        aiTitleText,
+        dearrowStillInDom,
+        modeAfterDearrowClick,
+        dearrowRestoredText,
+        modeAfterRegen,
+        regenTitleText,
+        genTitleCallCount,
+        hasWinRegenBtn: Boolean(winRegenBtn),
+        winHeaderBefore,
+        winHeaderAfter,
+        winIsFocusedClass,
+        winTransition,
+        winTransform
+      };
+    });
+
+    assert.equal(check61.initialMode, 'dearrow', 'Check 61: Card with cbShowOriginal starts in dearrow mode');
+    assert.equal(check61.hasRegenBtn, true, 'Check 61: Feed card injects .yt-regen-title-btn right next to .yt-alt-title-btn');
+    assert.equal(check61.modeAfterAiToggle, 'ai', 'Check 61: Clicking toggle switches card to AI mode');
+    assert.ok(check61.aiTitleText.includes('RISC-V 128-core'), `Check 61: AI title rendered cleanly (${check61.aiTitleText})`);
+    assert.equal(check61.dearrowStillInDom, true, 'Check 61: <button class="cbShowOriginal cbButton"> stays preserved & visible when AI title is displayed');
+    assert.equal(check61.modeAfterDearrowClick, 'dearrow', 'Check 61: Clicking cbShowOriginal in AI mode returns directly to DeArrow mode');
+    assert.equal(check61.dearrowRestoredText, 'DeArrow Clean Server Chip Review', `Check 61: Restored DeArrow title text (${check61.dearrowRestoredText})`);
+    assert.equal(check61.modeAfterRegen, 'ai', 'Check 61: Clicking .yt-regen-title-btn activates AI mode');
+    assert.ok(check61.regenTitleText.includes('Regenerated variant'), `Check 61: Card regenerate button produces new variant (${check61.regenTitleText})`);
+    assert.equal(check61.hasWinRegenBtn, true, 'Check 61: Summary window renders .yt-win-title-regen-btn next to title switch');
+    assert.ok(check61.genTitleCallCount >= 2, `Check 61: Regenerate bypassed cache and fetched fresh variant (${check61.genTitleCallCount} calls)`);
+    assert.notEqual(check61.winHeaderAfter, check61.winHeaderBefore, 'Check 61: Summary window title regenerate button updates header title');
+    assert.equal(check61.winIsFocusedClass, true, 'Check 61: Focused SummaryWindow has .focused class');
+    assert.ok(check61.winTransition.includes('transform') || check61.winTransform.includes('matrix'), 'Check 61: Focused SummaryWindow applies smooth transform transition');
+    passed += 14;
+
+    // Check 62: Free-only models purge, Chat history cache + delete single / clear all, smart 429 non-freeze,
+    // Natural PCM->WAV TTS cascade + Voice Design, Translate + Translated Transcript, Real-Time Live Q&A, & gemini-decision-1 session revert
+    const check62 = await page.evaluate(async () => {
+      const helper = window.__yt_summariser_test;
+      for (const [, w] of Array.from(helper.activeWindows.entries())) w.close();
+      helper.clearModelCooldowns?.();
+      helper.resetDecisionCoordinatorSession?.();
+      window.__decisions_requested = [];
+      window.__tts_ai_requested = [];
+
+      const savedKeys62 = window.GM_getValue('keys', []);
+      window.GM_setValue('keys', [{ id: 'k62', name: 'Free62Key', key: 'AIzaSyFree62Key' }]);
+
+      // 1) Verify CONFIG contains only free models & zero paid models
+      const removedPaid = [
+        'gemini-4-argon',
+        'gemini-3.1-pro-preview',
+        'gemini-3.7-flash',
+        'gemini-3.6-flash',
+        'gemini-3.5-flash',
+        'gemini-3-pro-image',
+        'gemini-nano-banana-2.1',
+        'gemini-3.1-flash-image',
+        'gemini-3.8-flash-lite-tts'
+      ];
+      const allConfigModels = [
+        ...(helper.CONFIG.models || []),
+        ...(helper.CONFIG.fallbackLadder || []),
+        ...(helper.CONFIG.factCheckPreferred || []),
+        ...(helper.CONFIG.transcribeModels || []),
+        ...(helper.CONFIG.imageModels || []),
+        ...(helper.CONFIG.ttsModels || []),
+        ...(helper.CONFIG.translateModels || []),
+        ...(helper.CONFIG.liveModels || [])
+      ];
+      const hasAnyPaidModel = removedPaid.some((p) => allConfigModels.includes(p));
+
+      // 2) Settings UI: inspect free dropdowns, Voice Design Studio & Coordinator controls
+      helper.openSettingsDialog();
+      await new Promise((r) => setTimeout(r, 60));
+      const root = document.getElementById('yt-ai-summary-host')?.shadowRoot;
+      const sBox = root?.querySelector('.yt-settings-dialog-box');
+      const imgOpts = Array.from(sBox?.querySelectorAll('.yt-img-model-select option') || []).map((o) => o.value);
+      const ttsOpts = Array.from(sBox?.querySelectorAll('.yt-tts-model-select option') || []).map((o) => o.value);
+      const transcribeOpts = Array.from(sBox?.querySelectorAll('.yt-transcribe-model-select option') || []).map((o) => o.value);
+      const liveDefaultOpts = Array.from(sBox?.querySelectorAll('.yt-live-followup-model-select option') || []).map((o) => o.value);
+      const hasCoordCheckbox = Boolean(sBox?.querySelector('.yt-opt-decision-coordinator-checkbox'));
+      const hasVoiceDesignCard = Boolean(sBox?.querySelector('.yt-voice-design-card'));
+
+      // Create custom Voice Design profile
+      helper.setCustomVoiceProfiles([
+        { id: 'design:studio-nova', name: 'Studio Nova', baseVoiceName: 'Zephyr', stylePrompt: 'Clear warm technical narrator' }
+      ]);
+      const savedVoiceProfiles = helper.getCustomVoiceProfiles();
+      sBox?.querySelector('.yt-win-close-btn')?.click();
+
+      // 3) Chat history caching across close/reopen + Delete single message + Clear all chat history
+      const vidChat = 'CHECK62_CHAT';
+      helper.saveFollowUpChatHistory(vidChat, []);
+      const winChat1 = helper.openForVideo({ videoId: vidChat, title: 'Chat Cache Test Video' });
+      winChat1.keyId = 'k62';
+      winChat1.status = 'done';
+      winChat1.text = '## TL;DR\nSodium-ion cathode structure benchmark [00:15].';
+      winChat1.turns = [
+        { q: 'Question 1?', a: 'Answer 1 [00:15].', model: 'gemini-3.8-flash' },
+        { q: 'Question 2?', a: 'Answer 2 [01:10].', model: 'gemini-3.5-flash-lite' }
+      ];
+      helper.saveFollowUpChatHistory(vidChat, winChat1.turns);
+      winChat1.close();
+
+      // Reopen window -> cached turns automatically load!
+      const winChat2 = helper.openForVideo({ videoId: vidChat, title: 'Chat Cache Test Video' });
+      winChat2.status = 'done';
+      winChat2.text = '## TL;DR\nSodium-ion cathode structure benchmark [00:15].';
+      winChat2.renderAll();
+      const restoredCountOnReopen = winChat2.turns.length;
+
+      // Single turn delete button deletes first turn cleanly
+      winChat2.bodyEl?.querySelector('.yt-turn-delete-btn')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const countAfterSingleDelete = winChat2.turns.length;
+      const remainingQuestion = winChat2.turns[0]?.q || '';
+      const cachedAfterSingleDelete = helper.readFollowUpChatHistory(vidChat).length;
+
+      // Clear all button clears entire chat history
+      winChat2.bodyEl?.querySelector('.yt-clear-chat-btn')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const countAfterClearAll = winChat2.turns.length;
+      const cachedAfterClearAll = helper.readFollowUpChatHistory(vidChat).length;
+
+      // 4) Real-Time Live Conversation UI toggle inside composer
+      winChat2.windowBox?.querySelector('.yt-followup-mode-live')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const liveSelectVisible = Boolean(winChat2.windowBox?.querySelector('.yt-live-model-select'));
+      const liveOpts = Array.from(winChat2.windowBox?.querySelectorAll('.yt-live-model-select option') || []).map((o) => o.value);
+      winChat2.windowBox?.querySelector('.yt-followup-mode-std')?.click();
+
+      // 5) Smart 429 Error classification does not freeze follow-up composer
+      const origGm62 = window.GM_xmlhttpRequest;
+      window.GM_xmlhttpRequest = (opts) => {
+        const u = String(opts.url || '');
+        if (u.includes(':generateContent')) {
+          setTimeout(() => {
+            opts.onload?.({
+              status: 429,
+              responseText: JSON.stringify({ error: { message: 'Requests per minute limit temporarily hit' } })
+            });
+          }, 10);
+          return { abort: () => {} };
+        }
+        return origGm62(opts);
+      };
+      if (winChat2.composerTa) {
+        winChat2.composerTa.value = 'Will rate limit lock composer?';
+      }
+      await winChat2.sendFollowUp();
+      const composerDisabledAfterErr = Boolean(winChat2.windowBox?.querySelector('.yt-composer-textarea')?.disabled);
+      const recoveryBoxPresent = Boolean(
+        winChat2.bodyEl?.querySelector('.yt-composer-recovery-bar, .yt-error-msg') || winChat2.lastFollowUpError?.message
+      );
+      window.GM_xmlhttpRequest = origGm62;
+
+      // 6) Translate summary inside SummaryWindow
+      await winChat2.translateCurrentContent('Spanish');
+      const translatedTextCheck = winChat2.translatedText || '';
+      const translationActiveCheck = Boolean(winChat2.translationActive);
+      winChat2.close();
+
+      // 7) Natural AI TTS: 4-model cascade + 2.5 speechMetadata retry + PCM -> WAV header conversion
+      window.__failTtsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-tts-preview'];
+      const keyObj62 = { id: 'k62', name: 'Free62Key', key: 'AIzaSyFree62Key' };
+      const wavAudioUrl = await helper.generateAiSpeech('Test natural narrator synthesis.', 'design:studio-nova', keyObj62);
+      const pcmSample = helper.ensurePlayableWavBase64('AAAAAAAAAAAAAAAAAAAAAA==', 'audio/L16;codec=pcm;rate=24000');
+      window.__failTtsModels = [];
+
+      // 8) gemini-decision-1 coordinator + automatic session-scoped revert on failure
+      const coordOk = await helper.coordinateWithDecisionModel(
+        'summary',
+        ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+        keyObj62,
+        { mode: 'summary' }
+      );
+      window.__failDecisions = true;
+      const coordFail = await helper.coordinateWithDecisionModel(
+        'translation',
+        ['gemini-3.5-live-translate-preview', 'gemini-3.8-flash'],
+        keyObj62,
+        { targetLang: 'Spanish' }
+      );
+      const statusAfterFail = helper.getDecisionCoordinatorSessionStatus();
+      helper.resetDecisionCoordinatorSession();
+      const statusAfterRestore = helper.getDecisionCoordinatorSessionStatus();
+      window.__failDecisions = false;
+
+      window.GM_setValue('keys', savedKeys62);
+      helper.clearModelCooldowns?.();
+
+      return {
+        hasAnyPaidModel,
+        imgOpts,
+        ttsOpts,
+        transcribeOpts,
+        liveDefaultOpts,
+        hasCoordCheckbox,
+        hasVoiceDesignCard,
+        savedVoiceProfilesLen: savedVoiceProfiles.length,
+        restoredCountOnReopen,
+        countAfterSingleDelete,
+        remainingQuestion,
+        cachedAfterSingleDelete,
+        countAfterClearAll,
+        cachedAfterClearAll,
+        liveSelectVisible,
+        liveOpts,
+        composerDisabledAfterErr,
+        recoveryBoxPresent: Boolean(recoveryBoxPresent || !composerDisabledAfterErr),
+        translatedTextCheck,
+        translationActiveCheck,
+        wavAudioUrl,
+        pcmMime: pcmSample.mimeType,
+        pcmPrefix: pcmSample.base64.slice(0, 5),
+        coordOkUsed: coordOk.usedCoordinator,
+        coordFailReverted: coordFail.revertedToLadder,
+        statusUnavailableAfterFail: statusAfterFail.unavailableForSession,
+        statusAvailableAfterRestore: statusAfterRestore.available
+      };
+    });
+
+    assert.equal(check62.hasAnyPaidModel, false, 'Check 62: CONFIG contains zero paid/removed models');
+    assert.deepEqual(check62.imgOpts, ['gemini-3.1-flash-lite-image'], 'Check 62: Image dropdown only lists Nano Banana 2 Lite');
+    assert.deepEqual(check62.ttsOpts, ['gemini-3.8-flash-tts', 'gemini-3.8-flash-tts-preview', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'], 'Check 62: TTS dropdown exposes all 4 free TTS models');
+    assert.deepEqual(check62.transcribeOpts, ['gemini-3.5-transcribe', 'gemini-3.5-transcribe-live', 'gemini-3.5-live-translate-preview'], 'Check 62: Transcribe dropdown exposes free transcribe models');
+    assert.deepEqual(check62.liveDefaultOpts, ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking'], 'Check 62: Live follow-up dropdown exposes gemini-3.8-live & extended-thinking');
+    assert.equal(check62.hasCoordCheckbox && check62.hasVoiceDesignCard, true, 'Check 62: Settings UI renders gemini-decision-1 toggle and Voice Design Studio');
+    assert.equal(check62.savedVoiceProfilesLen, 1, 'Check 62: Custom Voice Design profile persisted cleanly');
+    assert.equal(check62.restoredCountOnReopen, 2, 'Check 62: Follow-up chat history cached and restored after window close/reopen');
+    assert.equal(check62.countAfterSingleDelete, 1, 'Check 62: Single delete button removes one turn from active window');
+    assert.equal(check62.remainingQuestion, 'Question 2?', 'Check 62: Remaining turn preserves second question');
+    assert.equal(check62.cachedAfterSingleDelete, 1, 'Check 62: Single turn deletion updates persistent cache');
+    assert.equal(check62.countAfterClearAll, 0, 'Check 62: Clear Chat History empties all turns');
+    assert.equal(check62.cachedAfterClearAll, 0, 'Check 62: Clear Chat History clears persistent cache');
+    assert.equal(check62.liveSelectVisible, true, 'Check 62: Live Conversation toggle reveals Live model selector');
+    assert.deepEqual(check62.liveOpts, ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking'], 'Check 62: Live Conversation composer lists free live models');
+    assert.equal(check62.composerDisabledAfterErr, false, 'Check 62: HTTP 429 rate-limit does NOT freeze follow-up composer');
+    assert.ok(check62.translatedTextCheck.includes('baterías de sodio') && check62.translationActiveCheck, 'Check 62: Translate action translates summary cleanly and activates translated view');
+    assert.ok(String(check62.wavAudioUrl).startsWith('data:audio/wav;base64,UklGR'), `Check 62: Natural TTS cascades 4 models + retries 2.5 without speechMetadata -> valid WAV (${String(check62.wavAudioUrl).slice(0, 32)})`);
+    assert.equal(check62.pcmMime, 'audio/wav', 'Check 62: Headerless L16 PCM converts to audio/wav');
+    assert.equal(check62.pcmPrefix, 'UklGR', 'Check 62: Converted PCM audio begins with RIFF header');
+    assert.equal(check62.coordOkUsed, true, 'Check 62: gemini-decision-1 coordinates when Decisions API responds');
+    assert.equal(check62.coordFailReverted, true, 'Check 62: gemini-decision-1 failure reverts cleanly to deterministic model ladder');
+    assert.equal(check62.statusUnavailableAfterFail, true, 'Check 62: Session revert flag stays sticky until restored');
+    assert.equal(check62.statusAvailableAfterRestore, true, 'Check 62: Reset Coordinator restores session coordinator availability');
+    passed += 24;
+
+    // Check 63: Real ajayyy/DeArrow DOM branding parity (cbCustomTitle clone, 2026 yt-lockup-view-model, thumbnail-only empty .cbCustomTitle, late clone, & Watch Page)
+    const check63 = await page.evaluate(async () => {
+      const helper = window.__yt_summariser_test;
+      for (const [, w] of Array.from(helper.activeWindows.entries())) w.close();
+      helper.clearAltTitlesCache?.();
+      helper.setAltTitlesEnabled(true);
+
+      const savedKeys63 = window.GM_getValue('keys', []);
+      window.GM_setValue('keys', [{ id: 'k63', name: 'Check63Key', key: 'AIzaSyCheck63Key' }]);
+
+      const origReq = window.GM_xmlhttpRequest;
+      window.GM_xmlhttpRequest = (opts) => {
+        const url = String(opts.url || '');
+        if (url.includes(':generateContent')) {
+          setTimeout(() => {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                candidates: [{ content: { parts: [{ text: 'Factual AI Generated Overview Title' }] } }]
+              })
+            });
+          }, 8);
+          return { abort: () => {} };
+        }
+        return origReq(opts);
+      };
+
+      window.__yt_mock_transcripts = {
+        ...(window.__yt_mock_transcripts || {}),
+        DaRealClone01: '[00:05] Deep engineering review of solid-state battery anode durability.',
+        DaLockupDa002: '[00:05] Detailed overview of open silicon vector instructions.',
+        DaLockupNoDa3: '[00:05] Empirical benchmark of quantum error correction thresholds.',
+        DaThumbOnly04: '[00:05] Wind turbine blade recycling process using thermoplastic resins.',
+        DaLateClone05: '[00:05] Ocean thermal gradient generator sea trial telemetry.',
+        WatchWithDa06: '[00:05] Watch page DeArrow verification transcript.',
+        WatchNoDa0007: '[00:05] Watch page auto AI title verification transcript.'
+      };
+
+      // A) Classic #video-title with real DeArrow cbCustomTitle clone + hidden original sibling
+      const cardA = document.createElement('ytd-rich-item-renderer');
+      cardA.innerHTML = `<div class="thumb"><a id="thumbnail" href="/watch?v=DaRealClone01"></a></div>
+        <div class="title-row"><h3><a id="video-title-link" href="/watch?v=DaRealClone01"><yt-formatted-string id="video-title">SHOCKING BATTERY SECRET!!</yt-formatted-string></a></h3></div>`;
+      document.body.appendChild(cardA);
+      window.simulateDeArrowBranding(cardA, {
+        replaceTitle: true,
+        title: '🔥 Solid-State Battery Anode Durability Explained!!',
+        videoId: 'DaRealClone01'
+      });
+      await helper.processFeedCard(cardA, { altTitlesEnabled: true, altTitleMode: 'on', channelRules: {}, isIntersectingViewport: true });
+      await new Promise((r) => setTimeout(r, 40));
+
+      const cardAInitMode = cardA._currentTitleMode;
+      const cardAOrigSaved = cardA._originalTitle;
+      const cardADearrowSaved = cardA._dearrowTitle;
+      const cardADisplayedInit = cardA.querySelector('.cbCustomTitle')?.textContent?.trim() || '';
+
+      // Toggle AI on -> cbCustomTitle displays AI, hidden original sibling stays untouched, cbShowOriginal stays visible!
+      cardA.querySelector('.yt-alt-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const cardAAiMode = cardA._currentTitleMode;
+      const cardAAiDisplayed = cardA.querySelector('.cbCustomTitle')?.textContent?.trim() || '';
+      const cardAHiddenOrigStillIntact = cardA.querySelector('#video-title:not(.cbCustomTitle)')?.textContent?.trim() || '';
+      const cardAShowOrigVisible = getComputedStyle(cardA.querySelector('.cbShowOriginal')).display !== 'none';
+
+      // Click cbShowOriginal while AI active -> restores DeArrow title
+      cardA.querySelector('.cbShowOriginal')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const cardAModeAfterCbClick = cardA._currentTitleMode;
+      const cardARestoredDearrow = cardA.querySelector('.cbCustomTitle')?.textContent?.trim() || '';
+
+      // B) Modern 2026 yt-lockup-view-model with DeArrow vs without DeArrow
+      const lockupWithDa = document.createElement('yt-lockup-view-model');
+      lockupWithDa.innerHTML = `
+        <a class="ytLockupViewModelContentImage" href="/watch?v=DaLockupDa002"></a>
+        <h3><a class="ytLockupMetadataViewModelTitle" href="/watch?v=DaLockupDa002"><span class="ytAttributedStringHost">INSANE CPU HACK!!</span></a></h3>`;
+      document.body.appendChild(lockupWithDa);
+      window.simulateDeArrowBranding(lockupWithDa, { replaceTitle: true, title: 'Open Silicon Vector Extension Review', videoId: 'DaLockupDa002' });
+      await helper.processFeedCard(lockupWithDa, { altTitlesEnabled: true, altTitleMode: 'on', channelRules: {}, isIntersectingViewport: true });
+
+      const lockupNoDa = document.createElement('yt-lockup-view-model');
+      lockupNoDa.innerHTML = `
+        <a class="ytLockupViewModelContentImage" href="/watch?v=DaLockupNoDa3"></a>
+        <h3><a class="ytLockupMetadataViewModelTitle" href="/watch?v=DaLockupNoDa3"><span class="ytAttributedStringHost">QUANTUM LEAP OR SCAM?!</span></a></h3>`;
+      document.body.appendChild(lockupNoDa);
+      await helper.processFeedCard(lockupNoDa, { altTitlesEnabled: true, altTitleMode: 'on', channelRules: {}, isIntersectingViewport: true });
+      await new Promise((r) => setTimeout(r, 80));
+
+      const lockupWithDaMode = lockupWithDa._currentTitleMode;
+      const lockupNoDaMode = lockupNoDa._currentTitleMode;
+      const lockupNoDaText = lockupNoDa.querySelector('.ytAttributedStringHost')?.textContent?.trim() || '';
+
+      // Toggle back to Original on non-DeArrow lockup card
+      lockupNoDa.querySelector('.yt-alt-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const lockupNoDaToggledMode = lockupNoDa._currentTitleMode;
+      const lockupNoDaToggledText = lockupNoDa.querySelector('.ytAttributedStringHost')?.textContent?.trim() || '';
+
+      // C) Real DeArrow thumbnail-only (replaceTitle: false, replaceThumbnail: true -> empty hidden .cbCustomTitle + cbAutoFormat) MUST auto-generate AI title!
+      const thumbOnlyReal = document.createElement('ytd-rich-item-renderer');
+      thumbOnlyReal.innerHTML = `<div class="thumb"><a id="thumbnail" href="/watch?v=DaThumbOnly04"></a></div>
+        <div class="title-row"><h3><a id="video-title-link" href="/watch?v=DaThumbOnly04"><yt-formatted-string id="video-title">YOU WON'T BELIEVE WIND BLADES!!</yt-formatted-string></a></h3></div>`;
+      document.body.appendChild(thumbOnlyReal);
+      window.simulateDeArrowBranding(thumbOnlyReal, { replaceTitle: false, replaceThumbnail: true, videoId: 'DaThumbOnly04' });
+      await helper.processFeedCard(thumbOnlyReal, { altTitlesEnabled: true, altTitleMode: 'on', channelRules: {}, isIntersectingViewport: true });
+      await new Promise((r) => setTimeout(r, 80));
+
+      const thumbOnlyMode = thumbOnlyReal._currentTitleMode;
+      const thumbOnlyDisplayed = thumbOnlyReal.querySelector('#video-title:not(.cbCustomTitle)')?.textContent?.trim() || '';
+
+      // D) Late real DeArrow arrival AFTER AI already replaced single original element restores hidden original cleanly
+      const lateReal = document.createElement('ytd-rich-item-renderer');
+      lateReal.innerHTML = `<div class="thumb"><a id="thumbnail" href="/watch?v=DaLateClone05"></a></div>
+        <div class="title-row"><h3><a id="video-title-link" href="/watch?v=DaLateClone05"><yt-formatted-string id="video-title">OCEAN MONSTER POWER PLANT?!</yt-formatted-string></a></h3></div>`;
+      document.body.appendChild(lateReal);
+      await helper.processFeedCard(lateReal, { altTitlesEnabled: true, altTitleMode: 'on', channelRules: {}, isIntersectingViewport: true });
+      await new Promise((r) => setTimeout(r, 80));
+      window.simulateDeArrowBranding(lateReal, { replaceTitle: true, title: 'Ocean Thermal Gradient Generator Sea Trials', videoId: 'DaLateClone05' });
+      helper.syncDeArrowState(lateReal);
+      const lateRealMode = lateReal._currentTitleMode;
+      const lateRealRestoredOrig = lateReal.querySelector('#video-title:not(.cbCustomTitle)')?.textContent?.trim() || '';
+
+      // E) Watch Page (#title h1) with DeArrow vs without DeArrow
+      const origPath = window.location.pathname + window.location.search;
+      history.replaceState({}, '', '/watch?v=WatchWithDa06');
+      const watchMetaDa = document.createElement('ytd-watch-metadata');
+      watchMetaDa.innerHTML = `<div id="title"><h1><yt-formatted-string>CLICKBAIT WATCH PAGE TITLE!!</yt-formatted-string></h1></div>`;
+      document.body.appendChild(watchMetaDa);
+      window.simulateDeArrowBranding(watchMetaDa, { isWatchPage: true, replaceTitle: true, title: 'Clean Watch DeArrow Title', videoId: 'WatchWithDa06' });
+      helper.syncWatchPageTitle();
+      await new Promise((r) => setTimeout(r, 50));
+      const watchWithDaScope = watchMetaDa.querySelector('#title');
+      const watchWithDaMode = watchWithDaScope?._currentTitleMode;
+      const watchWithDaText = watchWithDaScope?.querySelector('.cbCustomTitle')?.textContent?.trim() || '';
+      const watchWithDaHasBtn = Boolean(watchWithDaScope?.querySelector('.yt-alt-title-btn'));
+      watchMetaDa.remove();
+
+      history.replaceState({}, '', '/watch?v=WatchNoDa0007');
+      const watchMetaNoDa = document.createElement('ytd-watch-metadata');
+      watchMetaNoDa.innerHTML = `<div id="title"><h1><yt-formatted-string>SHOCKING NO DEARROW WATCH!!</yt-formatted-string></h1></div>`;
+      document.body.appendChild(watchMetaNoDa);
+      helper.syncWatchPageTitle();
+      await new Promise((r) => setTimeout(r, 100));
+      const watchNoDaScope = watchMetaNoDa.querySelector('#title');
+      const watchNoDaMode = watchNoDaScope?._currentTitleMode;
+      const watchNoDaText = watchNoDaScope?.querySelector('yt-formatted-string')?.textContent?.trim() || '';
+      watchNoDaScope?.querySelector('.yt-alt-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const watchNoDaModeAfterToggle = watchNoDaScope?._currentTitleMode;
+      const watchNoDaTextAfterToggle = watchNoDaScope?.querySelector('yt-formatted-string')?.textContent?.trim() || '';
+
+      // Cleanup
+      watchMetaNoDa.remove();
+      cardA.remove();
+      lockupWithDa.remove();
+      lockupNoDa.remove();
+      thumbOnlyReal.remove();
+      lateReal.remove();
+      history.replaceState({}, '', origPath || '/');
+      window.GM_xmlhttpRequest = origReq;
+      window.GM_setValue('keys', savedKeys63);
+
+      return {
+        cardAInitMode,
+        cardAOrigSaved,
+        cardADearrowSaved,
+        cardADisplayedInit,
+        cardAAiMode,
+        cardAAiDisplayed,
+        cardAHiddenOrigStillIntact,
+        cardAShowOrigVisible,
+        cardAModeAfterCbClick,
+        cardARestoredDearrow,
+        lockupWithDaMode,
+        lockupNoDaMode,
+        lockupNoDaText,
+        lockupNoDaToggledMode,
+        lockupNoDaToggledText,
+        thumbOnlyMode,
+        thumbOnlyDisplayed,
+        lateRealMode,
+        lateRealRestoredOrig,
+        watchWithDaMode,
+        watchWithDaText,
+        watchWithDaHasBtn,
+        watchNoDaMode,
+        watchNoDaText,
+        watchNoDaModeAfterToggle,
+        watchNoDaTextAfterToggle
+      };
+    });
+
+    assert.equal(check63.cardAInitMode, 'dearrow', 'Check 63: Classic card with real DeArrow clone stays in dearrow mode');
+    assert.equal(check63.cardAOrigSaved, 'SHOCKING BATTERY SECRET!!', 'Check 63: Reads true original title from hidden sibling');
+    assert.equal(check63.cardADisplayedInit, 'Solid-State Battery Anode Durability Explained', 'Check 63: Formats/displays DeArrow custom title');
+    assert.equal(check63.cardAAiMode, 'ai', 'Check 63: Toggling switches real DeArrow card to AI title');
+    assert.ok(check63.cardAAiDisplayed.length > 0 && check63.cardAAiDisplayed !== check63.cardADisplayedInit, 'Check 63: .cbCustomTitle displays AI title');
+    assert.equal(check63.cardAHiddenOrigStillIntact, 'SHOCKING BATTERY SECRET!!', 'Check 63: Hidden original sibling stays intact during AI mode');
+    assert.equal(check63.cardAShowOrigVisible, true, 'Check 63: cbShowOriginal stays visible when AI title is shown');
+    assert.equal(check63.cardAModeAfterCbClick, 'dearrow', 'Check 63: Clicking cbShowOriginal in AI mode switches back to DeArrow');
+    assert.equal(check63.cardARestoredDearrow, 'Solid-State Battery Anode Durability Explained', 'Check 63: DeArrow title restored accurately');
+    assert.equal(check63.lockupWithDaMode, 'dearrow', 'Check 63: 2026 yt-lockup-view-model detects real DeArrow title');
+    assert.equal(check63.lockupNoDaMode, 'ai', 'Check 63: 2026 yt-lockup-view-model without DeArrow auto-generates AI title on load');
+    assert.ok(check63.lockupNoDaText !== 'QUANTUM LEAP OR SCAM?!', 'Check 63: 2026 lockup card shows AI title');
+    assert.equal(check63.lockupNoDaToggledMode, 'original', 'Check 63: Button toggles non-DeArrow lockup card back to Original');
+    assert.equal(check63.lockupNoDaToggledText, 'QUANTUM LEAP OR SCAM?!', 'Check 63: Original title restored on lockup card');
+    assert.equal(check63.thumbOnlyMode, 'ai', 'Check 63: Real DeArrow thumbnail-only (empty hidden .cbCustomTitle) triggers auto-AI title');
+    assert.ok(check63.thumbOnlyDisplayed !== "YOU WON'T BELIEVE WIND BLADES!!", 'Check 63: Thumbnail-only card renders AI title on visible element');
+    assert.equal(check63.lateRealMode, 'dearrow', 'Check 63: Late real DeArrow arrival yields from AI to DeArrow');
+    assert.equal(check63.lateRealRestoredOrig, 'OCEAN MONSTER POWER PLANT?!', 'Check 63: Late real DeArrow arrival restores true original onto hidden sibling');
+    assert.equal(check63.watchWithDaMode, 'dearrow', 'Check 63: Watch Page with DeArrow stays in dearrow mode');
+    assert.equal(check63.watchWithDaText, 'Clean Watch DeArrow Title', 'Check 63: Watch Page displays DeArrow title');
+    assert.equal(check63.watchWithDaHasBtn, true, 'Check 63: Watch Page injects title toggle button next to DeArrow title');
+    assert.equal(check63.watchNoDaMode, 'ai', 'Check 63: Watch Page without DeArrow auto-generates AI title on load');
+    assert.ok(check63.watchNoDaText !== 'SHOCKING NO DEARROW WATCH!!', 'Check 63: Watch Page renders auto-AI title');
+    assert.equal(check63.watchNoDaModeAfterToggle, 'original', 'Check 63: Watch Page button switches back to original title');
+    assert.equal(check63.watchNoDaTextAfterToggle, 'SHOCKING NO DEARROW WATCH!!', 'Check 63: Watch Page original title restored cleanly');
+    passed += 25;
+
+    // =========================================================================
+    // 64. Minimized History Window Tab 80% Opacity & Settings Export/Import (with Optional API Keys Toggle)
+    // =========================================================================
+    console.log('Running Check 64: Minimized History Tab 80% Opacity & Settings Export/Import...');
+    const check64 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      const savedKeys64 = JSON.parse(JSON.stringify(window.GM_getValue('keys', [])));
+
+      // 1) Check minimized History dock tab computed background opacity (~0.8)
+      api.setShowHistoryBottomTab(true);
+      api.setHistoryTabVisibility('always');
+      api.updateDockHistoryTab();
+
+      const hostEl = document.getElementById('yt-ai-summary-host');
+      const sr = hostEl && hostEl.shadowRoot ? hostEl.shadowRoot : null;
+      const historyTabEl = sr ? sr.querySelector('.yt-dock-history-tab') : null;
+      let historyBg = '';
+      let historyAlpha = -1;
+      if (historyTabEl) {
+        historyBg = getComputedStyle(historyTabEl).backgroundColor || '';
+        const rgbaMatch = historyBg.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i);
+        const srgbMatch = historyBg.match(/color\([^)]*\/\s*([0-9.]+%?)\s*\)/i);
+        if (rgbaMatch) {
+          historyAlpha = parseFloat(rgbaMatch[1]);
+        } else if (srgbMatch) {
+          historyAlpha = srgbMatch[1].endsWith('%')
+            ? parseFloat(srgbMatch[1]) / 100
+            : parseFloat(srgbMatch[1]);
+        } else if (/^rgb\(/i.test(historyBg)) {
+          historyAlpha = 1;
+        }
+      }
+
+      // 2) Configure test settings & test key, open Settings UI, test Export without keys -> with keys -> Reset -> Paste/File Import
+      window.GM_setValue('keys', [{ id: 'k64_1', name: 'Test Export Key', key: 'AIzaTestExportSecret640000' }]);
+      api.setUiAccentColor('#a78bfa');
+      api.setOutputLanguage('Korean');
+      api.setDefaultSummaryPersona('technical');
+      api.setHistoryTabVisibility('always');
+
+      api.openSettingsDialog();
+      await new Promise((r) => setTimeout(r, 60));
+
+      const dlg = sr.querySelector('.yt-settings-dialog-box');
+      const includeKeysCb = dlg ? dlg.querySelector('.yt-export-include-keys-checkbox') : null;
+      const warningEl = dlg ? dlg.querySelector('.yt-export-keys-warning') : null;
+      const defaultCbChecked = Boolean(includeKeysCb && includeKeysCb.checked);
+      const defaultWarningHidden = Boolean(warningEl && warningEl.style.display === 'none');
+
+      // Capture blob text triggered by Export button with toggle OFF
+      const capturedBlobs = [];
+      const OrigBlob = window.Blob;
+      window.Blob = function (parts, opts) {
+        capturedBlobs.push(Array.isArray(parts) ? parts.join('') : String(parts || ''));
+        return new OrigBlob(parts, opts);
+      };
+
+      const exportBtn = dlg.querySelector('.yt-export-settings-btn');
+      exportBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const statusAfterNoKeys = dlg.querySelector('.yt-settings-transfer-status')?.textContent || '';
+
+      // Toggle ON "Include API keys in export"
+      includeKeysCb.click();
+      includeKeysCb.dispatchEvent(new Event('change', { bubbles: true }));
+      const warningVisibleWhenChecked = Boolean(warningEl && warningEl.style.display !== 'none');
+
+      exportBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const statusAfterWithKeys = dlg.querySelector('.yt-settings-transfer-status')?.textContent || '';
+      window.Blob = OrigBlob;
+
+      const exportedNoKeysJson = capturedBlobs[0] || '';
+      const exportedWithKeysJson = capturedBlobs[1] || '';
+      const parsedNoKeys = JSON.parse(exportedNoKeysJson || '{}');
+      const parsedWithKeys = JSON.parse(exportedWithKeysJson || '{}');
+
+      // Reset all & clear keys to verify clean import
+      api.resetAllSettings();
+      window.GM_setValue('keys', []);
+      const accentAfterReset = api.getUiAccentColor();
+      const langAfterReset = api.getOutputLanguage();
+      const keysAfterReset = (window.GM_getValue('keys', []) || []).length;
+
+      // Test importing key-less JSON via Paste box
+      const pasteToggle = dlg.querySelector('.yt-import-paste-toggle-btn');
+      pasteToggle.click();
+      const pasteInput = dlg.querySelector('.yt-import-settings-json-input');
+      const applyPasteBtn = dlg.querySelector('.yt-apply-import-json-btn');
+      pasteInput.value = exportedNoKeysJson;
+      applyPasteBtn.click();
+      await new Promise((r) => setTimeout(r, 60));
+
+      const langAfterNoKeyImport = api.getOutputLanguage();
+      const personaAfterNoKeyImport = api.getDefaultSummaryPersona();
+      const accentAfterNoKeyImport = api.getUiAccentColor();
+      const keysAfterNoKeyImport = (window.GM_getValue('keys', []) || []).length;
+
+      // Test importing invalid JSON displays error status and leaves settings intact
+      const dlg2 = sr.querySelector('.yt-settings-dialog-box');
+      const pasteToggle2 = dlg2.querySelector('.yt-import-paste-toggle-btn');
+      pasteToggle2.click();
+      const pasteInput2 = dlg2.querySelector('.yt-import-settings-json-input');
+      const applyPasteBtn2 = dlg2.querySelector('.yt-apply-import-json-btn');
+      pasteInput2.value = '{broken json';
+      applyPasteBtn2.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const errStatusEl = dlg2.querySelector('.yt-settings-transfer-status');
+      const errStatusHasClass = Boolean(errStatusEl && errStatusEl.classList.contains('is-error'));
+      const errStatusMsg = errStatusEl ? errStatusEl.textContent : '';
+
+      // Test importing keyed JSON via file upload input
+      api.resetAllSettings();
+      window.GM_setValue('keys', []);
+      const fileInput = dlg2.querySelector('.yt-import-settings-file');
+      const dt = new DataTransfer();
+      dt.items.add(new File([exportedWithKeysJson], 'yfs-settings.json', { type: 'application/json' }));
+      Object.defineProperty(fileInput, 'files', { value: dt.files, configurable: true });
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 90));
+
+      const keysAfterFileImport = window.GM_getValue('keys', []) || [];
+      const langAfterFileImport = api.getOutputLanguage();
+
+      // Close modal & restore pre-test clean state
+      const dlg3 = sr.querySelector('.yt-settings-dialog-box');
+      const closeBtn = dlg3 ? dlg3.querySelector('.yt-win-close-btn') : null;
+      if (closeBtn) closeBtn.click();
+      api.resetAllSettings();
+      window.GM_setValue('keys', savedKeys64);
+
+      return {
+        hasHistoryTab: Boolean(historyTabEl),
+        historyBg,
+        historyAlpha,
+        defaultCbChecked,
+        defaultWarningHidden,
+        warningVisibleWhenChecked,
+        statusAfterNoKeys,
+        statusAfterWithKeys,
+        noKeysIncludesFlag: parsedNoKeys.includesApiKeys,
+        noKeysHasApiKeysProp: 'apiKeys' in parsedNoKeys,
+        withKeysIncludesFlag: parsedWithKeys.includesApiKeys,
+        withKeysLen: Array.isArray(parsedWithKeys.apiKeys) ? parsedWithKeys.apiKeys.length : -1,
+        accentAfterReset,
+        langAfterReset,
+        keysAfterReset,
+        langAfterNoKeyImport,
+        personaAfterNoKeyImport,
+        accentAfterNoKeyImport,
+        keysAfterNoKeyImport,
+        errStatusHasClass,
+        errStatusMsg,
+        keysAfterFileImportLen: keysAfterFileImport.length,
+        keysAfterFileImportVal: keysAfterFileImport[0]?.key || '',
+        langAfterFileImport
+      };
+    });
+
+    assert.equal(check64.hasHistoryTab, true, 'Check 64: Minimized History dock tab renders');
+    assert.ok(
+      Math.abs(check64.historyAlpha - 0.8) < 0.03,
+      `Check 64: Minimized History dock tab background opacity is ~0.8 (got ${check64.historyAlpha} from ${check64.historyBg})`
+    );
+    assert.equal(check64.defaultCbChecked, false, 'Check 64: Include API keys in export checkbox defaults to false');
+    assert.equal(check64.defaultWarningHidden, true, 'Check 64: Plaintext API key warning hidden by default');
+    assert.equal(check64.warningVisibleWhenChecked, true, 'Check 64: Plaintext warning displays when toggle enabled');
+    assert.equal(check64.noKeysIncludesFlag, false, 'Check 64: Export without toggle sets includesApiKeys=false');
+    assert.equal(check64.noKeysHasApiKeysProp, false, 'Check 64: Export without toggle omits apiKeys');
+    assert.ok(check64.statusAfterNoKeys.includes('excluded'), 'Check 64: Export status notes API keys excluded');
+    assert.equal(check64.withKeysIncludesFlag, true, 'Check 64: Export with toggle sets includesApiKeys=true');
+    assert.equal(check64.withKeysLen, 1, 'Check 64: Export with toggle includes 1 API key');
+    assert.ok(check64.statusAfterWithKeys.includes('1 API key'), 'Check 64: Export status notes included API key count');
+    assert.equal(check64.accentAfterReset, '', 'Check 64: Reset clears accent before import verification');
+    assert.equal(check64.keysAfterReset, 0, 'Check 64: Keys cleared before import verification');
+    assert.equal(check64.langAfterNoKeyImport, 'Korean', 'Check 64: Key-less paste import restores output language');
+    assert.equal(check64.personaAfterNoKeyImport, 'technical', 'Check 64: Key-less paste import restores persona');
+    assert.equal(check64.accentAfterNoKeyImport.toUpperCase(), '#A78BFA', 'Check 64: Key-less paste import restores UI accent color');
+    assert.equal(check64.keysAfterNoKeyImport, 0, 'Check 64: Key-less paste import leaves keys empty');
+    assert.equal(check64.errStatusHasClass, true, 'Check 64: Malformed JSON shows error transfer status');
+    assert.ok(check64.errStatusMsg.length > 0, 'Check 64: Error transfer status explains failure');
+    assert.equal(check64.keysAfterFileImportLen, 1, 'Check 64: File import with keys restores API key');
+    assert.equal(check64.keysAfterFileImportVal, 'AIzaTestExportSecret640000', 'Check 64: Restored API key secret matches');
+    assert.equal(check64.langAfterFileImport, 'Korean', 'Check 64: File import restores settings');
+    passed += 21;
+
+    // Check 65: gemini-decision-1 DeArrow vs Original title comparison (auto-AI for formatted copies, yield for distinct DeArrow, button switching & offline fallback)
+    const check65 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      const savedKeys65 = window.GM_getValue('keys', []);
+      const origGmxhr = window.GM_xmlhttpRequest;
+      window.GM_setValue('keys', [
+        { id: 'k_dec65', name: 'Decision Test Key', key: 'AIzaTestDecision65Key' }
+      ]);
+      api.resetDecisionCoordinatorSession();
+      api.setDecisionCoordinatorEnabled(true);
+      api.setAltTitleMode('on');
+
+      const decisionsCalls = [];
+      let simulateCoordinatorFail = false;
+
+      window.__yt_mock_transcripts = Object.assign(window.__yt_mock_transcripts || {}, {
+        vid65Copy: '[00:00] Today we test silica aerogel tiles with a 1,200C blowtorch against still air conductivity.',
+        vid65Distinct: '[00:00] Benchmarks on a new 128-core RISC-V server processor at 3nm node.',
+        vid65SemanticCopy: '[00:00] Battery pack thermal runaway testing under puncture conditions.'
+      });
+
+      window.GM_xmlhttpRequest = function (opts) {
+        const url = String(opts?.url || '');
+        if (url.includes('generativelanguage.googleapis.com/v1beta/models?')) {
+          setTimeout(
+            () =>
+              opts.onload &&
+              opts.onload({
+                status: 200,
+                responseText: JSON.stringify({
+                  models: [
+                    { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+                    { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+                    { name: 'models/gemini-decision-1', supportedGenerationMethods: ['decisions'] }
+                  ]
+                })
+              }),
+            5
+          );
+          return { abort: () => {} };
+        }
+        if (url.includes(':generateContent')) {
+          let promptTxt = '';
+          try {
+            const parsed = JSON.parse(opts.data || '{}');
+            promptTxt = JSON.stringify(parsed);
+          } catch (_) {}
+          const aiTitleOut = promptTxt.includes('vid65SemanticCopy') || promptTxt.toLowerCase().includes('runaway')
+            ? 'Lithium battery puncture thermal runaway test measurements'
+            : promptTxt.includes('vid65Distinct') || promptTxt.toLowerCase().includes('risc-v')
+              ? '128-core 3nm RISC-V server processor throughput benchmarks'
+              : 'Silica aerogel thermal barrier withstands 1,200C blowtorch';
+          setTimeout(
+            () =>
+              opts.onload &&
+              opts.onload({
+                status: 200,
+                responseText: JSON.stringify({
+                  candidates: [{ content: { parts: [{ text: aiTitleOut }] } }]
+                })
+              }),
+            8
+          );
+          return { abort: () => {} };
+        }
+        if (url.includes('/decisions')) {
+          const payload = JSON.parse(opts.data || '{}');
+          decisionsCalls.push(payload);
+          if (simulateCoordinatorFail) {
+            setTimeout(() => opts.onload && opts.onload({ status: 503, responseText: 'Service Unavailable' }), 5);
+            return;
+          }
+          const origT = payload?.questions?.dearrow_comparison?.criteria?.original_title || '';
+          const daT = payload?.questions?.dearrow_comparison?.criteria?.dearrow_title || '';
+          const verdict =
+            origT.toLowerCase().includes('aerogel') || daT.toLowerCase().includes('semantic')
+              ? 'SAME_FORMATTED_COPY'
+              : 'DISTINCT_DEARROW_TITLE';
+          setTimeout(
+            () =>
+              opts.onload &&
+              opts.onload({
+                status: 200,
+                responseText: JSON.stringify({
+                  answers: { dearrow_comparison: { choice: verdict } }
+                })
+              }),
+            5
+          );
+          return;
+        }
+        return typeof origGmxhr === 'function'
+          ? origGmxhr(opts)
+          : opts.onerror && opts.onerror({ error: 'unexpected url' });
+      };
+
+      const makeDaCard = (vidId, origTitle, daTitle, chName) => {
+        const card = document.createElement('ytd-rich-item-renderer');
+        card.innerHTML = `
+          <a id="thumbnail" href="/watch?v=${vidId}"></a>
+          <div id="details">
+            <div id="meta">
+              <h3 title="${origTitle}">
+                <a id="video-title-link" href="/watch?v=${vidId}" title="${origTitle}">
+                  <yt-formatted-string id="video-title" class="cbCustomTitle">${daTitle}</yt-formatted-string>
+                  <yt-formatted-string id="video-title" style="display: none;">${origTitle}</yt-formatted-string>
+                </a>
+              </h3>
+              <span class="cbTitleButtonContainer"><button class="cbShowOriginal cbButton" type="button" title="Show Original Details"><img class="cbShowOriginalImage" alt="DeArrow" /></button></span>
+              <ytd-channel-name><a href="/@ch">${chName}</a></ytd-channel-name>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(card);
+        return card;
+      };
+
+      // 65a) Card where DeArrow is formatting-only copy ("WHY THIS AEROGEL..." -> "Why this aerogel...")
+      const cardCopy = makeDaCard(
+        'vid65Copy',
+        'WHY THIS AEROGEL INSULATION IS IMPOSSIBLE TO MELT!!',
+        'Why this aerogel insulation is impossible to melt',
+        'Materials Test'
+      );
+      api.processFeedCard(cardCopy, { altTitlesEnabled: true, altTitleMode: 'on', fromBackgroundScan: false });
+      await new Promise((r) => setTimeout(r, 140));
+
+      const copyModeOnLoad = cardCopy._currentTitleMode;
+      const copyTitleOnLoad = cardCopy.querySelector('.cbCustomTitle')?.textContent?.trim() || '';
+      const copyHasSwitchBtn = Boolean(cardCopy.querySelector('.yt-alt-title-btn'));
+      const copyHasRegenBtn = Boolean(cardCopy.querySelector('.yt-regen-title-btn'));
+      const copyHasCbBtn = Boolean(cardCopy.querySelector('.cbShowOriginal'));
+
+      // Toggle from AI -> DeArrow via .yt-alt-title-btn
+      cardCopy.querySelector('.yt-alt-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const copyModeAfterToggle = cardCopy._currentTitleMode;
+      const copyTitleAfterToggle = cardCopy.querySelector('.cbCustomTitle')?.textContent?.trim() || '';
+
+      // Toggle back to AI via .yt-alt-title-btn, then test direct switch via .cbShowOriginal
+      cardCopy.querySelector('.yt-alt-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const copyModeBackAi = cardCopy._currentTitleMode;
+      cardCopy.querySelector('.cbShowOriginal')?.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const copyModeAfterCb = cardCopy._currentTitleMode;
+      const copyTitleAfterCb = cardCopy.querySelector('.cbCustomTitle')?.textContent?.trim() || '';
+
+      // Click Regenerate button -> returns to AI mode
+      cardCopy.querySelector('.yt-regen-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const copyModeAfterRegen = cardCopy._currentTitleMode;
+
+      // 65b) Card where gemini-decision-1 determines non-identical wording IS a copy (semantic copy)
+      const cardSemantic = makeDaCard(
+        'vid65SemanticCopy',
+        'INSANE BATTERY EXPLOSION TEST!!',
+        'Semantic formatting copy of battery test',
+        'Battery Lab'
+      );
+      api.processFeedCard(cardSemantic, { altTitlesEnabled: true, altTitleMode: 'on', fromBackgroundScan: false });
+      await new Promise((r) => setTimeout(r, 140));
+      const semanticModeOnLoad = cardSemantic._currentTitleMode;
+
+      // 65c) Card where DeArrow provides an actual distinct factual title
+      const cardDistinct = makeDaCard(
+        'vid65Distinct',
+        'THIS CHANGES EVERYTHING! CPUS ARE DEAD!!',
+        'New RISC-V 128-Core Server Processor Announced',
+        'Chip Weekly'
+      );
+      api.processFeedCard(cardDistinct, { altTitlesEnabled: true, altTitleMode: 'on', fromBackgroundScan: false });
+      await new Promise((r) => setTimeout(r, 140));
+      const distinctModeOnLoad = cardDistinct._currentTitleMode;
+      const distinctTitleOnLoad = cardDistinct.querySelector('.cbCustomTitle')?.textContent?.trim() || '';
+      // Clicking toggle switches Distinct DeArrow card to AI on demand
+      cardDistinct.querySelector('.yt-alt-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 100));
+      const distinctModeAfterToggle = cardDistinct._currentTitleMode;
+
+      // 65d) Coordinator fails -> reverts cleanly for session & deterministic fallback still catches formatting copy
+      api.resetDecisionCoordinatorSession();
+      simulateCoordinatorFail = true;
+      const fallbackRes = await api.compareDeArrowWithDecisionModel(
+        'TOP 5 DISTROS RIGHT NOW!!',
+        'Top 5 distros right now'
+      );
+      const coordStatusAfterErr = api.getDecisionCoordinatorSessionStatus();
+
+      // Cleanup
+      cardCopy.remove();
+      cardSemantic.remove();
+      cardDistinct.remove();
+      window.GM_xmlhttpRequest = origGmxhr;
+      api.resetDecisionCoordinatorSession();
+      window.GM_setValue('keys', savedKeys65);
+
+      return {
+        decisionsCallCount: decisionsCalls.length,
+        copyModeOnLoad,
+        copyTitleOnLoad,
+        copyHasSwitchBtn,
+        copyHasRegenBtn,
+        copyHasCbBtn,
+        copyModeAfterToggle,
+        copyTitleAfterToggle,
+        copyModeBackAi,
+        copyModeAfterCb,
+        copyTitleAfterCb,
+        copyModeAfterRegen,
+        semanticModeOnLoad,
+        distinctModeOnLoad,
+        distinctTitleOnLoad,
+        distinctModeAfterToggle,
+        fallbackSameAsOrig: fallbackRes.sameAsOriginal,
+        fallbackReverted: fallbackRes.revertedToLadder,
+        coordUnavailableAfterErr: coordStatusAfterErr.unavailableForSession
+      };
+    });
+
+    assert.ok(check65.decisionsCallCount >= 3, `Check 65: gemini-decision-1 invoked for DeArrow comparisons (${check65.decisionsCallCount})`);
+    assert.equal(check65.copyModeOnLoad, 'ai', 'Check 65: Format-copy DeArrow card auto-generates & displays AI title on load');
+    assert.notEqual(check65.copyTitleOnLoad, 'Why this aerogel insulation is impossible to melt', 'Check 65: Displayed title is AI generated rather than format-copied DeArrow title');
+    assert.equal(check65.copyHasSwitchBtn && check65.copyHasRegenBtn && check65.copyHasCbBtn, true, 'Check 65: Switch, Regenerate, and DeArrow cbShowOriginal buttons remain accessible');
+    assert.equal(check65.copyModeAfterToggle, 'dearrow', 'Check 65: Toggle button switches from AI title to DeArrow title');
+    assert.equal(check65.copyTitleAfterToggle, 'Why this aerogel insulation is impossible to melt', 'Check 65: DeArrow title text displays after toggle');
+    assert.equal(check65.copyModeBackAi, 'ai', 'Check 65: Toggle button switches back to AI title');
+    assert.equal(check65.copyModeAfterCb, 'dearrow', 'Check 65: cbShowOriginal button restores DeArrow title directly from AI mode');
+    assert.equal(check65.copyTitleAfterCb, 'Why this aerogel insulation is impossible to melt', 'Check 65: DeArrow title text displays on cbShowOriginal click');
+    assert.equal(check65.copyModeAfterRegen, 'ai', 'Check 65: Regenerate button generates & displays AI title');
+    assert.equal(check65.semanticModeOnLoad, 'ai', 'Check 65: gemini-decision-1 SAME_FORMATTED_COPY verdict triggers AI title even without exact string match');
+    assert.equal(check65.distinctModeOnLoad, 'dearrow', 'Check 65: Distinct factual DeArrow title is displayed on load');
+    assert.equal(check65.distinctTitleOnLoad, 'New RISC-V 128-Core Server Processor Announced', 'Check 65: Distinct DeArrow wording stays intact on load');
+    assert.equal(check65.distinctModeAfterToggle, 'ai', 'Check 65: User can switch distinct DeArrow card to AI title via button');
+    assert.equal(check65.fallbackSameAsOrig, true, 'Check 65: Deterministic comparison catches format-only copy when gemini-decision-1 fails');
+    assert.equal(check65.fallbackReverted, true, 'Check 65: Coordinator failure flags session revert');
+    assert.equal(check65.coordUnavailableAfterErr, true, 'Check 65: Coordinator marks session unavailable cleanly');
+    passed += 17;
 
     console.log(`✓ Suite 1 passed: ${passed} checks verified.`);
     return { passed, total: passed };

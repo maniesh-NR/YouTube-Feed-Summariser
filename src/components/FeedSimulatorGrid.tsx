@@ -15,6 +15,9 @@ import {
   SlidersHorizontal
 } from 'lucide-react';
 import {
+  applyAiMadePrefix,
+  formatDeArrowTitle,
+  isDeArrowTitleSameAsOriginal,
   isYouTubeVideoPage,
   normalizeHistoryTabVisibility,
   normalizeSummaryPersona,
@@ -53,9 +56,10 @@ interface FeedSimulatorGridProps {
   ruleMenuOpenId: string | null;
   setRuleMenuOpenId: React.Dispatch<React.SetStateAction<string | null>>;
   dearrowToggledOriginal: Record<string, boolean>;
-  setDearrowToggledOriginal: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  onClickDearrowButton: (video: MockVideo) => void;
   cardTitleModes: Record<string, 'original' | 'dearrow' | 'ai'>;
   onToggleCardTitle: (videoId: string, video: MockVideo, allowMusicManual?: boolean) => void;
+  onRegenerateCardTitle: (videoId: string, video: MockVideo) => void;
   activeMenuId: string | null;
   setActiveMenuId: React.Dispatch<React.SetStateAction<string | null>>;
   onOpenVideoWindow: (video: MockVideo) => void;
@@ -85,22 +89,36 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
   ruleMenuOpenId,
   setRuleMenuOpenId,
   dearrowToggledOriginal,
-  setDearrowToggledOriginal,
+  onClickDearrowButton,
   cardTitleModes,
   onToggleCardTitle,
+  onRegenerateCardTitle,
   activeMenuId,
   setActiveMenuId,
   onOpenVideoWindow
 }) => {
+  const [hoveredAiThumbId, setHoveredAiThumbId] = React.useState<string | null>(null);
   const isVideoPage = isYouTubeVideoPage(currentSimPage);
+  const watchVideoIdMatch = /[?&]v=([^&#]+)/.exec(currentSimPage || '');
+  const activeWatchVideoId = watchVideoIdMatch ? watchVideoIdMatch[1] : (videos[0]?.id || '');
+  const activeWatchVideo = videos.find((v) => v.id === activeWatchVideoId) || videos[0] || null;
+
   const resolveCardState = (video: MockVideo) => {
-    const hasDearrow = Boolean(dearrowSimulated && video.dearrowTitle);
+    const formattedDearrowTitle = video.dearrowTitle
+      ? formatDeArrowTitle(video.dearrowTitle, { formatMode: 'clean' }) || video.dearrowTitle
+      : '';
+    const hasDearrow = Boolean(dearrowSimulated && formattedDearrowTitle);
+    const dearrowSameAsOriginal = Boolean(
+      hasDearrow &&
+        isDeArrowTitleSameAsOriginal(video.originalTitle || video.title, formattedDearrowTitle)
+    );
     const manualOverride = cardTitleModes[video.id] || null;
     const decision = resolveAutoTitleDecision({
       altTitlesEnabled,
       altTitleMode,
       isMusic: video.isMusic,
       hasDeArrowTitle: hasDearrow,
+      dearrowSameAsOriginal,
       channelName: video.channel,
       channelRules: channelTitleRules,
       manualOverride
@@ -108,18 +126,26 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
 
     let displayTitle = video.originalTitle || video.title;
     if (video.isMusic && manualOverride === 'ai') {
-      displayTitle = video.aiTitle || video.title;
+      displayTitle = applyAiMadePrefix(video.aiTitle || video.title, Boolean(video.isAiGenerated));
     } else if (decision.mode === 'music') {
       displayTitle = video.title;
     } else if (decision.mode === 'ai') {
-      displayTitle = video.aiTitle || video.title;
+      displayTitle = applyAiMadePrefix(video.aiTitle || video.title, Boolean(video.isAiGenerated));
     } else if (decision.mode === 'dearrow') {
       displayTitle = dearrowToggledOriginal[video.id]
         ? (video.originalTitle || video.title)
-        : (video.dearrowTitle || video.title);
+        : (formattedDearrowTitle || video.title);
+    } else if (decision.mode === 'original') {
+      displayTitle = video.originalTitle || video.title;
     }
 
-    return { decision, displayTitle, hasDearrow, isMusicAiActive: Boolean(video.isMusic && manualOverride === 'ai') };
+    return {
+      decision,
+      displayTitle,
+      hasDearrow,
+      formattedDearrowTitle,
+      isMusicAiActive: Boolean(video.isMusic && manualOverride === 'ai')
+    };
   };
 
   return (
@@ -381,6 +407,152 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
         </div>
       </div>
 
+      {/* Simulated Watch Page Metadata Header (active when Video Page context is selected) */}
+      {isVideoPage && activeWatchVideo && (() => {
+        const wState = resolveCardState(activeWatchVideo);
+        const wOrig = activeWatchVideo.originalTitle || activeWatchVideo.title;
+        return (
+          <div
+            data-testid="sim-watch-page-header"
+            className="bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-[24px] p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--md-sys-color-primary)]">
+                Simulated YouTube Watch Page Header
+              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {videos
+                  .filter((v, idx) => idx < 4 || v.id === 'D_dearrow_format_copy')
+                  .map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    data-sim-watch-video={v.id}
+                    onClick={() => onSetCurrentSimPage(`/watch?v=${v.id}`)}
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium border cursor-pointer transition-colors ${
+                      activeWatchVideo.id === v.id
+                        ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] border-transparent'
+                        : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                    }`}
+                  >
+                    {v.id === 'D_dearrow_format_copy'
+                      ? `${v.channel} (DeArrow Copy)`
+                      : v.dearrowTitle
+                        ? `${v.channel} (DeArrow)`
+                        : v.channel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="ytd-watch-metadata" data-watch-video-id={activeWatchVideo.id}>
+              <div id="title" className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-base sm:text-lg font-display font-semibold text-[var(--md-sys-color-on-surface)] inline">
+                  <span
+                    className={
+                      wState.hasDearrow && !activeWatchVideo.isMusic
+                        ? 'cbCustomTitle sim-watch-display-title'
+                        : 'sim-watch-display-title'
+                    }
+                  >
+                    {wState.displayTitle}
+                  </span>
+                </h1>
+                {wState.hasDearrow && !activeWatchVideo.isMusic && (
+                  <span className="yt-dearrow-original-sibling hidden" style={{ display: 'none' }} aria-hidden="true">
+                    {wOrig}
+                  </span>
+                )}
+
+                {wState.hasDearrow && !activeWatchVideo.isMusic && (
+                  <div className="cbTitleButtonContainer inline-flex items-center gap-1 flex-shrink-0">
+                    <button
+                      type="button"
+                      draggable={false}
+                      data-testid="sim-watch-dearrow-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClickDearrowButton(activeWatchVideo);
+                      }}
+                      className={`cbShowOriginal cbButton cbTitleButton inline-flex items-center justify-center p-1 rounded-full transition-colors border bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] border-[var(--md-sys-color-outline-variant)] hover:opacity-85 cursor-pointer ${
+                        wState.decision.mode === 'original' || dearrowToggledOriginal[activeWatchVideo.id]
+                          ? 'cbOriginalShown'
+                          : ''
+                      }`}
+                      title={
+                        wState.decision.mode === 'ai'
+                          ? 'DeArrow: Show DeArrow title'
+                          : wState.decision.mode === 'original' || dearrowToggledOriginal[activeWatchVideo.id]
+                            ? 'DeArrow: Show DeArrow title'
+                            : 'Show Original Details'
+                      }
+                      aria-label="DeArrow Show Original Details (Watch Page)"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {!activeWatchVideo.isMusic && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="sim-watch-alt-title-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleCardTitle(activeWatchVideo.id, activeWatchVideo);
+                      }}
+                      className={`inline-flex items-center justify-center p-1 rounded-full transition-colors border yt-alt-title-btn flex-shrink-0 cursor-pointer ${
+                        wState.decision.mode === 'ai'
+                          ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 hover:opacity-90'
+                          : wState.decision.mode === 'dearrow'
+                          ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] border-[var(--md-sys-color-tertiary)]/40 hover:opacity-90'
+                          : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                      }`}
+                      title={
+                        wState.decision.mode === 'ai'
+                          ? wState.hasDearrow
+                            ? 'Showing AI summary title (Click to switch to DeArrow title)'
+                            : 'Showing AI summary title (Click to switch to original title)'
+                          : wState.decision.mode === 'dearrow'
+                          ? 'Showing DeArrow title (Click to switch to AI summary title)'
+                          : 'Showing original title (Click to switch to AI summary title)'
+                      }
+                      aria-label={`Switch watch title mode for ${activeWatchVideo.channel}`}
+                    >
+                      {wState.decision.mode === 'ai' ? (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      ) : wState.decision.mode === 'dearrow' ? (
+                        <Zap className="w-3.5 h-3.5" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="sim-watch-regen-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRegenerateCardTitle(activeWatchVideo.id, activeWatchVideo);
+                      }}
+                      className="inline-flex items-center justify-center p-1 rounded-full transition-colors border yt-regen-title-btn flex-shrink-0 cursor-pointer bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-primary)] hover:border-[var(--md-sys-color-primary)]/40"
+                      title="Regenerate AI video title (Watch Page)"
+                      aria-label="Regenerate AI video title on Watch Page"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-1">
+                {activeWatchVideo.channel} · Mode: <strong className="text-[var(--md-sys-color-on-surface)]" data-testid="sim-watch-title-mode">{wState.decision.mode}</strong>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Video Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {videos.map((video) => {
@@ -400,15 +572,45 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                 <div className="w-12 h-12 rounded-full bg-black/65 flex items-center justify-center text-white group-hover:scale-110 group-hover:bg-[var(--md-sys-color-primary)] group-hover:text-[var(--md-sys-color-on-primary)] transition-all shadow-lg">
                   <Play className="w-5 h-5 fill-current ml-0.5" />
                 </div>
-                <span className="absolute bottom-2.5 right-2.5 bg-black/80 text-white text-[11px] font-medium font-mono tabular-nums px-2 py-0.5 rounded-full">
+                <span
+                  data-testid="card-duration-label"
+                  className="yt-card-duration-label absolute bottom-2.5 right-2.5 bg-black/80 text-white text-[11px] font-medium font-mono tabular-nums px-2 py-0.5 rounded-full"
+                >
                   {video.duration}
                 </span>
                 <span className="absolute top-2.5 left-2.5 bg-black/75 text-white border border-white/15 text-[10px] font-medium px-2.5 py-0.5 rounded-full">
                   {video.badge}
                 </span>
+                {Boolean(video.isAiGenerated) && (
+                  <div
+                    data-testid="ai-synthetic-thumb-label"
+                    data-tooltip="Ai: content was made with Ai"
+                    title="Ai: content was made with Ai"
+                    aria-label="Ai: content was made with Ai"
+                    tabIndex={0}
+                    onMouseEnter={() => setHoveredAiThumbId(video.id)}
+                    onMouseLeave={() => setHoveredAiThumbId((prev) => (prev === video.id ? null : prev))}
+                    onFocus={() => setHoveredAiThumbId(video.id)}
+                    onBlur={() => setHoveredAiThumbId((prev) => (prev === video.id ? null : prev))}
+                    className="yt-ai-synthetic-thumb-label absolute top-2.5 right-2.5 z-20 bg-black/80 text-white text-[11px] font-medium font-mono tabular-nums px-2 py-0.5 rounded-full inline-flex items-center cursor-help select-none"
+                  >
+                    <span>ⓘ AI: synthetic media</span>
+                    {hoveredAiThumbId === video.id && (
+                      <span
+                        role="tooltip"
+                        data-testid="ai-synthetic-thumb-tooltip"
+                        className="absolute top-full right-0 mt-1.5 px-2.5 py-1 rounded-lg bg-black/95 text-white text-[11px] font-sans font-medium whitespace-nowrap border border-white/15 shadow-lg pointer-events-none z-30"
+                      >
+                        Ai: content was made with Ai
+                      </span>
+                    )}
+                  </div>
+                )}
                 {hasDearrow && !video.isMusic && (
                   <div
-                    className="cbThumbnailButtonContainer absolute top-2.5 right-2.5 z-10 flex items-center gap-1 bg-black/75 backdrop-blur-sm border border-indigo-400/50 rounded-full px-2 py-0.5 text-indigo-200 text-[10px]"
+                    className={`cbThumbnailButtonContainer absolute ${
+                      video.isAiGenerated ? 'top-9' : 'top-2.5'
+                    } right-2.5 z-10 flex items-center gap-1 bg-black/75 backdrop-blur-sm border border-indigo-400/50 rounded-full px-2 py-0.5 text-indigo-200 text-[10px]`}
                     title="DeArrow: Thumbnail overlay (no collision with summariser)"
                   >
                     <Zap className="w-3 h-3 text-indigo-300 fill-indigo-300/20" />
@@ -424,35 +626,56 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-start gap-1.5 flex-wrap relative">
-                    <h3 className="font-medium text-sm text-[var(--md-sys-color-on-surface)] line-clamp-2 leading-snug group-hover:text-[var(--md-sys-color-primary)] transition-colors inline yt-card-display-title">
+                    <h3
+                      className={`font-medium text-sm text-[var(--md-sys-color-on-surface)] line-clamp-2 leading-snug group-hover:text-[var(--md-sys-color-primary)] transition-colors inline yt-card-display-title ${
+                        hasDearrow && !video.isMusic ? 'cbCustomTitle' : ''
+                      }`}
+                    >
                       {displayTitle}
                     </h3>
+                    {hasDearrow && !video.isMusic && (
+                      <span
+                        className="yt-dearrow-original-sibling hidden"
+                        style={{ display: 'none' }}
+                        aria-hidden="true"
+                      >
+                        {video.originalTitle || video.title}
+                      </span>
+                    )}
 
                     {/* DeArrow Native Title Button Container */}
                     {hasDearrow && !video.isMusic && (
                       <div
                         className="cbTitleButtonContainer inline-flex items-center gap-1 flex-shrink-0"
-                        title="DeArrow: Show original title / Submit title"
+                        title="DeArrow: Show DeArrow / Original title"
                       >
                         <button
                           type="button"
+                          draggable={false}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setDearrowToggledOriginal((prev) => ({
-                              ...prev,
-                              [video.id]: !prev[video.id]
-                            }));
+                            onClickDearrowButton(video);
                           }}
-                          className="cbButton cbTitleButton inline-flex items-center justify-center p-1 rounded-full transition-colors border bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] border-[var(--md-sys-color-outline-variant)] hover:opacity-85 cursor-pointer"
-                          title={dearrowToggledOriginal[video.id] ? 'DeArrow: Show DeArrow title' : 'DeArrow: Show original title'}
-                          aria-label="DeArrow title toggle"
+                          className={`cbShowOriginal cbButton cbTitleButton inline-flex items-center justify-center p-1 rounded-full transition-colors border bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] border-[var(--md-sys-color-outline-variant)] hover:opacity-85 cursor-pointer ${
+                            decision.mode === 'original' || dearrowToggledOriginal[video.id]
+                              ? 'cbOriginalShown'
+                              : ''
+                          }`}
+                          title={
+                            decision.mode === 'ai'
+                              ? 'DeArrow: Show DeArrow title'
+                              : decision.mode === 'original' || dearrowToggledOriginal[video.id]
+                                ? 'DeArrow: Show DeArrow title'
+                                : 'Show Original Details'
+                          }
+                          aria-label="DeArrow Show Original Details"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     )}
 
-                    {/* Alternative Title Toggle + Per-Channel Rule Selector */}
+                    {/* Alternative Title Toggle + Regenerate + Per-Channel Rule Selector */}
                     {!video.isMusic ? (
                       <>
                         <button
@@ -486,6 +709,20 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                           ) : (
                             <FileText className="w-3.5 h-3.5" />
                           )}
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="regen-title-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRegenerateCardTitle(video.id, video);
+                          }}
+                          className="inline-flex items-center justify-center p-1 rounded-full transition-colors border yt-regen-title-btn flex-shrink-0 cursor-pointer bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-primary)] hover:border-[var(--md-sys-color-primary)]/40"
+                          title="Regenerate AI video title"
+                          aria-label={`Regenerate AI video title for ${video.channel}`}
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
                         </button>
 
                         {/* FEAT-02 Per-Channel Auto-Title Rule Button & Inline Menu */}
@@ -599,6 +836,34 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                     )}
                   </div>
                   <p className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] tabular-nums">{video.views}</p>
+                  {(video.renderAiBadge ?? video.isAiGenerated) && (
+                    <div className="mt-1.5 ytBadgeSupportedRendererHost">
+                      <span className="ytMetadataBadgeRendererHost inline-flex items-center">
+                        <span
+                          className="ytBadgeShapeHost ytBadgeShapeDefault ytBadgeShapeModern ytBadgeShapeTypography inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] border border-[var(--md-sys-color-outline-variant)] text-[11px] font-medium"
+                          role="img"
+                          aria-label="AI: Content was made with AI"
+                        >
+                          <span className="ytBadgeShapeIcon inline-flex items-center" aria-hidden="true">
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              height="12"
+                              viewBox="0 0 12 12"
+                              width="12"
+                              focusable="false"
+                              aria-hidden="true"
+                              className="fill-current"
+                            >
+                              <path d="M6 .5a5.5 5.5 0 110 11 5.5 5.5 0 010-11Zm0 1a4.5 4.5 0 100 9 4.5 4.5 0 000-9Zm.5 6H7a.5.5 0 010 1H5a.5.5 0 010-1h.5V6h-.25a.5.5 0 010-1H6.5v2.5ZM6 3.375a.625.625 0 110 1.25.625.625 0 010-1.25Z" />
+                            </svg>
+                          </span>
+                          <span className="ytBadgeShapeText" aria-hidden="true">
+                            AI
+                          </span>
+                        </span>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* 3-Dot Action Button */}

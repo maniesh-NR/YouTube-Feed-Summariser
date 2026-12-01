@@ -24,30 +24,27 @@
 (function () {
   // --- CONFIGURATION ---
   const CONFIG = {
-    version: '2.12.0',
+    version: '2.13.0',
     textModels: [
-      'gemini-4-argon',
       'gemini-3.8-flash',
-      'gemini-3.7-flash',
-      'gemini-3.6-flash',
-      'gemini-3.5-flash',
-      'gemini-3-flash-preview',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-3.1-pro-preview',
-      'gemini-flash-latest'
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'gemini-flash-lite-latest',
+      'gemma-4-31b-it',
+      'gemma-4-26b-a4b-it'
     ],
-    transcribeModel: 'gemini-3.5-transcribe', // audio-file model: shown greyed out, cannot take a YouTube URL
+    transcribeModels: [
+      'gemini-3.5-transcribe',
+      'gemini-3.5-transcribe-live',
+      'gemini-3.5-live-translate-preview'
+    ],
+    transcribeModel: 'gemini-3.5-transcribe',
     imageModels: [
-      'gemini-3-pro-image',
-      'gemini-nano-banana-2.1',
-      'gemini-3.1-flash-image',
       'gemini-3.1-flash-lite-image'
     ],
     imageModelNames: {
-      'gemini-3-pro-image': 'Nano Banana Pro',
-      'gemini-nano-banana-2.1': 'Nano Banana 2.1',
-      'gemini-3.1-flash-image': 'Nano Banana 2',
       'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite'
     },
     defaultModel: 'gemini-3.8-flash',
@@ -70,26 +67,46 @@
     modelCheckTtlMs: 300000,
     maxTranscriptChars: 1500000,
     fallbackLadder: [
-      'gemini-3.1-pro-preview',
       'gemini-3.8-flash',
-      'gemini-3.7-flash',
-      'gemini-3.6-flash',
-      'gemini-3.5-flash',
-      'gemini-3-flash-preview',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-flash-latest'
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'gemini-flash-lite-latest',
+      'gemma-4-31b-it',
+      'gemma-4-26b-a4b-it'
     ],
     factPreferred: [
       'gemini-3.8-flash',
-      'gemini-3.7-flash',
-      'gemini-3.5-flash',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-flash-latest'
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'gemini-flash-lite-latest',
+      'gemma-4-31b-it',
+      'gemma-4-26b-a4b-it'
     ],
-    ttsModel: 'gemini-3.8-flash-lite-tts',
+    ttsModels: [
+      'gemini-3.8-flash-tts',
+      'gemini-3.8-flash-tts-preview',
+      'gemini-2.5-flash-preview-tts',
+      'gemini-2.5-pro-preview-tts'
+    ],
+    ttsModel: 'gemini-3.8-flash-tts',
     podcastAudioModel: 'gemini-3.8-flash-tts',
+    translateModels: [
+      'gemini-3.5-live-translate-preview',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3-flash-preview'
+    ],
+    translateModel: 'gemini-3.5-live-translate-preview',
+    liveModels: [
+      'gemini-3.8-live',
+      'gemini-3.8-live-extended-thinking'
+    ],
+    liveModel: 'gemini-3.8-live',
+    decisionModel: 'gemini-decision-1',
     podcastDefaultHostCount: 2,
     podcastMaxHosts: 6,
     aiVoices: [
@@ -128,7 +145,7 @@
     gsearch: false,
     gmaps: false,
     code: false,
-    imgModel: '',
+    imgModel: 'gemini-3.1-flash-lite-image',
     imgThink: '',
     imgAspect: '',
     imgSize: '',
@@ -136,8 +153,8 @@
     imgSearch: false,
     factModel: '',
     retries: 2,
-    fallback: false,
-    txFallback: false,
+    fallback: true,
+    txFallback: true,
     ttsVoice: 'ai:Kore',
     persona: 'executive'
   };
@@ -199,8 +216,9 @@
   // In-memory runtime caches (strictly bounded to prevent memory growth across long sessions)
   const storyboardCache = createBoundedMap(50); // videoId -> storyboard config
   const transcriptCache = createBoundedMap(50); // videoId -> text
-  const watchMetadataCache = createBoundedMap(100); // videoId -> { title, shortDescription, author, keywords, visitorData, innertubeApiKey, clientVersion }
+  const watchMetadataCache = createBoundedMap(100); // videoId -> { title, shortDescription, author, keywords, visitorData, innertubeApiKey, clientVersion, isAiGenerated }
   const altTitlesMemoryCache = createBoundedMap(100); // videoId -> alternative title string
+  const aiMadeMemoryCache = createBoundedMap(200); // videoId -> boolean
   const altTitleFailureReasons = createBoundedMap(100); // videoId -> 'no_key' | 'no_captions' | 'api_error' | 'same_as_original'
   const processedFeedCards = new WeakSet();
 
@@ -3081,7 +3099,7 @@
     const isTextEligible = (m) => {
       const lower = String(m || '').trim().toLowerCase();
       if (!lower) return false;
-      return !/(?:transcribe|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm)/.test(lower);
+      return !/(?:transcribe|translate|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm|decision-)/.test(lower);
     };
 
     const ladder = Array.isArray(opts.fallbackLadder) ? opts.fallbackLadder : [];
@@ -3113,6 +3131,15 @@
       }
     }
 
+    if (ordered.length <= 1 && ladder.length > 0) {
+      for (let i = 0; i < ladder.length; i++) {
+        const candidate = String(ladder[i] || '').trim();
+        if (candidate && isTextEligible(candidate)) {
+          pushUnique(candidate);
+        }
+      }
+    }
+
     const avail = Array.isArray(opts.availableModels)
       ? opts.availableModels.map((m) => String(m || '').trim()).filter(Boolean)
       : [];
@@ -3133,6 +3160,16 @@
         if (!filtered.includes(candidate + '-preview')) filtered.push(candidate + '-preview');
       } else if (candidate === selected && !filtered.includes(candidate)) {
         filtered.push(candidate);
+      }
+    }
+    if (filtered.length <= 1 && ladder.length > 0) {
+      for (const candidate of ladder) {
+        if (!candidate || !isTextEligible(candidate)) continue;
+        if (availSet.has(candidate) && !filtered.includes(candidate)) {
+          filtered.push(candidate);
+        } else if (availSet.has(candidate + '-preview') && !filtered.includes(candidate + '-preview')) {
+          filtered.push(candidate + '-preview');
+        }
       }
     }
     return filtered.length > 0 ? filtered : ordered;
@@ -3383,6 +3420,574 @@
       '--yt-accent-border': palette.borderSoft,
       '--yt-accent-border-strong': palette.borderStrong
     };
+  }
+
+  const FREE_TEXT_MODELS = [
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-flash-latest',
+    'gemini-flash-lite-latest',
+    'gemma-4-31b-it',
+    'gemma-4-26b-a4b-it'
+  ];
+
+  const FREE_FACT_CHECK_MODELS = [
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-flash-latest',
+    'gemini-flash-lite-latest',
+    'gemma-4-31b-it',
+    'gemma-4-26b-a4b-it'
+  ];
+
+  const FREE_TRANSCRIBE_MODELS = [
+    'gemini-3.5-transcribe',
+    'gemini-3.5-transcribe-live',
+    'gemini-3.5-live-translate-preview'
+  ];
+
+  const FREE_IMAGE_MODELS = ['gemini-3.1-flash-lite-image'];
+
+  const IMAGE_MODEL_DISPLAY_NAMES = {
+    'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite'
+  };
+
+  const FREE_TTS_MODELS = [
+    'gemini-3.8-flash-tts',
+    'gemini-3.8-flash-tts-preview',
+    'gemini-2.5-flash-preview-tts',
+    'gemini-2.5-pro-preview-tts'
+  ];
+
+  const FREE_TRANSLATE_MODELS = [
+    'gemini-3.5-live-translate-preview',
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3-flash-preview'
+  ];
+
+  const FREE_LIVE_MODELS = [
+    'gemini-3.8-live',
+    'gemini-3.8-live-extended-thinking'
+  ];
+
+  const DECISION_COORDINATOR_MODEL = 'gemini-decision-1';
+
+  const TRANSLATE_TARGET_LANGUAGES = [
+    'English',
+    'Spanish',
+    'French',
+    'German',
+    'Japanese',
+    'Korean',
+    'Chinese (Simplified)',
+    'Portuguese',
+    'Hindi',
+    'Arabic',
+    'Italian',
+    'Russian'
+  ];
+
+  function classifyGeminiApiError(statusOrErr, rawText = '') {
+    const errObj = statusOrErr && typeof statusOrErr === 'object' ? statusOrErr : null;
+    const status = typeof statusOrErr === 'number' ? statusOrErr : Number(errObj?.status || 0);
+    const msg = String(errObj?.message || '');
+    const violations = Array.isArray(errObj?.violations) ? errObj.violations.join(' ') : '';
+    const combined = `${msg} ${String(errObj?.raw || '')} ${rawText} ${violations}`.toLowerCase();
+    const retryMs = typeof errObj?.retryMs === 'number' ? errObj.retryMs : 0;
+
+    if (status === 401 || /api key not valid|invalid api key|permission_denied.*api key|unauthenticated/.test(combined)) {
+      return {
+        kind: 'AUTH',
+        shouldDropFileData: false,
+        shouldDropTools: false,
+        shouldCooldownModel: false,
+        userFriendlyMessage: 'Invalid or missing Gemini API key. Check your API key in Settings.'
+      };
+    }
+
+    if (
+      /youtubevideoinput|8\s*hour|video\s*input\s*(limit|hour|quota)|file_data.*(?:unsupported|invalid|not supported)|gemma.*file_data/.test(combined)
+    ) {
+      return {
+        kind: 'VIDEO_LIMIT',
+        shouldDropFileData: true,
+        shouldDropTools: false,
+        shouldCooldownModel: false,
+        userFriendlyMessage: 'Direct video stream limit or format unsupported on this model — retrying with transcript context.'
+      };
+    }
+
+    if (
+      /searchgrounding|grounding.*quota|google_search.*(?:unsupported|quota|not enabled)|google_maps.*unsupported|tool.*(?:unsupported|not supported|quota)/.test(combined)
+    ) {
+      return {
+        kind: 'TOOL_LIMIT',
+        shouldDropFileData: false,
+        shouldDropTools: true,
+        shouldCooldownModel: false,
+        userFriendlyMessage: 'Search or grounding tool unavailable for this request — retrying directly.'
+      };
+    }
+
+    if (
+      status === 400 &&
+      /developer instruction|systeminstruction|speechmetadata|thinking|resolution|multimodal|unsupported|invalid argument/.test(combined)
+    ) {
+      return {
+        kind: 'UNSUPPORTED_FEATURE',
+        shouldDropFileData: /file_data|multimodal|video|media/.test(combined),
+        shouldDropTools: /tool|search|map|function|code/.test(combined),
+        shouldCooldownModel: false,
+        userFriendlyMessage: 'Model parameter adjusted automatically for compatibility.'
+      };
+    }
+
+    if (status === 404 || status === 503 || /not found|overloaded|model.*unavailable|does not support generatecontent/.test(combined)) {
+      return {
+        kind: 'MODEL_UNAVAILABLE',
+        shouldDropFileData: false,
+        shouldDropTools: false,
+        shouldCooldownModel: true,
+        userFriendlyMessage: 'This model is currently unavailable — switching to next free model.'
+      };
+    }
+
+    if (status === 429) {
+      const isDailyOrTierHard =
+        /perday|daily.*quota|daily.*limit|billing|protier|plan.*exhausted|insufficient.*quota|resource has been exhausted.*day/.test(combined) ||
+        retryMs > 120000;
+      if (isDailyOrTierHard) {
+        return {
+          kind: 'QUOTA_EXHAUSTED',
+          shouldDropFileData: false,
+          shouldDropTools: false,
+          shouldCooldownModel: true,
+          userFriendlyMessage: 'Model quota limit reached — automatically trying next free model.'
+        };
+      }
+      return {
+        kind: 'RATE_LIMIT',
+        shouldDropFileData: false,
+        shouldDropTools: /tool|search|ground/.test(combined),
+        shouldCooldownModel: true,
+        userFriendlyMessage: 'Rate limit reached briefly on this model — try another free model or retry in a few seconds.'
+      };
+    }
+
+    if (/timed out|network error|failed to fetch|offline/.test(combined)) {
+      return {
+        kind: 'NETWORK',
+        shouldDropFileData: false,
+        shouldDropTools: false,
+        shouldCooldownModel: false,
+        userFriendlyMessage: 'Temporary network error contacting Gemini — please retry or switch models.'
+      };
+    }
+
+    return {
+      kind: 'UNKNOWN',
+      shouldDropFileData: false,
+      shouldDropTools: false,
+      shouldCooldownModel: false,
+      userFriendlyMessage: msg || rawText || `Request failed (${status || 'error'}).`
+    };
+  }
+
+  function parsePcmSampleRate(mimeType = '') {
+    const m = /(?:^|;)\s*rate=(\d+)/i.exec(String(mimeType || ''));
+    const parsed = m ? parseInt(m[1], 10) : 24000;
+    return Number.isFinite(parsed) && parsed >= 8000 && parsed <= 192000 ? parsed : 24000;
+  }
+
+  function decodeBase64ToBytes(b64) {
+    const clean = String(b64 || '').replace(/\s+/g, '');
+    if (typeof Buffer !== 'undefined') {
+      return Uint8Array.from(Buffer.from(clean, 'base64'));
+    }
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
+  function encodeBytesToBase64(bytes) {
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(bytes).toString('base64');
+    }
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function ensurePlayableWavBase64(base64Data, mimeType = '') {
+    const cleanB64 = String(base64Data || '').replace(/\s+/g, '');
+    const cleanMime = String(mimeType || '').trim().toLowerCase();
+    if (!cleanB64) {
+      return { base64: '', mimeType: cleanMime || 'audio/wav' };
+    }
+    if (
+      cleanB64.startsWith('UklGR') ||
+      /(?:audio\/wav|audio\/x-wav|audio\/mp3|audio\/mpeg|audio\/ogg|audio\/webm|audio\/aac|audio\/flac)/.test(cleanMime)
+    ) {
+      return { base64: cleanB64, mimeType: cleanMime || 'audio/wav' };
+    }
+    const pcmBytes = decodeBase64ToBytes(cleanB64);
+    const sampleRate = parsePcmSampleRate(cleanMime);
+    const numChannels = 1;
+    const bitsPerSample = 16;
+    const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+    const blockAlign = numChannels * (bitsPerSample / 8);
+    const wav = new Uint8Array(44 + pcmBytes.length);
+    const view = new DataView(wav.buffer);
+
+    view.setUint8(0, 0x52); view.setUint8(1, 0x49); view.setUint8(2, 0x46); view.setUint8(3, 0x46);
+    view.setUint32(4, 36 + pcmBytes.length, true);
+    view.setUint8(8, 0x57); view.setUint8(9, 0x41); view.setUint8(10, 0x56); view.setUint8(11, 0x45);
+    view.setUint8(12, 0x66); view.setUint8(13, 0x6d); view.setUint8(14, 0x74); view.setUint8(15, 0x20);
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, byteRate, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, bitsPerSample, true);
+    view.setUint8(36, 0x64); view.setUint8(37, 0x61); view.setUint8(38, 0x74); view.setUint8(39, 0x61);
+    view.setUint32(40, pcmBytes.length, true);
+    wav.set(pcmBytes, 44);
+
+    return {
+      base64: encodeBytesToBase64(wav),
+      mimeType: 'audio/wav'
+    };
+  }
+
+  function extractAudioPartFromGeminiResponse(res) {
+    const candidates = Array.isArray(res?.candidates) ? res.candidates : [];
+    for (const cand of candidates) {
+      const parts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+      for (const part of parts) {
+        const inline = part?.inlineData || part?.inline_data;
+        if (inline?.data && typeof inline.data === 'string' && inline.data.trim()) {
+          return {
+            data: inline.data.trim(),
+            mimeType: String(inline.mimeType || inline.mime_type || 'audio/wav').trim()
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  function buildTtsRequestBody(modelId, text, opts = {}) {
+    const cleanModel = String(modelId || '').toLowerCase();
+    const voiceName = String(opts.voiceName || 'Kore').trim() || 'Kore';
+    const stylePrompt = String(opts.stylePrompt || '').trim();
+    const includeMeta = opts.includeSpeechMetadata !== false && !cleanModel.startsWith('gemini-2.5-');
+
+    const part = {
+      text: String(text || '').slice(0, 6000)
+    };
+    if (includeMeta) {
+      part.speechMetadata = {
+        style: stylePrompt || 'Natural, warm, articulate and engaging narrator'
+      };
+    } else if (stylePrompt) {
+      part.text = `[Voice direction: ${stylePrompt}]\n\n${part.text}`;
+    }
+
+    return {
+      contents: [{ role: 'user', parts: [part] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName }
+          }
+        }
+      }
+    };
+  }
+
+  function rankBrowserSpeechVoices(voices, preferredLang = 'en') {
+    const list = Array.isArray(voices) ? voices.slice() : [];
+    const langPrefix = String(preferredLang || 'en').toLowerCase().split(/[-_]/)[0];
+
+    const scoreVoice = (v) => {
+      const name = String(v?.name || '').toLowerCase();
+      const lang = String(v?.lang || '').toLowerCase();
+      let score = 0;
+      if (/natural|online|neural|wavenet|studio|aria|jenny|guy|enhanced|premium/.test(name)) score += 50;
+      if (/google/.test(name)) score += 35;
+      if (v?.localService === false) score += 15;
+      if (lang.startsWith(langPrefix)) score += 20;
+      if (/microsoft\s+(?:david|zira|mark|hazel|george|susan|heera|ravi|sabina|hortense)|espeak|festival|desktop/.test(name)) {
+        score -= 45;
+      }
+      return score;
+    };
+
+    return list.sort((a, b) => {
+      const diff = scoreVoice(b) - scoreVoice(a);
+      if (diff !== 0) return diff;
+      return String(a?.name || '').localeCompare(String(b?.name || ''));
+    });
+  }
+
+  function normalizeCustomVoiceProfiles(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    const seen = new Set();
+    const validBases = ['Kore', 'Puck', 'Zephyr', 'Fenrir', 'Charon'];
+
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const name = String(item.name || '').trim().slice(0, 48);
+      const stylePrompt = String(item.stylePrompt || item.prompt || '').trim().slice(0, 260);
+      if (!name || !stylePrompt) continue;
+      const rawBase = String(item.baseVoiceName || 'Kore').trim();
+      const baseVoiceName = validBases.includes(rawBase) ? rawBase : 'Kore';
+      const rawId = String(item.id || '').trim();
+      const slug = rawId.startsWith('design:')
+        ? rawId
+        : 'design:' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+      if (!slug || seen.has(slug)) continue;
+      seen.add(slug);
+      out.push({ id: slug, name, baseVoiceName, stylePrompt });
+    }
+    return out.slice(0, 20);
+  }
+
+  function deleteFollowUpTurnAtIndex(turns, idx) {
+    const normList = normalizeFollowUpTurnsList(turns);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= normList.length) {
+      return normList;
+    }
+    return [...normList.slice(0, idx), ...normList.slice(idx + 1)];
+  }
+
+  function clearFollowUpTurns() {
+    return [];
+  }
+
+  function buildTranslatePrompt(text, targetLanguage, mode = 'summary') {
+    const lang = normalizeOutputLanguage(targetLanguage);
+    const clipped = String(text || '').slice(0, 60000);
+    if (mode === 'transcript') {
+      return buildTranslatedTranscriptPrompt(clipped, lang);
+    }
+    return `Translate the following YouTube video summary accurately into ${lang}.
+Preserve all Markdown headings, bullet lists, [MM:SS] / [H:MM:SS] timestamps, URLs, and [[FRAME ...]] / [[IMG ...]] / [[GEN ...]] / [[IMAGE ...]] visual markers exactly as formatted.
+Do not add commentary or omit sections.
+
+TEXT TO TRANSLATE:
+"""
+${clipped}
+"""`;
+  }
+
+  function buildTranslatedTranscriptPrompt(transcriptText, targetLanguage) {
+    const lang = normalizeOutputLanguage(targetLanguage);
+    const clipped = String(transcriptText || '').slice(0, 60000);
+    return `Translate every spoken line in this YouTube transcript faithfully into ${lang}.
+Preserve every [MM:SS] or [H:MM:SS] timestamp prefix and speaker label verbatim at the start of each line.
+Keep natural meaning and tone; do not summarize or skip lines.
+
+TRANSCRIPT TO TRANSLATE:
+"""
+${clipped}
+"""`;
+  }
+
+  function buildLiveTranslateSetupPayload(targetLanguage) {
+    const lang = normalizeOutputLanguage(targetLanguage);
+    return {
+      setup: {
+        model: 'models/gemini-3.5-live-translate-preview',
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Kore' }
+            }
+          }
+        },
+        outputAudioTranscription: {},
+        systemInstruction: {
+          parts: [
+            {
+              text: `Translate all incoming speech accurately and naturally into ${lang}. Output only the translated speech.`
+            }
+          ]
+        }
+      }
+    };
+  }
+
+  function buildLiveFollowUpSetupPayload(modelId, opts = {}) {
+    const cleanModel = String(modelId || FREE_LIVE_MODELS[0]).replace(/^models\//, '').trim();
+    const isExtendedThinking = cleanModel.includes('extended-thinking');
+    const genConfig = {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName: String(opts.voiceName || 'Kore').trim() || 'Kore' }
+        }
+      }
+    };
+    if (isExtendedThinking) {
+      genConfig.thinkingConfig = {
+        thinkingLevel: String(opts.thinkingLevel || 'medium').trim() || 'medium'
+      };
+    }
+    return {
+      setup: {
+        model: `models/${cleanModel}`,
+        generationConfig: genConfig,
+        outputAudioTranscription: {},
+        inputAudioTranscription: {},
+        systemInstruction: {
+          parts: [
+            {
+              text:
+                String(opts.systemInstruction || '').trim() ||
+                'You are having a concise, factual real-time voice conversation about a YouTube video. Cite timestamps [MM:SS] when helpful and skip sponsor segments.'
+            }
+          ]
+        }
+      }
+    };
+  }
+
+  function buildDecisionRequestBody(task, candidates, criteria = {}) {
+    const cleanCandidates = Array.from(
+      new Set((Array.isArray(candidates) ? candidates : []).map((c) => String(c || '').trim()).filter(Boolean))
+    );
+    const sortedKeys = Object.keys(criteria || {})
+      .map((k) => k.replace(/[^a-zA-Z0-9_.-]/g, '_'))
+      .filter(Boolean)
+      .sort();
+    const normalizedCriteria = {};
+    for (const k of sortedKeys) {
+      normalizedCriteria[k] = String(criteria[k]);
+    }
+
+    return {
+      model: DECISION_COORDINATOR_MODEL,
+      questions: {
+        route: {
+          type: 'CHOICE',
+          prompt: `Select the best available free Gemini model candidate for task "${task}" given runtime constraints.`,
+          choices: cleanCandidates.length > 0 ? cleanCandidates : [...FREE_TEXT_MODELS],
+          criteria: normalizedCriteria
+        }
+      }
+    };
+  }
+
+  function parseDecisionChoice(res, candidates) {
+    const validSet = new Set((Array.isArray(candidates) ? candidates : []).map((c) => String(c || '').trim()));
+    const rawChoice =
+      res?.answers?.route?.choice ??
+      res?.answers?.route?.value ??
+      res?.decisions?.[0]?.answer ??
+      res?.choice ??
+      res?.selected ??
+      '';
+    const picked = String(rawChoice || '').replace(/^models\//, '').trim();
+    if (picked && (validSet.size === 0 || validSet.has(picked))) {
+      return picked;
+    }
+    return candidates[0] || null;
+  }
+
+  const DEARROW_COMPARISON_CHOICES = ['SAME_FORMATTED_COPY', 'DISTINCT_DEARROW_TITLE'];
+
+  function normalizeTitleForComparison(title) {
+    const withoutEmoji = cleanDeArrowEmojis(String(title || ''));
+    const withoutMarkers = cleanDeArrowUnformattedTitle(withoutEmoji);
+    return withoutMarkers
+      .replace(/[“”„‟]/g, '"')
+      .replace(/[‘’‚‛]/g, "'")
+      .replace(/['"`]/g, '')
+      .replace(/[!?,.:;~—–\-_|/\\()[\]{}<>*#@$%^&+=]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function isDeArrowTitleSameAsOriginal(originalTitle, dearrowTitle) {
+    const rawOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
+    const rawDa = String(dearrowTitle || '').replace(/\s+/g, ' ').trim();
+    if (!rawOrig || !rawDa) return false;
+    if (rawOrig.toLowerCase() === rawDa.toLowerCase()) return true;
+    const normOrig = normalizeTitleForComparison(rawOrig);
+    const normDa = normalizeTitleForComparison(rawDa);
+    if (!normOrig || !normDa) return false;
+    if (normOrig === normDa) return true;
+    const autoFormattedOrig = normalizeTitleForComparison(
+      formatDeArrowTitle(rawOrig, { formatMode: 'sentence', cleanEmojis: true })
+    );
+    if (autoFormattedOrig && autoFormattedOrig === normDa) return true;
+    return false;
+  }
+
+  function buildDeArrowComparisonDecisionBody(originalTitle, dearrowTitle, criteria = {}) {
+    const rawOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
+    const rawDa = String(dearrowTitle || '').replace(/\s+/g, ' ').trim();
+    const mergedCriteria = Object.assign({}, criteria || {}, {
+      dearrow_title: rawDa.slice(0, 220),
+      normalized_match: String(isDeArrowTitleSameAsOriginal(rawOrig, rawDa)),
+      original_title: rawOrig.slice(0, 220)
+    });
+    const sortedKeys = Object.keys(mergedCriteria)
+      .map((k) => k.replace(/[^a-zA-Z0-9_.-]/g, '_'))
+      .filter(Boolean)
+      .sort();
+    const normalizedCriteria = {};
+    for (const k of sortedKeys) {
+      normalizedCriteria[k] = String(mergedCriteria[k]);
+    }
+
+    return {
+      model: DECISION_COORDINATOR_MODEL,
+      questions: {
+        dearrow_comparison: {
+          type: 'CHOICE',
+          prompt: `Compare Original YouTube title ("${rawOrig}") vs DeArrow title ("${rawDa}"). Choose SAME_FORMATTED_COPY if DeArrow only changed capitalization, punctuation, or emojis while keeping essentially the same wording; choose DISTINCT_DEARROW_TITLE if DeArrow provides genuinely distinct non-clickbait replacement wording.`,
+          choices: [...DEARROW_COMPARISON_CHOICES],
+          criteria: normalizedCriteria
+        }
+      }
+    };
+  }
+
+  function parseDeArrowComparisonChoice(res, originalTitle = '', dearrowTitle = '') {
+    const rawChoice =
+      res?.answers?.dearrow_comparison?.choice ??
+      res?.answers?.dearrow_comparison?.value ??
+      res?.answers?.route?.choice ??
+      res?.answers?.route?.value ??
+      res?.decisions?.[0]?.answer ??
+      res?.choice ??
+      res?.selected ??
+      '';
+    const normalized = String(rawChoice || '').trim().toUpperCase();
+    if (normalized === 'SAME_FORMATTED_COPY' || normalized === 'DISTINCT_DEARROW_TITLE') {
+      return normalized;
+    }
+    return isDeArrowTitleSameAsOriginal(originalTitle, dearrowTitle)
+      ? 'SAME_FORMATTED_COPY'
+      : 'DISTINCT_DEARROW_TITLE';
   }
 
   function getAppThemeMode() {
@@ -3670,6 +4275,7 @@
         : opts.altTitlesEnabled === false
         ? 'off'
         : 'on';
+    const effectiveHasDeArrow = Boolean(opts.hasDeArrowTitle && !opts.dearrowSameAsOriginal);
 
     if (opts.manualOverride === 'ai') {
       return { mode: 'ai', rule, shouldAutoFetchAi: true };
@@ -3678,7 +4284,7 @@
       return { mode: opts.hasDeArrowTitle ? 'dearrow' : 'original', rule, shouldAutoFetchAi: false };
     }
     if (opts.manualOverride === 'original') {
-      return { mode: opts.hasDeArrowTitle ? 'dearrow' : 'original', rule, shouldAutoFetchAi: false };
+      return { mode: 'original', rule, shouldAutoFetchAi: false };
     }
 
     if (rule === 'exempt') {
@@ -3693,11 +4299,11 @@
     if (opts.isMusic) {
       return { mode: 'music', rule, shouldAutoFetchAi: false };
     }
-    if (opts.hasDeArrowTitle) {
+    if (effectiveHasDeArrow) {
       return { mode: 'dearrow', rule, shouldAutoFetchAi: false };
     }
     if (globalMode !== 'on') {
-      return { mode: 'original', rule, shouldAutoFetchAi: false };
+      return { mode: opts.hasDeArrowTitle ? 'dearrow' : 'original', rule, shouldAutoFetchAi: false };
     }
     return { mode: 'ai', rule, shouldAutoFetchAi: true };
   }
@@ -3785,13 +4391,577 @@
     return SUMMARY_PERSONA_PRESETS[safePersona].promptAppendix;
   }
 
+  function isVideoTaggedAiGenerated(videoId, cardEl = null) {
+    if (cardEl && hasAiMadeBadgeInRoot(cardEl)) {
+      if (videoId) setVideoAiMadeTag(videoId, true, { skipRetroSync: true });
+      return true;
+    }
+    if (!videoId) return false;
+    if (aiMadeMemoryCache.has(videoId)) return Boolean(aiMadeMemoryCache.get(videoId));
+    const watchMeta = watchMetadataCache.get(videoId);
+    if (watchMeta && watchMeta.isAiGenerated) {
+      aiMadeMemoryCache.set(videoId, true);
+      return true;
+    }
+    const stored = GM_getValue('ai_made:' + videoId, false);
+    if (stored === true) {
+      aiMadeMemoryCache.set(videoId, true);
+      return true;
+    }
+    if (typeof document !== 'undefined') {
+      const watchId = getCurrentWatchVideoId();
+      if (watchId && watchId === videoId) {
+        const watchMetaEl = document.querySelector('ytd-watch-metadata');
+        if (watchMetaEl && hasAiMadeBadgeInRoot(watchMetaEl)) {
+          setVideoAiMadeTag(videoId, true, { skipRetroSync: true });
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function extractVideoIdFromHref(href) {
+    if (!href || typeof href !== 'string') return null;
+    const watchMatch = /[?&]v=([a-zA-Z0-9_-]{8,32})/.exec(href);
+    if (watchMatch) return watchMatch[1];
+    const shortsMatch = /\/shorts\/([a-zA-Z0-9_-]{8,32})(?:[?&#/]|$)/.exec(href);
+    if (shortsMatch) return shortsMatch[1];
+    const liveMatch = /\/live\/([a-zA-Z0-9_-]{8,32})(?:[?&#/]|$)/.exec(href);
+    if (liveMatch) return liveMatch[1];
+    return null;
+  }
+
+  function getCurrentWatchVideoId() {
+    if (typeof window === 'undefined' || !window.location) return '';
+    const rawHref = `${window.location.pathname || ''}${window.location.search || ''}`;
+    return extractVideoIdFromHref(rawHref) || '';
+  }
+
+  function setVideoAiMadeTag(videoId, isAi = true, opts = {}) {
+    if (!videoId || !isAi) return false;
+    const prevVal = aiMadeMemoryCache.get(videoId) === true || GM_getValue('ai_made:' + videoId, false) === true;
+    aiMadeMemoryCache.set(videoId, true);
+    GM_setValue('ai_made:' + videoId, true);
+    if (watchMetadataCache.has(videoId)) {
+      const curMeta = watchMetadataCache.get(videoId);
+      if (curMeta && !curMeta.isAiGenerated) {
+        watchMetadataCache.set(videoId, Object.assign({}, curMeta, { isAiGenerated: true }));
+      }
+    }
+    if (opts && opts.skipRetroSync) return true;
+    if (!prevVal) {
+      const rawCached = altTitlesMemoryCache.get(videoId) || GM_getValue('alt_title:' + videoId, null);
+      if (rawCached && typeof rawCached === 'string') {
+        const cleaned = applyAiMadePrefix(rawCached, false);
+        if (cleaned && cleaned !== rawCached) {
+          setCachedAltTitle(videoId, cleaned);
+        }
+      }
+    }
+    if (typeof document !== 'undefined') {
+      const cards = document.querySelectorAll(`[data-ytais-processed="true"][data-ytais-video-id="${videoId}"]`);
+      for (const card of cards) {
+        if (typeof syncCardAiSyntheticThumbLabel === 'function') {
+          syncCardAiSyntheticThumbLabel(card, true);
+        } else {
+          card.dataset.ytaisAiMade = 'true';
+        }
+        if (card._aiTitle) {
+          const nextTitle = applyAiMadePrefix(card._aiTitle, false);
+          if (nextTitle && nextTitle !== card._aiTitle) {
+            card._aiTitle = nextTitle;
+            if (card._currentTitleMode === 'ai') {
+              const titleEl = getCardTitleElement(card);
+              if (titleEl) {
+                setCardTitleText(card, titleEl, nextTitle);
+                const isDeArrow = card.dataset.ytaisDearrow === 'true';
+                const baseTitle = isDeArrow ? (card._dearrowTitle || card._originalTitle || '') : (card._originalTitle || '');
+                titleEl.title = `[AI Summary Title] ${nextTitle} (${isDeArrow ? 'DeArrow' : 'Original'}: ${baseTitle})`;
+              }
+            }
+          }
+        }
+      }
+    }
+    const win = activeWindows.get(videoId);
+    if (win) {
+      const candidateAi = win.aiTitle || getCachedAltTitle(videoId) || '';
+      if (candidateAi) {
+        const cleaned = applyAiMadePrefix(candidateAi, false);
+        if (cleaned && cleaned !== win.aiTitle) {
+          win.aiTitle = cleaned;
+          win.syncHeaderTitleDom();
+          win.commit(true);
+        }
+      }
+    }
+    return true;
+  }
+
+  function syncWatchPageAiMadeBadge() {
+    if (typeof document === 'undefined') return false;
+    const watchId = getCurrentWatchVideoId();
+    if (!watchId) return false;
+    const watchMetaEl = document.querySelector('ytd-watch-metadata');
+    if (watchMetaEl && hasAiMadeBadgeInRoot(watchMetaEl)) {
+      return setVideoAiMadeTag(watchId, true);
+    }
+    return false;
+  }
+
+  function getWatchPageTitleScope() {
+    if (typeof document === 'undefined') return null;
+    const watchMetaEl = document.querySelector('ytd-watch-metadata');
+    if (!watchMetaEl) return null;
+    const headingOrTitle =
+      watchMetaEl.querySelector('#title h1') ||
+      watchMetaEl.querySelector('h1.ytd-watch-metadata') ||
+      watchMetaEl.querySelector('#title');
+    if (!headingOrTitle) return null;
+    return watchMetaEl.querySelector('#title') || headingOrTitle;
+  }
+
+  function getWatchPageWritableTitleEl(titleScope) {
+    if (!titleScope) return null;
+    const domInfo = getDeArrowDomElements(titleScope, true);
+    if (domInfo.hasCbCustomTitle && !isElementHiddenForTitle(domInfo.cbCustomTitleEl) && domInfo.cbCustomTitleText) {
+      return domInfo.cbCustomTitleEl;
+    }
+    return (
+      domInfo.originalTitleEl ||
+      titleScope.querySelector('h1 yt-formatted-string, h1 .yt-core-attributed-string, yt-formatted-string, h1') ||
+      titleScope
+    );
+  }
+
+  function setWatchPageTitleText(titleScope, targetEl, newText) {
+    if (!titleScope || !targetEl) return;
+    titleScope._ytaisMutatingTitle = true;
+    titleScope._ytaisSelfMutatedTs = Date.now();
+    try {
+      setCardTitleText(null, targetEl, newText);
+    } finally {
+      titleScope._ytaisMutatingTitle = false;
+      titleScope._ytaisSelfMutatedTs = Date.now();
+    }
+  }
+
+  function revertWatchPageToNonAiTitle(titleScope) {
+    if (!titleScope) return;
+    const domInfo = getDeArrowDomElements(titleScope, true);
+    const classification = inspectScopeDeArrowDom(titleScope, domInfo.originalTitleEl || titleScope, true);
+    const isDeArrow = Boolean(titleScope.dataset?.ytaisDearrow === 'true' || classification.hasDeArrowTitle);
+    const switchBtn = titleScope.querySelector('.yt-alt-title-btn');
+
+    if (isDeArrow) {
+      titleScope.dataset.ytaisDearrow = 'true';
+      const restoreDeArrowText = dedupeAdjacentTitleDuplicate(
+        classification.detectedDeArrowTitle || titleScope._dearrowTitle || titleScope._originalTitle || ''
+      );
+      if (domInfo.cbCustomTitleEl) {
+        titleScope._ytaisMutatingTitle = true;
+        titleScope._ytaisSelfMutatedTs = Date.now();
+        try {
+          if (domInfo.cbCustomTitleEl.style?.display === 'none') {
+            domInfo.cbCustomTitleEl.style.display = '';
+          }
+          if (domInfo.originalTitleEl && domInfo.originalTitleEl !== domInfo.cbCustomTitleEl) {
+            domInfo.originalTitleEl.style.display = 'none';
+          }
+          if (domInfo.showOriginalImg) {
+            domInfo.showOriginalImg.classList.remove('cbOriginalShown');
+          }
+          if (domInfo.showOriginalBtn && domInfo.showOriginalBtn.title?.includes('Show Formatted')) {
+            domInfo.showOriginalBtn.title = 'Show Original Details';
+          }
+        } finally {
+          titleScope._ytaisMutatingTitle = false;
+          titleScope._ytaisSelfMutatedTs = Date.now();
+        }
+        if (restoreDeArrowText) {
+          setWatchPageTitleText(titleScope, domInfo.cbCustomTitleEl, restoreDeArrowText);
+        }
+      } else {
+        const target = getWatchPageWritableTitleEl(titleScope);
+        if (target && restoreDeArrowText) {
+          setWatchPageTitleText(titleScope, target, restoreDeArrowText);
+        }
+      }
+      titleScope._userChoseAi = false;
+      titleScope._currentTitleMode = 'dearrow';
+      if (switchBtn) updateSwitchButtonUI(switchBtn, 'dearrow', true);
+      return;
+    }
+
+    const restoreOrig = dedupeAdjacentTitleDuplicate(titleScope._originalTitle || '');
+    const target = domInfo.originalTitleEl || getWatchPageWritableTitleEl(titleScope);
+    if (target && restoreOrig) {
+      setWatchPageTitleText(titleScope, target, restoreOrig);
+    }
+    titleScope._userChoseAi = false;
+    titleScope._currentTitleMode = 'original';
+    if (switchBtn) updateSwitchButtonUI(switchBtn, 'original', false);
+  }
+
+  async function applyAiTitleToWatchPage(titleScope, forceManual = false, regenOptions = null) {
+    if (!titleScope) return null;
+    const videoId = titleScope.dataset?.ytaisWatchVideoId || getCurrentWatchVideoId();
+    if (!videoId) return null;
+
+    const domInfo = getDeArrowDomElements(titleScope, true);
+    const classification = inspectScopeDeArrowDom(titleScope, domInfo.originalTitleEl || titleScope, true);
+    const isDeArrowCheck = Boolean(titleScope.dataset?.ytaisDearrow === 'true' || classification.hasDeArrowTitle);
+    const watchRawAttr = domInfo.originalTitleEl?.getAttribute?.('title') || '';
+    const canCompareWatch = hasComparableDeArrowOriginal(titleScope, classification, watchRawAttr);
+    const watchSameAsOrig = Boolean(
+      isDeArrowCheck &&
+        canCompareWatch &&
+        (typeof titleScope._dearrowSameAsOriginal === 'boolean'
+          ? titleScope._dearrowSameAsOriginal
+          : isDeArrowTitleSameAsOriginal(
+              titleScope._originalTitle || classification.detectedOriginalTitle || '',
+              titleScope._dearrowTitle || classification.detectedDeArrowTitle || ''
+            ))
+    );
+
+    const decision = resolveAutoTitleDecision({
+      altTitlesEnabled: getAltTitlesEnabled(),
+      altTitleMode: getAltTitleMode(),
+      isMusic: false,
+      hasDeArrowTitle: isDeArrowCheck,
+      dearrowSameAsOriginal: watchSameAsOrig,
+      channelName: '',
+      channelRules: getChannelTitleRules(),
+      manualOverride: forceManual ? 'ai' : null
+    });
+
+    if (!forceManual) {
+      if (!decision.shouldAutoFetchAi || titleScope._userManualOriginal) return null;
+    }
+
+    const bypassCache = Boolean(regenOptions && regenOptions.bypassCache);
+    const variantIndex = Math.max(0, Math.floor(Number(regenOptions && regenOptions.variantIndex) || 0));
+    let aiTitle = bypassCache ? null : (titleScope._aiTitle || getCachedAltTitle(videoId));
+    const isAiTagged = isVideoTaggedAiGenerated(videoId);
+    if (aiTitle && isAiTagged) {
+      aiTitle = applyAiMadePrefix(aiTitle, true);
+    }
+
+    const switchBtn = titleScope.querySelector('.yt-alt-title-btn');
+    const regenBtn = titleScope.querySelector('.yt-regen-title-btn');
+
+    if (!aiTitle) {
+      if (
+        !forceManual &&
+        altTitleFailureReasons.get(videoId) === 'no_key' &&
+        getStoredKeys().filter((k) => k && k.key).length === 0 &&
+        !transcriptCache.has(videoId) &&
+        !(typeof window !== 'undefined' && window.__yt_mock_transcripts?.[videoId]) &&
+        !getCachedSummaryTextForAltTitle(videoId)
+      ) {
+        return null;
+      }
+      if (switchBtn) switchBtn.classList.add('loading');
+      if (regenBtn) regenBtn.classList.add('loading');
+      aiTitle = await generateAlternativeTitle(videoId, titleScope._originalTitle || '', {
+        isAiGenerated: isAiTagged,
+        bypassCache,
+        variantIndex
+      });
+      if (switchBtn) switchBtn.classList.remove('loading');
+      if (regenBtn) regenBtn.classList.remove('loading');
+    }
+
+    if (!forceManual) {
+      const postDom = getDeArrowDomElements(titleScope, true);
+      const postClass = inspectScopeDeArrowDom(titleScope, postDom.originalTitleEl || titleScope, true);
+      const postDeArrow = Boolean(titleScope.dataset?.ytaisDearrow === 'true' || postClass.hasDeArrowTitle);
+      const postWatchRawAttr = postDom.originalTitleEl?.getAttribute?.('title') || '';
+      const canComparePostWatch = hasComparableDeArrowOriginal(titleScope, postClass, postWatchRawAttr);
+      const postWatchSame = Boolean(
+        postDeArrow &&
+          canComparePostWatch &&
+          (typeof titleScope._dearrowSameAsOriginal === 'boolean'
+            ? titleScope._dearrowSameAsOriginal
+            : isDeArrowTitleSameAsOriginal(
+                titleScope._originalTitle || postClass.detectedOriginalTitle || '',
+                titleScope._dearrowTitle || postClass.detectedDeArrowTitle || ''
+              ))
+      );
+      const postDecision = resolveAutoTitleDecision({
+        altTitlesEnabled: getAltTitlesEnabled(),
+        altTitleMode: getAltTitleMode(),
+        isMusic: false,
+        hasDeArrowTitle: postDeArrow,
+        dearrowSameAsOriginal: postWatchSame,
+        channelName: '',
+        channelRules: getChannelTitleRules(),
+        manualOverride: null
+      });
+      if (!postDecision.shouldAutoFetchAi || titleScope._userManualOriginal) {
+        return null;
+      }
+    }
+
+    if (!aiTitle) {
+      const curDom = getDeArrowDomElements(titleScope, true);
+      const curClass = inspectScopeDeArrowDom(titleScope, curDom.originalTitleEl || titleScope, true);
+      const isDeArrow = Boolean(titleScope.dataset?.ytaisDearrow === 'true' || curClass.hasDeArrowTitle);
+      const fallbackMode = isDeArrow ? 'dearrow' : 'original';
+      titleScope._currentTitleMode = fallbackMode;
+      if (switchBtn) updateSwitchButtonUI(switchBtn, fallbackMode, isDeArrow);
+      return null;
+    }
+
+    if (isVideoTaggedAiGenerated(videoId)) {
+      aiTitle = applyAiMadePrefix(aiTitle, true);
+    }
+
+    const liveDom = getDeArrowDomElements(titleScope, true);
+    const liveClass = inspectScopeDeArrowDom(titleScope, liveDom.originalTitleEl || titleScope, true);
+    const isDeArrow = Boolean(titleScope.dataset?.ytaisDearrow === 'true' || liveClass.hasDeArrowTitle);
+
+    titleScope._aiTitle = aiTitle;
+    titleScope._currentTitleMode = 'ai';
+    if (forceManual) titleScope._userChoseAi = true;
+
+    let writeTarget = getWatchPageWritableTitleEl(titleScope);
+    if (isDeArrow && liveDom.cbCustomTitleEl) {
+      titleScope._ytaisMutatingTitle = true;
+      titleScope._ytaisSelfMutatedTs = Date.now();
+      try {
+        if (liveDom.cbCustomTitleEl.style?.display === 'none') {
+          liveDom.cbCustomTitleEl.style.display = '';
+        }
+        if (liveDom.originalTitleEl && liveDom.originalTitleEl !== liveDom.cbCustomTitleEl) {
+          liveDom.originalTitleEl.style.display = 'none';
+        }
+      } finally {
+        titleScope._ytaisMutatingTitle = false;
+        titleScope._ytaisSelfMutatedTs = Date.now();
+      }
+      writeTarget = liveDom.cbCustomTitleEl;
+    }
+
+    if (writeTarget) {
+      setWatchPageTitleText(titleScope, writeTarget, aiTitle);
+    }
+    if (switchBtn) updateSwitchButtonUI(switchBtn, 'ai', isDeArrow);
+    return aiTitle;
+  }
+
+  async function toggleWatchPageTitle(titleScope) {
+    if (!titleScope) return;
+    if (titleScope._currentTitleMode === 'ai') {
+      titleScope._userManualOriginal = true;
+      revertWatchPageToNonAiTitle(titleScope);
+    } else {
+      titleScope._userManualOriginal = false;
+      await applyAiTitleToWatchPage(titleScope, true);
+    }
+  }
+
+  async function regenerateWatchPageTitle(titleScope) {
+    if (!titleScope) return null;
+    const videoId = titleScope.dataset?.ytaisWatchVideoId || getCurrentWatchVideoId();
+    if (!videoId) return null;
+    deleteCachedAltTitle(videoId);
+    delete titleScope._aiTitle;
+    titleScope._regenTitleSeq = (titleScope._regenTitleSeq || 0) + 1;
+    titleScope._userManualOriginal = false;
+    const res = await applyAiTitleToWatchPage(titleScope, true, {
+      bypassCache: true,
+      variantIndex: titleScope._regenTitleSeq
+    });
+    if (res) {
+      const openWin = activeWindows.get(videoId);
+      if (openWin) {
+        openWin.aiTitle = res;
+        openWin.titleDisplayMode = 'ai';
+        openWin.syncHeaderTitleDom();
+        openWin.commit(true);
+      }
+      announceLive('Regenerated AI video title');
+    }
+    return res;
+  }
+
+  function syncWatchPageTitle() {
+    if (typeof document === 'undefined') return false;
+    const watchId = getCurrentWatchVideoId();
+    if (!watchId) return false;
+    const titleScope = getWatchPageTitleScope();
+    if (!titleScope || titleScope._ytaisMutatingTitle) return false;
+
+    ensureFeedStylesInjected();
+    if (titleScope.dataset.ytaisWatchVideoId && titleScope.dataset.ytaisWatchVideoId !== watchId) {
+      delete titleScope._originalTitle;
+      delete titleScope._aiTitle;
+      delete titleScope._dearrowTitle;
+      delete titleScope._dearrowSameAsOriginal;
+      delete titleScope._hasComparableDearrowPair;
+      delete titleScope._ytaisDearrowCheckKey;
+      delete titleScope._currentTitleMode;
+      delete titleScope._userManualOriginal;
+      delete titleScope._userChoseAi;
+      delete titleScope._regenTitleSeq;
+      delete titleScope._ytaisWatchAutoFetchStarted;
+      delete titleScope.dataset.ytaisDearrow;
+      delete titleScope.dataset.ytaisDearrowSameAsOrig;
+      titleScope.querySelectorAll('.yt-alt-title-btn, .yt-regen-title-btn').forEach((n) => n.remove());
+    }
+    titleScope.dataset.ytaisWatchVideoId = watchId;
+
+    const domInfo = getDeArrowDomElements(titleScope, true);
+    const classification = inspectScopeDeArrowDom(titleScope, domInfo.originalTitleEl || titleScope, true);
+
+    if (!titleScope._originalTitle) {
+      const candidateOrig = dedupeAdjacentTitleDuplicate(
+        classification.detectedOriginalTitle ||
+          getVisibleElementText(domInfo.originalTitleEl) ||
+          getVisibleElementText(titleScope)
+      );
+      if (!candidateOrig) return false;
+      titleScope._originalTitle = candidateOrig;
+    }
+
+    const hasDeArrow = classification.hasDeArrowTitle;
+    let watchSameAsOrig = false;
+    let canCompareWatch = false;
+    if (hasDeArrow) {
+      titleScope.dataset.ytaisDearrow = 'true';
+      if (classification.detectedDeArrowTitle) {
+        titleScope._dearrowTitle = formatDeArrowTitle(classification.detectedDeArrowTitle, { formatMode: 'original' }) || classification.detectedDeArrowTitle;
+      }
+      if (classification.detectedOriginalTitle && classification.detectedOriginalTitle !== titleScope._aiTitle) {
+        titleScope._originalTitle = classification.detectedOriginalTitle;
+      }
+      if (
+        domInfo.cbCustomTitleEl &&
+        domInfo.originalTitleEl &&
+        domInfo.originalTitleEl !== domInfo.cbCustomTitleEl &&
+        isElementHiddenForTitle(domInfo.originalTitleEl) &&
+        titleScope._originalTitle &&
+        titleScope._aiTitle &&
+        getElementRawCleanText(domInfo.originalTitleEl) === titleScope._aiTitle
+      ) {
+        setWatchPageTitleText(titleScope, domInfo.originalTitleEl, titleScope._originalTitle);
+      }
+      const watchRawAttr = domInfo.originalTitleEl?.getAttribute?.('title') || '';
+      canCompareWatch = hasComparableDeArrowOriginal(titleScope, classification, watchRawAttr);
+      titleScope._hasComparableDearrowPair = canCompareWatch;
+      if (canCompareWatch) {
+        const cachedWatchComp = getCachedDeArrowComparison(titleScope._originalTitle, titleScope._dearrowTitle);
+        watchSameAsOrig = cachedWatchComp
+          ? cachedWatchComp.sameAsOriginal
+          : typeof titleScope._dearrowSameAsOriginal === 'boolean'
+            ? titleScope._dearrowSameAsOriginal
+            : isDeArrowTitleSameAsOriginal(titleScope._originalTitle, titleScope._dearrowTitle);
+      } else {
+        watchSameAsOrig = false;
+      }
+      titleScope._dearrowSameAsOriginal = watchSameAsOrig;
+      titleScope.dataset.ytaisDearrowSameAsOrig = watchSameAsOrig ? 'true' : 'false';
+      if (!titleScope._userChoseAi && !(titleScope._currentTitleMode === 'ai' && watchSameAsOrig && !titleScope._userManualOriginal)) {
+        titleScope._currentTitleMode = classification.isShowingOriginalOverlay ? 'original' : 'dearrow';
+      }
+    } else if (!titleScope._currentTitleMode) {
+      titleScope._currentTitleMode = 'original';
+    }
+
+    let switchBtn = titleScope.querySelector('.yt-alt-title-btn');
+    if (!switchBtn) {
+      switchBtn = h('button', {
+        type: 'button',
+        className: 'yt-alt-title-btn yt-watch-alt-title-btn',
+        'data-video-id': watchId,
+        'aria-label': 'Toggle alternative title',
+        onmousedown: (e) => e.stopPropagation(),
+        onpointerdown: (e) => e.stopPropagation(),
+        onclick: async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          await toggleWatchPageTitle(titleScope);
+        }
+      });
+      const mountTarget =
+        domInfo.titleButtonContainer ||
+        titleScope.querySelector('h1') ||
+        domInfo.originalTitleEl;
+      if (mountTarget && mountTarget.parentElement === titleScope) {
+        mountTarget.insertAdjacentElement('afterend', switchBtn);
+      } else if (domInfo.titleButtonContainer && domInfo.titleButtonContainer.parentElement) {
+        domInfo.titleButtonContainer.insertAdjacentElement('afterend', switchBtn);
+      } else {
+        titleScope.appendChild(switchBtn);
+      }
+    }
+    updateSwitchButtonUI(switchBtn, titleScope._currentTitleMode || (hasDeArrow ? 'dearrow' : 'original'), hasDeArrow);
+
+    let regenBtn = titleScope.querySelector('.yt-regen-title-btn');
+    if (!regenBtn) {
+      regenBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-regen-title-btn yt-watch-regen-title-btn',
+          'data-video-id': watchId,
+          'aria-label': 'Regenerate AI video title',
+          title: 'Regenerate AI video title',
+          onmousedown: (e) => e.stopPropagation(),
+          onpointerdown: (e) => e.stopPropagation(),
+          onclick: async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+            await regenerateWatchPageTitle(titleScope);
+          }
+        },
+        iconRefresh(12)
+      );
+      switchBtn.insertAdjacentElement('afterend', regenBtn);
+    }
+
+    const decision = resolveAutoTitleDecision({
+      altTitlesEnabled: getAltTitlesEnabled(),
+      altTitleMode: getAltTitleMode(),
+      isMusic: false,
+      hasDeArrowTitle: hasDeArrow,
+      dearrowSameAsOriginal: watchSameAsOrig,
+      channelName: '',
+      channelRules: getChannelTitleRules(),
+      manualOverride: null
+    });
+
+    if (hasDeArrow && canCompareWatch && titleScope._dearrowTitle && titleScope._originalTitle) {
+      scheduleDeArrowDecisionCheckForWatch(titleScope);
+    }
+
+    if (decision.shouldAutoFetchAi && !titleScope._ytaisWatchAutoFetchStarted && !titleScope._userManualOriginal && titleScope._currentTitleMode !== 'ai') {
+      titleScope._ytaisWatchAutoFetchStarted = true;
+      applyAiTitleToWatchPage(titleScope, false);
+    }
+    return true;
+  }
+
   function getCachedAltTitle(videoId) {
     if (!videoId) return null;
-    if (altTitlesMemoryCache.has(videoId)) return altTitlesMemoryCache.get(videoId);
-    const val = GM_getValue('alt_title:' + videoId, null);
+    let val = altTitlesMemoryCache.has(videoId) ? altTitlesMemoryCache.get(videoId) : null;
+    if (!val) {
+      val = GM_getValue('alt_title:' + videoId, null);
+      if (val && typeof val === 'string') {
+        altTitlesMemoryCache.set(videoId, val);
+      }
+    }
     if (val && typeof val === 'string') {
-      altTitlesMemoryCache.set(videoId, val);
-      return val;
+      const cleaned = applyAiMadePrefix(val, false);
+      if (cleaned && cleaned !== val) {
+        setCachedAltTitle(videoId, cleaned);
+        return cleaned;
+      }
+      return cleaned || val;
     }
     return null;
   }
@@ -3804,12 +4974,14 @@
 
   function setCachedAltTitle(videoId, title) {
     if (!videoId || !title) return;
+    const finalTitle = applyAiMadePrefix(String(title), false) || String(title);
+    if (!finalTitle) return;
     if (altTitlesMemoryCache.size >= MAX_ALT_TITLES_CACHE && !altTitlesMemoryCache.has(videoId)) {
       const oldestKey = altTitlesMemoryCache.keys().next().value;
       if (oldestKey) altTitlesMemoryCache.delete(oldestKey);
     }
-    altTitlesMemoryCache.set(videoId, title);
-    GM_setValue('alt_title:' + videoId, title);
+    altTitlesMemoryCache.set(videoId, finalTitle);
+    GM_setValue('alt_title:' + videoId, finalTitle);
 
     const index = Object.assign({}, getAltTitleIndex());
     index[videoId] = Date.now();
@@ -3827,6 +4999,19 @@
       }
     }
     GM_setValue('alt_title_index', index);
+  }
+
+  function deleteCachedAltTitle(videoId) {
+    if (!videoId) return;
+    altTitlesMemoryCache.delete(videoId);
+    if (typeof GM_deleteValue === 'function') {
+      GM_deleteValue('alt_title:' + videoId);
+    }
+    const index = Object.assign({}, getAltTitleIndex());
+    if (Object.prototype.hasOwnProperty.call(index, videoId)) {
+      delete index[videoId];
+      GM_setValue('alt_title_index', index);
+    }
   }
 
   const MAX_DRAFTS_CACHE = 200;
@@ -3996,6 +5181,32 @@
     return normalized;
   }
 
+  function isPageInFullscreen(docOverride = null) {
+    const doc = docOverride || (typeof document !== 'undefined' ? document : null);
+    if (!doc) return false;
+    if (
+      doc.fullscreenElement ||
+      doc.webkitFullscreenElement ||
+      doc.mozFullScreenElement ||
+      doc.msFullscreenElement ||
+      doc.fullscreen === true ||
+      doc.webkitIsFullScreen === true
+    ) {
+      return true;
+    }
+    try {
+      if (
+        typeof doc.querySelector === 'function' &&
+        doc.querySelector(
+          'ytd-app[fullscreen], ytd-watch-flexy:not([hidden])[fullscreen], .html5-video-player.ytp-fullscreen, [data-sim-fullscreen="true"]'
+        )
+      ) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   function shouldShowHistoryTab({
     visibility,
     cachedCount,
@@ -4003,8 +5214,10 @@
     showHistoryBottomTab,
     pageScope,
     currentPage,
-    isHomeFeedPage
+    isHomeFeedPage,
+    isFullscreen
   }) {
+    if (isFullscreen) return false;
     if (showHistoryBottomTab === false) return false;
     const scope = normalizeHistoryPageScope(pageScope);
     if (scope === 'home_only') {
@@ -4602,6 +5815,697 @@
     return { action: 'fetch_now', reason: 'visible_after_load' };
   }
 
+  function isRelevantMutationSignal(sig) {
+    if (!sig) return false;
+    if (sig.type === 'attributes') {
+      if (sig.attributeName === 'data-dearrow' || sig.attributeName === 'data-dearrow-title') {
+        return true;
+      }
+      if (sig.attributeName === 'style' || sig.attributeName === 'class') {
+        return Boolean(!sig.inNoiseSubtree && sig.inTitleOrDeArrowSubtree);
+      }
+      return false;
+    }
+    if (sig.inNoiseSubtree && !sig.inTitleOrDeArrowSubtree) {
+      return false;
+    }
+    if (sig.type === 'characterData') {
+      return Boolean(sig.inTitleOrDeArrowSubtree);
+    }
+    if (sig.type === 'childList') {
+      return Boolean(sig.hasFeedOrDeArrowNodes || (sig.inTitleOrDeArrowSubtree && !sig.inNoiseSubtree));
+    }
+    return false;
+  }
+
+  const DEARROW_TITLE_LOWER_WORDS = new Set([
+    'a', 'an', 'the', 'and', 'but', 'or', 'nor', 'for', 'yet', 'so',
+    'as', 'at', 'by', 'in', 'of', 'on', 'per', 'to', 'via', 'vs', 'v'
+  ]);
+  const DEARROW_ACRONYM_ALLOW_SINGLE = new Set(['A', 'I']);
+
+  function cleanDeArrowEmojis(title) {
+    const raw = String(title || '');
+    if (!raw.trim()) return '';
+    try {
+      const cleaned = raw
+        .replace(/\s+(?=\p{Extended_Pictographic}|☆)(?=[^🅰🆎🅱🆑🅾])\S(?:\uFE0F?\uFE0E?\p{Emoji_Modifier}?\u200D?)+(?=\s|$)/gu, ' ')
+        .replace(/(?=\p{Extended_Pictographic}|☆)(?=[^🅰🆎🅱🆑🅾])\S(?:\uFE0F?\uFE0E?\p{Emoji_Modifier}?\u200D?)*/gu, '')
+        .replace(/[\uFE0E\uFE0F\u200D]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return cleaned.length > 0 ? cleaned : raw.trim();
+    } catch (_) {
+      return raw.replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  function cleanDeArrowUnformattedTitle(title) {
+    return String(title || '')
+      .replace(/(^|\s)>(\S)/g, '$1$2')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function isDeArrowStrictAcronym(word) {
+    return /^[^\p{L}]*(\S\.)+(\S)?$/u.test(word);
+  }
+
+  function isDeArrowCompoundAcronym(word) {
+    const core = word.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, '');
+    if (!core) return false;
+    if (isDeArrowStrictAcronym(core)) return true;
+    if (/^[A-Z]{2,5}(?:[-/][A-Z0-9]{1,5})+$/.test(core)) return true;
+    if (/^[A-Z0-9]{2,5}[-/]\d+[A-Za-z]?$/.test(core)) return true;
+    if (/^(?:JWST|NASA|RISC|ARM|CPU|GPU|API|SDK|LLM|RAG|TTS|FPS|DNA|RNA|CLI|HTML|CSS|JSON|SQL|USB|LED|OLED|HDMI|NVME|PCIe|GPT|HTTP|HTTPS|WiFi)$/i.test(core)) {
+      return core === core.toUpperCase() || /^(?:PCIe|WiFi)$/.test(core);
+    }
+    return core.length >= 2 && core.length <= 4 && /^[A-Z0-9]+$/.test(core) && /[A-Z]/.test(core);
+  }
+
+  function cleanDeArrowPunctuation(title) {
+    let trimmed = String(title || '').replace(/\s+/g, ' ').trim();
+    if (!trimmed) return '';
+    const words = trimmed.split(' ');
+    const lastWord = words[words.length - 1] || '';
+    const keepLast = isDeArrowStrictAcronym(lastWord) && lastWord.endsWith('.');
+    if (!keepLast) {
+      let qCount = 0;
+      let cutIdx = trimmed.length - 1;
+      while (cutIdx >= 0) {
+        const ch = trimmed[cutIdx];
+        if (ch === '?') {
+          qCount++;
+          cutIdx--;
+        } else if (ch === '!' || ch === '.' || ch === ' ') {
+          cutIdx--;
+        } else {
+          break;
+        }
+      }
+      trimmed = trimmed.slice(0, cutIdx + 1).trim();
+      if (qCount > 0 && trimmed) {
+        trimmed += '?';
+      }
+    }
+    const outWords = trimmed
+      .split(' ')
+      .map((w, idx, arr) => {
+        if (idx === arr.length - 1) return w;
+        if (/!{2,}$/.test(w) || (idx < arr.length - 1 && /!$/.test(w) && !/^[-:;~—–|]$/.test(arr[idx + 1]))) {
+          return w.replace(/!+$/, '.');
+        }
+        return w;
+      })
+      .filter(Boolean);
+    return outWords.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function formatDeArrowTitle(title, options = {}) {
+    let out = String(title || '');
+    if (!out.trim()) return '';
+    if (options.cleanEmojis !== false) {
+      out = cleanDeArrowEmojis(out);
+    }
+    out = cleanDeArrowUnformattedTitle(out);
+    out = cleanDeArrowPunctuation(out);
+    if (!out) return '';
+
+    const mode = options.formatMode || 'clean';
+    const words = out.split(' ');
+    const multiAlphaWords = words.filter((w) => w.replace(/[^A-Za-z]/g, '').length >= 3);
+    const allCapsWords = multiAlphaWords.filter((w) => {
+      const core = w.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+      return core === core.toUpperCase() && !isDeArrowCompoundAcronym(w);
+    });
+    const isMostlyShouting =
+      multiAlphaWords.length >= 2 && allCapsWords.length / multiAlphaWords.length >= 0.5;
+
+    if (mode === 'original' || (mode === 'clean' && !isMostlyShouting)) {
+      return out;
+    }
+
+    const effectiveMode = mode === 'clean' ? 'sentence' : mode;
+    const formatted = words.map((word, idx) => {
+      if (DEARROW_ACRONYM_ALLOW_SINGLE.has(word)) return word;
+      if (isDeArrowCompoundAcronym(word)) return word;
+      const isStart = idx === 0 || /^[-:;~—–|]$/.test(words[idx - 1]) || /[:?.!]$/.test(words[idx - 1]);
+      const isEnd = idx === words.length - 1;
+      const lowerCore = word.toLowerCase();
+      if (effectiveMode === 'title') {
+        if (!isStart && !isEnd && DEARROW_TITLE_LOWER_WORDS.has(lowerCore)) {
+          return lowerCore;
+        }
+        return word.replace(/[A-Za-z][A-Za-z']*/, (m) => m.charAt(0).toUpperCase() + m.slice(1).toLowerCase());
+      }
+      if (isStart) {
+        return word.replace(/[A-Za-z][A-Za-z']*/, (m) => m.charAt(0).toUpperCase() + m.slice(1).toLowerCase());
+      }
+      if (!isMostlyShouting && /^[A-Z][a-z]/.test(word)) {
+        return word;
+      }
+      return lowerCore;
+    });
+
+    return formatted.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function classifyDeArrowDomState(snapshot) {
+    const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+    const customTxt = norm(snapshot?.cbCustomTitleText);
+    const origTxt = norm(snapshot?.originalTitleText);
+    const explicitAttr = norm(snapshot?.explicitDeArrowTitleAttr);
+    const showOrigTitleLower = norm(snapshot?.showOriginalTitleAttr).toLowerCase();
+    const isShowFormattedAttr = showOrigTitleLower.includes('show formatted');
+
+    if (explicitAttr && explicitAttr.toLowerCase() !== 'true') {
+      return {
+        hasDeArrowTitle: true,
+        reason: 'explicit_attr',
+        isShowingOriginalOverlay: Boolean(snapshot?.hasOriginalShownClass),
+        detectedDeArrowTitle: explicitAttr,
+        detectedOriginalTitle: origTxt
+      };
+    }
+
+    if (snapshot?.hasCbCustomTitle) {
+      if (!snapshot.cbCustomTitleHidden && customTxt.length > 0) {
+        return {
+          hasDeArrowTitle: true,
+          reason: 'custom_title_active',
+          isShowingOriginalOverlay: false,
+          detectedDeArrowTitle: customTxt,
+          detectedOriginalTitle: origTxt
+        };
+      }
+
+      if (
+        customTxt.length > 0 &&
+        (!origTxt || customTxt.toLowerCase() !== origTxt.toLowerCase()) &&
+        !isShowFormattedAttr
+      ) {
+        return {
+          hasDeArrowTitle: true,
+          reason: 'custom_title_toggled_original',
+          isShowingOriginalOverlay: Boolean(snapshot.hasOriginalShownClass || !snapshot.originalTitleHidden),
+          detectedDeArrowTitle: customTxt,
+          detectedOriginalTitle: origTxt
+        };
+      }
+
+      return {
+        hasDeArrowTitle: false,
+        reason: 'thumbnail_only_empty_custom',
+        isShowingOriginalOverlay: false,
+        detectedDeArrowTitle: '',
+        detectedOriginalTitle: origTxt
+      };
+    }
+
+    if (snapshot?.hasTitleButtonContainer || snapshot?.hasShowOriginalButton) {
+      if (snapshot.hasOriginalShownClass && isShowFormattedAttr && !snapshot.hasExplicitDeArrowAttr && !snapshot.ytaisDearrowDataset) {
+        return {
+          hasDeArrowTitle: false,
+          reason: 'thumbnail_only_formatted_marker',
+          isShowingOriginalOverlay: false,
+          detectedDeArrowTitle: '',
+          detectedOriginalTitle: origTxt
+        };
+      }
+
+      return {
+        hasDeArrowTitle: true,
+        reason: 'legacy_button_marker',
+        isShowingOriginalOverlay: Boolean(snapshot.hasOriginalShownClass),
+        detectedDeArrowTitle: origTxt,
+        detectedOriginalTitle: origTxt
+      };
+    }
+
+    if (snapshot?.hasExplicitDeArrowAttr || snapshot?.ytaisDearrowDataset) {
+      return {
+        hasDeArrowTitle: true,
+        reason: 'explicit_attr',
+        isShowingOriginalOverlay: Boolean(snapshot?.hasOriginalShownClass),
+        detectedDeArrowTitle: explicitAttr || origTxt,
+        detectedOriginalTitle: origTxt
+      };
+    }
+
+    return {
+      hasDeArrowTitle: false,
+      reason: 'none',
+      isShowingOriginalOverlay: false,
+      detectedDeArrowTitle: '',
+      detectedOriginalTitle: origTxt
+    };
+  }
+
+  // --- SETTINGS EXPORT & IMPORT HELPERS ---
+
+  const SETTINGS_EXPORT_FORMAT = 'yt-feed-summariser-settings';
+  const SETTINGS_EXPORT_VERSION = 1;
+  const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  function stripUnsafeObjectKeys(input) {
+    if (Array.isArray(input)) {
+      return input.map((item) => stripUnsafeObjectKeys(item));
+    }
+    if (!input || typeof input !== 'object') {
+      return input;
+    }
+    const out = {};
+    for (const key of Object.keys(input)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
+      out[key] = stripUnsafeObjectKeys(input[key]);
+    }
+    return out;
+  }
+
+  function clampFiniteNumber(val, min, max, fallback) {
+    const n = typeof val === 'number' ? val : parseFloat(String(val ?? ''));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  }
+
+  function normalizeExportedApiKeys(rawKeys) {
+    if (!Array.isArray(rawKeys)) return [];
+    const seenSecrets = new Set();
+    const seenIds = new Set();
+    const out = [];
+    for (let i = 0; i < rawKeys.length; i++) {
+      const entry = rawKeys[i];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const keySecret = typeof entry.key === 'string' ? entry.key.trim() : '';
+      if (!keySecret || seenSecrets.has(keySecret)) continue;
+      seenSecrets.add(keySecret);
+
+      const rawId = typeof entry.id === 'string' ? entry.id.trim().replace(/[^a-zA-Z0-9_-]/g, '') : '';
+      let id = rawId || `k_imp_${out.length + 1}`;
+      while (seenIds.has(id)) {
+        id = `${id}_${out.length + 1}`;
+      }
+      seenIds.add(id);
+
+      const rawName = typeof entry.name === 'string' ? entry.name.trim() : '';
+      out.push({
+        id,
+        name: rawName.slice(0, 64) || `Key ${out.length + 1}`,
+        key: keySecret
+      });
+    }
+    return out;
+  }
+
+  function sanitizeImportedCustomModels(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const clean = item.trim();
+      if (!clean || clean.length > 100 || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+      if (out.length >= 50) break;
+    }
+    return out;
+  }
+
+  function sanitizeSummaryDefaultsObject(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const src = raw;
+    const out = {};
+    if ('transcriptMode' in src) {
+      out.transcriptMode = src.transcriptMode === 'deep' ? 'deep' : 'fast';
+    }
+    const boolKeys = [
+      'fc',
+      'autoFactCheck',
+      'src',
+      'img',
+      'gen',
+      'gsearch',
+      'gmaps',
+      'code',
+      'fallback',
+      'txFallback'
+    ];
+    for (const k of boolKeys) {
+      if (k in src && typeof src[k] === 'boolean') {
+        out[k] = src[k];
+      }
+    }
+    if ('think' in src) {
+      const t = String(src.think || '');
+      out.think = t === 'low' || t === 'medium' || t === 'high' ? t : '';
+    }
+    if ('mres' in src) {
+      const m = String(src.mres || '');
+      out.mres =
+        m === 'MEDIA_RESOLUTION_LOW' || m === 'MEDIA_RESOLUTION_MEDIUM' || m === 'MEDIA_RESOLUTION_HIGH'
+          ? m
+          : '';
+    }
+    if ('retries' in src) {
+      out.retries = Math.round(clampFiniteNumber(src.retries, 0, 5, 2));
+    }
+    if ('factModel' in src && typeof src.factModel === 'string') {
+      const fm = src.factModel.trim();
+      out.factModel = !fm || FREE_FACT_CHECK_MODELS.includes(fm) ? fm : '';
+    }
+    if ('imgModel' in src) {
+      out.imgModel = FREE_IMAGE_MODELS[0];
+    }
+    if ('imgAspect' in src && typeof src.imgAspect === 'string') {
+      const asp = src.imgAspect.trim();
+      out.imgAspect = ['', '16:9', '1:1', '4:3', '9:16'].includes(asp) ? asp : '';
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+
+  function sanitizeSettingsObject(rawSettings, options) {
+    const partial = Boolean(options && options.partial);
+    const src = rawSettings || {};
+    const has = (k) => !partial || Object.prototype.hasOwnProperty.call(src, k);
+    const out = {};
+    const appliedKeys = [];
+    const customModelsList = has('customModels') ? sanitizeImportedCustomModels(src.customModels) : [];
+
+    if (has('appThemeMode')) {
+      out.appThemeMode = normalizeAppThemeMode(src.appThemeMode);
+      appliedKeys.push('appThemeMode');
+    }
+    if (has('uiAccentColor')) {
+      out.uiAccentColor = normalizeAccentColorHex(src.uiAccentColor);
+      appliedKeys.push('uiAccentColor');
+    }
+    if (has('uiFormatting')) {
+      out.uiFormatting = normalizeUiFormattingPrefs(src.uiFormatting);
+      appliedKeys.push('uiFormatting');
+    }
+    if (has('genFormatting')) {
+      out.genFormatting = normalizeGeneratedTextPrefs(src.genFormatting);
+      appliedKeys.push('genFormatting');
+    }
+    if (has('defaultReadabilityTheme')) {
+      const rt = String(src.defaultReadabilityTheme || '').toLowerCase();
+      out.defaultReadabilityTheme =
+        rt === 'light' || rt === 'sepia' || rt === 'dark' ? rt : 'system';
+      appliedKeys.push('defaultReadabilityTheme');
+    }
+    if (has('syncYouTubeTheme')) {
+      out.syncYouTubeTheme = src.syncYouTubeTheme !== false;
+      appliedKeys.push('syncYouTubeTheme');
+    }
+
+    if (has('customModels')) {
+      out.customModels = customModelsList;
+      appliedKeys.push('customModels');
+    }
+    if (has('defaultSummaryModel')) {
+      const rawMod = typeof src.defaultSummaryModel === 'string' ? src.defaultSummaryModel.trim() : '';
+      const isAllowedBuiltin = rawMod === 'Ask' || FREE_TEXT_MODELS.includes(rawMod);
+      const isCustom = rawMod && customModelsList.includes(rawMod);
+      out.defaultSummaryModel = isAllowedBuiltin || isCustom ? rawMod : FREE_TEXT_MODELS[0];
+      appliedKeys.push('defaultSummaryModel');
+    }
+    if (has('defaultSummarySource')) {
+      out.defaultSummarySource = src.defaultSummarySource === 'text' ? 'text' : 'video';
+      appliedKeys.push('defaultSummarySource');
+    }
+    if (has('summaryPersona')) {
+      out.summaryPersona = normalizeSummaryPersona(src.summaryPersona);
+      appliedKeys.push('summaryPersona');
+    }
+    if (has('outputLanguage')) {
+      out.outputLanguage = normalizeOutputLanguage(src.outputLanguage || 'English');
+      appliedKeys.push('outputLanguage');
+    }
+    if (has('autoStartSummary')) {
+      out.autoStartSummary = Boolean(src.autoStartSummary);
+      appliedKeys.push('autoStartSummary');
+    }
+    if (has('decisionCoordinatorEnabled')) {
+      out.decisionCoordinatorEnabled = src.decisionCoordinatorEnabled !== false;
+      appliedKeys.push('decisionCoordinatorEnabled');
+    }
+    if (has('translateModel')) {
+      const tm = typeof src.translateModel === 'string' ? src.translateModel.trim() : '';
+      out.translateModel = FREE_TRANSLATE_MODELS.includes(tm) ? tm : FREE_TRANSLATE_MODELS[0];
+      appliedKeys.push('translateModel');
+    }
+    if (has('translateTargetLang')) {
+      out.translateTargetLang = normalizeOutputLanguage(src.translateTargetLang || 'Spanish');
+      appliedKeys.push('translateTargetLang');
+    }
+    if (has('liveFollowUpModel')) {
+      const lm = typeof src.liveFollowUpModel === 'string' ? src.liveFollowUpModel.trim() : '';
+      out.liveFollowUpModel = FREE_LIVE_MODELS.includes(lm) ? lm : FREE_LIVE_MODELS[0];
+      appliedKeys.push('liveFollowUpModel');
+    }
+    if (has('summaryDefaults')) {
+      const sd = sanitizeSummaryDefaultsObject(src.summaryDefaults);
+      if (sd) {
+        out.summaryDefaults = sd;
+        appliedKeys.push('summaryDefaults');
+      }
+    }
+
+    if (has('altTitleMode')) {
+      out.altTitleMode = normalizeAltTitleMode(src.altTitleMode);
+      appliedKeys.push('altTitleMode');
+    }
+    if (has('channelTitleRules')) {
+      out.channelTitleRules = normalizeChannelTitleRules(src.channelTitleRules);
+      appliedKeys.push('channelTitleRules');
+    }
+
+    const hostCount = has('defaultPodcastHostCount')
+      ? normalizePodcastHostCount(src.defaultPodcastHostCount)
+      : undefined;
+    if (hostCount !== undefined) {
+      out.defaultPodcastHostCount = hostCount;
+      appliedKeys.push('defaultPodcastHostCount');
+    }
+    if (has('defaultPodcastHosts')) {
+      const cnt =
+        hostCount !== undefined
+          ? hostCount
+          : Array.isArray(src.defaultPodcastHosts)
+          ? normalizePodcastHostCount(src.defaultPodcastHosts.length)
+          : 2;
+      out.defaultPodcastHosts = buildDefaultPodcastHosts(cnt, src.defaultPodcastHosts);
+      appliedKeys.push('defaultPodcastHosts');
+    }
+    if (has('podcastSynthesisMode')) {
+      out.podcastSynthesisMode = normalizePodcastSynthesisMode(src.podcastSynthesisMode);
+      appliedKeys.push('podcastSynthesisMode');
+    }
+    if (has('defaultPodcastRate')) {
+      out.defaultPodcastRate = Math.round(clampFiniteNumber(src.defaultPodcastRate, 0.75, 2.0, 1.0) * 100) / 100;
+      appliedKeys.push('defaultPodcastRate');
+    }
+    if (has('continueAudioOnMinimize')) {
+      out.continueAudioOnMinimize = normalizeContinueAudioOnMinimize(src.continueAudioOnMinimize);
+      appliedKeys.push('continueAudioOnMinimize');
+    }
+
+    if (has('followAlong')) {
+      out.followAlong = src.followAlong !== false;
+      appliedKeys.push('followAlong');
+    }
+    if (has('defaultSkipSilence')) {
+      out.defaultSkipSilence = src.defaultSkipSilence !== false;
+      appliedKeys.push('defaultSkipSilence');
+    }
+    if (has('voiceInputEngine')) {
+      out.voiceInputEngine = normalizeVoiceInputEngine(src.voiceInputEngine);
+      appliedKeys.push('voiceInputEngine');
+    }
+    if (has('transcribeModel')) {
+      const trm = typeof src.transcribeModel === 'string' ? src.transcribeModel.trim() : '';
+      out.transcribeModel = FREE_TRANSCRIBE_MODELS.includes(trm) ? trm : FREE_TRANSCRIBE_MODELS[0];
+      appliedKeys.push('transcribeModel');
+    }
+    if (has('translatedTranscriptEnabled')) {
+      out.translatedTranscriptEnabled = src.translatedTranscriptEnabled === true;
+      appliedKeys.push('translatedTranscriptEnabled');
+    }
+    if (has('selectedTtsModel')) {
+      const ttsm = typeof src.selectedTtsModel === 'string' ? src.selectedTtsModel.trim() : '';
+      out.selectedTtsModel = FREE_TTS_MODELS.includes(ttsm) ? ttsm : FREE_TTS_MODELS[0];
+      appliedKeys.push('selectedTtsModel');
+    }
+    if (has('defaultTtsVoice')) {
+      const v = typeof src.defaultTtsVoice === 'string' ? src.defaultTtsVoice.trim() : '';
+      out.defaultTtsVoice = v || 'ai:Kore';
+      appliedKeys.push('defaultTtsVoice');
+    }
+    if (has('defaultTtsRate')) {
+      out.defaultTtsRate = Math.round(clampFiniteNumber(src.defaultTtsRate, 0.5, 2.0, 1.0) * 100) / 100;
+      appliedKeys.push('defaultTtsRate');
+    }
+    if (has('defaultTtsPitch')) {
+      out.defaultTtsPitch = clampPitch(src.defaultTtsPitch);
+      appliedKeys.push('defaultTtsPitch');
+    }
+    if (has('defaultTtsVolume')) {
+      out.defaultTtsVolume = Math.round(clampFiniteNumber(src.defaultTtsVolume, 0, 1, 1.0) * 100) / 100;
+      appliedKeys.push('defaultTtsVolume');
+    }
+    if (has('customVoiceProfiles')) {
+      out.customVoiceProfiles = normalizeCustomVoiceProfiles(src.customVoiceProfiles);
+      appliedKeys.push('customVoiceProfiles');
+    }
+
+    if (has('showHistoryBottomTab')) {
+      out.showHistoryBottomTab = src.showHistoryBottomTab !== false;
+      appliedKeys.push('showHistoryBottomTab');
+    }
+    if (has('historyPageScope')) {
+      out.historyPageScope = normalizeHistoryPageScope(src.historyPageScope);
+      appliedKeys.push('historyPageScope');
+    }
+    if (has('historyTabVisibility')) {
+      out.historyTabVisibility = normalizeHistoryTabVisibility(src.historyTabVisibility);
+      appliedKeys.push('historyTabVisibility');
+    }
+
+    return { settings: out, appliedKeys };
+  }
+
+  function buildSettingsExportPayload(settingsInput, options) {
+    const includeKeys = Boolean(options && options.includeApiKeys);
+    const safeInput = stripUnsafeObjectKeys(settingsInput || {}) || {};
+    const { settings } = sanitizeSettingsObject(safeInput, { partial: false });
+
+    const payload = {
+      format: SETTINGS_EXPORT_FORMAT,
+      version: SETTINGS_EXPORT_VERSION,
+      exportedAt: (options && options.exportedAt) || new Date().toISOString(),
+      appVersion: (options && options.appVersion) || '2.12.0',
+      includesApiKeys: includeKeys,
+      settings
+    };
+
+    if (includeKeys) {
+      payload.apiKeys = normalizeExportedApiKeys(safeInput.apiKeys);
+      const lkid = typeof safeInput.lastKeyId === 'string' ? safeInput.lastKeyId.trim() : '';
+      if (lkid) {
+        payload.lastKeyId = lkid;
+      }
+    }
+
+    return payload;
+  }
+
+  function parseSettingsImportPayload(rawInput) {
+    let parsed = rawInput;
+    if (typeof rawInput === 'string') {
+      const trimmed = rawInput.trim();
+      if (!trimmed) {
+        return { ok: false, error: 'Settings import JSON is empty.' };
+      }
+      if (trimmed.length > 524288) {
+        return { ok: false, error: 'Settings file exceeds the 512 KB size limit.' };
+      }
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch (_) {
+        return { ok: false, error: 'Invalid JSON syntax in imported settings file.' };
+      }
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'Imported data must be a JSON object.' };
+    }
+
+    const cleanRoot = stripUnsafeObjectKeys(parsed);
+    if (typeof cleanRoot.format === 'string' && cleanRoot.format !== SETTINGS_EXPORT_FORMAT) {
+      return {
+        ok: false,
+        error: `Unrecognized settings format "${cleanRoot.format}". Expected "${SETTINGS_EXPORT_FORMAT}".`
+      };
+    }
+
+    const rawVersion = typeof cleanRoot.version === 'number' ? cleanRoot.version : 1;
+    if (rawVersion > SETTINGS_EXPORT_VERSION) {
+      return {
+        ok: false,
+        error: `Unsupported settings export version (${rawVersion}). Please update first.`
+      };
+    }
+
+    const settingsCandidate =
+      cleanRoot.settings && typeof cleanRoot.settings === 'object' && !Array.isArray(cleanRoot.settings)
+        ? cleanRoot.settings
+        : cleanRoot;
+
+    const { settings, appliedKeys } = sanitizeSettingsObject(settingsCandidate, { partial: true });
+    const apiKeys = Array.isArray(cleanRoot.apiKeys) ? normalizeExportedApiKeys(cleanRoot.apiKeys) : [];
+    const lastKeyId = typeof cleanRoot.lastKeyId === 'string' ? cleanRoot.lastKeyId.trim() : '';
+
+    if (appliedKeys.length === 0 && apiKeys.length === 0) {
+      return {
+        ok: false,
+        error: 'No valid YouTube Feed Summariser settings found in imported JSON.'
+      };
+    }
+
+    return {
+      ok: true,
+      formatVersion: rawVersion,
+      includesApiKeys: Boolean(cleanRoot.includesApiKeys) || apiKeys.length > 0,
+      hasApiKeys: apiKeys.length > 0,
+      settings,
+      appliedKeys,
+      apiKeys,
+      lastKeyId
+    };
+  }
+
+  function mergeImportedApiKeys(existingKeys, importedKeys) {
+    const existing = normalizeExportedApiKeys(existingKeys);
+    const incoming = normalizeExportedApiKeys(importedKeys);
+    if (incoming.length === 0) return existing;
+
+    const bySecret = new Map();
+    const usedIds = new Set();
+    const result = [];
+
+    for (const item of existing) {
+      usedIds.add(item.id);
+      const clone = { ...item };
+      bySecret.set(clone.key, clone);
+      result.push(clone);
+    }
+
+    for (const imp of incoming) {
+      const matched = bySecret.get(imp.key);
+      if (matched) {
+        if (imp.name && !/^Key \d+$/.test(imp.name)) {
+          matched.name = imp.name;
+        }
+        continue;
+      }
+      let nextId = imp.id || `k_imp_${result.length + 1}`;
+      while (usedIds.has(nextId)) {
+        nextId = `${nextId}_${result.length + 1}`;
+      }
+      usedIds.add(nextId);
+      const created = {
+        id: nextId,
+        name: imp.name || `Key ${result.length + 1}`,
+        key: imp.key
+      };
+      bySecret.set(created.key, created);
+      result.push(created);
+    }
+
+    return result;
+  }
+
   function decodeBasicEntities(input) {
     return String(input || '')
       .replace(/&amp;/g, '&')
@@ -4749,21 +6653,375 @@
     return keptLines.join('\n').trim();
   }
 
-  function extractDescriptiveTitleFromTranscript(transcriptText) {
-    const cleanLines = String(transcriptText || '')
+  function applyAiMadePrefix(titleText, _isAiGenerated) {
+    const clean = String(titleText || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    const stripped = clean.replace(/^(?:\[AI\s*made\]\s*:?\s*)+/i, '').trim();
+    if (!stripped) return '';
+    return stripped.length > 150 ? stripped.slice(0, 147).trim() + '...' : stripped;
+  }
+
+  function sanitizeGeneratedAltTitle(rawTitle, fallbackTitle = '', options = {}) {
+    let cleaned = String(rawTitle || '')
+      .replace(/^(?:(?:Alternative\s+)?Title|Headline|Overview)\s*:\s*/i, '')
+      .replace(/^["'“”#*`]+|["'“”#*`]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    cleaned = cleaned.replace(/^["'“”#*`]+|["'“”#*`]+$/g, '').trim();
+    const candidate = cleaned || String(fallbackTitle || '').replace(/\s+/g, ' ').trim();
+    if (!candidate) return '';
+    return applyAiMadePrefix(candidate, Boolean(options && options.isAiGenerated));
+  }
+
+  function sampleTranscriptForOverview(transcriptText, maxChars = 15000) {
+    const normalized = String(transcriptText || '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (!normalized) return '';
+    const cap = Math.max(800, Math.round(Number(maxChars) || 15000));
+    if (normalized.length <= cap) return normalized;
+
+    let lines = normalized
       .split('\n')
-      .map((l) => l.replace(/^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*/, '').trim())
-      .filter(
-        (l) =>
-          l.length > 15 &&
-          !l.startsWith('##') &&
-          !l.startsWith('[') &&
-          !l.includes('...truncated...') &&
-          !isSponsorOrPromoLine(l)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 4) {
+      lines = normalized
+        .split(/(?<=[.!?])\s+/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+    }
+    if (lines.length < 4) {
+      return normalized.slice(0, cap).trim();
+    }
+
+    const labels = ['[OPENING]', '[EARLY-MID]', '[LATE-MID]', '[CONCLUSION]'];
+    const anchorRatios = [0, 0.28, 0.62, 0.85];
+    const perSectionBudget = Math.max(200, Math.floor((cap - 140) / labels.length));
+    const usedLineIndices = new Set();
+    const sections = [];
+
+    for (let s = 0; s < labels.length; s++) {
+      let idx = Math.floor(anchorRatios[s] * lines.length);
+      if (s === labels.length - 1) {
+        let startTail = lines.length - 1;
+        let tailChars = Math.min(perSectionBudget, lines[startTail].length + 1);
+        while (
+          startTail > 0 &&
+          !usedLineIndices.has(startTail - 1) &&
+          tailChars + lines[startTail - 1].length + 1 <= perSectionBudget
+        ) {
+          startTail--;
+          tailChars += lines[startTail].length + 1;
+        }
+        idx = startTail;
+      }
+      const collected = [];
+      let chars = 0;
+      while (idx < lines.length && chars + lines[idx].length + 1 <= perSectionBudget) {
+        if (!usedLineIndices.has(idx)) {
+          usedLineIndices.add(idx);
+          collected.push(lines[idx]);
+          chars += lines[idx].length + 1;
+        }
+        idx++;
+      }
+      if (collected.length === 0 && s === labels.length - 1 && !usedLineIndices.has(lines.length - 1)) {
+        usedLineIndices.add(lines.length - 1);
+        collected.push(lines[lines.length - 1].slice(0, Math.max(80, perSectionBudget - 4)).trim());
+      }
+      if (collected.length > 0) {
+        sections.push(`${labels[s]}\n${collected.join('\n')}`);
+      }
+    }
+
+    const joined = sections.join('\n\n').trim();
+    return joined.length > cap ? joined.slice(0, cap).trim() : (joined || normalized.slice(0, cap).trim());
+  }
+
+  const DIALOGUE_OPENER_RE =
+    /^(?:(?:hey|hi|hello|yo|what'?s\s+up)(?:\s+(?:everyone|everybody|guys|folks|there|y'?all|all))?|welcome\s+back(?:\s+to\s+[^.!?,:;]+)?|welcome\s+(?:everyone|everybody|guys|folks)(?:\s+to\s+[^.!?,:;]+)?|good\s+(?:morning|afternoon|evening)(?:\s+(?:everyone|guys))?|alright(?:\s+(?:guys|everyone|folks|so))?|okay\s+so|so\s+yeah|you\s+know\s+what|before\s+we\s+(?:begin|start|get\s+started|jump\s+in|dive\s+in)[^.!?]*|don'?t\s+forget\s+to\s+(?:like|subscribe|hit\s+the\s+bell)[^.!?]*|if\s+you\s+(?:enjoy(?:ed)?|like(?:d)?)\s+(?:this|the)\s+video[^.!?]*|let'?s\s+(?:jump|dive|get)\s+(?:right\s+|straight\s+)?in(?:to\s+it)?)[,!.\s—–-]*/i;
+
+  const PURE_BANTER_LINE_RE =
+    /^(?:(?:thanks?|thank\s+you)\s+(?:so\s+much\s+)?for\s+watching|see\s+(?:you|ya)\s+(?:all\s+)?(?:in\s+the\s+next|next\s+time)|let\s+me\s+know\s+what\s+you\s+(?:guys\s+)?think|leave\s+a\s+comment|subscribe\s+to|hit\s+that\s+(?:like|subscribe)|yeah\s+(?:totally|right|exactly|i\s+(?:know|think\s+so))|oh\s+(?:my\s+god|man|wow)|haha+|wait\s+(?:a\s+second|what|hold\s+on)|no\s+way\s+dude|bro\s+what)/i;
+
+  function cleanTranscriptSentenceForTitle(rawLine) {
+    let s = String(rawLine || '')
+      .replace(/^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*/, '')
+      .replace(/^>>+\s*/, '')
+      .replace(/^(?:\[[A-Za-z0-9 _.-]{1,24}\]|[A-Z][A-Za-z0-9 ._-]{0,24})\s*:\s+/, '')
+      .replace(/\[(?:music|applause|laughter|cheering|inaudible|silence)\]/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    s = s.replace(/^["'“”]+|["'“”]+$/g, '').trim();
+    for (let pass = 0; pass < 3; pass++) {
+      const next = s.replace(DIALOGUE_OPENER_RE, '').trim();
+      if (next === s) break;
+      if (next.length < 15) return '';
+      s = next;
+    }
+    if (PURE_BANTER_LINE_RE.test(s)) return '';
+    if (s.length > 0 && /^[a-z]/.test(s)) {
+      s = s.charAt(0).toUpperCase() + s.slice(1);
+    }
+    return s;
+  }
+
+  const TITLE_STOPWORDS = new Set([
+    'the', 'and', 'for', 'that', 'this', 'with', 'from', 'they', 'have', 'been', 'were',
+    'was', 'are', 'will', 'would', 'could', 'should', 'about', 'into', 'over', 'after',
+    'before', 'between', 'under', 'above', 'just', 'like', 'really', 'actually', 'going',
+    'gonna', 'wanna', 'what', 'when', 'where', 'which', 'while', 'here', 'there', 'their',
+    'them', 'then', 'than', 'some', 'more', 'most', 'very', 'also', 'even', 'only', 'such',
+    'your', 'you', 'guys', 'everyone', 'everybody', 'today', 'video', 'look', 'wait',
+    'right', 'well', 'know', 'think', 'make', 'made', 'much', 'many', 'does', 'done'
+  ]);
+
+  function tokenizeTitleKeywords(text) {
+    const matches = String(text || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
+    const out = [];
+    for (let i = 0; i < matches.length; i++) {
+      const tok = matches[i];
+      if (!TITLE_STOPWORDS.has(tok) && !/^\d+$/.test(tok)) {
+        out.push(tok);
+      }
+    }
+    return out;
+  }
+
+  function extractDescriptiveTitleFromTranscript(transcriptText, options) {
+    const raw = String(transcriptText || '');
+    if (!raw.trim()) return '';
+    const maxCap = Math.max(60, Math.min(150, Math.round(Number(options && options.maxChars) || 145)));
+    const variantIdx = Math.max(0, Math.floor(Number(options && options.variantIndex) || 0));
+
+    const rawLines = raw.split(/\r?\n/);
+    const hasStructuredSummary = rawLines.some((l) =>
+      /^##\s*(?:tl;dr|key\s+takeaways|detailed\s+summary|overview)\b/i.test(l.trim())
+    );
+    if (hasStructuredSummary) {
+      const tldrLines = [];
+      const takeawayLines = [];
+      const detailLines = [];
+      let activeSection = '';
+      for (const rawLine of rawLines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed) continue;
+        if (/^##\s+/i.test(trimmed)) {
+          const heading = trimmed.replace(/^##\s+/, '').toLowerCase();
+          if (heading.includes('tl;dr') || heading.includes('overview')) activeSection = 'tldr';
+          else if (heading.includes('takeaway')) activeSection = 'takeaway';
+          else if (heading.includes('detailed')) activeSection = 'detail';
+          else activeSection = 'other';
+          continue;
+        }
+        if (trimmed.startsWith('###') || /^\[\[(?:FRAME|IMG|GEN|IMAGE)\b/i.test(trimmed)) continue;
+        const cleaned = trimmed
+          .replace(/\[\[(?:FRAME|IMG|GEN|IMAGE)[^\]]*\]\]/gi, ' ')
+          .replace(/\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g, ' ')
+          .replace(/^[-*•]\s+/, '')
+          .replace(/\*\*([^*]+)\*\*/g, '$1')
+          .replace(/`([^`]+)`/g, '$1')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleaned.length <= 15 || isSponsorOrPromoLine(cleaned)) continue;
+        if (activeSection === 'tldr') tldrLines.push(cleaned);
+        else if (activeSection === 'takeaway') takeawayLines.push(cleaned);
+        else if (activeSection === 'detail') detailLines.push(cleaned);
+      }
+      const preferred = tldrLines.length > 0 ? tldrLines : takeawayLines;
+      if (preferred.length > 0) {
+        if (variantIdx > 0) {
+          const allFacets = Array.from(new Set([...tldrLines, ...takeawayLines, ...detailLines]));
+          if (allFacets.length > 1) {
+            const facetStart = variantIdx % allFacets.length;
+            const ordered = [allFacets[facetStart], ...allFacets.filter((_, i) => i !== facetStart)];
+            const altPair = ordered.slice(0, 2).join('; ').replace(/\s+/g, ' ').trim();
+            return altPair.length > maxCap ? altPair.slice(0, maxCap - 3).trim() + '...' : altPair;
+          }
+        }
+        const combined = preferred.slice(0, 2).join('; ').replace(/\s+/g, ' ').trim();
+        return combined.length > maxCap ? combined.slice(0, maxCap - 3).trim() + '...' : combined;
+      }
+    }
+
+    const windowedSource =
+      raw.length > 16000 && !/\[(?:OPENING|EARLY-MID|LATE-MID|CONCLUSION)\]/.test(raw)
+        ? sampleTranscriptForOverview(raw, 16000)
+        : raw;
+    const lines = windowedSource.split(/\r?\n/);
+
+    const rawFiltered = [];
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      if (/^\[(?:OPENING|EARLY-MID|LATE-MID|CONCLUSION)\]$/i.test(trimmed)) continue;
+      const noTs = trimmed.replace(/^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*/, '').trim();
+      if (!noTs || noTs.length <= 15) continue;
+      if (noTs.startsWith('##') || noTs.startsWith('[') || noTs.includes('...truncated...')) continue;
+      if (isSponsorOrPromoLine(noTs)) continue;
+      if (PURE_BANTER_LINE_RE.test(noTs)) continue;
+      const cleaned = cleanTranscriptSentenceForTitle(trimmed);
+      if (!cleaned || cleaned.length <= 15 || isSponsorOrPromoLine(cleaned) || PURE_BANTER_LINE_RE.test(cleaned)) {
+        continue;
+      }
+      rawFiltered.push(cleaned);
+    }
+    if (!rawFiltered.length) return '';
+
+    if (rawFiltered.length <= 3) {
+      const seqLines =
+        variantIdx > 0 && rawFiltered.length > 1
+          ? [rawFiltered[variantIdx % rawFiltered.length], ...rawFiltered.filter((_, i) => i !== variantIdx % rawFiltered.length)]
+          : rawFiltered;
+      const combined = seqLines.join('; ').replace(/\s+/g, ' ').trim();
+      return combined.length > maxCap ? combined.slice(0, maxCap - 3).trim() + '...' : combined;
+    }
+
+    const nonDialogue = rawFiltered.filter((l) => !/\?\s*$/.test(l) || l.length >= 45);
+    const pool = nonDialogue.length >= 3 ? nonDialogue : rawFiltered;
+
+    const lineTokenSets = pool.map((line) => new Set(tokenizeTitleKeywords(line)));
+    const termFreq = new Map();
+    for (let i = 0; i < lineTokenSets.length; i++) {
+      lineTokenSets[i].forEach((tok) => {
+        termFreq.set(tok, (termFreq.get(tok) || 0) + 1);
+      });
+    }
+
+    const scoreLine = (line, idx) => {
+      let score = 0;
+      if (line.length >= 35 && line.length <= 125) score += 4;
+      else if (line.length > 125) score += 2;
+      else score += 1;
+
+      const tokens = Array.from(lineTokenSets[idx] || []);
+      const ubiquitousCutoff = Math.max(4, Math.floor(pool.length * 0.35));
+      let tfSum = 0;
+      for (let t = 0; t < tokens.length; t++) {
+        const freq = termFreq.get(tokens[t]) || 0;
+        if (freq > ubiquitousCutoff) {
+          tfSum += 0.1;
+        } else if (freq >= 2) {
+          tfSum += Math.min(freq, 4) * 1.6;
+        } else {
+          tfSum += 0.15;
+        }
+      }
+      score += tfSum / Math.max(1, Math.sqrt(tokens.length + 1));
+
+      if (/\d/.test(line)) score += 3;
+      if (
+        /\b(?:benchmarks?|architectures?|systems?|models?|protocols?|experiments?|analys[ei]s|methods?|results?|summary|conclusions?|efficiency|latency|batter(?:y|ies)|chips?|quantum|algorithms?|diffusion|simulations?|shaders?|solvers?|consensus|procedural|throughput|thermal|aerogel|silica|percent|%|°C|ms|GHz|FPS|GPU|WebGPU|Wh\/kg)\b/i.test(
+          line
+        )
+      ) {
+        score += 4;
+      }
+      if (
+        /\b(?:overall|in\s+summary|in\s+conclusion|confirm(?:s|ed|ing)?|demonstrat(?:e|es|ed|ing)|outperform(?:s|ed|ing)?|synthesiz(?:e|es|ed|ing)|comput(?:e|es|ing)|achiev(?:e|es|ed|ing)|reduc(?:e|es|ed|ing)|combin(?:e|es|ed|ing)|compar(?:e|es|ed|ing))\b/i.test(
+          line
+        )
+      ) {
+        score += 3;
+      }
+      if (idx === 0 && pool.length >= 6) {
+        score -= 1.5;
+      }
+      if (
+        /\b(?:I'm|I was|you guys|gonna|wanna|kinda|literally|basically|honestly|yeah|haha|dude|bro|wow|look at|crazy|insane)\b/i.test(
+          line
+        )
+      ) {
+        score -= 5;
+      }
+      if (/[?!]$/.test(line)) score -= 3;
+      return score;
+    };
+
+    const scores = pool.map((line, i) => scoreLine(line, i));
+    const regionCount = 3;
+    const candidatePool = [];
+
+    let anchorIdx = 0;
+    for (let i = 1; i < scores.length; i++) {
+      if (scores[i] > scores[anchorIdx]) anchorIdx = i;
+    }
+    candidatePool.push(anchorIdx);
+
+    for (let r = 0; r < regionCount; r++) {
+      const start = Math.floor((r * pool.length) / regionCount);
+      const end = Math.max(start + 1, Math.floor(((r + 1) * pool.length) / regionCount));
+      let bestIdx = start;
+      for (let i = start; i < end; i++) {
+        if (scores[i] > scores[bestIdx]) bestIdx = i;
+      }
+      if (!candidatePool.includes(bestIdx)) candidatePool.push(bestIdx);
+    }
+
+    candidatePool.sort((a, b) => scores[b] - scores[a] || a - b);
+
+    let orderedCandidates = candidatePool;
+    if (variantIdx > 0 && pool.length > 1) {
+      const fullRanked = pool
+        .map((_, i) => i)
+        .sort((a, b) => scores[b] - scores[a] || a - b);
+      const merged = [...candidatePool];
+      for (const idx of fullRanked) {
+        if (!merged.includes(idx)) merged.push(idx);
+      }
+      const anchorOffset = variantIdx % merged.length;
+      orderedCandidates = [merged[anchorOffset], ...merged.filter((_, i) => i !== anchorOffset)];
+    }
+
+    const jaccardSimilarity = (aIdx, bIdx) => {
+      const aSet = lineTokenSets[aIdx];
+      const bSet = lineTokenSets[bIdx];
+      if (!aSet || !bSet || (aSet.size === 0 && bSet.size === 0)) return 0;
+      let inter = 0;
+      aSet.forEach((tok) => {
+        if (bSet.has(tok)) inter++;
+      });
+      const union = aSet.size + bSet.size - inter;
+      return union > 0 ? inter / union : 0;
+    };
+
+    const acceptedIndices = [];
+    let packedLength = 0;
+    for (const idx of orderedCandidates) {
+      const candidate = pool[idx];
+      const isRedundant = acceptedIndices.some(
+        (prevIdx) =>
+          pool[prevIdx].toLowerCase() === candidate.toLowerCase() || jaccardSimilarity(prevIdx, idx) >= 0.55
       );
-    if (!cleanLines.length) return '';
-    const combined = cleanLines.slice(0, 3).join('; ').replace(/\s+/g, ' ').trim();
-    return combined.length > 145 ? combined.slice(0, 142).trim() + '...' : combined;
+      if (isRedundant) continue;
+      const projectedLen = packedLength === 0 ? candidate.length : packedLength + 2 + candidate.length;
+      if (acceptedIndices.length === 0 || projectedLen <= maxCap) {
+        acceptedIndices.push(idx);
+        packedLength = projectedLen;
+        if (acceptedIndices.length >= 3) break;
+      }
+    }
+
+    if (variantIdx === 0) {
+      acceptedIndices.sort((a, b) => a - b);
+    }
+
+    let combined = '';
+    for (const idx of acceptedIndices) {
+      const clause = pool[idx];
+      const next = combined ? `${combined}; ${clause}` : clause;
+      if (next.length <= maxCap) {
+        combined = next;
+      } else if (!combined) {
+        combined = clause.slice(0, maxCap - 3).trim() + '...';
+        break;
+      } else {
+        break;
+      }
+    }
+    return combined.length > maxCap ? combined.slice(0, maxCap - 3).trim() + '...' : combined;
   }
 
   function dedupeAdjacentTitleDuplicate(titleText) {
@@ -4863,6 +7121,80 @@
     return cleaned.length >= 35;
   }
 
+  function isWatchHtmlTaggedAiGenerated(html) {
+    const src = String(html || '');
+    if (!src) return false;
+    if (/"containsSyntheticMedia"\s*:\s*true/i.test(src)) return true;
+    if (/"isAiGenerated"\s*:\s*true/i.test(src)) return true;
+    if (/AI:\s*Content was made with AI/i.test(src)) return true;
+    if (/Altered or synthetic content/i.test(src)) return true;
+    if (/Sound or visuals were significantly edited or digitally generated/i.test(src)) return true;
+    return false;
+  }
+
+  function hasAiMadeBadgeInRoot(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return false;
+    const selector = [
+      'badge-shape',
+      'yt-metadata-badge-renderer',
+      'yt-badge-supported-renderer',
+      'ytd-badge-supported-renderer',
+      'yt-badge-view-model',
+      '.ytBadgeShapeHost',
+      '.ytBadgeSupportedRendererHost',
+      '.ytMetadataBadgeRendererHost',
+      '.badge-shape-wiz',
+      '[aria-label*="made with AI" i]',
+      '[aria-label*="synthetic content" i]'
+    ].join(', ');
+    const nodes = rootEl.querySelectorAll(selector);
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (!el) continue;
+      if (
+        typeof el.closest === 'function' &&
+        el.closest('#yt-ai-summary-host, [data-ytais-item], .yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-music-exempt-icon, .yt-win-title-switch-btn, .yt-win-title-regen-btn, .yt-ai-synthetic-thumb-label, .cbShowOriginal, .cbTitleButton')
+      ) {
+        continue;
+      }
+      const aria = String(el.getAttribute?.('aria-label') || '').trim();
+      if (
+        /^AI\s*:\s*Content was made with AI/i.test(aria) ||
+        /\bContent was made with AI\b/i.test(aria) ||
+        /\bAltered or synthetic content\b/i.test(aria) ||
+        /\b(?:made|generated|created)\s+with\s+AI\b/i.test(aria)
+      ) {
+        return true;
+      }
+      const tag = String(el.tagName || '').toLowerCase();
+      const isBadgeEl =
+        tag === 'badge-shape' ||
+        tag === 'yt-metadata-badge-renderer' ||
+        el.classList?.contains?.('ytBadgeShapeHost') ||
+        el.classList?.contains?.('ytMetadataBadgeRendererHost');
+      if (isBadgeEl) {
+        const badgeTxtEl = el.querySelector?.('.ytBadgeShapeText, .badge-shape-wiz__text, .badge-shape__text');
+        const badgeTxt = String(badgeTxtEl ? badgeTxtEl.textContent : el.textContent || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (/^AI$/i.test(badgeTxt)) {
+          if (
+            /\bAI\b/i.test(aria) ||
+            tag === 'yt-metadata-badge-renderer' ||
+            Boolean(
+              el.closest?.(
+                'yt-metadata-badge-renderer, ytd-badge-supported-renderer, yt-badge-supported-renderer, .ytMetadataBadgeRendererHost, .ytBadgeSupportedRendererHost, .ytBadgeSupportedRendererBadgeShape'
+              )
+            )
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   function extractWatchMetadataFromPlayerData(playerData) {
     const vd = playerData?.videoDetails || {};
     const mf = playerData?.microformat?.playerMicroformatRenderer || {};
@@ -4872,7 +7204,13 @@
     const keywords = Array.isArray(vd.keywords)
       ? vd.keywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 15)
       : [];
-    return { title, shortDescription, author, keywords };
+    const isAiGenerated = Boolean(
+      vd.containsSyntheticMedia === true ||
+        mf.containsSyntheticMedia === true ||
+        vd.isAiGenerated === true ||
+        mf.isAiGenerated === true
+    );
+    return { title, shortDescription, author, keywords, isAiGenerated };
   }
 
   function extractWatchMetadataFromHtml(html) {
@@ -4884,13 +7222,15 @@
       keywords: [],
       visitorData: '',
       innertubeApiKey: '',
-      clientVersion: ''
+      clientVersion: '',
+      isAiGenerated: false
     };
     if (!src) return empty;
 
     const visitorData = /"VISITOR_DATA"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
     const innertubeApiKey = /"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
     const clientVersion = /"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
+    let isAiGenerated = isWatchHtmlTaggedAiGenerated(src);
 
     let title = '';
     let shortDescription = '';
@@ -4933,6 +7273,9 @@
             keywords = Array.isArray(parsed.keywords)
               ? parsed.keywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 15)
               : [];
+            if (parsed.containsSyntheticMedia === true || parsed.isAiGenerated === true) {
+              isAiGenerated = true;
+            }
             if (title || shortDescription || author) break;
           }
         } catch (_) {
@@ -4964,7 +7307,8 @@
       keywords,
       visitorData,
       innertubeApiKey,
-      clientVersion
+      clientVersion,
+      isAiGenerated
     };
   }
 
@@ -4982,7 +7326,7 @@
     const isFactEligible = (m) => {
       const lower = String(m || '').trim().toLowerCase();
       if (!lower) return false;
-      return !/(?:ask|transcribe|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm)/.test(lower);
+      return !/(?:ask|transcribe|translate|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm|decision-)/.test(lower);
     };
 
     const orderedBase = [];
@@ -5019,7 +7363,7 @@
     }
 
     const discovered = avail
-      .filter((m) => /^gemini-/i.test(m) && isFactEligible(m) && !resolved.includes(m))
+      .filter((m) => /^(?:gemini|gemma)-/i.test(m) && isFactEligible(m) && !resolved.includes(m))
       .sort((a, b) => {
         const rank = (name) => {
           const lower = name.toLowerCase();
@@ -5312,6 +7656,7 @@
   function mergeWatchMetadata(videoId, nextMeta) {
     if (!videoId || !nextMeta || typeof nextMeta !== 'object') return;
     const prev = watchMetadataCache.get(videoId) || {};
+    const isAiGenerated = Boolean(nextMeta.isAiGenerated || prev.isAiGenerated);
     watchMetadataCache.set(videoId, {
       title: nextMeta.title || prev.title || '',
       shortDescription: nextMeta.shortDescription || prev.shortDescription || '',
@@ -5319,8 +7664,12 @@
       keywords: (Array.isArray(nextMeta.keywords) && nextMeta.keywords.length > 0 ? nextMeta.keywords : prev.keywords) || [],
       visitorData: nextMeta.visitorData || prev.visitorData || '',
       innertubeApiKey: nextMeta.innertubeApiKey || prev.innertubeApiKey || '',
-      clientVersion: nextMeta.clientVersion || prev.clientVersion || ''
+      clientVersion: nextMeta.clientVersion || prev.clientVersion || '',
+      isAiGenerated
     });
+    if (isAiGenerated) {
+      setVideoAiMadeTag(videoId, true);
+    }
   }
 
   function deleteCachedVideo(videoId) {
@@ -5334,7 +7683,177 @@
       }
     }
     GM_deleteValue('pod:' + videoId);
+    GM_deleteValue('chat:' + videoId);
     GM_setValue('cache_index', index);
+  }
+
+  const MAX_CHAT_CACHE = 100;
+  function readFollowUpChatHistory(videoId) {
+    if (!videoId) return [];
+    const raw = GM_getValue('chat:' + videoId, []);
+    if (!Array.isArray(raw)) return [];
+    return normalizeFollowUpTurnsList(raw);
+  }
+
+  function saveFollowUpChatHistory(videoId, turns) {
+    if (!videoId) return [];
+    const normalized = normalizeFollowUpTurnsList(turns);
+    const rawIdx = GM_getValue('chat_index', {});
+    const index = rawIdx && typeof rawIdx === 'object' && !Array.isArray(rawIdx) ? Object.assign({}, rawIdx) : {};
+    if (normalized.length === 0) {
+      GM_deleteValue('chat:' + videoId);
+      if (videoId in index) {
+        delete index[videoId];
+        GM_setValue('chat_index', index);
+      }
+      return [];
+    }
+    GM_setValue('chat:' + videoId, normalized);
+    index[videoId] = Date.now();
+    const entries = Object.entries(index);
+    if (entries.length > MAX_CHAT_CACHE) {
+      entries.sort((a, b) => a[1] - b[1]);
+      let rem = entries.length;
+      for (const [oldId] of entries) {
+        if (rem <= MAX_CHAT_CACHE) break;
+        if (oldId === videoId) continue;
+        delete index[oldId];
+        GM_deleteValue('chat:' + oldId);
+        rem--;
+      }
+    }
+    GM_setValue('chat_index', index);
+    return normalized;
+  }
+
+  function getTranscribeModel() {
+    const val = String(GM_getValue('transcribe_model', CONFIG.transcribeModel) || '').trim();
+    return FREE_TRANSCRIBE_MODELS.includes(val) ? val : CONFIG.transcribeModel;
+  }
+
+  function setTranscribeModel(modelId) {
+    const clean = FREE_TRANSCRIBE_MODELS.includes(String(modelId || '').trim())
+      ? String(modelId).trim()
+      : CONFIG.transcribeModel;
+    GM_setValue('transcribe_model', clean);
+    if (shadowRoot) {
+      shadowRoot.querySelectorAll('.yt-transcribe-model-select').forEach((sel) => {
+        if (sel.value !== clean) sel.value = clean;
+      });
+    }
+    return clean;
+  }
+
+  function getTranslatedTranscriptEnabled() {
+    return GM_getValue('translated_transcript_enabled', false) === true;
+  }
+
+  function setTranslatedTranscriptEnabled(val) {
+    const enabled = Boolean(val);
+    GM_setValue('translated_transcript_enabled', enabled);
+    if (shadowRoot) {
+      shadowRoot.querySelectorAll('.yt-translated-transcript-checkbox').forEach((cb) => {
+        cb.checked = enabled;
+      });
+    }
+    return enabled;
+  }
+
+  function getTranslateTargetLang() {
+    return normalizeOutputLanguage(GM_getValue('translate_target_lang', 'Spanish'));
+  }
+
+  function setTranslateTargetLang(lang) {
+    const clean = normalizeOutputLanguage(lang);
+    GM_setValue('translate_target_lang', clean);
+    if (shadowRoot) {
+      shadowRoot.querySelectorAll('.yt-translate-lang-select, .yt-translate-default-lang-select').forEach((sel) => {
+        if (sel.value !== clean) sel.value = clean;
+      });
+    }
+    return clean;
+  }
+
+  function getTranslateModel() {
+    const val = String(GM_getValue('translate_model', CONFIG.translateModel) || '').trim();
+    return FREE_TRANSLATE_MODELS.includes(val) ? val : CONFIG.translateModel;
+  }
+
+  function setTranslateModel(modelId) {
+    const clean = FREE_TRANSLATE_MODELS.includes(String(modelId || '').trim())
+      ? String(modelId).trim()
+      : CONFIG.translateModel;
+    GM_setValue('translate_model', clean);
+    if (shadowRoot) {
+      shadowRoot.querySelectorAll('.yt-translate-model-select').forEach((sel) => {
+        if (sel.value !== clean) sel.value = clean;
+      });
+    }
+    return clean;
+  }
+
+  function getSelectedTtsModel() {
+    const val = String(GM_getValue('tts_model', CONFIG.ttsModel) || '').trim();
+    return FREE_TTS_MODELS.includes(val) ? val : CONFIG.ttsModel;
+  }
+
+  function setSelectedTtsModel(modelId) {
+    const clean = FREE_TTS_MODELS.includes(String(modelId || '').trim())
+      ? String(modelId).trim()
+      : CONFIG.ttsModel;
+    GM_setValue('tts_model', clean);
+    if (shadowRoot) {
+      shadowRoot.querySelectorAll('.yt-tts-model-select').forEach((sel) => {
+        if (sel.value !== clean) sel.value = clean;
+      });
+    }
+    return clean;
+  }
+
+  function getCustomVoiceProfiles() {
+    return normalizeCustomVoiceProfiles(GM_getValue('custom_voice_profiles', []));
+  }
+
+  function setCustomVoiceProfiles(list) {
+    const clean = normalizeCustomVoiceProfiles(list);
+    GM_setValue('custom_voice_profiles', clean);
+    for (const win of getOpenWindows()) {
+      if (win.ttsVoiceSelect) win.populateTtsVoices(win.ttsVoiceSelect);
+    }
+    return clean;
+  }
+
+  function getLiveFollowUpModel() {
+    const val = String(GM_getValue('live_followup_model', CONFIG.liveModel) || '').trim();
+    return FREE_LIVE_MODELS.includes(val) ? val : CONFIG.liveModel;
+  }
+
+  function setLiveFollowUpModel(modelId) {
+    const clean = FREE_LIVE_MODELS.includes(String(modelId || '').trim())
+      ? String(modelId).trim()
+      : CONFIG.liveModel;
+    GM_setValue('live_followup_model', clean);
+    if (shadowRoot) {
+      shadowRoot.querySelectorAll('.yt-live-model-select, .yt-live-followup-model-select').forEach((sel) => {
+        if (sel.value !== clean) sel.value = clean;
+      });
+    }
+    return clean;
+  }
+
+  function getDecisionCoordinatorEnabled() {
+    return GM_getValue('decision_coordinator_enabled', true) !== false;
+  }
+
+  function setDecisionCoordinatorEnabled(val) {
+    const enabled = Boolean(val);
+    GM_setValue('decision_coordinator_enabled', enabled);
+    if (shadowRoot) {
+      shadowRoot.querySelectorAll('.yt-opt-decision-coordinator-checkbox').forEach((cb) => {
+        cb.checked = enabled;
+      });
+    }
+    return enabled;
   }
 
   function readPodcastEpisode(videoId) {
@@ -5459,6 +7978,7 @@
     }
     GM_setValue('alt_title_index', {});
     altTitlesMemoryCache.clear();
+    aiMadeMemoryCache.clear();
     for (const card of document.querySelectorAll('[data-ytais-processed="true"]')) {
       delete card._aiTitle;
     }
@@ -5487,6 +8007,15 @@
     setContinueAudioOnMinimize(true);
     GM_deleteValue('podcast_default_hosts');
     setVoiceInputEngine('browser');
+    setTranscribeModel(CONFIG.transcribeModel);
+    setTranslatedTranscriptEnabled(false);
+    setTranslateTargetLang('Spanish');
+    setTranslateModel(CONFIG.translateModel);
+    setSelectedTtsModel(CONFIG.ttsModel);
+    GM_deleteValue('custom_voice_profiles');
+    setLiveFollowUpModel(CONFIG.liveModel);
+    setDecisionCoordinatorEnabled(true);
+    resetDecisionCoordinatorSession();
     setFollowAlongLock(true);
     setLastTtsVoice(CONFIG.defaultTtsVoice || 'ai:Kore');
     setLastTtsRate(1.0);
@@ -5500,6 +8029,173 @@
       refreshAllFeedCardTitles();
     }
     updateDockHistoryTab();
+  }
+
+  function buildUserscriptSettingsSnapshot() {
+    const opts = getGlobalOpts();
+    return {
+      appThemeMode: getAppThemeMode(),
+      uiAccentColor: getUiAccentColor(),
+      uiFormatting: getUiFormattingPrefs(),
+      genFormatting: getGeneratedTextPrefs(),
+      defaultReadabilityTheme: getLastReadabilityTheme(),
+      syncYouTubeTheme: getLastSyncYouTubeTheme(),
+      defaultSummaryModel: getLastModel(),
+      defaultSummarySource: getLastSource(),
+      summaryPersona: getDefaultSummaryPersona(),
+      outputLanguage: getOutputLanguage(),
+      autoStartSummary: getAutoStart(),
+      decisionCoordinatorEnabled: getDecisionCoordinatorEnabled(),
+      translateModel: getTranslateModel(),
+      translateTargetLang: getTranslateTargetLang(),
+      liveFollowUpModel: getLiveFollowUpModel(),
+      summaryDefaults: {
+        transcriptMode: opts.transcriptMode === 'deep' ? 'deep' : 'fast',
+        fc: opts.fc !== false,
+        autoFactCheck: opts.autoFactCheck !== false,
+        src: opts.src !== false,
+        img: opts.img !== false,
+        gen: Boolean(opts.gen),
+        gsearch: Boolean(opts.gsearch),
+        gmaps: Boolean(opts.gmaps),
+        code: Boolean(opts.code),
+        fallback: opts.fallback !== false,
+        txFallback: opts.txFallback !== false,
+        think: opts.think || '',
+        mres: opts.mres || '',
+        retries: typeof opts.retries === 'number' ? opts.retries : 2,
+        factModel: opts.factModel || '',
+        imgModel: opts.imgModel || FREE_IMAGE_MODELS[0],
+        imgAspect: opts.imgAspect || ''
+      },
+      altTitleMode: getAltTitleMode(),
+      channelTitleRules: getChannelTitleRules(),
+      defaultPodcastHostCount: getDefaultPodcastHostCount(),
+      defaultPodcastHosts: getDefaultPodcastHostsConfig(),
+      podcastSynthesisMode: getPodcastSynthesisMode(),
+      defaultPodcastRate: getPodcastDefaultRate(),
+      continueAudioOnMinimize: getContinueAudioOnMinimize(),
+      followAlong: getFollowAlongLock(),
+      defaultSkipSilence: opts.skipSilence !== false,
+      voiceInputEngine: getVoiceInputEngine(),
+      transcribeModel: getTranscribeModel(),
+      translatedTranscriptEnabled: getTranslatedTranscriptEnabled(),
+      selectedTtsModel: getSelectedTtsModel(),
+      defaultTtsVoice: getLastTtsVoice(),
+      defaultTtsRate: getLastTtsRate(),
+      defaultTtsPitch: getLastTtsPitch(),
+      defaultTtsVolume: getLastTtsVolume(),
+      customVoiceProfiles: getCustomVoiceProfiles(),
+      showHistoryBottomTab: getShowHistoryBottomTab(),
+      historyPageScope: getHistoryPageScope(),
+      historyTabVisibility: getHistoryTabVisibility(),
+      customModels: getCustomModels(),
+      apiKeys: getStoredKeys(),
+      lastKeyId: getLastKeyId()
+    };
+  }
+
+  function exportUserscriptSettings(options = {}) {
+    const includeApiKeys = Boolean(options.includeApiKeys);
+    return buildSettingsExportPayload(buildUserscriptSettingsSnapshot(), {
+      includeApiKeys,
+      appVersion: '2.12.0'
+    });
+  }
+
+  function importUserscriptSettings(rawInput) {
+    const parsed = parseSettingsImportPayload(rawInput);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error };
+    }
+    const s = parsed.settings;
+
+    if (s.customModels !== undefined) {
+      GM_setValue('customModels', s.customModels);
+    }
+    if (s.appThemeMode !== undefined) setAppThemeMode(s.appThemeMode);
+    if (s.uiAccentColor !== undefined) setUiAccentColor(s.uiAccentColor);
+    if (s.uiFormatting !== undefined) setUiFormattingPrefs(s.uiFormatting);
+    if (s.genFormatting !== undefined) setGeneratedTextPrefs(s.genFormatting);
+    if (s.defaultReadabilityTheme !== undefined) setLastReadabilityTheme(s.defaultReadabilityTheme);
+    if (s.syncYouTubeTheme !== undefined) setLastSyncYouTubeTheme(s.syncYouTubeTheme);
+
+    if (s.defaultSummaryModel !== undefined) setLastModel(s.defaultSummaryModel);
+    if (s.defaultSummarySource !== undefined) setLastSource(s.defaultSummarySource);
+    if (s.summaryPersona !== undefined) setDefaultSummaryPersona(s.summaryPersona);
+    if (s.outputLanguage !== undefined) setOutputLanguage(s.outputLanguage);
+    if (s.autoStartSummary !== undefined) setAutoStart(s.autoStartSummary);
+    if (s.decisionCoordinatorEnabled !== undefined) {
+      setDecisionCoordinatorEnabled(s.decisionCoordinatorEnabled);
+      if (s.decisionCoordinatorEnabled) resetDecisionCoordinatorSession();
+    }
+    if (s.translateModel !== undefined) setTranslateModel(s.translateModel);
+    if (s.translateTargetLang !== undefined) setTranslateTargetLang(s.translateTargetLang);
+    if (s.liveFollowUpModel !== undefined) setLiveFollowUpModel(s.liveFollowUpModel);
+
+    if (s.summaryDefaults !== undefined || s.defaultSkipSilence !== undefined) {
+      const nextOpts = Object.assign({}, getGlobalOpts(), s.summaryDefaults || {});
+      if (s.defaultSkipSilence !== undefined) {
+        nextOpts.skipSilence = s.defaultSkipSilence;
+      }
+      saveGlobalOpts(nextOpts);
+    }
+
+    if (s.altTitleMode !== undefined) setAltTitleMode(s.altTitleMode);
+    if (s.channelTitleRules !== undefined) {
+      GM_setValue('channel_title_rules', s.channelTitleRules);
+    }
+
+    if (s.defaultPodcastHostCount !== undefined) {
+      setDefaultPodcastHostCount(s.defaultPodcastHostCount);
+    }
+    if (s.defaultPodcastHosts !== undefined) {
+      setDefaultPodcastHostsConfig(s.defaultPodcastHosts);
+    }
+    if (s.podcastSynthesisMode !== undefined) setPodcastSynthesisMode(s.podcastSynthesisMode);
+    if (s.defaultPodcastRate !== undefined) setPodcastDefaultRate(s.defaultPodcastRate);
+    if (s.continueAudioOnMinimize !== undefined) setContinueAudioOnMinimize(s.continueAudioOnMinimize);
+
+    if (s.followAlong !== undefined) setFollowAlongLock(s.followAlong);
+    if (s.voiceInputEngine !== undefined) setVoiceInputEngine(s.voiceInputEngine);
+    if (s.transcribeModel !== undefined) setTranscribeModel(s.transcribeModel);
+    if (s.translatedTranscriptEnabled !== undefined) {
+      setTranslatedTranscriptEnabled(s.translatedTranscriptEnabled);
+    }
+    if (s.selectedTtsModel !== undefined) setSelectedTtsModel(s.selectedTtsModel);
+    if (s.defaultTtsVoice !== undefined) setLastTtsVoice(s.defaultTtsVoice);
+    if (s.defaultTtsRate !== undefined) setLastTtsRate(s.defaultTtsRate);
+    if (s.defaultTtsPitch !== undefined) setLastTtsPitch(s.defaultTtsPitch);
+    if (s.defaultTtsVolume !== undefined) setLastTtsVolume(s.defaultTtsVolume);
+    if (s.customVoiceProfiles !== undefined) setCustomVoiceProfiles(s.customVoiceProfiles);
+
+    if (s.showHistoryBottomTab !== undefined) setShowHistoryBottomTab(s.showHistoryBottomTab);
+    if (s.historyPageScope !== undefined) setHistoryPageScope(s.historyPageScope);
+    if (s.historyTabVisibility !== undefined) setHistoryTabVisibility(s.historyTabVisibility);
+
+    let importedKeysCount = 0;
+    if (parsed.hasApiKeys) {
+      const mergedKeys = mergeImportedApiKeys(getStoredKeys(), parsed.apiKeys);
+      saveStoredKeys(mergedKeys);
+      if (parsed.lastKeyId && mergedKeys.some((k) => k.id === parsed.lastKeyId)) {
+        setLastKeyId(parsed.lastKeyId);
+      }
+      importedKeysCount = parsed.apiKeys.length;
+    }
+
+    if (typeof refreshAllFeedCardTitles === 'function') {
+      refreshAllFeedCardTitles();
+    }
+    updateDockHistoryTab();
+    if (typeof applyShadowAppTheme === 'function') {
+      applyShadowAppTheme();
+    }
+
+    return {
+      ok: true,
+      importedCount: parsed.appliedKeys.length,
+      importedKeysCount
+    };
   }
 
   // --- MODEL AVAILABILITY CHECK ---
@@ -5577,7 +8273,326 @@
     return reqPromise;
   }
 
-  // --- GEMINI API CALLS & ERROR FORMATTING ---
+  // --- GEMINI API CALLS, COORDINATOR & ERROR FORMATTING ---
+  let decisionCoordinatorSessionUnavailable = false;
+  let decisionCoordinatorSessionReason = '';
+
+  function isDecisionCoordinatorAvailable() {
+    return getDecisionCoordinatorEnabled() && !decisionCoordinatorSessionUnavailable;
+  }
+
+  function resetDecisionCoordinatorSession() {
+    decisionCoordinatorSessionUnavailable = false;
+    decisionCoordinatorSessionReason = '';
+    if (typeof dearrowDecisionCache !== 'undefined' && dearrowDecisionCache?.clear) {
+      dearrowDecisionCache.clear();
+    }
+  }
+
+  function getDecisionCoordinatorSessionStatus() {
+    const enabled = getDecisionCoordinatorEnabled();
+    return {
+      enabled,
+      available: enabled && !decisionCoordinatorSessionUnavailable,
+      unavailableForSession: decisionCoordinatorSessionUnavailable,
+      reason: decisionCoordinatorSessionReason
+    };
+  }
+
+  function callDecisionsRaw(key, body, timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      const url = 'https://generativelanguage.googleapis.com/v1beta/decisions';
+      GM_xmlhttpRequest({
+        method: 'POST',
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key
+        },
+        data: JSON.stringify(body),
+        timeout: timeoutMs,
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300) {
+            try {
+              resolve(JSON.parse(res.responseText));
+            } catch (_) {
+              reject(new Error('Invalid JSON from Decisions API'));
+            }
+          } else {
+            reject(apiError(res.status, res.responseText));
+          }
+        },
+        ontimeout: () => reject(new Error('gemini-decision-1 timed out')),
+        onerror: (err) => reject(new Error('gemini-decision-1 network error: ' + (err.error || 'failed')))
+      });
+    });
+  }
+
+  async function coordinateWithDecisionModel(task, candidates, keyObj, criteria = {}) {
+    const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
+    if (list.length <= 1 || !isDecisionCoordinatorAvailable() || !keyObj?.key) {
+      return {
+        chosenModel: list[0] || CONFIG.defaultModel,
+        orderedCandidates: list,
+        usedCoordinator: false,
+        revertedToLadder: decisionCoordinatorSessionUnavailable,
+        revertedReason: decisionCoordinatorSessionReason
+      };
+    }
+
+    try {
+      const body = buildDecisionRequestBody(task, list, criteria);
+      const res = await callDecisionsRaw(keyObj.key, body, 8000);
+      const chosen = parseDecisionChoice(res, list) || list[0];
+      const ordered = [chosen, ...list.filter((c) => c !== chosen)];
+      return {
+        chosenModel: chosen,
+        orderedCandidates: ordered,
+        usedCoordinator: true,
+        revertedToLadder: false,
+        revertedReason: ''
+      };
+    } catch (err) {
+      decisionCoordinatorSessionUnavailable = true;
+      decisionCoordinatorSessionReason = err?.message || 'Decisions API unavailable';
+      if (CONFIG.debug) {
+        console.warn('[YTAIS] gemini-decision-1 unavailable for this session, reverting to model ladder:', decisionCoordinatorSessionReason);
+      }
+      return {
+        chosenModel: list[0],
+        orderedCandidates: list,
+        usedCoordinator: false,
+        revertedToLadder: true,
+        revertedReason: decisionCoordinatorSessionReason
+      };
+    }
+  }
+
+  const MAX_DEARROW_DECISION_CACHE = 400;
+  const dearrowDecisionCache = new Map();
+  const dearrowDecisionInflight = new Map();
+
+  function pickBestActiveKey() {
+    const keys = getStoredKeys().filter((k) => k && k.key);
+    if (!keys.length) return null;
+    const lastId = typeof getLastKeyId === 'function' ? getLastKeyId() : '';
+    return (lastId && keys.find((k) => k.id === lastId)) || keys[0] || null;
+  }
+
+  function makeDeArrowComparisonKey(originalTitle, dearrowTitle) {
+    const o = String(originalTitle || '').replace(/\s+/g, ' ').trim();
+    const d = String(dearrowTitle || '').replace(/\s+/g, ' ').trim();
+    return `${o}|||${d}`;
+  }
+
+  function hasComparableDeArrowOriginal(scopeEl, classification, rawAttrTitle = '') {
+    if (!classification || !classification.hasDeArrowTitle) return false;
+    const domInfo = classification.domInfo;
+    if (
+      classification.reason === 'custom_title_active' ||
+      classification.reason === 'custom_title_toggled_original'
+    ) {
+      if (
+        domInfo?.cbCustomTitleEl &&
+        domInfo?.originalTitleEl &&
+        domInfo.originalTitleEl !== domInfo.cbCustomTitleEl
+      ) {
+        return true;
+      }
+      if (rawAttrTitle && classification.detectedDeArrowTitle) {
+        return true;
+      }
+    }
+    if (
+      domInfo?.explicitDeArrowTitleAttr &&
+      domInfo.explicitDeArrowTitleAttr.toLowerCase() !== 'true' &&
+      Boolean(classification.detectedOriginalTitle || rawAttrTitle)
+    ) {
+      return true;
+    }
+    if (scopeEl?._hasComparableDearrowPair) {
+      return true;
+    }
+    const orig = String(scopeEl?._originalTitle || classification.detectedOriginalTitle || '').trim();
+    const da = String(scopeEl?._dearrowTitle || classification.detectedDeArrowTitle || '').trim();
+    if (orig && da && orig !== da) {
+      return true;
+    }
+    return false;
+  }
+
+  function getCachedDeArrowComparison(originalTitle, dearrowTitle) {
+    if (!originalTitle || !dearrowTitle) return null;
+    const key = makeDeArrowComparisonKey(originalTitle, dearrowTitle);
+    return dearrowDecisionCache.has(key) ? dearrowDecisionCache.get(key) : null;
+  }
+
+  async function compareDeArrowWithDecisionModel(originalTitle, dearrowTitle, keyObj = null) {
+    const rawOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
+    const rawDa = String(dearrowTitle || '').replace(/\s+/g, ' ').trim();
+    if (!rawOrig || !rawDa) {
+      return {
+        verdict: 'DISTINCT_DEARROW_TITLE',
+        sameAsOriginal: false,
+        usedCoordinator: false,
+        revertedToLadder: false
+      };
+    }
+    const key = makeDeArrowComparisonKey(rawOrig, rawDa);
+    if (dearrowDecisionCache.has(key)) {
+      return dearrowDecisionCache.get(key);
+    }
+
+    const detSame = isDeArrowTitleSameAsOriginal(rawOrig, rawDa);
+    const activeKey = keyObj || pickBestActiveKey();
+    if (!isDecisionCoordinatorAvailable() || !activeKey?.key) {
+      return {
+        verdict: detSame ? 'SAME_FORMATTED_COPY' : 'DISTINCT_DEARROW_TITLE',
+        sameAsOriginal: detSame,
+        usedCoordinator: false,
+        revertedToLadder: decisionCoordinatorSessionUnavailable,
+        revertedReason: decisionCoordinatorSessionReason
+      };
+    }
+
+    if (dearrowDecisionInflight.has(key)) {
+      return dearrowDecisionInflight.get(key);
+    }
+
+    const pending = (async () => {
+      try {
+        const body = buildDeArrowComparisonDecisionBody(rawOrig, rawDa, {
+          coordinator_model: DECISION_COORDINATOR_MODEL
+        });
+        const apiRes = await callDecisionsRaw(activeKey.key, body, 8000);
+        const verdict = parseDeArrowComparisonChoice(apiRes, rawOrig, rawDa);
+        const result = {
+          verdict,
+          sameAsOriginal: verdict === 'SAME_FORMATTED_COPY',
+          usedCoordinator: true,
+          revertedToLadder: false,
+          revertedReason: ''
+        };
+        if (dearrowDecisionCache.size >= MAX_DEARROW_DECISION_CACHE) {
+          const oldest = dearrowDecisionCache.keys().next().value;
+          if (oldest) dearrowDecisionCache.delete(oldest);
+        }
+        dearrowDecisionCache.set(key, result);
+        return result;
+      } catch (err) {
+        decisionCoordinatorSessionUnavailable = true;
+        decisionCoordinatorSessionReason = err?.message || 'Decisions API unavailable';
+        if (CONFIG.debug) {
+          console.warn(
+            '[YTAIS] gemini-decision-1 DeArrow comparison unavailable for this session, reverting to deterministic comparison:',
+            decisionCoordinatorSessionReason
+          );
+        }
+        const result = {
+          verdict: detSame ? 'SAME_FORMATTED_COPY' : 'DISTINCT_DEARROW_TITLE',
+          sameAsOriginal: detSame,
+          usedCoordinator: false,
+          revertedToLadder: true,
+          revertedReason: decisionCoordinatorSessionReason
+        };
+        if (dearrowDecisionCache.size >= MAX_DEARROW_DECISION_CACHE) {
+          const oldest = dearrowDecisionCache.keys().next().value;
+          if (oldest) dearrowDecisionCache.delete(oldest);
+        }
+        dearrowDecisionCache.set(key, result);
+        return result;
+      } finally {
+        dearrowDecisionInflight.delete(key);
+      }
+    })();
+
+    dearrowDecisionInflight.set(key, pending);
+    return pending;
+  }
+
+  function scheduleDeArrowDecisionCheckForCard(card, scanContext = null) {
+    if (!card || !card._hasComparableDearrowPair || !card._dearrowTitle || !card._originalTitle) return;
+    const activeKey = pickBestActiveKey();
+    if (!isDecisionCoordinatorAvailable() || !activeKey?.key) return;
+    const orig = card._originalTitle;
+    const da = card._dearrowTitle;
+    const compKey = makeDeArrowComparisonKey(orig, da);
+    if (card._ytaisDearrowCheckKey === compKey && dearrowDecisionCache.has(compKey)) return;
+    card._ytaisDearrowCheckKey = compKey;
+
+    compareDeArrowWithDecisionModel(orig, da, activeKey).then((res) => {
+      if (!card || !card.isConnected || card.dataset.ytaisMusicExempt === 'true') return;
+      if (makeDeArrowComparisonKey(card._originalTitle, card._dearrowTitle) !== compKey) return;
+      card._dearrowSameAsOriginal = Boolean(res?.sameAsOriginal);
+      card.dataset.ytaisDearrowSameAsOrig = card._dearrowSameAsOriginal ? 'true' : 'false';
+
+      const altMode = (scanContext && scanContext.altTitleMode) || getAltTitleMode();
+      const altEnabled =
+        scanContext && typeof scanContext.altTitlesEnabled === 'boolean'
+          ? scanContext.altTitlesEnabled
+          : altMode === 'on';
+      const channelName = card.dataset.ytaisChannelName || getCardChannelName(card);
+      const channelRules = (scanContext && scanContext.channelRules) || getChannelTitleRules();
+      const postDecision = resolveAutoTitleDecision({
+        altTitlesEnabled: altEnabled,
+        altTitleMode: altMode,
+        isMusic: false,
+        hasDeArrowTitle: card.dataset.ytaisDearrow === 'true',
+        dearrowSameAsOriginal: card._dearrowSameAsOriginal,
+        channelName,
+        channelRules,
+        manualOverride: null
+      });
+
+      if (postDecision.shouldAutoFetchAi) {
+        if (!card._userManualOriginal && card._currentTitleMode !== 'ai') {
+          card._ytaisAutoFetchStarted = true;
+          applyAiTitleToCard(card, false, scanContext);
+        }
+      } else if (!card._userChoseAi && card._currentTitleMode === 'ai') {
+        revertCardToNonAiTitle(card);
+      }
+    });
+  }
+
+  function scheduleDeArrowDecisionCheckForWatch(titleScope) {
+    if (!titleScope || !titleScope._hasComparableDearrowPair || !titleScope._dearrowTitle || !titleScope._originalTitle) return;
+    const activeKey = pickBestActiveKey();
+    if (!isDecisionCoordinatorAvailable() || !activeKey?.key) return;
+    const orig = titleScope._originalTitle;
+    const da = titleScope._dearrowTitle;
+    const compKey = makeDeArrowComparisonKey(orig, da);
+    if (titleScope._ytaisDearrowCheckKey === compKey && dearrowDecisionCache.has(compKey)) return;
+    titleScope._ytaisDearrowCheckKey = compKey;
+
+    compareDeArrowWithDecisionModel(orig, da, activeKey).then((res) => {
+      if (!titleScope || !titleScope.isConnected) return;
+      if (makeDeArrowComparisonKey(titleScope._originalTitle, titleScope._dearrowTitle) !== compKey) return;
+      titleScope._dearrowSameAsOriginal = Boolean(res?.sameAsOriginal);
+      titleScope.dataset.ytaisDearrowSameAsOrig = titleScope._dearrowSameAsOriginal ? 'true' : 'false';
+
+      const postDecision = resolveAutoTitleDecision({
+        altTitlesEnabled: getAltTitlesEnabled(),
+        altTitleMode: getAltTitleMode(),
+        isMusic: false,
+        hasDeArrowTitle: titleScope.dataset?.ytaisDearrow === 'true',
+        dearrowSameAsOriginal: titleScope._dearrowSameAsOriginal,
+        channelName: '',
+        channelRules: getChannelTitleRules(),
+        manualOverride: null
+      });
+
+      if (postDecision.shouldAutoFetchAi) {
+        if (!titleScope._userManualOriginal && titleScope._currentTitleMode !== 'ai') {
+          titleScope._ytaisWatchAutoFetchStarted = true;
+          applyAiTitleToWatchPage(titleScope, false);
+        }
+      } else if (!titleScope._userChoseAi && titleScope._currentTitleMode === 'ai') {
+        revertWatchPageToNonAiTitle(titleScope);
+      }
+    });
+  }
+
   function apiError(status, text) {
     let parsed = null;
     try {
@@ -5586,7 +8601,6 @@
 
     const err = new Error(parsed?.error?.message || text || `API Error ${status}`);
     err.status = status;
-    err.code = status === 429 ? 'QUOTA' : String(status);
     err.raw = text;
 
     if (parsed?.error?.details && Array.isArray(parsed.error.details)) {
@@ -5600,6 +8614,24 @@
         }
       }
     }
+
+    const cls = classifyGeminiApiError(
+      { status, message: err.message, raw: text, retryMs: err.retryMs, violations: err.violations },
+      text
+    );
+    err.kind = cls.kind;
+    err.shouldDropFileData = cls.shouldDropFileData;
+    err.shouldDropTools = cls.shouldDropTools;
+    err.shouldCooldownModel = cls.shouldCooldownModel;
+    err.friendlyMessage = cls.userFriendlyMessage;
+    err.code =
+      cls.kind === 'TOOL_LIMIT'
+        ? 'TOOL_LIMIT'
+        : cls.kind === 'RATE_LIMIT'
+          ? 'RATE_LIMIT'
+          : status === 429
+            ? 'QUOTA'
+            : String(status);
     return err;
   }
 
@@ -5632,21 +8664,28 @@
     });
   }
 
-  async function callGeminiWithDrops(model, key, makeBody, { requireTools = false, onDrop = null } = {}) {
+  async function callGeminiWithDrops(model, key, makeBody, { requireTools = false, requireFileData = false, onDrop = null } = {}) {
     let dropMediaRes = false;
     let dropThink = false;
     let dropTools = false;
+    let dropFileData = false;
 
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const body = makeBody({ dropMediaRes, dropThink, dropTools });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const body = makeBody({ dropMediaRes, dropThink, dropTools, dropFileData });
       try {
         const res = await callGeminiRaw(model, key, body);
-        return { res, dropMediaRes, dropThink, dropTools };
+        return { res, dropMediaRes, dropThink, dropTools, dropFileData };
       } catch (err) {
         const msg = String(err.message || '').toLowerCase();
         const raw = String(err.raw || '').toLowerCase();
         const combined = msg + ' ' + raw;
+        const cls = classifyGeminiApiError(err, combined);
 
+        if (!requireFileData && (err.status === 400 || cls.kind === 'VIDEO_LIMIT') && (cls.shouldDropFileData || combined.includes('file_data') || combined.includes('multimodal')) && !dropFileData) {
+          dropFileData = true;
+          if (onDrop) onDrop('video_file_data', cls.kind === 'VIDEO_LIMIT' ? 'video_limit' : 'unsupported');
+          continue;
+        }
         if (err.status === 400 && combined.includes('resolution') && !dropMediaRes) {
           dropMediaRes = true;
           if (onDrop) onDrop('mediaResolution');
@@ -5660,17 +8699,14 @@
         if (
           !dropTools &&
           !requireTools &&
-          (combined.includes('tool') ||
-            combined.includes('search') ||
-            combined.includes('ground') ||
-            combined.includes('map') ||
-            combined.includes('code') ||
-            combined.includes('function') ||
-            err.status === 429 ||
+          (cls.kind === 'TOOL_LIMIT' ||
+            cls.shouldDropTools ||
+            (err.status === 400 && (combined.includes('tool') || combined.includes('search') || combined.includes('map') || combined.includes('code') || combined.includes('function'))) ||
+            (err.status === 429 && (combined.includes('tool') || combined.includes('search') || combined.includes('ground'))) ||
             err.status === 403)
         ) {
           dropTools = true;
-          if (onDrop) onDrop('tools', err.status === 429 ? 'quota' : 'unsupported');
+          if (onDrop) onDrop('tools', err.status === 429 ? 'tool_quota' : 'unsupported');
           continue;
         }
         throw err;
@@ -7082,6 +10118,15 @@
       availableModels: available
     });
 
+    const orderedCandidates = await (async () => {
+      if (modelId || win.opts.factModel || !win.opts.fallback) return candidateModels;
+      const coord = await coordinateWithDecisionModel('fact_check', candidateModels, keyObj, {
+        hasGrounding: Boolean(win.opts.fc || win.opts.src),
+        summaryLength: String(summaryText || '').length
+      });
+      return coord.orderedCandidates && coord.orderedCandidates.length ? coord.orderedCandidates : candidateModels;
+    })();
+
     const clippedSummary = String(summaryText || '').slice(0, 30000);
     const includeClaims = Boolean(win.opts.fc || !win.opts.src);
     const includeSources = Boolean(win.opts.src || win.opts.fc);
@@ -7096,36 +10141,36 @@ SUMMARY TO CHECK:
 ${clippedSummary}
 """`;
 
-    const buildBody = (withSearch) => {
+    const buildBody = (withSearch, modelName) => {
       const b = {
         contents: [{ role: 'user', parts: [{ text: prompt }] }]
       };
-      if (withSearch) {
+      if (withSearch && !String(modelName || '').toLowerCase().startsWith('gemma-')) {
         b.tools = [{ google_search: {} }];
       }
       return b;
     };
 
     let res = null;
-    let targetModel = candidateModels[0] || CONFIG.defaultModel;
+    let targetModel = orderedCandidates[0] || CONFIG.defaultModel;
     let firstErr = null;
     let lastErr = null;
     let usedSearch = true;
-    const hasNonCooldownCandidate = candidateModels.some((m) => !isModelInCooldown(m));
+    const hasNonCooldownCandidate = orderedCandidates.some((m) => !isModelInCooldown(m));
 
-    for (const model of candidateModels) {
+    for (const model of orderedCandidates) {
       if (hasNonCooldownCandidate && isModelInCooldown(model)) {
         if (!firstErr) firstErr = new Error(`Model ${model} in cooldown`);
         continue;
       }
       try {
-        res = await callGeminiRaw(model, key, buildBody(true), 120000);
+        res = await callGeminiRaw(model, key, buildBody(true, model), 120000);
         targetModel = model;
         break;
       } catch (err) {
         if (!firstErr) firstErr = err;
         lastErr = err;
-        if (err?.status === 404 || err?.status === 429 || err?.status === 503) {
+        if (err?.shouldCooldownModel !== false && (err?.status === 404 || err?.status === 503 || err?.kind === 'QUOTA_EXHAUSTED')) {
           recordModelCooldown(model, err);
         }
         if (CONFIG.debug) {
@@ -7135,17 +10180,17 @@ ${clippedSummary}
     }
 
     // Fallback without google_search grounding tool if search tool is unavailable on key tier
-    if (!res && candidateModels.length > 0) {
+    if (!res && orderedCandidates.length > 0) {
       usedSearch = false;
-      for (const model of candidateModels.slice(0, 4)) {
+      for (const model of orderedCandidates.slice(0, 4)) {
         try {
-          res = await callGeminiRaw(model, key, buildBody(false), 90000);
+          res = await callGeminiRaw(model, key, buildBody(false, model), 90000);
           targetModel = model;
           break;
         } catch (err) {
           if (!firstErr) firstErr = err;
           lastErr = err;
-          if (err?.status === 404 || err?.status === 429 || err?.status === 503) {
+          if (err?.shouldCooldownModel !== false && (err?.status === 404 || err?.status === 503 || err?.kind === 'QUOTA_EXHAUSTED')) {
             recordModelCooldown(model, err);
           }
         }
@@ -7290,50 +10335,153 @@ INSTRUCTIONS:
   // --- AI STUDIO NEURAL TTS PIPELINE ---
   const ttsAudioCache = createBoundedMap(30);
 
+  function resolveAiVoiceSpec(voiceChoice, fallbackStyle = 'Natural, clear and engaging narrator') {
+    const raw = String(voiceChoice || '').trim();
+    if (raw.startsWith('design:')) {
+      const id = raw.slice(7);
+      const profiles = getCustomVoiceProfiles();
+      const prof = profiles.find((p) => p.id === id) || profiles[0];
+      if (prof) {
+        const styleParts = [prof.style, prof.accent ? `Accent: ${prof.accent}.` : '', prof.emotion ? `Delivery/Emotion: ${prof.emotion}.` : '']
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        return {
+          prebuiltVoice: prof.prebuiltVoice || 'Kore',
+          stylePrompt: styleParts || fallbackStyle,
+          profileId: prof.id,
+          displayName: prof.name
+        };
+      }
+    }
+    const cleanPrebuilt = raw.startsWith('ai:') ? raw.slice(3) : raw || 'Kore';
+    return {
+      prebuiltVoice: cleanPrebuilt || 'Kore',
+      stylePrompt: fallbackStyle,
+      profileId: '',
+      displayName: cleanPrebuilt || 'Kore'
+    };
+  }
+
+  async function requestTtsFromModelLadder(cleanText, voiceSpec, keyObj) {
+    const key = keyObj?.key;
+    if (!key) throw new Error('No API key configured for AI Studio TTS');
+
+    const preferredTts = getSelectedTtsModel();
+    const baseCandidates = [preferredTts, ...(CONFIG.ttsModels || FREE_TTS_MODELS)].filter(
+      (m, idx, arr) => m && arr.indexOf(m) === idx
+    );
+    const coord = await coordinateWithDecisionModel('tts', baseCandidates, keyObj, {
+      voice: voiceSpec.prebuiltVoice,
+      hasCustomStyle: Boolean(voiceSpec.profileId)
+    });
+    const orderedModels = coord.orderedCandidates?.length ? coord.orderedCandidates : baseCandidates;
+
+    let lastErr = null;
+    for (const ttsModel of orderedModels) {
+      let res = null;
+      try {
+        const bodyWithMeta = buildTtsRequestBody(ttsModel, cleanText, {
+          voiceName: voiceSpec.prebuiltVoice,
+          stylePrompt: voiceSpec.stylePrompt,
+          includeSpeechMetadata: true
+        });
+        res = await callGeminiRaw(ttsModel, key, bodyWithMeta, 60000);
+      } catch (err) {
+        lastErr = err;
+        // Preview/2.5 TTS models reject speechMetadata on parts -> retry same model without metadata
+        if (err?.status === 400 || /speechmetadata|unknown name|invalid/i.test(String(err?.message || ''))) {
+          try {
+            const plainBody = buildTtsRequestBody(ttsModel, cleanText, {
+              voiceName: voiceSpec.prebuiltVoice,
+              stylePrompt: voiceSpec.stylePrompt,
+              includeSpeechMetadata: false
+            });
+            res = await callGeminiRaw(ttsModel, key, plainBody, 60000);
+          } catch (retryErr) {
+            lastErr = retryErr;
+          }
+        }
+      }
+
+      if (res) {
+        const extracted = extractAudioPartFromGeminiResponse(res);
+        const audioB64 = extracted?.data || extracted?.base64 || '';
+        if (audioB64) {
+          return ensurePlayableWavBase64(audioB64, extracted.mimeType || 'audio/wav');
+        }
+        lastErr = new Error(`Model ${ttsModel} returned no audio part`);
+      }
+    }
+
+    throw lastErr || new Error('All AI Studio TTS models failed');
+  }
+
+  async function translateTextWithGemini(rawText, targetLang, { keyObj = null, isTranscript = false, explicitModel = '' } = {}) {
+    const cleanSource = String(rawText || '').trim();
+    if (!cleanSource) throw new Error('Nothing to translate');
+    const resolvedLang = String(targetLang || getTranslateTargetLang() || 'Spanish').trim() || 'Spanish';
+    const keyItem = keyObj || getStoredKeys()[0];
+    if (!keyItem?.key) throw new Error('No API key configured for translation');
+
+    const preferredTranslate = explicitModel || getTranslateModel() || CONFIG.translateModel;
+    const basePool = [
+      preferredTranslate,
+      ...(CONFIG.translateModels || FREE_TRANSLATE_MODELS),
+      ...(CONFIG.textModels || FREE_TEXT_MODELS)
+    ].filter((m, idx, arr) => m && !m.includes('Ask') && arr.indexOf(m) === idx);
+
+    const coord = await coordinateWithDecisionModel('translate', basePool, keyItem, {
+      targetLang: resolvedLang,
+      isTranscript: Boolean(isTranscript),
+      sourceLength: cleanSource.length
+    });
+    const orderedModels = coord.orderedCandidates?.length ? coord.orderedCandidates : basePool;
+
+    const prompt = isTranscript
+      ? buildTranslatedTranscriptPrompt(cleanSource, resolvedLang)
+      : buildTranslatePrompt(cleanSource, resolvedLang);
+
+    let lastErr = null;
+    for (const model of orderedModels) {
+      try {
+        const res = await callGeminiRaw(
+          model,
+          keyItem.key,
+          { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
+          90000
+        );
+        const parts = res.candidates?.[0]?.content?.parts || [];
+        const translatedOut = (extractGeminiNonThoughtText(parts) || parts.map((p) => p?.text || '').join('')).trim();
+        if (translatedOut) {
+          return { text: translatedOut, model, lang: resolvedLang };
+        }
+        lastErr = new Error(`Translation model ${model} returned empty text`);
+      } catch (err) {
+        lastErr = err;
+        if (err?.shouldCooldownModel !== false && (err?.status === 404 || err?.status === 503 || err?.kind === 'QUOTA_EXHAUSTED')) {
+          recordModelCooldown(model, err);
+        }
+      }
+    }
+
+    throw lastErr || new Error('Translation failed across free translate models');
+  }
+
   async function generateAiSpeech(cleanText, voiceName, keyObj) {
     const key = keyObj?.key;
     if (!key) throw new Error('No API key configured for AI Studio TTS');
 
-    const cacheKey = `${voiceName || 'Kore'}:${cleanText.slice(0, 300)}`;
+    const voiceSpec = resolveAiVoiceSpec(voiceName, 'Natural, clear and engaging narrator');
+    const selectedTts = getSelectedTtsModel();
+    const cacheKey = `${selectedTts}:${voiceSpec.profileId || voiceSpec.prebuiltVoice}:${cleanText.slice(0, 300)}`;
     if (ttsAudioCache.has(cacheKey)) {
       return ttsAudioCache.get(cacheKey);
     }
 
-    const clippedText = cleanText.slice(0, 6000);
-    const body = {
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: clippedText,
-              speechMetadata: {
-                style: 'Natural, clear and engaging narrator'
-              }
-            }
-          ]
-        }
-      ],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: voiceName || 'Kore' }
-          }
-        }
-      }
-    };
-
-    const res = await callGeminiRaw(CONFIG.ttsModel, key, body, 60000);
-    const candidate = res.candidates?.[0];
-    const audioData =
-      candidate?.content?.parts?.[0]?.inlineData?.data ||
-      candidate?.content?.parts?.[0]?.inline_data?.data;
-    if (!audioData) {
-      throw new Error('No audio returned from AI Studio TTS');
-    }
-
-    const dataUrl = `data:audio/wav;base64,${audioData}`;
+    const clippedText = String(cleanText || '').slice(0, 6000);
+    const playable = await requestTtsFromModelLadder(clippedText, voiceSpec, keyObj);
+    const dataUrl = `data:${playable.mimeType || 'audio/wav'};base64,${playable.base64}`;
     ttsAudioCache.set(cacheKey, dataUrl);
     return dataUrl;
   }
@@ -7345,48 +10493,18 @@ INSTRUCTIONS:
     const noSelfNameText = sanitizeSpokenTurnText(turn?.text || '', hostNames);
     const cleanText = cleanTextForSpeech(noSelfNameText, { skipSilence: false });
     if (!cleanText) throw new Error('Empty podcast turn text');
-    const voiceName = turn?.voiceName || 'Kore';
     const hostMeta = Array.isArray(hosts) ? hosts.find((h) => h.name === turn?.speaker) : null;
-    const cacheKey = `pod2:${voiceName}:${cleanText.slice(0, 260)}`;
+    const rawVoice = turn?.voiceName || hostMeta?.voiceName || 'Kore';
+    const voiceSpec = resolveAiVoiceSpec(rawVoice, hostMeta?.style || 'Engaging conversational podcast host');
+    const cacheKey = `pod2:${getSelectedTtsModel()}:${voiceSpec.profileId || voiceSpec.prebuiltVoice}:${cleanText.slice(0, 260)}`;
     if (ttsAudioCache.has(cacheKey)) {
       return ttsAudioCache.get(cacheKey);
     }
 
-    const body = {
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              // Single-speaker prebuiltVoiceConfig: pass ONLY the spoken line without any "Speaker: " prefix
-              // so Gemini TTS never speaks the host's own name aloud at the start of the turn.
-              text: cleanText.slice(0, 4500),
-              speechMetadata: {
-                style: hostMeta?.style || 'Engaging conversational podcast host'
-              }
-            }
-          ]
-        }
-      ],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName }
-          }
-        }
-      }
-    };
-
-    const res = await callGeminiRaw(CONFIG.podcastAudioModel || CONFIG.ttsModel, key, body, 60000);
-    const candidate = res.candidates?.[0];
-    const audioData =
-      candidate?.content?.parts?.[0]?.inlineData?.data ||
-      candidate?.content?.parts?.[0]?.inline_data?.data;
-    if (!audioData) {
-      throw new Error('No audio returned from Gemini Podcast TTS');
-    }
-    const dataUrl = `data:audio/wav;base64,${audioData}`;
+    // Single-speaker prebuiltVoiceConfig: pass ONLY the spoken line without any "Speaker: " prefix
+    // so Gemini TTS never speaks the host's own name aloud at the start of the turn.
+    const playable = await requestTtsFromModelLadder(cleanText.slice(0, 4500), voiceSpec, keyObj);
+    const dataUrl = `data:${playable.mimeType || 'audio/wav'};base64,${playable.base64}`;
     ttsAudioCache.set(cacheKey, dataUrl);
     return dataUrl;
   }
@@ -7410,13 +10528,10 @@ INSTRUCTIONS:
 
     if (!prompts.length) return { summaryText, images: {} };
 
-    // Determine image model hierarchy
+    // Determine free image model (Nano Banana 2 Lite)
     let chosenModel = win.opts.imgModel;
-    if (!chosenModel) {
-      const textM = (win.modelId || '').toLowerCase();
-      if (textM.includes('pro')) chosenModel = CONFIG.imageModels[0];
-      else if (textM.includes('lite')) chosenModel = CONFIG.imageModels[3];
-      else chosenModel = CONFIG.imageModels[1];
+    if (!chosenModel || !CONFIG.imageModels.includes(chosenModel)) {
+      chosenModel = CONFIG.imageModels[0] || 'gemini-3.1-flash-lite-image';
     }
 
     const available = (await checkModelsForKey(keyObj)) || [];
@@ -7618,6 +10733,7 @@ Return JSON with exact placement instructions:
           const spec = makeSpec(curModel, keyObj.key);
           const result = await callGeminiWithDrops(curModel, keyObj.key, spec.makeBody, {
             requireTools: spec.requireTools,
+            requireFileData: spec.requireFileData,
             onDrop: (item, reason) => {
               notes.push(`ℹ ${curModel} skipped: ${item}${reason ? ` (${reason})` : ''}`);
             }
@@ -7627,6 +10743,10 @@ Return JSON with exact placement instructions:
         } catch (err) {
           lastErr = err;
           if (err.code === 'NO_KEY' || (err.message && err.message.toLowerCase().includes('api key'))) {
+            throw err;
+          }
+          if (err.kind === 'VIDEO_LIMIT' && win.source === 'video' && win.opts?.txFallback) {
+            err.notes = notes;
             throw err;
           }
           if (err.status === 404 || err.status === 403 || (err.retryMs && err.retryMs > 60000)) {
@@ -7760,24 +10880,67 @@ Return JSON with exact placement instructions:
       // Transcript source & FEAT-04 Chapter-Aware Long-Video Chunking (>45 min)
       let transcriptText = '';
       let chunkPlan = null;
-      if (win.source === 'text') {
-        win.phase = 'Fetching YouTube transcript…';
-        win.renderStatus();
-        transcriptText = await getTranscriptText(win.videoId, win.opts.retries, job.abortController.signal);
-        if (job.cancelled) return;
+      const shouldTranslateTranscript =
+        win.mode === 'transcript' &&
+        (Boolean(win.translatedTranscript) ||
+          getTranslatedTranscriptEnabled() ||
+          win.modelId === 'gemini-3.5-live-translate-preview');
 
-        const descChapters = extractChaptersForVideo(win.videoId);
-        chunkPlan = buildLongVideoTranscriptChunks(transcriptText, { chapters: descChapters });
-        if (chunkPlan.chapters.length > 0) {
-          win.chapters = chunkPlan.chapters;
+      if (win.source === 'text' || String(win.modelId || '').toLowerCase().startsWith('gemma-')) {
+        try {
+          win.phase = 'Fetching YouTube transcript…';
+          win.renderStatus();
+          transcriptText = await getTranscriptText(win.videoId, win.opts.retries, job.abortController.signal);
+          if (job.cancelled) return;
+
+          const descChapters = extractChaptersForVideo(win.videoId);
+          chunkPlan = buildLongVideoTranscriptChunks(transcriptText, { chapters: descChapters });
+          if (chunkPlan.chapters.length > 0) {
+            win.chapters = chunkPlan.chapters;
+          }
+
+          if (win.mode === 'transcript' && win.source === 'text') {
+            if (shouldTranslateTranscript) {
+              const targetLang = win.translateTargetLang || getTranslateTargetLang() || 'Spanish';
+              win.phase = `Translating transcript into ${targetLang}…`;
+              win.renderStatus();
+              const translatedOut = await translateTextWithGemini(transcriptText, targetLang, {
+                keyObj: getStoredKeys().find((k) => k.id === win.keyId) || getStoredKeys()[0],
+                isTranscript: true
+              });
+              win.text = `## Translated Transcript (${targetLang})\n\n` + translatedOut.text;
+              win.translatedLang = targetLang;
+              win.notes.push(`Translated transcript into ${targetLang} (${translatedOut.model}).`);
+            } else {
+              // Transcribe + Transcript mode: Return straight from captions, NO AI CALL!
+              win.text = `## Transcript (YouTube captions)\n\n` + transcriptText;
+              win.notes.push("Taken straight from YouTube's captions… No AI was involved.");
+            }
+            win.onDone();
+            return;
+          }
+        } catch (txPreErr) {
+          if (win.source === 'text') throw txPreErr;
         }
+      }
 
-        if (win.mode === 'transcript') {
-          // Transcribe + Transcript mode: Return straight from captions, NO AI CALL!
-          win.text = `## Transcript (YouTube captions)\n\n` + transcriptText;
-          win.notes.push("Taken straight from YouTube's captions… No AI was involved.");
-          win.onDone();
-          return;
+      // Coordinator negotiation (gemini-decision-1 -> automatic revert to ladder if unavailable)
+      const primaryKeyObj = getStoredKeys().find((k) => k.id === win.keyId) || getStoredKeys()[0];
+      if (primaryKeyObj?.key && win.opts.fallback && isDecisionCoordinatorAvailable()) {
+        const taskType = win.mode === 'transcript' ? 'transcribe' : 'summary';
+        const coordPool =
+          win.mode === 'transcript'
+            ? [win.modelId, ...CONFIG.transcribeModels, ...CONFIG.fallbackLadder]
+            : [win.modelId, ...CONFIG.fallbackLadder];
+        const dedupedPool = coordPool.filter((m, idx, arr) => m && !m.includes('Ask') && arr.indexOf(m) === idx);
+        const coordRes = await coordinateWithDecisionModel(taskType, dedupedPool, primaryKeyObj, {
+          mode: win.mode,
+          source: win.source,
+          transcriptMode: win.getTranscriptMode()
+        });
+        if (coordRes.revertedToLadder) {
+          const revertMsg = 'ℹ gemini-decision-1 unavailable for this session — using deterministic model ladder.';
+          if (!win.notes.includes(revertMsg)) win.notes.push(revertMsg);
         }
       }
 
@@ -7800,14 +10963,19 @@ Return JSON with exact placement instructions:
           const mapRes = await runPolicy(
             win,
             job,
-            () => ({
+            (activeModel) => ({
               requireTools: false,
               makeBody: ({ dropThink }) => {
+                const isGemma = String(activeModel || '').toLowerCase().startsWith('gemma-');
+                const sysInstr = win.getSystemInstruction();
+                const mapPrompt = buildChunkMapPrompt(win.title, ch, chunkPlan.chunks.length, persona);
                 const body = {
-                  contents: [{ role: 'user', parts: [{ text: buildChunkMapPrompt(win.title, ch, chunkPlan.chunks.length, persona) }] }],
-                  systemInstruction: { parts: [{ text: win.getSystemInstruction() }] }
+                  contents: [{ role: 'user', parts: [{ text: isGemma && sysInstr ? `${sysInstr}\n\n${mapPrompt}` : mapPrompt }] }]
                 };
-                if (!dropThink && win.opts.think) {
+                if (!isGemma && sysInstr) {
+                  body.systemInstruction = { parts: [{ text: sysInstr }] };
+                }
+                if (!isGemma && !dropThink && win.opts.think) {
                   body.generationConfig = { thinkingConfig: { thinkingLevel: win.opts.think } };
                 }
                 return body;
@@ -7833,17 +11001,21 @@ Return JSON with exact placement instructions:
         const reduceRes = await runPolicy(
           win,
           job,
-          () => ({
+          (activeModel) => ({
             requireTools: false,
             makeBody: ({ dropThink, dropTools }) => {
+              const isGemma = String(activeModel || '').toLowerCase().startsWith('gemma-');
+              const sysInstr = win.getSystemInstruction();
               const body = {
-                contents: [{ role: 'user', parts: [{ text: reducePrompt }] }],
-                systemInstruction: { parts: [{ text: win.getSystemInstruction() }] }
+                contents: [{ role: 'user', parts: [{ text: isGemma && sysInstr ? `${sysInstr}\n\n${reducePrompt}` : reducePrompt }] }]
               };
-              if (!dropThink && win.opts.think) {
+              if (!isGemma && sysInstr) {
+                body.systemInstruction = { parts: [{ text: sysInstr }] };
+              }
+              if (!isGemma && !dropThink && win.opts.think) {
                 body.generationConfig = { thinkingConfig: { thinkingLevel: win.opts.think } };
               }
-              if (!dropTools && win.opts.gsearch) {
+              if (!isGemma && !dropTools && win.opts.gsearch) {
                 body.tools = [{ google_search: {} }];
               }
               return body;
@@ -7864,29 +11036,40 @@ Return JSON with exact placement instructions:
         const makeSpec = (model, key) => {
           return {
             requireTools: false,
-            makeBody: ({ dropMediaRes, dropThink, dropTools }) => {
-              const prompt = win.mode === 'transcript' ? win.buildTranscriptPrompt() : win.buildSummaryPrompt();
+            requireFileData: win.source === 'video' && !transcriptText && Boolean(win.opts?.txFallback),
+            makeBody: ({ dropMediaRes, dropThink, dropTools, dropFileData }) => {
+              const isGemma = String(model || '').toLowerCase().startsWith('gemma-');
+              const basePrompt =
+                win.mode === 'transcript'
+                  ? (shouldTranslateTranscript
+                      ? buildTranslatedTranscriptPrompt(transcriptText || win.title, win.translateTargetLang || getTranslateTargetLang())
+                      : win.buildTranscriptPrompt())
+                  : win.buildSummaryPrompt();
+              const sysInstr = win.mode !== 'transcript' ? win.getSystemInstruction() : '';
+              const prompt = isGemma && sysInstr ? `${sysInstr}\n\n${basePrompt}` : basePrompt;
               const parts = [];
 
-              if (win.source === 'video') {
+              if (win.source === 'video' && !dropFileData && !isGemma) {
                 parts.push({ file_data: { file_uri: `https://www.youtube.com/watch?v=${win.videoId}` } });
                 parts.push({ text: prompt });
-              } else {
+              } else if (transcriptText) {
                 parts.push({ text: prompt + '\n\nTRANSCRIPT:\n' + transcriptText });
+              } else {
+                parts.push({ text: prompt });
               }
 
               const body = { contents: [{ role: 'user', parts }] };
-              if (win.mode !== 'transcript') {
-                body.systemInstruction = { parts: [{ text: win.getSystemInstruction() }] };
+              if (win.mode !== 'transcript' && !isGemma && sysInstr) {
+                body.systemInstruction = { parts: [{ text: sysInstr }] };
               }
               const genConfig = {};
 
-              if (win.source === 'video' && !dropMediaRes) {
+              if (win.source === 'video' && !dropMediaRes && !dropFileData && !isGemma) {
                 const res = win.opts.mres || (CONFIG.lowMediaResolution ? 'MEDIA_RESOLUTION_LOW' : '');
                 if (res) genConfig.mediaResolution = res;
               }
 
-              if (!dropThink && win.opts.think) {
+              if (!dropThink && win.opts.think && !isGemma) {
                 genConfig.thinkingConfig = { thinkingLevel: win.opts.think };
               }
 
@@ -7894,7 +11077,7 @@ Return JSON with exact placement instructions:
                 body.generationConfig = genConfig;
               }
 
-              if (!dropTools && win.mode !== 'transcript') {
+              if (!dropTools && win.mode !== 'transcript' && !isGemma) {
                 const tools = [];
                 if (win.opts.gsearch) tools.push({ google_search: {} });
                 if (win.opts.gmaps) tools.push({ google_maps: {} });
@@ -7907,19 +11090,24 @@ Return JSON with exact placement instructions:
           };
         };
 
+        const effectiveStartModel =
+          win.mode === 'transcript' && win.source === 'video'
+            ? (CONFIG.transcribeModels.includes(win.modelId) ? win.modelId : getTranscribeModel())
+            : win.modelId;
+
         let policyRes;
         try {
           policyRes = await runPolicy(win, job, makeSpec, {
             retries: win.mode === 'transcript' ? win.opts.retries : 0,
             fallback: win.opts.fallback || askFallbackUsed,
-            startModel: win.modelId
+            startModel: effectiveStartModel
           });
         } catch (err) {
           // Video limit quota fallback
           if (
             win.source === 'video' &&
             win.opts.txFallback &&
-            err.code === 'QUOTA' &&
+            (err.code === 'QUOTA' || err.kind === 'VIDEO_LIMIT') &&
             /video|hour|youtube/i.test(err.message + ' ' + (err.violations || []).join(' '))
           ) {
             win.source = 'text';
@@ -7943,6 +11131,20 @@ Return JSON with exact placement instructions:
 
       win.text = answerText;
       if (combinedNotes.length > 0) win.notes.push(...combinedNotes);
+      if (win.mode === 'transcript' && shouldTranslateTranscript && !win.text.startsWith('## Translated Transcript')) {
+        const targetLang = win.translateTargetLang || getTranslateTargetLang() || 'Spanish';
+        win.phase = `Translating transcript into ${targetLang}…`;
+        win.renderStatus();
+        try {
+          const translatedTx = await translateTextWithGemini(win.text, targetLang, {
+            keyObj: primaryKeyObj,
+            isTranscript: true
+          });
+          win.text = translatedTx.text;
+          win.translatedLang = targetLang;
+          win.notes.push(`Translated transcript into ${targetLang} (${translatedTx.model}).`);
+        } catch (_) {}
+      }
       win.modelId = usedModel;
       const candidate = groundingCandidate;
 
@@ -8061,8 +11263,9 @@ Return JSON with exact placement instructions:
       this.created = initialMeta.created || Date.now();
       this.mode = initialMeta.mode || 'summary';
       this.source = initialMeta.source || getLastSource();
-      this.status = initialMeta.status || 'idle';
-      this.busy = Boolean(initialMeta.busy);
+      const rawStatus = initialMeta.status || 'idle';
+      this.status = rawStatus === 'busy' || rawStatus === 'loading' ? (initialMeta.text ? 'done' : 'idle') : rawStatus;
+      this.busy = false;
       this.owner = initialMeta.owner || null;
       this.hb = initialMeta.hb || 0;
       this.jobId = initialMeta.jobId || null;
@@ -8094,17 +11297,41 @@ Return JSON with exact placement instructions:
       this._interactionCleanup = [];
       this.winOverflowMenuEl = null;
 
-      // Cached content
+      // Cached content + Persistent per-video follow-up chat history
       this.text = '';
       this.sources = [];
-      this.turns = [];
+      const persistedChat = readFollowUpChatHistory(videoId);
+      this.turns = persistedChat.length > 0 ? persistedChat : normalizeFollowUpTurnsList(initialMeta.turns || []);
       this.editingTurnIdx = -1;
+      this.lastFollowUpError = null;
       this.images = {};
       this.fact = null;
       this.factStatus = 'idle'; // 'idle' | 'loading' | 'done' | 'error'
       this.factError = '';
       this.chapters = Array.isArray(initialMeta.chapters) ? initialMeta.chapters : [];
       this.cacheDate = null;
+
+      // Translation & Translated Transcript State
+      this.translateTargetLang = initialMeta.translateTargetLang || getTranslateTargetLang();
+      this.translatedText = '';
+      this.translatedLang = '';
+      this.translationActive = false;
+      this.translating = false;
+      this.translateError = '';
+      this.translatedTranscript =
+        typeof initialMeta.translatedTranscript === 'boolean'
+          ? initialMeta.translatedTranscript
+          : getTranslatedTranscriptEnabled();
+
+      // Real-Time Live Follow-Up Conversation State
+      this.followUpMode = initialMeta.followUpMode === 'live' ? 'live' : 'standard';
+      this.liveFollowUpModel = initialMeta.liveFollowUpModel || getLiveFollowUpModel();
+      this.liveSessionState = 'idle'; // 'idle' | 'connecting' | 'connected' | 'error'
+      this.liveSessionError = '';
+      this.liveWs = null;
+      this.liveMicStream = null;
+      this.liveAudioCtx = null;
+      this.liveResponseBuffer = '';
 
       // DOM Elements
       this.dockTab = null;
@@ -8532,12 +11759,16 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       dockContainer.appendChild(tab);
       this.renderDockTab();
       updateDockHistoryTab();
+      if (typeof syncFullscreenDockVisibility === 'function') syncFullscreenDockVisibility();
     }
 
     renderDockTab() {
       if (!this.dockTab) return;
       const tab = this.dockTab;
       tab.className = 'yt-dock-tab';
+      const isFs = isPageInFullscreen();
+      tab.hidden = isFs;
+      tab.style.display = isFs ? 'none' : '';
 
       if (this.status === 'error') tab.classList.add('error');
       else if (this.unread) tab.classList.add('unread');
@@ -8694,6 +11925,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         announceLive(`Minimized summary window: ${this.title}`);
       }
       this.renderDockTab();
+      if (typeof syncFullscreenDockVisibility === 'function') syncFullscreenDockVisibility();
     }
 
     close(fromSync = false) {
@@ -9034,9 +12266,12 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     syncHeaderTitleDom() {
+      const rawAi = this.aiTitle || getCachedAltTitle(this.videoId) || '';
+      const resolvedAi = rawAi ? applyAiMadePrefix(rawAi, false) : rawAi;
+      if (resolvedAi && resolvedAi !== this.aiTitle) this.aiTitle = resolvedAi;
       const state = resolveSummaryWindowDisplayTitle({
         mode: this.titleDisplayMode,
-        aiTitle: this.aiTitle,
+        aiTitle: resolvedAi,
         originalTitle: this.originalTitle,
         fallbackTitle: this.title
       });
@@ -9061,7 +12296,49 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             ? `Showing original title — click to switch to AI title: "${this.aiTitle}"`
             : 'Showing original title — click to generate and switch to AI descriptive title';
       }
+      const regenBtn = this.windowBox?.querySelector('.yt-win-title-regen-btn');
+      if (regenBtn) {
+        regenBtn.disabled = Boolean(this.titleSwitching);
+        regenBtn.classList.toggle('loading', Boolean(this.titleSwitching));
+      }
       this.renderDockTab();
+    }
+
+    async regenerateHeaderTitle() {
+      if (this.titleSwitching) return;
+      deleteCachedAltTitle(this.videoId);
+      this._regenTitleSeq = (this._regenTitleSeq || 0) + 1;
+      this.aiTitle = '';
+      this.titleSwitching = true;
+      this.syncHeaderTitleDom();
+      try {
+        const gen = await generateAlternativeTitle(this.videoId, this.originalTitle, {
+          bypassCache: true,
+          variantIndex: this._regenTitleSeq
+        });
+        if (gen) {
+          this.aiTitle = gen;
+          this.titleDisplayMode = 'ai';
+          this.commit(true);
+          if (typeof document !== 'undefined') {
+            document.querySelectorAll(`[data-ytais-video-id="${this.videoId}"]`).forEach((card) => {
+              card._aiTitle = gen;
+              const titleEl = typeof getCardTitleElement === 'function' ? getCardTitleElement(card) : null;
+              if (titleEl && card._currentTitleMode === 'ai' && typeof setCardTitleText === 'function') {
+                setCardTitleText(card, titleEl, gen);
+              }
+            });
+          }
+          announceLive('Regenerated AI video title');
+        } else {
+          showGlobalToast('AI title unavailable — summarize video or add an API key first');
+        }
+      } catch (_) {
+        showGlobalToast('Could not regenerate AI title right now');
+      } finally {
+        this.titleSwitching = false;
+        this.syncHeaderTitleDom();
+      }
     }
 
     async toggleHeaderTitleMode() {
@@ -9120,9 +12397,12 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           this.originalTitle = this.title;
         }
       }
+      const rawAi = this.aiTitle || getCachedAltTitle(this.videoId) || '';
+      const resolvedAi = rawAi ? applyAiMadePrefix(rawAi, false) : rawAi;
+      if (resolvedAi && resolvedAi !== this.aiTitle) this.aiTitle = resolvedAi;
       const titleState = resolveSummaryWindowDisplayTitle({
         mode: this.titleDisplayMode,
-        aiTitle: this.aiTitle || getCachedAltTitle(this.videoId) || '',
+        aiTitle: resolvedAi,
         originalTitle: this.originalTitle,
         fallbackTitle: this.title
       });
@@ -9160,10 +12440,26 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         iconSync(13),
         h('span', {}, this.titleSwitching ? '…' : titleState.mode === 'ai' ? 'Orig' : 'AI')
       );
+      const titleRegenBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-win-title-regen-btn',
+          'aria-label': 'Regenerate AI video title',
+          title: 'Regenerate AI video title',
+          onclick: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.regenerateHeaderTitle();
+          }
+        },
+        iconRefresh(13)
+      );
       const statusLine = h('div', { className: 'yt-win-status-line' });
       this.statusLineEl = statusLine;
       titleRow.appendChild(titleEl);
       titleRow.appendChild(titleSwitchBtn);
+      titleRow.appendChild(titleRegenBtn);
       titleCol.appendChild(titleRow);
       titleCol.appendChild(statusLine);
 
@@ -9529,12 +12825,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
               this.generatePodcastFromSummary();
               return;
             }
-            if (this.status === 'done' && this.turns.length > 0) {
-              if (!confirm('Regenerating will clear your follow-up conversation. Continue?')) {
-                return;
-              }
-            }
-            this.turns = [];
+            // Regenerate preserves persistent per-video follow-up chat history
             this.startJob();
           }
         },
@@ -10089,20 +13380,24 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
       select.appendChild(aiGroup);
 
-      // 2. Browser Voices Group (speechSynthesis)
+      // 2. Voice Design Custom Profiles
+      const customProfiles = getCustomVoiceProfiles();
+      if (customProfiles.length > 0) {
+        const designGroup = h('optgroup', { label: 'Voice Design (Custom AI Voices)' });
+        for (const prof of customProfiles) {
+          designGroup.appendChild(
+            h('option', { value: `design:${prof.id}` }, `✦ ${prof.name} (${prof.prebuiltVoice})`)
+          );
+        }
+        select.appendChild(designGroup);
+      }
+
+      // 3. Browser Voices Group (ranked natural/Google voices first, Microsoft desktop last)
       const browserGroup = h('optgroup', { label: 'Browser Voices' });
       const browserVoices = typeof window !== 'undefined' && window.speechSynthesis?.getVoices
         ? window.speechSynthesis.getVoices()
         : [];
-
-      // Sort: Google and Natural voices at top of browser voices
-      const sorted = browserVoices.slice().sort((a, b) => {
-        const aGoogle = a.name.includes('Google') || a.name.includes('Natural');
-        const bGoogle = b.name.includes('Google') || b.name.includes('Natural');
-        if (aGoogle && !bGoogle) return -1;
-        if (!aGoogle && bGoogle) return 1;
-        return a.name.localeCompare(b.name);
-      });
+      const sorted = rankBrowserSpeechVoices(browserVoices);
 
       for (const bv of sorted) {
         const opt = h('option', { value: 'browser:' + bv.name }, bv.name + (bv.lang ? ` (${bv.lang})` : ''));
@@ -10182,9 +13477,10 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     async startTts() {
-      if (!this.text || this.status !== 'done') return;
+      const spokenSourceText = this.translationActive && this.translatedText ? this.translatedText : this.text;
+      if (!spokenSourceText || this.status !== 'done') return;
       this.stopTts();
-      const clean = cleanTextForSpeech(this.text, { skipSilence: this.skipSilence });
+      const clean = cleanTextForSpeech(spokenSourceText, { skipSilence: this.skipSilence });
       if (!clean) return;
 
       this.clearTranscriptHighlight();
@@ -10192,7 +13488,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       let transcriptCues = null;
       let fullSpoken = clean;
       if (this.mode === 'transcript') {
-        const parsed = parseTranscriptCues(this.text, { skipSilence: this.skipSilence });
+        const parsed = parseTranscriptCues(spokenSourceText, { skipSilence: this.skipSilence });
         transcriptCues = parsed.cues;
         if (parsed.fullSpokenText) fullSpoken = parsed.fullSpokenText;
         this.transcriptCues = transcriptCues;
@@ -10203,9 +13499,11 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       const voiceChoice = this.getTtsVoice();
 
-      // Path 1: Google AI Studio Neural Voice (gemini-3.8-flash-lite-tts)
-      if (voiceChoice.startsWith('ai:')) {
-        const voiceName = voiceChoice.slice(3);
+      // Path 1: Google AI Studio Neural Voice or Custom Voice Design profile (4-model free TTS cascade + PCM->WAV wrapper)
+      if (voiceChoice.startsWith('ai:') || voiceChoice.startsWith('design:')) {
+        const displayLabel = voiceChoice.startsWith('design:')
+          ? (resolveAiVoiceSpec(voiceChoice).displayName || 'Custom Voice')
+          : voiceChoice.slice(3);
         const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
 
         if (keyObj?.key) {
@@ -10213,7 +13511,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             this.ttsState = 'loading';
             this.updateTtsUI();
 
-            const dataUrl = await generateAiSpeech(fullSpoken, voiceName, keyObj);
+            const dataUrl = await generateAiSpeech(fullSpoken, voiceChoice, keyObj);
             if (this.ttsState !== 'loading') return; // Cancelled
 
             const audio = new Audio(dataUrl);
@@ -10259,14 +13557,15 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             }
             return;
           } catch (aiErr) {
-            if (CONFIG.debug) console.warn('[YTAIS] AI Studio TTS generation failed, falling back to Web Speech:', aiErr);
+            this.ttsState = 'idle';
+            this.updateTtsUI();
+            if (CONFIG.debug) console.warn('[YTAIS] AI Studio TTS generation failed, falling back to ranked Web Speech:', aiErr);
             if (!this.notes.some((n) => n.includes('AI Studio TTS'))) {
-              this.notes.push(`ℹ AI Studio TTS (${voiceName}) unavailable (${aiErr.message || 'error'}), using browser voice.`);
+              this.notes.push(`ℹ AI Studio TTS (${displayLabel}) unavailable (${aiErr.message || 'error'}), using browser voice.`);
               this.renderBody();
             }
           }
         } else {
-          // No key configured: notify user that neural voice needs an API key
           if (!this.notes.some((n) => n.includes('AI Studio Neural voices require'))) {
             this.notes.push('ℹ Google AI Studio Neural voices require an API key (⚙ in toolbar). Using browser voice.');
             this.renderBody();
@@ -10274,7 +13573,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         }
       }
 
-      // Path 2: Browser Web Speech API (fallback or when browser voice chosen)
+      // Path 2: Browser Web Speech API (ranked natural voices first; Microsoft Desktop robotic voices last)
       if (!window.speechSynthesis) return;
       window.speechSynthesis.cancel();
 
@@ -10283,19 +13582,15 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       utt.volume = this.ttsVolume;
       utt.pitch = this.ttsPitch;
 
-      // Select matching browser voice or pick best Google voice
-      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const rawVoices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const rankedVoices = rankBrowserSpeechVoices(rawVoices);
       let targetVoice = null;
       if (voiceChoice.startsWith('browser:')) {
         const vName = voiceChoice.slice(8);
-        targetVoice = voices.find((v) => v.name === vName);
+        targetVoice = rankedVoices.find((v) => v.name === vName);
       }
       if (!targetVoice) {
-        targetVoice =
-          voices.find((v) => (v.name.includes('Google') || v.name.includes('Natural')) && v.lang?.startsWith('en')) ||
-          voices.find((v) => v.name.includes('Google')) ||
-          voices.find((v) => v.lang?.startsWith('en')) ||
-          voices[0];
+        targetVoice = rankedVoices[0] || rawVoices[0] || null;
       }
       if (targetVoice) {
         try {
@@ -10866,12 +14161,21 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       );
       select.appendChild(askOpt);
 
-      // 2. Recommended Group
-      const recGroup = h('optgroup', { label: 'Recommended models' });
+      // 2. Recommended Free Models
+      const recGroup = h('optgroup', { label: 'Recommended free models' });
       for (const m of CONFIG.textModels) {
         recGroup.appendChild(h('option', { value: m }, m));
       }
       select.appendChild(recGroup);
+
+      // 2b. Transcribe / Translate models when in transcript mode
+      if (this.mode === 'transcript' && Array.isArray(CONFIG.transcribeModels)) {
+        const txGroup = h('optgroup', { label: 'Free transcribe & live translate' });
+        for (const tm of CONFIG.transcribeModels) {
+          txGroup.appendChild(h('option', { value: tm }, tm));
+        }
+        select.appendChild(txGroup);
+      }
 
       // 3. Custom Group
       const customs = getCustomModels();
@@ -11133,13 +14437,26 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           select.appendChild(h('option', { value: m }, m));
         }
       }
+      if (this.followUpMode === 'live' && Array.isArray(CONFIG.liveModels)) {
+        const liveGroup = h('optgroup', { label: 'Real-Time Live Conversation' });
+        for (const lm of CONFIG.liveModels) {
+          if (!seen.has(lm)) {
+            seen.add(lm);
+            liveGroup.appendChild(h('option', { value: lm }, lm));
+          }
+        }
+        select.appendChild(liveGroup);
+      }
       for (const c of getCustomModels()) {
         if (!seen.has(c)) {
           seen.add(c);
           select.appendChild(h('option', { value: c }, c));
         }
       }
-      const target = this.followUpModel || this.modelId || CONFIG.defaultModel;
+      const target =
+        this.followUpMode === 'live'
+          ? (this.liveFollowUpModel || getLiveFollowUpModel())
+          : (this.followUpModel || this.modelId || CONFIG.defaultModel);
       if (!seen.has(target)) {
         select.appendChild(h('option', { value: target }, target));
       }
@@ -11154,16 +14471,164 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       const wrap = h('div', { className: 'yt-composer-wrap' });
       const savedDraft = getDraftFollowUp(this.videoId);
 
+      // Recovery Banner if a prior follow-up encountered an error (composer remains interactive)
+      if (this.lastFollowUpError?.message) {
+        const recBar = h('div', { className: 'yt-composer-recovery-bar' });
+        recBar.appendChild(h('span', { className: 'yt-composer-recovery-msg' }, this.lastFollowUpError.message));
+        recBar.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-sec-btn yt-composer-retry-btn',
+              onclick: () => {
+                this.lastFollowUpError = null;
+                this.sendFollowUp();
+              }
+            },
+            'Retry'
+          )
+        );
+        recBar.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-sec-btn yt-composer-next-model-btn',
+              onclick: () => {
+                const cur = this.composerModelSelect?.value || this.followUpModel || CONFIG.defaultModel;
+                const next = getNextModelDown(cur, []) || CONFIG.textModels[0];
+                if (next) {
+                  this.followUpModel = next;
+                  if (this.composerModelSelect) this.composerModelSelect.value = next;
+                }
+                this.lastFollowUpError = null;
+                this.renderAll();
+              }
+            },
+            'Try Next Free Model'
+          )
+        );
+        recBar.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-sec-btn yt-composer-clear-cd-btn',
+              onclick: () => {
+                modelCooldowns.clear();
+                this.lastFollowUpError = null;
+                this.renderAll();
+              }
+            },
+            'Reset Cooldowns'
+          )
+        );
+        wrap.appendChild(recBar);
+      }
+
+      // Live Conversation / Standard Mode bar
+      const liveBar = h('div', { className: 'yt-composer-live-bar' });
+      const modeToggle = h('div', { className: 'yt-segmented-btn yt-followup-mode-toggle', role: 'group', 'aria-label': 'Follow-up mode' });
+      const stdBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: `yt-seg-btn yt-followup-mode-std ${this.followUpMode !== 'live' ? 'active' : ''}`,
+          onclick: () => {
+            if (this.followUpMode !== 'standard') {
+              this.stopLiveFollowUpSession();
+              this.followUpMode = 'standard';
+              this.commit(true);
+              this.renderAll();
+            }
+          }
+        },
+        'Standard Q&A'
+      );
+      const liveBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: `yt-seg-btn yt-followup-mode-live ${this.followUpMode === 'live' ? 'active' : ''}`,
+          title: 'Real-time conversational follow-up using gemini-3.8-live / gemini-3.8-live-extended-thinking',
+          onclick: () => {
+            if (this.followUpMode !== 'live') {
+              this.followUpMode = 'live';
+              this.liveFollowUpModel = this.liveFollowUpModel || getLiveFollowUpModel();
+              this.commit(true);
+              this.renderAll();
+            }
+          }
+        },
+        'Live Conversation'
+      );
+      modeToggle.appendChild(stdBtn);
+      modeToggle.appendChild(liveBtn);
+      liveBar.appendChild(modeToggle);
+
+      if (this.followUpMode === 'live') {
+        const liveModelSel = h(
+          'select',
+          {
+            className: 'yt-select yt-live-model-select',
+            'aria-label': 'Live conversation model',
+            onchange: (e) => {
+              this.liveFollowUpModel = setLiveFollowUpModel(e.target.value);
+              this.commit(true);
+            }
+          },
+          ...(CONFIG.liveModels || FREE_LIVE_MODELS).map((lm) =>
+            h('option', { value: lm, selected: (this.liveFollowUpModel || getLiveFollowUpModel()) === lm }, lm)
+          )
+        );
+        liveBar.appendChild(liveModelSel);
+
+        const isConnected = this.liveSessionState === 'connected' || this.liveSessionState === 'connecting';
+        const liveConnBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: `yt-sec-btn yt-live-connect-btn ${isConnected ? 'active' : ''}`,
+            disabled: this.status !== 'done',
+            onclick: () => {
+              if (isConnected) this.stopLiveFollowUpSession();
+              else this.startLiveFollowUpSession();
+            }
+          },
+          isConnected ? 'End Live Session' : 'Start Live Voice'
+        );
+        liveBar.appendChild(liveConnBtn);
+        liveBar.appendChild(
+          h(
+            'span',
+            { className: `yt-live-status-pill yt-live-status-${this.liveSessionState || 'idle'}` },
+            this.liveSessionState === 'connected'
+              ? `Live · ${this.liveFollowUpModel}`
+              : this.liveSessionState === 'connecting'
+              ? 'Connecting…'
+              : this.liveSessionState === 'error'
+              ? (this.liveSessionError || 'Live fallback active')
+              : 'Ready for Live'
+          )
+        );
+      }
+      wrap.appendChild(liveBar);
+
+      const inputRow = h('div', { className: 'yt-composer-input-row' });
       const ta = h('textarea', {
         className: 'yt-composer-textarea',
-        placeholder: this.status === 'done' ? 'Ask a follow-up question (Enter to send)…' : 'Summarise first to ask follow-up questions',
+        placeholder:
+          this.status === 'done'
+            ? (this.followUpMode === 'live'
+                ? 'Speak live or type a real-time follow-up (Enter to send)…'
+                : 'Ask a follow-up question (Enter to send)…')
+            : 'Summarise first to ask follow-up questions',
         disabled: this.status !== 'done' || this.busy,
         rows: 1,
-        oninput: (e) => {
-          // Auto-grow textarea up to 120px
+        oninput: () => {
           ta.style.height = 'auto';
           ta.style.height = Math.min(120, Math.max(38, ta.scrollHeight)) + 'px';
-          // Auto-save draft on input
           setDraftFollowUp(this.videoId, ta.value);
           if (this.composerDraftBadge) {
             this.composerDraftBadge.style.display = ta.value.trim() ? 'inline-flex' : 'none';
@@ -11187,13 +14652,20 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
       this.composerTa = ta;
 
+      // Never lock model selector on transient errors: only disable before summary completes
       const followModelSelect = h('select', {
         className: 'yt-select yt-composer-model-select',
         title: 'Model for follow-up questions (auto-falls back down ladder if unavailable)',
         'aria-label': 'Follow-up question model',
-        disabled: this.status !== 'done' || this.busy,
+        disabled: this.status !== 'done',
         onchange: (e) => {
-          this.followUpModel = e.target.value;
+          const val = e.target.value;
+          if (this.followUpMode === 'live' && FREE_LIVE_MODELS.includes(val)) {
+            this.liveFollowUpModel = setLiveFollowUpModel(val);
+          } else {
+            this.followUpModel = val;
+          }
+          this.lastFollowUpError = null;
           this.commit(true);
         }
       });
@@ -11215,7 +14687,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         'button',
         {
           className: 'yt-composer-mic-btn',
-          title: 'Voice input (Speech to Text with gemini-3.5-transcribe / Web Speech)',
+          title: `Voice input (Speech to Text with ${getTranscribeModel()} / Web Speech)`,
           disabled: this.status !== 'done' || this.busy,
           onclick: () => this.toggleVoiceInput(micBtn, ta)
         },
@@ -11230,16 +14702,132 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           disabled: this.status !== 'done' || this.busy,
           onclick: () => this.sendFollowUp()
         },
-        'Send'
+        this.busy ? 'Sending…' : 'Send'
       );
       this.composerBtn = sendBtn;
 
-      wrap.appendChild(ta);
-      wrap.appendChild(followModelSelect);
-      wrap.appendChild(draftBadge);
-      wrap.appendChild(micBtn);
-      wrap.appendChild(sendBtn);
+      inputRow.appendChild(ta);
+      inputRow.appendChild(followModelSelect);
+      inputRow.appendChild(draftBadge);
+      inputRow.appendChild(micBtn);
+      inputRow.appendChild(sendBtn);
+      wrap.appendChild(inputRow);
       return wrap;
+    }
+
+    async startLiveFollowUpSession() {
+      const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
+      if (!keyObj?.key) {
+        this.liveSessionState = 'error';
+        this.liveSessionError = 'Add an API key in Settings for Live voice';
+        this.renderAll();
+        return;
+      }
+      this.stopLiveFollowUpSession();
+      this.liveSessionState = 'connecting';
+      this.liveSessionError = '';
+      this.renderAll();
+
+      const liveModel = this.liveFollowUpModel || getLiveFollowUpModel();
+      const summaryCtx = (this.translatedText && this.translationActive ? this.translatedText : this.text || '').slice(0, 6000);
+      const setupPayload = buildLiveFollowUpSetupPayload({
+        model: liveModel,
+        title: this.title,
+        summaryContext: summaryCtx
+      });
+
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(keyObj.key)}`;
+      try {
+        if (typeof WebSocket !== 'function') {
+          throw new Error('WebSocket unavailable — text Live turns active');
+        }
+        const ws = new WebSocket(wsUrl);
+        this.liveWs = ws;
+        ws.onopen = () => {
+          this.liveSessionState = 'connected';
+          this.liveSessionError = '';
+          try {
+            ws.send(JSON.stringify(setupPayload));
+          } catch (_) {}
+          this.renderAll();
+        };
+        ws.onmessage = async (evt) => {
+          try {
+            const raw = typeof evt.data === 'string' ? evt.data : await evt.data?.text?.();
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            const parts = parsed?.serverContent?.modelTurn?.parts || [];
+            for (const p of parts) {
+              if (p.text) {
+                this.liveResponseBuffer += p.text;
+              }
+              if (p.inlineData?.data && String(p.inlineData?.mimeType || '').includes('audio')) {
+                const playable = ensurePlayableWavBase64(p.inlineData.data, p.inlineData.mimeType || 'audio/pcm;rate=24000');
+                const audioUrl = `data:${playable.mimeType || 'audio/wav'};base64,${playable.base64}`;
+                const audio = new Audio(audioUrl);
+                audio.volume = this.ttsVolume;
+                audio.play().catch(() => {});
+              }
+            }
+            if (parsed?.serverContent?.turnComplete && this.liveResponseBuffer.trim()) {
+              const replyText = this.liveResponseBuffer.trim();
+              this.liveResponseBuffer = '';
+              const lastTurn = this.turns[this.turns.length - 1];
+              if (lastTurn && !lastTurn.a) {
+                this.turns[this.turns.length - 1] = normalizeFollowUpTurn({
+                  q: lastTurn.q,
+                  a: replyText,
+                  model: liveModel
+                });
+              } else {
+                this.turns.push(normalizeFollowUpTurn({ q: '[Live Voice]', a: replyText, model: liveModel }));
+              }
+              saveFollowUpChatHistory(this.videoId, this.turns);
+              this.commit(true);
+              this.renderBody();
+            }
+          } catch (_) {}
+        };
+        ws.onerror = () => {
+          this.liveSessionState = 'error';
+          this.liveSessionError = 'Live WebSocket unavailable — typed Live mode ready';
+          this.renderAll();
+        };
+        ws.onclose = () => {
+          if (this.liveWs === ws) {
+            this.liveWs = null;
+            if (this.liveSessionState === 'connected') {
+              this.liveSessionState = 'idle';
+              this.renderAll();
+            }
+          }
+        };
+      } catch (err) {
+        this.liveSessionState = 'error';
+        this.liveSessionError = err?.message || 'Live fallback active';
+        this.renderAll();
+      }
+    }
+
+    stopLiveFollowUpSession() {
+      if (this.liveWs) {
+        try { this.liveWs.close(); } catch (_) {}
+        this.liveWs = null;
+      }
+      if (this.liveMicStream) {
+        try {
+          this.liveMicStream.getTracks().forEach((t) => t.stop());
+        } catch (_) {}
+        this.liveMicStream = null;
+      }
+      if (this.liveAudioCtx) {
+        try { this.liveAudioCtx.close(); } catch (_) {}
+        this.liveAudioCtx = null;
+      }
+      this.liveResponseBuffer = '';
+      if (this.liveSessionState !== 'idle') {
+        this.liveSessionState = 'idle';
+      }
     }
 
     toggleVoiceInput(micBtn, ta) {
@@ -11252,7 +14840,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this._isListening = false;
         if (micBtn) {
           micBtn.classList.remove('yt-mic-recording');
-          micBtn.title = 'Voice input (Speech to Text with gemini-3.5-transcribe / Web Speech)';
+          micBtn.title = `Voice input (Speech to Text with ${getTranscribeModel()} / Web Speech)`;
         }
         return;
       }
@@ -11267,7 +14855,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           }
           ta.dispatchEvent(new Event('input', { bubbles: true }));
         }
-        const engineLabel = getVoiceInputEngine() === 'gemini' ? 'Gemini 3.5 Transcribe' : 'Web Speech';
+        const engineLabel = getVoiceInputEngine() === 'gemini' ? getTranscribeModel() : 'Web Speech';
         this.showTtsFeedback(`🎤 Voice transcribed (${engineLabel})`);
         return;
       }
@@ -11301,7 +14889,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           this._isListening = false;
           if (micBtn) {
             micBtn.classList.remove('yt-mic-recording');
-            micBtn.title = 'Voice input (Speech to Text with gemini-3.5-transcribe / Web Speech)';
+            micBtn.title = `Voice input (Speech to Text with ${getTranscribeModel()} / Web Speech)`;
           }
         };
 
@@ -11309,7 +14897,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           this._isListening = false;
           if (micBtn) {
             micBtn.classList.remove('yt-mic-recording');
-            micBtn.title = 'Voice input (Speech to Text with gemini-3.5-transcribe / Web Speech)';
+            micBtn.title = `Voice input (Speech to Text with ${getTranscribeModel()} / Web Speech)`;
           }
         };
 
@@ -11326,12 +14914,17 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       let answerText = '';
       let answerSources = [];
       let modelFellBack = false;
+      this.lastFollowUpError = null;
       const selectedFollowModel =
-        (this.composerModelSelect && this.composerModelSelect.value) ||
-        this.followUpModel ||
-        this.modelId ||
-        CONFIG.defaultModel;
-      this.followUpModel = selectedFollowModel;
+        this.followUpMode === 'live'
+          ? (this.liveFollowUpModel || getLiveFollowUpModel() || FREE_LIVE_MODELS[0])
+          : ((this.composerModelSelect && this.composerModelSelect.value) ||
+              this.followUpModel ||
+              this.modelId ||
+              CONFIG.defaultModel);
+      if (this.followUpMode !== 'live') {
+        this.followUpModel = selectedFollowModel;
+      }
       let resolvedModel = selectedFollowModel;
       let fellBackFrom = '';
 
@@ -11343,13 +14936,19 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
         if (!keyObj) throw new Error('No API key configured for follow-up');
 
+        const activeSummaryContent = (this.translationActive && this.translatedText ? this.translatedText : this.text || '').slice(0, 8000);
+        const liveInstruction = FREE_LIVE_MODELS.includes(modelToTry)
+          ? (modelToTry === 'gemini-3.8-live-extended-thinking'
+              ? 'Use deep step-by-step conversational reasoning in real time.'
+              : 'Respond in a natural, conversational real-time dialogue tone.')
+          : '';
         const followPrompt = `You are answering a user follow-up question about the YouTube video "${this.title}".
-Answer accurately using the video and Google Search if available. Cite timestamps [MM:SS] when relevant.
+${liveInstruction ? liveInstruction + '\n' : ''}Answer accurately using the video and Google Search if available. Cite timestamps [MM:SS] when relevant.
 EXCLUDE entirely: sponsor segments and self-promotion unless the user asks specifically.
 
 ${this.mode === 'transcript' ? 'TRANSCRIPT YOU WROTE:' : 'SUMMARY YOU WROTE:'}
 """
-${this.text.slice(0, 8000)}
+${activeSummaryContent}
 """
 
 RECENT CONVERSATION:
@@ -11358,21 +14957,39 @@ ${historyTurns.slice(-CONFIG.historyTurns).map((t) => `User: ${t.q}\nAssistant: 
 FOLLOW-UP QUESTION:
 ${qText}`;
 
-        const parts = [];
-        if (this.source === 'video') {
-          parts.push({ file_data: { file_uri: `https://www.youtube.com/watch?v=${this.videoId}` } });
-        }
-        parts.push({ text: followPrompt });
+        const endpointModel = FREE_LIVE_MODELS.includes(modelToTry) ? modelToTry : modelToTry;
+        const result = await callGeminiWithDrops(
+          endpointModel,
+          keyObj.key,
+          ({ dropTools, dropFileData }) => {
+            const isGemma = String(endpointModel || '').toLowerCase().startsWith('gemma-');
+            const isLiveText = FREE_LIVE_MODELS.includes(endpointModel);
+            const parts = [];
+            if (this.source === 'video' && !dropFileData && !isGemma && !isLiveText) {
+              parts.push({ file_data: { file_uri: `https://www.youtube.com/watch?v=${this.videoId}` } });
+            }
+            parts.push({ text: followPrompt });
 
-        const body = { contents: [{ role: 'user', parts }] };
-        const tools = [];
-        if (this.opts.gsearch) tools.push({ google_search: {} });
-        if (this.opts.gmaps) tools.push({ google_maps: {} });
-        if (tools.length > 0) body.tools = tools;
+            const body = { contents: [{ role: 'user', parts }] };
+            if (!dropTools && !isGemma && !isLiveText) {
+              const tools = [];
+              if (this.opts.gsearch) tools.push({ google_search: {} });
+              if (this.opts.gmaps) tools.push({ google_maps: {} });
+              if (tools.length > 0) body.tools = tools;
+            }
+            return body;
+          },
+          {
+            onDrop: (item, reason) => {
+              this.notes.push(`ℹ Follow-up on ${modelToTry} skipped ${item}${reason ? ` (${reason})` : ''} cleanly.`);
+            }
+          }
+        );
 
-        const res = await callGeminiRaw(modelToTry, keyObj.key, body);
+        const res = result.res;
         const cand = res.candidates?.[0];
-        const textOut = cand?.content?.parts?.map((p) => p.text || '').join('') || '';
+        const candParts = cand?.content?.parts || [];
+        const textOut = (extractGeminiNonThoughtText(candParts) || candParts.map((p) => p.text || '').join('')).trim();
         const sourcesOut = [];
         if (cand?.groundingMetadata?.groundingChunks) {
           for (const c of cand.groundingMetadata.groundingChunks) {
@@ -11400,11 +15017,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           if (!keyObj || !keyObj.key) throw askErr;
 
           const available = (await checkModelsForKey(keyObj)) || [];
-          const candidates = buildFollowUpModelCandidates({
+          const rawCandidates = buildFollowUpModelCandidates({
             selectedModel: getNextModelDown(selectedFollowModel, available),
             fallbackLadder: CONFIG.fallbackLadder,
             availableModels: available
           });
+          const coord = await coordinateWithDecisionModel('followup', rawCandidates, keyObj, {
+            fromAskFallback: true,
+            turnsCount: historyTurns.length
+          });
+          const candidates = coord.orderedCandidates?.length ? coord.orderedCandidates : rawCandidates;
           let lastErr = askErr;
           let succeeded = false;
 
@@ -11427,7 +15049,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               break;
             } catch (gemErr) {
               lastErr = gemErr;
-              if (gemErr?.status === 404 || gemErr?.status === 429 || gemErr?.status === 503) {
+              if (gemErr?.shouldCooldownModel !== false && (gemErr?.status === 404 || gemErr?.status === 503 || gemErr?.kind === 'QUOTA_EXHAUSTED')) {
                 recordModelCooldown(curModel, gemErr);
               }
             }
@@ -11438,14 +15060,23 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       } else {
         const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
         const available = keyObj?.key ? (await checkModelsForKey(keyObj)) || [] : [];
-        let candidates = buildFollowUpModelCandidates({
+        let baseCandidates = buildFollowUpModelCandidates({
           selectedModel: selectedFollowModel,
           fallbackLadder: CONFIG.fallbackLadder,
           availableModels: available
         });
-        if (!candidates.includes(selectedFollowModel)) {
-          candidates = [selectedFollowModel, ...candidates];
+        if (!baseCandidates.includes(selectedFollowModel)) {
+          baseCandidates = [selectedFollowModel, ...baseCandidates];
         }
+        // Keep user-chosen model first, ask gemini-decision-1 to rank backup ladder
+        const backupCoord = baseCandidates.length > 1
+          ? await coordinateWithDecisionModel('followup', baseCandidates.slice(1), keyObj, {
+              selectedModel: selectedFollowModel,
+              turnsCount: historyTurns.length
+            })
+          : { orderedCandidates: [] };
+        const candidates = [selectedFollowModel, ...(backupCoord.orderedCandidates?.length ? backupCoord.orderedCandidates : baseCandidates.slice(1))];
+
         let firstErr = null;
         let lastErr = null;
         let succeeded = false;
@@ -11461,7 +15092,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             answerSources = gemRes.sourcesOut;
             resolvedModel = candidateModel;
             if (candidateModel !== selectedFollowModel) {
-              const firstLine = (firstErr?.message || 'Model unavailable').split('\n')[0];
+              const firstLine = (firstErr?.friendlyMessage || firstErr?.message || 'Model unavailable').split('\n')[0];
               this.notes.push(`⚠ Follow-up model ${selectedFollowModel} unavailable (${firstLine}). Automatically answered with ${candidateModel}.`);
               if (this.modelId === selectedFollowModel) {
                 this.modelId = candidateModel;
@@ -11479,13 +15110,22 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             if (gemErr?.code === 'NO_KEY' || gemErr?.status === 401 || /api key not valid/i.test(String(gemErr?.message || ''))) {
               throw gemErr;
             }
-            if (gemErr?.status === 404 || gemErr?.status === 429 || gemErr?.status === 503) {
+            // Only cool down for real quota exhaustion / missing / overloaded models — NEVER for rate/tool/video drops!
+            if (gemErr?.shouldCooldownModel !== false && (gemErr?.status === 404 || gemErr?.status === 503 || gemErr?.kind === 'QUOTA_EXHAUSTED')) {
               recordModelCooldown(candidateModel, gemErr);
             }
           }
         }
 
-        if (!succeeded) throw (lastErr || new Error('All follow-up models failed'));
+        if (!succeeded) {
+          const finalErr = lastErr || new Error('All follow-up models failed');
+          this.lastFollowUpError = {
+            message: finalErr.friendlyMessage || finalErr.message,
+            kind: finalErr.kind || 'UNKNOWN',
+            failedModel: selectedFollowModel
+          };
+          throw finalErr;
+        }
       }
 
       return { answerText, answerSources, modelFellBack, resolvedModel, fellBackFrom };
@@ -11502,11 +15142,25 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
       this.composerTa.value = '';
       this.composerTa.style.height = '38px';
+      this.lastFollowUpError = null;
       this.busy = true;
       this.status = 'busy';
       this.renderBody();
 
+      let shouldRenderAll = false;
       try {
+        if (this.followUpMode === 'live' && this.liveWs && this.liveWs.readyState === 1) {
+          try {
+            this.liveWs.send(
+              JSON.stringify({
+                clientContent: {
+                  turns: [{ role: 'user', parts: [{ text: q }] }],
+                  turnComplete: true
+                }
+              })
+            );
+          } catch (_) {}
+        }
         const res = await this.executeFollowUpQuery(q);
         const turnObj = normalizeFollowUpTurn({
           q,
@@ -11516,8 +15170,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           sources: res.answerSources
         });
         this.turns.push(Object.assign(turnObj, { sources: res.answerSources }));
-        this.status = 'done';
-        this.busy = false;
+        saveFollowUpChatHistory(this.videoId, this.turns);
 
         writeCache(this.videoId, this.mode, this.source, {
           videoId: this.videoId,
@@ -11533,15 +15186,13 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           fact: this.fact
         }, this.getSummaryPersona());
         this.commit(true);
-        if (res.modelFellBack) {
-          this.renderAll();
-          return;
-        }
+        shouldRenderAll = Boolean(res.modelFellBack);
       } catch (err) {
         const selectedM = (this.composerModelSelect && this.composerModelSelect.value) || this.followUpModel || CONFIG.defaultModel;
-        this.turns.push(normalizeFollowUpTurn({ q, a: `⚠ Error answering question: ${err.message}`, model: selectedM }));
-        this.status = 'done';
-        this.busy = false;
+        const msg = err?.friendlyMessage || err?.message || 'Unknown error';
+        this.lastFollowUpError = { message: msg, kind: err?.kind || 'UNKNOWN', failedModel: selectedM };
+        this.turns.push(normalizeFollowUpTurn({ q, a: `⚠ ${msg}`, model: selectedM }));
+        saveFollowUpChatHistory(this.videoId, this.turns);
         if (this.composerTa) {
           this.composerTa.value = q;
           setDraftFollowUp(this.videoId, q);
@@ -11549,9 +15200,17 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             this.composerDraftBadge.style.display = 'inline-flex';
           }
         }
+        shouldRenderAll = true;
+      } finally {
+        this.busy = false;
+        this.status = 'done';
       }
 
-      this.renderBody();
+      if (shouldRenderAll) {
+        this.renderAll();
+      } else {
+        this.renderBody();
+      }
     }
 
     async regenerateFollowUpTurn(turnIdx, overrideQuestion = null) {
@@ -11562,10 +15221,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       if (!targetQ) return;
 
       this.editingTurnIdx = -1;
+      this.lastFollowUpError = null;
       this.busy = true;
       this.status = 'busy';
       this.renderBody();
 
+      let shouldRenderAll = false;
       try {
         const priorTurns = normalizeFollowUpTurnsList(this.turns.slice(0, turnIdx));
         const res = await this.executeFollowUpQuery(targetQ, priorTurns);
@@ -11579,8 +15240,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this.turns[turnIdx] = Object.assign(updated, {
           sources: res.answerSources.length > 0 ? res.answerSources : (this.turns[turnIdx]?.sources || [])
         });
-        this.status = 'done';
-        this.busy = false;
+        saveFollowUpChatHistory(this.videoId, this.turns);
         writeCache(this.videoId, this.mode, this.source, {
           videoId: this.videoId,
           title: this.title,
@@ -11595,22 +15255,101 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           fact: this.fact
         }, this.getSummaryPersona());
         this.commit(true);
-        if (res.modelFellBack) {
-          this.renderAll();
-          return;
-        }
+        shouldRenderAll = Boolean(res.modelFellBack);
       } catch (err) {
         const selectedM = (this.composerModelSelect && this.composerModelSelect.value) || this.followUpModel || CONFIG.defaultModel;
+        const msg = err?.friendlyMessage || err?.message || 'Unknown error';
+        this.lastFollowUpError = { message: msg, kind: err?.kind || 'UNKNOWN', failedModel: selectedM };
         this.turns[turnIdx] = appendFollowUpTurnVersion(existing, {
           question: targetQ,
-          answer: `⚠ Error regenerating answer: ${err.message}`,
+          answer: `⚠ ${msg}`,
           model: selectedM,
           createdAt: Date.now()
         });
-        this.status = 'done';
+        saveFollowUpChatHistory(this.videoId, this.turns);
+        shouldRenderAll = true;
+      } finally {
         this.busy = false;
+        this.status = 'done';
       }
 
+      if (shouldRenderAll) {
+        this.renderAll();
+      } else {
+        this.renderBody();
+      }
+    }
+
+    deleteFollowUpTurn(turnIdx) {
+      if (!Array.isArray(this.turns) || turnIdx < 0 || turnIdx >= this.turns.length) return;
+      this.turns = deleteFollowUpTurnAtIndex(this.turns, turnIdx);
+      if (this.editingTurnIdx === turnIdx) this.editingTurnIdx = -1;
+      else if (this.editingTurnIdx > turnIdx) this.editingTurnIdx -= 1;
+      saveFollowUpChatHistory(this.videoId, this.turns);
+      writeCache(this.videoId, this.mode, this.source, {
+        videoId: this.videoId,
+        title: this.title,
+        gen: this.opts.gen,
+        text: this.text,
+        sources: this.sources,
+        notes: this.notes,
+        model: this.modelId,
+        usedOpts: this.opts,
+        turns: this.turns,
+        images: this.images,
+        fact: this.fact
+      }, this.getSummaryPersona());
+      this.commit(true);
+      this.renderBody();
+    }
+
+    clearFollowUpHistory() {
+      this.turns = clearFollowUpTurns();
+      this.editingTurnIdx = -1;
+      this.lastFollowUpError = null;
+      saveFollowUpChatHistory(this.videoId, []);
+      writeCache(this.videoId, this.mode, this.source, {
+        videoId: this.videoId,
+        title: this.title,
+        gen: this.opts.gen,
+        text: this.text,
+        sources: this.sources,
+        notes: this.notes,
+        model: this.modelId,
+        usedOpts: this.opts,
+        turns: [],
+        images: this.images,
+        fact: this.fact
+      }, this.getSummaryPersona());
+      this.commit(true);
+      this.renderBody();
+    }
+
+    async translateCurrentContent(targetLang = null) {
+      if (!this.text || this.translating) return;
+      const lang = String(targetLang || this.translateTargetLang || getTranslateTargetLang() || 'Spanish').trim();
+      this.translateTargetLang = setTranslateTargetLang(lang);
+      this.translating = true;
+      this.translateError = '';
+      this.renderBody();
+
+      try {
+        const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
+        const res = await translateTextWithGemini(this.text, lang, {
+          keyObj,
+          isTranscript: this.mode === 'transcript'
+        });
+        this.translatedText = res.text;
+        this.translatedLang = lang;
+        this.translationActive = true;
+        this.translateError = '';
+        const noteMsg = `Translated ${this.mode === 'transcript' ? 'transcript' : 'summary'} to ${lang} (${res.model}).`;
+        if (!this.notes.includes(noteMsg)) this.notes.push(noteMsg);
+      } catch (err) {
+        this.translateError = err?.friendlyMessage || err?.message || 'Translation failed';
+      } finally {
+        this.translating = false;
+      }
       this.renderBody();
     }
 
@@ -11619,6 +15358,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.turns[turnIdx] = Object.assign(stepFollowUpTurnVersion(this.turns[turnIdx], delta), {
         sources: this.turns[turnIdx]?.sources || []
       });
+      saveFollowUpChatHistory(this.videoId, this.turns);
       this.commit(true);
       this.renderBody();
     }
@@ -11668,7 +15408,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           );
         }
 
-        if (this.errCode === 'QUOTA' || this.errCode === 'ASK') {
+        if (this.errCode === 'QUOTA' || this.errCode === 'RATE_LIMIT' || this.errCode === 'ASK') {
           const next = getNextModelDown(this.modelId, []);
           if (next) {
             actions.appendChild(
@@ -11859,8 +15599,90 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this.bodyEl.appendChild(chapterBar);
       }
 
-      // Render Markdown content / Transcript
-      if (this.text) {
+      // Translation Bar (summary or transcript)
+      if (this.text && (this.mode === 'summary' || this.mode === 'transcript')) {
+        const tBar = h('div', { className: 'yt-translate-bar' });
+        const langSel = h(
+          'select',
+          {
+            className: 'yt-select yt-translate-lang-select',
+            'aria-label': 'Translation target language',
+            disabled: this.translating,
+            onchange: (e) => {
+              this.translateTargetLang = setTranslateTargetLang(e.target.value);
+            }
+          },
+          ...TRANSLATE_TARGET_LANGUAGES.map((langName) =>
+            h('option', { value: langName, selected: (this.translateTargetLang || getTranslateTargetLang()) === langName }, langName)
+          )
+        );
+        const tBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-translate-btn',
+            disabled: this.translating,
+            onclick: () => this.translateCurrentContent(langSel.value)
+          },
+          this.translating ? 'Translating…' : `Translate (${getTranslateModel().replace('gemini-', '')})`
+        );
+        tBar.appendChild(langSel);
+        tBar.appendChild(tBtn);
+
+        if (this.mode === 'transcript') {
+          const txTransToggle = this.buildCheckbox('Translated Transcript', this.translatedTranscript, (val) => {
+            this.translatedTranscript = setTranslatedTranscriptEnabled(val);
+            if (val && !this.translatedText) {
+              this.translateCurrentContent(langSel.value);
+            } else if (!val) {
+              this.translationActive = false;
+              this.renderBody();
+            }
+          });
+          tBar.appendChild(txTransToggle);
+        }
+
+        if (this.translatedText) {
+          const viewSwitch = h('div', { className: 'yt-segmented-btn yt-translate-view-toggle' });
+          viewSwitch.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `yt-seg-btn yt-translate-orig-btn ${!this.translationActive ? 'active' : ''}`,
+                onclick: () => {
+                  this.translationActive = false;
+                  this.renderBody();
+                }
+              },
+              'Original'
+            )
+          );
+          viewSwitch.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `yt-seg-btn yt-translate-tx-btn ${this.translationActive ? 'active' : ''}`,
+                onclick: () => {
+                  this.translationActive = true;
+                  this.renderBody();
+                }
+              },
+              `Translated (${this.translatedLang || this.translateTargetLang})`
+            )
+          );
+          tBar.appendChild(viewSwitch);
+        }
+        if (this.translateError) {
+          tBar.appendChild(h('span', { className: 'yt-translate-error-msg' }, this.translateError));
+        }
+        this.bodyEl.appendChild(tBar);
+      }
+
+      // Render Markdown content / Transcript (using translated version when active)
+      const activeDisplayText = (this.translationActive && this.translatedText) ? this.translatedText : this.text;
+      if (activeDisplayText) {
         if (this.mode === 'transcript') {
           const searchBar = this.buildTranscriptSearch();
           this.bodyEl.appendChild(searchBar);
@@ -11868,8 +15690,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           this.bodyEl.appendChild(transcriptEl);
         } else {
           const displaySummaryText = this.opts.img
-            ? ensureFallbackVisualMarkers(this.text, 3)
-            : this.text;
+            ? ensureFallbackVisualMarkers(activeDisplayText, 3)
+            : activeDisplayText;
           const mdEl = renderMarkdownToDom(displaySummaryText, this, (sec) => this.seekPlayer(sec));
           this.bodyEl.appendChild(mdEl);
         }
@@ -12003,9 +15825,28 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         }
       }
 
-      // Follow-up conversation bubbles (with Question Editing, Regeneration & < 1 / N > Answer History)
+      // Follow-up conversation bubbles (with Question Editing, Regeneration, < 1 / N > Answer History, Single Delete & Clear All)
       if (this.turns && this.turns.length > 0) {
         const thread = h('div', { className: 'yt-thread-wrap' });
+        const threadHeader = h('div', { className: 'yt-thread-header' });
+        threadHeader.appendChild(
+          h('span', { className: 'yt-thread-header-title' }, `Follow-up Conversation (${this.turns.length})`)
+        );
+        threadHeader.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-sec-btn yt-clear-chat-btn',
+              title: 'Delete entire follow-up chat history for this video',
+              'aria-label': 'Clear chat history',
+              onclick: () => this.clearFollowUpHistory()
+            },
+            'Clear Chat History'
+          )
+        );
+        thread.appendChild(threadHeader);
+
         this.turns.forEach((rawTurn, idx) => {
           const normTurn = normalizeFollowUpTurn(rawTurn);
           const activeVer = normTurn.versions[normTurn.activeVersionIndex];
@@ -12074,6 +15915,20 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                   }
                 },
                 iconPencil(12)
+              )
+            );
+            qRow.appendChild(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'yt-turn-delete-btn',
+                  title: 'Delete this follow-up message',
+                  'aria-label': `Delete follow-up message ${idx + 1}`,
+                  disabled: this.busy,
+                  onclick: () => this.deleteFollowUpTurn(idx)
+                },
+                iconClose(12)
               )
             );
             userBubble.appendChild(qRow);
@@ -12417,7 +16272,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       const query = (this.transcriptSearchQuery || '').trim();
       const queryLower = query.toLowerCase();
-      const lines = (this.text || '').split('\n');
+      const activeTxText = (this.translationActive && this.translatedText) ? this.translatedText : (this.text || '');
+      const lines = activeTxText.split('\n');
 
       for (let i = 0; i < lines.length; i++) {
         const rawLine = lines[i];
@@ -13600,13 +17456,14 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
 
       this.stopPodcastPlayback();
+      const persistedChat = readFollowUpChatHistory(this.videoId);
       const cached = readCache(this.videoId, this.mode, this.source, false, this.getSummaryPersona());
       if (cached) {
         this.loadFromCache(cached);
       } else {
         this.text = '';
         this.sources = [];
-        this.turns = [];
+        this.turns = persistedChat;
         this.images = {};
         this.fact = null;
         this.status = 'idle';
@@ -13619,8 +17476,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.text = entry.text || '';
       this.sources = entry.sources || [];
       this.notes = entry.notes || [];
-      this.turns = normalizeFollowUpTurnsList(entry.turns || []);
+      const persistedChat = readFollowUpChatHistory(this.videoId);
+      const entryTurns = normalizeFollowUpTurnsList(entry.turns || []);
+      this.turns = persistedChat.length >= entryTurns.length ? persistedChat : entryTurns;
       this.editingTurnIdx = -1;
+      this.lastFollowUpError = null;
       this.images = entry.images || {};
       this.fact = entry.fact || null;
       this.factStatus = this.fact ? 'done' : 'idle';
@@ -14377,6 +18237,23 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     );
 
     const headerBtns = h('div', { className: 'yt-win-header-btns' });
+    let transferCardEl = null;
+    const jumpExportBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-jump-export-import-btn',
+        'data-setting': 'jump-export-import-btn',
+        title: 'Jump to Export & Import Settings',
+        onclick: () => {
+          applyCategoryFilter('keys');
+          if (transferCardEl && typeof transferCardEl.scrollIntoView === 'function') {
+            setTimeout(() => transferCardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 20);
+          }
+        }
+      },
+      'Export / Import'
+    );
     const resetAllBtn = h(
       'button',
       {
@@ -14404,6 +18281,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       },
       iconClose(20)
     );
+    headerBtns.appendChild(jumpExportBtn);
     headerBtns.appendChild(resetAllBtn);
     headerBtns.appendChild(closeBtn);
     header.appendChild(dragGrip);
@@ -14430,6 +18308,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       role: 'tablist',
       'aria-label': 'Settings categories'
     });
+    let scrollBody = null;
     function applyCategoryFilter(catId) {
       activeCat = catId;
       for (const btn of tabsBar.querySelectorAll('.yt-settings-tab')) {
@@ -14441,6 +18320,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         const secCat = sec.getAttribute('data-settings-cat');
         sec.style.display = catId === 'all' || secCat === catId ? 'flex' : 'none';
       }
+      if (scrollBody) scrollBody.scrollTop = 0;
     }
     for (const c of CATEGORIES) {
       tabsBar.appendChild(
@@ -14460,7 +18340,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
     box.appendChild(tabsBar);
 
-    const scrollBody = h('div', { className: 'yt-settings-scroll-body' });
+    scrollBody = h('div', { className: 'yt-settings-scroll-body' });
 
     const makeSection = (cat, title) => {
       const sec = h('div', { className: 'yt-settings-section yt-settings-section-card', 'data-settings-cat': cat });
@@ -14485,6 +18365,139 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     // --- SECTION 1: APPEARANCE & FORMATTING ---
     const appSec = makeSection('appearance', 'Interface Theme, Formatting & Reader View');
+
+    // Accent Color Picker (placed at top of Appearance & All Settings tabs): Color Wheel + 12 Pastel Presets + Hex Input + Reset
+    const accentCard = h('div', { className: 'yt-accent-picker-card' });
+    const accentHeader = h('div', { className: 'yt-accent-picker-header' });
+    accentHeader.appendChild(h('span', { className: 'yt-setting-label' }, 'UI Accent Color (Wheel & Pastel Palette)'));
+    const resetAccentBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-accent-reset-btn',
+        title: 'Restore default Material Blue accent',
+        onclick: () => {
+          setUiAccentColor('');
+          showGlobalToast('Restored default UI accent');
+        }
+      },
+      'Reset Accent'
+    );
+    accentHeader.appendChild(resetAccentBtn);
+    accentCard.appendChild(accentHeader);
+
+    const accentPickerBody = h('div', { className: 'yt-accent-picker-body' });
+    const curAccent = getUiAccentColor();
+    const wheelPt = hexToColorWheelPoint(curAccent || '#93C5FD');
+    const wheelThumb = h('div', {
+      className: 'yt-accent-wheel-thumb',
+      style: `left:${((0.5 + wheelPt.nx * 0.5) * 100).toFixed(2)}%;top:${((0.5 + wheelPt.ny * 0.5) * 100).toFixed(2)}%;background:${curAccent || '#93C5FD'};`
+    });
+    const wheelEl = h(
+      'div',
+      {
+        className: 'yt-accent-color-wheel',
+        role: 'slider',
+        tabindex: '0',
+        'aria-label': 'UI Accent Color Wheel',
+        title: 'Click or drag anywhere on the wheel to choose an accent color'
+      },
+      wheelThumb
+    );
+    const pickWheelAtClientPos = (clientX, clientY) => {
+      const rect = wheelEl.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const r = Math.min(rect.width, rect.height) / 2;
+      let nx = (clientX - cx) / r;
+      let ny = (clientY - cy) / r;
+      const dist = Math.hypot(nx, ny);
+      if (dist > 1) {
+        nx /= dist;
+        ny /= dist;
+      }
+      const hex = colorWheelPointToHex(nx, ny, 76);
+      setUiAccentColor(hex);
+    };
+    const onWheelMouseDown = (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      pickWheelAtClientPos(e.clientX, e.clientY);
+      const onMove = (ev) => pickWheelAtClientPos(ev.clientX, ev.clientY);
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    };
+    wheelEl.addEventListener('mousedown', onWheelMouseDown);
+    wheelEl.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const curHex = getUiAccentColor() || '#93C5FD';
+        const rgb = hexToRgb(curHex) || { r: 147, g: 197, b: 253 };
+        const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
+        const nextH = (hsl.h + (e.key === 'ArrowRight' ? 15 : e.key === 'ArrowLeft' ? -15 : 0) + 360) % 360;
+        const nextS = Math.max(10, Math.min(100, hsl.s + (e.key === 'ArrowUp' ? 10 : e.key === 'ArrowDown' ? -10 : 0)));
+        setUiAccentColor(hslToHex(nextH, nextS, 76));
+      }
+    });
+
+    const accentRightCol = h('div', { className: 'yt-accent-right-col' });
+    const swatchesGrid = h('div', { className: 'yt-accent-swatches-grid', role: 'group', 'aria-label': '12 Pastel Accent Presets' });
+    for (const preset of PASTEL_ACCENT_PRESETS) {
+      const isAct = curAccent === preset.hex;
+      swatchesGrid.appendChild(
+        h('button', {
+          type: 'button',
+          className: `yt-accent-swatch ${isAct ? 'active' : ''}`,
+          'data-accent-hex': preset.hex,
+          'data-accent-id': preset.id,
+          'aria-label': `Pastel accent ${preset.name} (${preset.hex})`,
+          'aria-pressed': isAct ? 'true' : 'false',
+          title: `${preset.name} (${preset.hex})`,
+          style: `background-color:${preset.hex};`,
+          onclick: () => setUiAccentColor(preset.hex)
+        })
+      );
+    }
+    accentRightCol.appendChild(swatchesGrid);
+
+    const accentInputsRow = h('div', { className: 'yt-accent-inputs-row' });
+    const colorNativeInput = h('input', {
+      type: 'color',
+      className: 'yt-accent-color-input',
+      value: curAccent || '#93C5FD',
+      'aria-label': 'Pick custom UI accent color',
+      oninput: (e) => setUiAccentColor(e.target.value)
+    });
+    const hexTextInput = h('input', {
+      type: 'text',
+      className: 'yt-input yt-accent-hex-input',
+      value: curAccent || 'Default (#a3c9ff)',
+      placeholder: '#93C5FD',
+      'aria-label': 'UI Accent Hex Code',
+      onchange: (e) => {
+        const val = e.target.value.trim();
+        if (!val || val.toLowerCase().startsWith('default')) {
+          setUiAccentColor('');
+          return;
+        }
+        const norm = normalizeAccentColorHex(val);
+        if (norm) setUiAccentColor(norm);
+        else syncSettingsAccentDom(getUiAccentColor());
+      }
+    });
+    accentInputsRow.appendChild(colorNativeInput);
+    accentInputsRow.appendChild(hexTextInput);
+    accentRightCol.appendChild(accentInputsRow);
+
+    accentPickerBody.appendChild(wheelEl);
+    accentPickerBody.appendChild(accentRightCol);
+    accentCard.appendChild(accentPickerBody);
+    appSec.appendChild(accentCard);
 
     const themeRow = h('div', { className: 'yt-key-row yt-app-theme-row' });
     themeRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Material You UI Theme'));
@@ -14683,139 +18696,6 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       (checked) => setLastSyncYouTubeTheme(checked)
     );
     appSec.appendChild(syncYtThemeToggle.row);
-
-    // Accent Color Picker: Color Wheel + 12 Pastel Presets + Hex Input + Reset
-    const accentCard = h('div', { className: 'yt-accent-picker-card' });
-    const accentHeader = h('div', { className: 'yt-accent-picker-header' });
-    accentHeader.appendChild(h('span', { className: 'yt-setting-label' }, 'UI Accent Color (Wheel & Pastel Palette)'));
-    const resetAccentBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'yt-sec-btn yt-accent-reset-btn',
-        title: 'Restore default Material Blue accent',
-        onclick: () => {
-          setUiAccentColor('');
-          showGlobalToast('Restored default UI accent');
-        }
-      },
-      'Reset Accent'
-    );
-    accentHeader.appendChild(resetAccentBtn);
-    accentCard.appendChild(accentHeader);
-
-    const accentPickerBody = h('div', { className: 'yt-accent-picker-body' });
-    const curAccent = getUiAccentColor();
-    const wheelPt = hexToColorWheelPoint(curAccent || '#93C5FD');
-    const wheelThumb = h('div', {
-      className: 'yt-accent-wheel-thumb',
-      style: `left:${((0.5 + wheelPt.nx * 0.5) * 100).toFixed(2)}%;top:${((0.5 + wheelPt.ny * 0.5) * 100).toFixed(2)}%;background:${curAccent || '#93C5FD'};`
-    });
-    const wheelEl = h(
-      'div',
-      {
-        className: 'yt-accent-color-wheel',
-        role: 'slider',
-        tabindex: '0',
-        'aria-label': 'UI Accent Color Wheel',
-        title: 'Click or drag anywhere on the wheel to choose an accent color'
-      },
-      wheelThumb
-    );
-    const pickWheelAtClientPos = (clientX, clientY) => {
-      const rect = wheelEl.getBoundingClientRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) return;
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const r = Math.min(rect.width, rect.height) / 2;
-      let nx = (clientX - cx) / r;
-      let ny = (clientY - cy) / r;
-      const dist = Math.hypot(nx, ny);
-      if (dist > 1) {
-        nx /= dist;
-        ny /= dist;
-      }
-      const hex = colorWheelPointToHex(nx, ny, 76);
-      setUiAccentColor(hex);
-    };
-    const onWheelMouseDown = (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      pickWheelAtClientPos(e.clientX, e.clientY);
-      const onMove = (ev) => pickWheelAtClientPos(ev.clientX, ev.clientY);
-      const onUp = () => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-      };
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup', onUp);
-    };
-    wheelEl.addEventListener('mousedown', onWheelMouseDown);
-    wheelEl.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        const curHex = getUiAccentColor() || '#93C5FD';
-        const rgb = hexToRgb(curHex) || { r: 147, g: 197, b: 253 };
-        const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
-        const nextH = (hsl.h + (e.key === 'ArrowRight' ? 15 : e.key === 'ArrowLeft' ? -15 : 0) + 360) % 360;
-        const nextS = Math.max(10, Math.min(100, hsl.s + (e.key === 'ArrowUp' ? 10 : e.key === 'ArrowDown' ? -10 : 0)));
-        setUiAccentColor(hslToHex(nextH, nextS, 76));
-      }
-    });
-
-    const accentRightCol = h('div', { className: 'yt-accent-right-col' });
-    const swatchesGrid = h('div', { className: 'yt-accent-swatches-grid', role: 'group', 'aria-label': '12 Pastel Accent Presets' });
-    for (const preset of PASTEL_ACCENT_PRESETS) {
-      const isAct = curAccent === preset.hex;
-      swatchesGrid.appendChild(
-        h('button', {
-          type: 'button',
-          className: `yt-accent-swatch ${isAct ? 'active' : ''}`,
-          'data-accent-hex': preset.hex,
-          'data-accent-id': preset.id,
-          'aria-label': `Pastel accent ${preset.name} (${preset.hex})`,
-          'aria-pressed': isAct ? 'true' : 'false',
-          title: `${preset.name} (${preset.hex})`,
-          style: `background-color:${preset.hex};`,
-          onclick: () => setUiAccentColor(preset.hex)
-        })
-      );
-    }
-    accentRightCol.appendChild(swatchesGrid);
-
-    const accentInputsRow = h('div', { className: 'yt-accent-inputs-row' });
-    const colorNativeInput = h('input', {
-      type: 'color',
-      className: 'yt-accent-color-input',
-      value: curAccent || '#93C5FD',
-      'aria-label': 'Pick custom UI accent color',
-      oninput: (e) => setUiAccentColor(e.target.value)
-    });
-    const hexTextInput = h('input', {
-      type: 'text',
-      className: 'yt-input yt-accent-hex-input',
-      value: curAccent || 'Default (#a3c9ff)',
-      placeholder: '#93C5FD',
-      'aria-label': 'UI Accent Hex Code',
-      onchange: (e) => {
-        const val = e.target.value.trim();
-        if (!val || val.toLowerCase().startsWith('default')) {
-          setUiAccentColor('');
-          return;
-        }
-        const norm = normalizeAccentColorHex(val);
-        if (norm) setUiAccentColor(norm);
-        else syncSettingsAccentDom(getUiAccentColor());
-      }
-    });
-    accentInputsRow.appendChild(colorNativeInput);
-    accentInputsRow.appendChild(hexTextInput);
-    accentRightCol.appendChild(accentInputsRow);
-
-    accentPickerBody.appendChild(wheelEl);
-    accentPickerBody.appendChild(accentRightCol);
-    accentCard.appendChild(accentPickerBody);
-    appSec.appendChild(accentCard);
 
     const resetRow = h('div', { style: 'display:flex;justify-content:flex-end;margin-top:4px;' });
     resetRow.appendChild(
@@ -15106,7 +18986,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     sumSec.appendChild(retryFactRow);
 
     const imgGenRow = h('div', { className: 'yt-key-row' });
-    imgGenRow.appendChild(h('span', { className: 'yt-setting-label' }, 'AI Image Model & Aspect'));
+    imgGenRow.appendChild(h('span', { className: 'yt-setting-label' }, 'AI Image Model (Free Tier) & Aspect'));
     const imgModelSel = h(
       'select',
       {
@@ -15114,10 +18994,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         'aria-label': 'AI Image Model',
         onchange: (e) => updateGlobalOpt({ imgModel: e.target.value })
       },
-      h('option', { value: '' }, 'Image Model: Auto'),
       ...CONFIG.imageModels.map((m) => h('option', { value: m }, CONFIG.imageModelNames[m] || m))
     );
-    imgModelSel.value = globalOpts.imgModel || '';
+    imgModelSel.value = CONFIG.imageModels.includes(globalOpts.imgModel) ? globalOpts.imgModel : CONFIG.imageModels[0];
     const imgAspectSel = h(
       'select',
       {
@@ -15132,6 +19011,88 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     imgGenRow.appendChild(imgModelSel);
     imgGenRow.appendChild(imgAspectSel);
     sumSec.appendChild(imgGenRow);
+
+    const coordRow = makeToggleRow(
+      'AI Process Coordinator (gemini-decision-1 orchestrates Summary, Translation, TTS & Fact-Check with session auto-revert)',
+      getDecisionCoordinatorEnabled(),
+      'yt-opt-decision-coordinator-checkbox',
+      'Enable gemini-decision-1 Process Coordinator',
+      (checked) => {
+        setDecisionCoordinatorEnabled(checked);
+        refreshCoordStatus();
+      }
+    );
+    sumSec.appendChild(coordRow.row);
+
+    const coordStatusRow = h('div', { className: 'yt-key-row' });
+    coordStatusRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Coordinator Session Status'));
+    const coordStatusBadge = h('span', { className: 'yt-coord-status-badge yt-setting-val' }, '');
+    function refreshCoordStatus() {
+      const st = getDecisionCoordinatorSessionStatus();
+      coordStatusBadge.textContent = !st.enabled
+        ? 'Disabled (Using Model Ladder)'
+        : st.available
+        ? 'Active (gemini-decision-1)'
+        : 'Reverted to Model Ladder (session)';
+    }
+    refreshCoordStatus();
+    const coordResetBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-coord-reset-btn',
+        onclick: () => {
+          resetDecisionCoordinatorSession();
+          refreshCoordStatus();
+          showGlobalToast('gemini-decision-1 coordinator restored for this session');
+        }
+      },
+      'Restore Coordinator'
+    );
+    coordStatusRow.appendChild(coordStatusBadge);
+    coordStatusRow.appendChild(coordResetBtn);
+    sumSec.appendChild(coordStatusRow);
+
+    const translateDefaultsRow = h('div', { className: 'yt-key-row' });
+    translateDefaultsRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Default Translate Model & Target Language'));
+    const translateModelSel = h(
+      'select',
+      {
+        className: 'yt-select yt-translate-model-select',
+        'aria-label': 'Default Translate Model',
+        onchange: (e) => setTranslateModel(e.target.value)
+      },
+      ...CONFIG.translateModels.map((m) => h('option', { value: m }, m))
+    );
+    translateModelSel.value = getTranslateModel();
+    const translateLangSel = h(
+      'select',
+      {
+        className: 'yt-select yt-translate-target-lang-select',
+        'aria-label': 'Default Translate Target Language',
+        onchange: (e) => setTranslateTargetLang(e.target.value)
+      },
+      ...TRANSLATE_TARGET_LANGUAGES.map((l) => h('option', { value: l }, l))
+    );
+    translateLangSel.value = getTranslateTargetLang();
+    translateDefaultsRow.appendChild(translateModelSel);
+    translateDefaultsRow.appendChild(translateLangSel);
+    sumSec.appendChild(translateDefaultsRow);
+
+    const liveModelRow = h('div', { className: 'yt-key-row' });
+    liveModelRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Default Real-Time Live Follow-Up Model'));
+    const liveFollowUpSel = h(
+      'select',
+      {
+        className: 'yt-select yt-live-followup-model-select',
+        'aria-label': 'Default Real-Time Live Follow-Up Model',
+        onchange: (e) => setLiveFollowUpModel(e.target.value)
+      },
+      ...CONFIG.liveModels.map((m) => h('option', { value: m }, m))
+    );
+    liveFollowUpSel.value = getLiveFollowUpModel();
+    liveModelRow.appendChild(liveFollowUpSel);
+    sumSec.appendChild(liveModelRow);
 
     // --- SECTION 3: VIDEO TITLE GENERATION ---
     const titleSec = makeSection('titles', 'Video Title Generation');
@@ -15413,6 +19374,31 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       ).row
     );
 
+    const transcribeModelRow = h('div', { className: 'yt-key-row' });
+    transcribeModelRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Default Transcribe & Audio Model'));
+    const transcribeModelSel = h(
+      'select',
+      {
+        className: 'yt-select yt-transcribe-model-select',
+        'aria-label': 'Default Transcribe Model',
+        onchange: (e) => setTranscribeModel(e.target.value)
+      },
+      ...CONFIG.transcribeModels.map((m) => h('option', { value: m }, m))
+    );
+    transcribeModelSel.value = getTranscribeModel();
+    transcribeModelRow.appendChild(transcribeModelSel);
+    ttsSec.appendChild(transcribeModelRow);
+
+    ttsSec.appendChild(
+      makeToggleRow(
+        'Generate Translated Transcript by default (uses gemini-3.5-live-translate-preview / free translate)',
+        getTranslatedTranscriptEnabled(),
+        'yt-translated-transcript-setting-checkbox',
+        'Default Translated Transcript',
+        (checked) => setTranslatedTranscriptEnabled(checked)
+      ).row
+    );
+
     const voiceEngRow = h('div', { className: 'yt-key-row' });
     voiceEngRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Voice Question Input Engine'));
     const voiceEngSel = h(
@@ -15423,11 +19409,26 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         onchange: (e) => setVoiceInputEngine(e.target.value)
       },
       h('option', { value: 'browser' }, 'Browser Web Speech Recognition'),
-      h('option', { value: 'gemini' }, `Gemini Audio Transcribe (${CONFIG.transcribeModel})`)
+      h('option', { value: 'gemini' }, `Gemini Audio Transcribe (${getTranscribeModel()})`)
     );
     voiceEngSel.value = getVoiceInputEngine();
     voiceEngRow.appendChild(voiceEngSel);
     ttsSec.appendChild(voiceEngRow);
+
+    const ttsModelRow = h('div', { className: 'yt-key-row' });
+    ttsModelRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Default Natural AI TTS Model'));
+    const ttsModelSel = h(
+      'select',
+      {
+        className: 'yt-select yt-tts-model-select',
+        'aria-label': 'Default Natural AI TTS Model',
+        onchange: (e) => setSelectedTtsModel(e.target.value)
+      },
+      ...CONFIG.ttsModels.map((m) => h('option', { value: m }, m))
+    );
+    ttsModelSel.value = getSelectedTtsModel();
+    ttsModelRow.appendChild(ttsModelSel);
+    ttsSec.appendChild(ttsModelRow);
 
     const ttsVoiceRow = h('div', { className: 'yt-key-row' });
     ttsVoiceRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Default TTS Voice'));
@@ -15436,18 +19437,163 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       'aria-label': 'Default TTS Voice',
       onchange: (e) => setLastTtsVoice(e.target.value)
     });
-    for (const v of CONFIG.aiVoices) {
-      ttsVoiceSel.appendChild(h('option', { value: v.id }, v.name));
-    }
-    try {
-      const bVoices = typeof window !== 'undefined' && window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
-      for (const bv of bVoices.slice(0, 12)) {
-        ttsVoiceSel.appendChild(h('option', { value: bv.name }, `${bv.name} (${bv.lang})`));
+    function populateSettingsTtsVoiceSel() {
+      const prev = ttsVoiceSel.value || getLastTtsVoice();
+      clearEl(ttsVoiceSel);
+      const aiGroup = h('optgroup', { label: 'Gemini Neural Voices' });
+      for (const v of CONFIG.aiVoices) {
+        aiGroup.appendChild(h('option', { value: v.id }, v.name));
       }
-    } catch (_) {}
-    ttsVoiceSel.value = getLastTtsVoice();
+      ttsVoiceSel.appendChild(aiGroup);
+      const customProfiles = getCustomVoiceProfiles();
+      if (customProfiles.length > 0) {
+        const designGroup = h('optgroup', { label: 'Voice Design Studio Profiles' });
+        for (const prof of customProfiles) {
+          designGroup.appendChild(h('option', { value: prof.id }, `${prof.name} (${prof.baseVoiceName})`));
+        }
+        ttsVoiceSel.appendChild(designGroup);
+      }
+      try {
+        const rawVoices = typeof window !== 'undefined' && window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+        const ranked = rankBrowserSpeechVoices(rawVoices, getTranslateTargetLang());
+        if (ranked.length > 0) {
+          const bGroup = h('optgroup', { label: 'Browser Voices (Ranked)' });
+          for (const bv of ranked.slice(0, 12)) {
+            bGroup.appendChild(h('option', { value: bv.name }, `${bv.name} (${bv.lang})`));
+          }
+          ttsVoiceSel.appendChild(bGroup);
+        }
+      } catch (_) {}
+      ttsVoiceSel.value = prev || getLastTtsVoice();
+      if (!ttsVoiceSel.value) ttsVoiceSel.value = CONFIG.defaultTtsVoice;
+    }
+    populateSettingsTtsVoiceSel();
     ttsVoiceRow.appendChild(ttsVoiceSel);
     ttsSec.appendChild(ttsVoiceRow);
+
+    // Voice Design Studio (AI Studio Voice Design custom style prompts)
+    const vdCard = h('div', { className: 'yt-voice-design-card' });
+    vdCard.appendChild(
+      h('div', { className: 'yt-settings-group-title' }, 'Voice Design Studio (Natural Style Profiles)')
+    );
+    const vdListEl = h('div', { className: 'yt-voice-design-list' });
+    function renderVoiceDesignList() {
+      clearEl(vdListEl);
+      const profiles = getCustomVoiceProfiles();
+      if (profiles.length === 0) {
+        vdListEl.appendChild(
+          h('div', { className: 'yt-no-keys' }, 'No custom voice design profiles yet. Create one below:')
+        );
+        return;
+      }
+      for (const prof of profiles) {
+        const row = h('div', { className: 'yt-key-row yt-voice-design-item' });
+        const info = h(
+          'div',
+          { style: 'flex:1;min-width:0;' },
+          h('div', { className: 'yt-setting-label' }, `${prof.name} (${prof.baseVoiceName})`),
+          h('div', { className: 'yt-dialog-info', style: 'margin:0;' }, prof.stylePrompt)
+        );
+        const useBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-vd-use-btn',
+            onclick: () => {
+              setLastTtsVoice(prof.id);
+              populateSettingsTtsVoiceSel();
+              ttsVoiceSel.value = prof.id;
+              showGlobalToast(`Selected Voice Design "${prof.name}"`);
+            }
+          },
+          'Use'
+        );
+        const delBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-del-btn yt-vd-del-btn',
+            onclick: () => {
+              const remaining = getCustomVoiceProfiles().filter((p) => p.id !== prof.id);
+              setCustomVoiceProfiles(remaining);
+              if (getLastTtsVoice() === prof.id) setLastTtsVoice(CONFIG.defaultTtsVoice);
+              populateSettingsTtsVoiceSel();
+              renderVoiceDesignList();
+            }
+          },
+          'Delete'
+        );
+        row.appendChild(info);
+        row.appendChild(useBtn);
+        row.appendChild(delBtn);
+        vdListEl.appendChild(row);
+      }
+    }
+    renderVoiceDesignList();
+    vdCard.appendChild(vdListEl);
+
+    const vdForm = h('div', { className: 'yt-voice-design-form yt-key-row', style: 'flex-wrap:wrap;gap:6px;' });
+    const vdNameInput = h('input', {
+      type: 'text',
+      className: 'yt-input yt-vd-name-input',
+      style: 'flex:1;min-width:130px;',
+      placeholder: 'Profile name (e.g. Documentary)',
+      'aria-label': 'Voice Design Profile Name'
+    });
+    const vdBaseSel = h(
+      'select',
+      { className: 'yt-select yt-vd-base-select', 'aria-label': 'Voice Design Base Voice' },
+      ...['Kore', 'Puck', 'Zephyr', 'Fenrir', 'Charon'].map((v) => h('option', { value: v }, v))
+    );
+    const vdStyleInput = h('input', {
+      type: 'text',
+      className: 'yt-input yt-vd-style-input',
+      style: 'flex:2;min-width:190px;',
+      placeholder: 'Voice direction (e.g. Warm calm narrator with clear articulation)',
+      'aria-label': 'Voice Design Style Prompt'
+    });
+    const vdAddBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-primary-btn yt-vd-add-btn',
+        onclick: () => {
+          const name = vdNameInput.value.trim();
+          const stylePrompt = vdStyleInput.value.trim();
+          if (!name || !stylePrompt) {
+            showGlobalToast('Enter a voice profile name and style direction');
+            return;
+          }
+          const nextList = [
+            ...getCustomVoiceProfiles(),
+            {
+              id: '',
+              name,
+              baseVoiceName: vdBaseSel.value || 'Kore',
+              stylePrompt
+            }
+          ];
+          const saved = setCustomVoiceProfiles(nextList);
+          vdNameInput.value = '';
+          vdStyleInput.value = '';
+          populateSettingsTtsVoiceSel();
+          renderVoiceDesignList();
+          const created = saved[saved.length - 1];
+          if (created) {
+            setLastTtsVoice(created.id);
+            ttsVoiceSel.value = created.id;
+          }
+          showGlobalToast(`Saved Voice Design profile "${name}"`);
+        }
+      },
+      'Save Profile'
+    );
+    vdForm.appendChild(vdNameInput);
+    vdForm.appendChild(vdBaseSel);
+    vdForm.appendChild(vdStyleInput);
+    vdForm.appendChild(vdAddBtn);
+    vdCard.appendChild(vdForm);
+    ttsSec.appendChild(vdCard);
 
     const ttsRateRow = h('div', { className: 'yt-key-row' });
     const ttsRateVal = h('span', { className: 'yt-setting-val' }, `${getLastTtsRate().toFixed(2)}x`);
@@ -15726,7 +19872,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       type: 'text',
       className: 'yt-input yt-custom-model-input',
       style: 'flex:1;',
-      placeholder: 'Custom model ID (e.g. gemini-3.9-pro-exp)'
+      placeholder: 'Custom free model ID (e.g. gemini-3.8-flash)'
     });
     const addCustomBtn = h(
       'button',
@@ -15774,6 +19920,221 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     );
     keysSec.appendChild(maintRow);
 
+    // Export & Import Settings
+    const transferCard = h('div', {
+      className: 'yt-settings-transfer-card',
+      'data-setting': 'settings-transfer-card'
+    });
+    transferCardEl = transferCard;
+    transferCard.appendChild(
+      h('div', { className: 'yt-settings-group-title', style: 'margin-top:4px;' }, 'Export & Import Settings')
+    );
+    transferCard.appendChild(
+      h(
+        'div',
+        { className: 'yt-dialog-info', style: 'margin:0;' },
+        'Export appearance, summary, title, podcast, and TTS preferences to JSON or import them from a backup.'
+      )
+    );
+
+    const includeKeysStateRow = makeToggleRow(
+      'Include API keys in export (off by default)',
+      false,
+      'yt-export-include-keys-checkbox',
+      'Include API keys in export',
+      (checked) => {
+        includeKeysWarning.style.display = checked ? 'block' : 'none';
+      }
+    );
+    const includeKeysCb = includeKeysStateRow.cb;
+    includeKeysCb.setAttribute('data-setting', 'export-include-keys');
+    transferCard.appendChild(includeKeysStateRow.row);
+
+    const includeKeysWarning = h(
+      'div',
+      {
+        className: 'yt-export-keys-warning',
+        style: 'display:none;'
+      },
+      'Warning: Exported JSON will include your Gemini API keys in plaintext. Store it safely.'
+    );
+    transferCard.appendChild(includeKeysWarning);
+
+    const transferBtnsRow = h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;' });
+    const transferStatusEl = h('div', {
+      className: 'yt-settings-transfer-status',
+      'data-testid': 'settings-transfer-status',
+      role: 'status',
+      style: 'display:none;'
+    });
+    function setTransferStatus(kind, msg) {
+      transferStatusEl.textContent = msg;
+      transferStatusEl.classList.toggle('is-error', kind === 'error');
+      transferStatusEl.style.display = msg ? 'block' : 'none';
+    }
+
+    const exportJsonBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-primary-btn yt-export-settings-btn',
+        'data-setting': 'export-settings-btn',
+        onclick: () => {
+          const includeKeys = Boolean(includeKeysCb.checked);
+          const payload = exportUserscriptSettings({ includeApiKeys: includeKeys });
+          const jsonText = JSON.stringify(payload, null, 2);
+          const dateStamp = new Date().toISOString().slice(0, 10);
+          const filename = `youtube-feed-summariser-settings-${dateStamp}.json`;
+          try {
+            const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const dl = h('a', { href: url, download: filename, style: 'display:none;' });
+            document.body.appendChild(dl);
+            dl.click();
+            dl.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            const keyNote = payload.includesApiKeys
+              ? `${payload.apiKeys?.length || 0} API key(s) included`
+              : 'API keys excluded';
+            setTransferStatus('success', `Exported ${filename} (${keyNote}).`);
+            showGlobalToast(`Settings exported (${keyNote})`);
+          } catch (_) {
+            setTransferStatus('error', 'Failed to export settings file.');
+          }
+        }
+      },
+      'Export Settings (.json)'
+    );
+
+    const copyJsonBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-copy-settings-btn',
+        'data-setting': 'copy-settings-btn',
+        onclick: async () => {
+          const includeKeys = Boolean(includeKeysCb.checked);
+          const payload = exportUserscriptSettings({ includeApiKeys: includeKeys });
+          const jsonText = JSON.stringify(payload, null, 2);
+          const copied = await copyTextSafely(jsonText);
+          if (copied) {
+            const keyNote = payload.includesApiKeys
+              ? `${payload.apiKeys?.length || 0} API key(s) included`
+              : 'API keys excluded';
+            setTransferStatus('success', `Copied settings JSON to clipboard (${keyNote}).`);
+            showGlobalToast('Settings JSON copied');
+          } else {
+            setTransferStatus('error', 'Clipboard blocked; use Export Settings (.json) instead.');
+          }
+        }
+      },
+      'Copy JSON'
+    );
+
+    const applyImportText = (rawText) => {
+      const res = importUserscriptSettings(rawText);
+      if (res.ok) {
+        const parts = [];
+        if (res.importedCount) parts.push(`${res.importedCount} setting(s)`);
+        if (res.importedKeysCount) parts.push(`${res.importedKeysCount} API key(s)`);
+        const msg = `Imported ${parts.join(' and ') || 'settings'} successfully.`;
+        showGlobalToast(msg);
+        announceLive(msg);
+        const savedCat = activeCat;
+        closeDialog();
+        openSettingsDialog(onClose);
+        const reopened = modalsContainer?.querySelector('.yt-settings-dialog-box');
+        const tabBtn = reopened?.querySelector(`.yt-settings-tab[data-settings-tab="${savedCat}"]`);
+        if (tabBtn) tabBtn.click();
+        const stEl = reopened?.querySelector('.yt-settings-transfer-status');
+        if (stEl) {
+          stEl.textContent = msg;
+          stEl.classList.remove('is-error');
+          stEl.style.display = 'block';
+        }
+      } else {
+        setTransferStatus('error', res.error || 'Could not import settings JSON.');
+      }
+    };
+
+    const importFileInput = h('input', {
+      type: 'file',
+      accept: 'application/json,.json',
+      className: 'yt-import-settings-file',
+      'data-setting': 'import-settings-file',
+      style: 'display:none;',
+      onchange: async (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = '';
+        if (!f) return;
+        try {
+          const txt = await f.text();
+          applyImportText(txt);
+        } catch (_) {
+          setTransferStatus('error', 'Could not read selected file.');
+        }
+      }
+    });
+
+    const importFileBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-import-settings-btn',
+        'data-setting': 'import-settings-btn',
+        onclick: () => importFileInput.click()
+      },
+      'Import Settings (.json)'
+    );
+
+    const pasteWrap = h('div', { style: 'display:none;flex-direction:column;gap:8px;' });
+    const pasteToggleBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-import-paste-toggle-btn',
+        'data-setting': 'import-settings-paste-toggle',
+        onclick: () => {
+          const showing = pasteWrap.style.display !== 'none';
+          pasteWrap.style.display = showing ? 'none' : 'flex';
+          pasteToggleBtn.textContent = showing ? 'Paste JSON' : 'Hide JSON Box';
+        }
+      },
+      'Paste JSON'
+    );
+
+    const pasteTextarea = h('textarea', {
+      className: 'yt-input yt-import-settings-json-input',
+      'data-setting': 'import-settings-json-input',
+      rows: '4',
+      style: 'width:100%;font-family:monospace;font-size:11px;min-height:76px;resize:vertical;',
+      placeholder: 'Paste exported settings JSON here...'
+    });
+    const applyPasteBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-primary-btn yt-apply-import-json-btn',
+        'data-setting': 'apply-import-json-btn',
+        style: 'align-self:flex-end;',
+        onclick: () => applyImportText(pasteTextarea.value)
+      },
+      'Apply Imported JSON'
+    );
+    pasteWrap.appendChild(pasteTextarea);
+    pasteWrap.appendChild(applyPasteBtn);
+
+    transferBtnsRow.appendChild(exportJsonBtn);
+    transferBtnsRow.appendChild(copyJsonBtn);
+    transferBtnsRow.appendChild(importFileInput);
+    transferBtnsRow.appendChild(importFileBtn);
+    transferBtnsRow.appendChild(pasteToggleBtn);
+
+    transferCard.appendChild(transferBtnsRow);
+    transferCard.appendChild(pasteWrap);
+    transferCard.appendChild(transferStatusEl);
+    keysSec.appendChild(transferCard);
+
     scrollBody.appendChild(appSec);
     scrollBody.appendChild(sumSec);
     scrollBody.appendChild(titleSec);
@@ -15804,9 +20165,90 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
   // --- PREVIOUS SUMMARIES & HISTORY DIALOG ---
   let dockHistoryTab = null;
+  let lastSyncedFullscreen = null;
+  let fullscreenListenersAttached = false;
+  let fullscreenDomObserver = null;
+  const observedFullscreenNodes = new WeakSet();
+
+  function syncFullscreenDockVisibility() {
+    const isFs = isPageInFullscreen();
+    const host = document.getElementById('yt-ai-summary-host');
+    if (host) {
+      if (isFs) host.setAttribute('data-ytais-fullscreen', 'true');
+      else host.removeAttribute('data-ytais-fullscreen');
+    }
+    if (dockContainer) {
+      dockContainer.classList.toggle('yt-dock-fullscreen-hidden', isFs);
+      dockContainer.hidden = isFs;
+      dockContainer.style.display = isFs ? 'none' : '';
+      if (isFs) dockContainer.setAttribute('aria-hidden', 'true');
+      else dockContainer.removeAttribute('aria-hidden');
+    }
+    for (const win of activeWindows.values()) {
+      if (!win?.dockTab) continue;
+      win.dockTab.hidden = isFs;
+      win.dockTab.style.display = isFs ? 'none' : '';
+      if (!isFs) win.renderDockTab();
+    }
+    if (lastSyncedFullscreen !== isFs || (isFs && dockHistoryTab)) {
+      lastSyncedFullscreen = isFs;
+      updateDockHistoryTab();
+    } else if (!isFs) {
+      updateDockHistoryTab();
+    }
+  }
+
+  function attachFullscreenDomObservers() {
+    if (typeof MutationObserver !== 'function' || typeof document === 'undefined') return;
+    if (!fullscreenDomObserver) {
+      fullscreenDomObserver = new MutationObserver(() => {
+        syncFullscreenDockVisibility();
+      });
+    }
+    const candidates = [
+      document.documentElement,
+      document.querySelector('ytd-app'),
+      document.querySelector('ytd-watch-flexy'),
+      document.querySelector('#movie_player'),
+      document.querySelector('.html5-video-player')
+    ];
+    for (const node of candidates) {
+      if (node && !observedFullscreenNodes.has(node)) {
+        observedFullscreenNodes.add(node);
+        try {
+          fullscreenDomObserver.observe(node, {
+            attributes: true,
+            attributeFilter: ['fullscreen', 'hidden', 'class', 'data-sim-fullscreen']
+          });
+        } catch (_) {}
+      }
+    }
+  }
+
+  function setupFullscreenListeners() {
+    attachFullscreenDomObservers();
+    syncFullscreenDockVisibility();
+    if (fullscreenListenersAttached || typeof document === 'undefined') return;
+    fullscreenListenersAttached = true;
+    const onFullscreenEvent = () => {
+      attachFullscreenDomObservers();
+      syncFullscreenDockVisibility();
+    };
+    const evNames = [
+      'fullscreenchange',
+      'webkitfullscreenchange',
+      'mozfullscreenchange',
+      'MSFullscreenChange'
+    ];
+    for (const ev of evNames) {
+      document.addEventListener(ev, onFullscreenEvent, true);
+      if (typeof window !== 'undefined') window.addEventListener(ev, onFullscreenEvent, true);
+    }
+  }
 
   function updateDockHistoryTab() {
     if (!dockContainer) return;
+    const isFs = isPageInFullscreen();
     const cachedCount = getCachedSummariesCount();
     const currentPage =
       typeof window !== 'undefined' && window.location
@@ -15818,7 +20260,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       activeTabCount: activeWindows.size,
       showHistoryBottomTab: getShowHistoryBottomTab(),
       pageScope: getHistoryPageScope(),
-      currentPage
+      currentPage,
+      isFullscreen: isFs
     });
     if (!shouldShow) {
       if (dockHistoryTab) {
@@ -16408,11 +20851,14 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           return Boolean(
             cl &&
               (cl.contains('yt-alt-title-btn') ||
+                cl.contains('yt-regen-title-btn') ||
                 cl.contains('yt-channel-rule-btn') ||
                 cl.contains('yt-channel-rule-menu') ||
                 cl.contains('yt-channel-rule-option') ||
                 cl.contains('yt-music-exempt-icon') ||
                 cl.contains('yt-topbar-launcher-btn') ||
+                cl.contains('cbShowOriginal') ||
+                cl.contains('cbShowOriginalImage') ||
                 cl.contains('cbButton') ||
                 cl.contains('cbTitleButton'))
           );
@@ -16451,8 +20897,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           if (
             cl &&
             (cl.contains('yt-alt-title-btn') ||
+              cl.contains('yt-regen-title-btn') ||
               cl.contains('yt-channel-rule-btn') ||
-              cl.contains('yt-channel-rule-option'))
+              cl.contains('yt-channel-rule-option') ||
+              cl.contains('cbShowOriginal') ||
+              cl.contains('cbShowOriginalImage'))
           ) {
             return false;
           }
@@ -16740,11 +21189,23 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     return '';
   }
 
-  async function generateAlternativeTitle(videoId, originalTitle = '') {
+  async function generateAlternativeTitle(videoId, originalTitle = '', options = {}) {
     if (!videoId) return null;
-    const cached = getCachedAltTitle(videoId);
-    if (cached) return cached;
-    if (altTitleInFlight.has(videoId)) return altTitleInFlight.get(videoId);
+    const cardHint = options && options.cardEl ? options.cardEl : null;
+    const bypassCache = Boolean(options && options.bypassCache);
+    const variantIndex = Math.max(0, Math.floor(Number(options && options.variantIndex) || 0));
+    if (options && options.isAiGenerated === true) {
+      setVideoAiMadeTag(videoId, true, { skipRetroSync: true });
+    }
+    let isAiGenerated = Boolean(options?.isAiGenerated || isVideoTaggedAiGenerated(videoId, cardHint));
+
+    if (!bypassCache) {
+      const cached = getCachedAltTitle(videoId);
+      if (cached) {
+        return isAiGenerated ? applyAiMadePrefix(cached, true) : cached;
+      }
+      if (altTitleInFlight.has(videoId)) return altTitleInFlight.get(videoId);
+    }
 
     const preTx =
       transcriptCache.get(videoId) ||
@@ -16754,20 +21215,15 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       transcriptCache.set(videoId, preTx);
     }
     const preOrderedKeys = getOrderedKeysForAltTitles().filter((k) => k && k.key);
-    const preCachedSummary = !preTx || preTx.trim().length < 15 ? getCachedSummaryTextForAltTitle(videoId) : '';
+    const preCachedSummary = getCachedSummaryTextForAltTitle(videoId);
     const hasPreLocalSource = Boolean((preTx && preTx.trim().length >= 15) || preCachedSummary);
 
     // Pure offline extraction needs zero network calls — never stall behind network semaphore slots
     if (preOrderedKeys.length === 0 && hasPreLocalSource) {
       altTitleFailureReasons.delete(videoId);
-      const sourceText = preTx && preTx.trim().length >= 15 ? preTx : preCachedSummary;
-      let offlineTitle = extractDescriptiveTitleFromTranscript(sourceText)
-        .replace(/^["'#*`]+|["'#*`]+$/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (offlineTitle.length > 150) {
-        offlineTitle = offlineTitle.slice(0, 147).trim() + '...';
-      }
+      const sourceText = preCachedSummary || preTx;
+      const rawExtracted = extractDescriptiveTitleFromTranscript(sourceText, { variantIndex });
+      let offlineTitle = sanitizeGeneratedAltTitle(rawExtracted, '', { isAiGenerated });
       const cleanOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
       if (offlineTitle && offlineTitle.length >= 5 && (!cleanOrig || offlineTitle.toLowerCase() !== cleanOrig.toLowerCase())) {
         setCachedAltTitle(videoId, offlineTitle);
@@ -16792,7 +21248,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
         const orderedKeys = getOrderedKeysForAltTitles().filter((k) => k && k.key);
         const primaryKeyObj = orderedKeys[0] || null;
-        let cachedSummaryText = !tx || tx.trim().length < 15 ? getCachedSummaryTextForAltTitle(videoId) : '';
+        let cachedSummaryText = getCachedSummaryTextForAltTitle(videoId);
 
         if ((!tx || tx.trim().length < 15) && !cachedSummaryText) {
           try {
@@ -16803,11 +21259,13 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           }
         }
 
+        isAiGenerated = Boolean(isAiGenerated || isVideoTaggedAiGenerated(videoId, cardHint));
         const hasTranscript = Boolean(tx && tx.trim().length >= 15);
-        if (!hasTranscript && !cachedSummaryText) {
+        if (!cachedSummaryText) {
           cachedSummaryText = getCachedSummaryTextForAltTitle(videoId);
         }
         const watchMeta = watchMetadataCache.get(videoId) || null;
+        if (watchMeta?.isAiGenerated) isAiGenerated = true;
         const hasDescription = Boolean(watchMeta && isMeaningfulDescriptionForTitle(watchMeta.shortDescription));
         const hasUsableOfflineText = Boolean(
           (hasTranscript && extractDescriptiveTitleFromTranscript(tx)) ||
@@ -16825,20 +21283,25 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
         if (hasTranscript && (primaryKeyObj?.key || hasUsableOfflineText)) {
           const cleanTx = stripSponsorAndPromoFromText(tx) || tx;
+          const sampledOverviewTx = sampleTranscriptForOverview(cleanTx, 16000);
           const cleanDesc = hasDescription ? (stripSponsorAndPromoFromText(watchMeta.shortDescription) || watchMeta.shortDescription) : '';
           const descSnippet = hasDescription ? `\nVIDEO DESCRIPTION:\n"""\n${cleanDesc.slice(0, 1500)}\n"""` : '';
+          const summarySnippet = cachedSummaryText
+            ? `\nOVERALL VIDEO SUMMARY CONTEXT:\n"""\n${(stripSponsorAndPromoFromText(cachedSummaryText) || cachedSummaryText).slice(0, 2500)}\n"""`
+            : '';
           reqParts = [
             {
-              text: `You are a factual, concise video title generator. Given this YouTube video transcript${hasDescription ? ' and description' : ''}, create a single alternative title that:
-1. Eliminates all clickbait, hyperbole, sensationalism, and curiosity gaps.
-2. Is highly descriptive and factual, summarizing as much of the core subject and key takeaway as possible.
-3. EXCLUDES all sponsors, paid promotions/collaborations, merch plugs, Patreon/channel memberships, affiliate links, and promo/discount codes.
-4. Is strictly 150 characters or fewer and outputs ONLY the plain title text with no markdown, quotes, or brackets.
+              text: `You are a factual, concise descriptive video title generator. Given this YouTube video transcript sampled across the full video${cachedSummaryText ? ', summary context,' : ''}${hasDescription ? ' and description' : ''}, write ONE overarching alternative title summarizing the OVERALL content and main takeaway of the entire video:
+1. Synthesize the overarching subject, argument, and conclusion across the full video (Beginning through Conclusion) as a cohesive third-person headline.
+2. NEVER copy, quote, or stitch verbatim spoken dialogue excerpts, casual banter, greetings, anecdotes, or first-person chatter from the transcript.
+3. Eliminate all clickbait, hyperbole, sensationalism, and curiosity gaps.
+4. EXCLUDE all sponsors, paid promotions/collaborations, merch plugs, Patreon/channel memberships, affiliate links, and promo/discount codes.
+5. Output ONLY the plain title text (strictly 150 characters or fewer) with no markdown, quotes, labels, or surrounding brackets.
 
 Original Title: "${originalTitle || watchMeta?.title || ''}"
-${metaHeaderLines ? metaHeaderLines + '\n' : ''}TRANSCRIPT:
+${metaHeaderLines ? metaHeaderLines + '\n' : ''}${summarySnippet ? summarySnippet + '\n' : ''}TRANSCRIPT OVERVIEW SAMPLES:
 """
-${cleanTx.slice(0, 15000)}
+${sampledOverviewTx}
 """${descSnippet}`
             }
           ];
@@ -16846,7 +21309,7 @@ ${cleanTx.slice(0, 15000)}
           const cleanSum = stripSponsorAndPromoFromText(cachedSummaryText) || cachedSummaryText;
           reqParts = [
             {
-              text: `You are a factual, concise video title generator. Given this video summary, create a single plain alternative title (<= 150 chars, zero clickbait, no markdown or quotes) capturing the exact core subject and takeaway while EXCLUDING sponsors, paid collaborations, merch, Patreon, and self-promotion.
+              text: `You are a factual, concise descriptive video title generator. Given this full video summary, write ONE overarching plain title (<= 150 chars, zero clickbait, no markdown or quotes) synthesizing the overall topic and key takeaway of the entire video. Never quote dialogue or include sponsors, paid collaborations, merch, Patreon, or self-promotion.
 
 Original Title: "${originalTitle || watchMeta?.title || ''}"
 SUMMARY:
@@ -16859,11 +21322,11 @@ ${cleanSum.slice(0, 6000)}
           const cleanDesc = stripSponsorAndPromoFromText(watchMeta.shortDescription) || watchMeta.shortDescription;
           reqParts = [
             {
-              text: `You are a factual, concise video title generator. Given this YouTube video title and description, create a single alternative title that:
-1. Eliminates all clickbait, hyperbole, sensationalism, and curiosity gaps.
-2. Is highly descriptive and factual, summarizing the concrete subject matter.
-3. EXCLUDES all sponsors, paid promotions/collaborations, merch plugs, Patreon/channel memberships, affiliate links, and promo/discount codes.
-4. Is strictly 150 characters or fewer and outputs ONLY the plain title text with no markdown, quotes, or brackets.
+              text: `You are a factual, concise descriptive video title generator. Given this YouTube video title and description, write ONE overarching alternative title summarizing the overall video content:
+1. Eliminate all clickbait, hyperbole, sensationalism, and curiosity gaps.
+2. Summarize the overall subject matter and key takeaway cohesively (never copy casual dialogue quotes).
+3. EXCLUDE all sponsors, paid promotions/collaborations, merch plugs, Patreon/channel memberships, affiliate links, and promo/discount codes.
+4. Output ONLY the plain title text (strictly 150 characters or fewer) with no markdown, quotes, or brackets.
 
 Original Title: "${originalTitle || watchMeta?.title || ''}"
 ${metaHeaderLines ? metaHeaderLines + '\n' : ''}DESCRIPTION:
@@ -16877,11 +21340,11 @@ ${cleanDesc.slice(0, 4000)}
           reqParts = [
             { file_data: { file_uri: `https://www.youtube.com/watch?v=${videoId}` } },
             {
-              text: `You are a factual, concise video title generator. Watch/inspect this YouTube video and write a single factual alternative title that:
+              text: `You are a factual, concise descriptive video title generator. Inspect this entire YouTube video and write ONE overarching factual alternative title that:
 1. Eliminates all clickbait, hyperbole, sensationalism, and curiosity gaps.
-2. Summarizes the concrete topic and main takeaway accurately.
+2. Summarizes the overall topic and conclusion across the full video (never copy a random dialogue quote).
 3. EXCLUDES all sponsors, paid promotions/collaborations, merch plugs, Patreon/channel memberships, affiliate links, and promo/discount codes.
-4. Is strictly 150 characters or fewer and outputs ONLY the plain title text with no markdown, quotes, or brackets.
+4. Outputs ONLY the plain title text (strictly 150 characters or fewer) with no markdown, quotes, or brackets.
 
 Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? '\n' + metaHeaderLines : ''}`
             }
@@ -16912,7 +21375,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             let dropMediaRes = false;
             for (let compatTry = 0; compatTry < 3; compatTry++) {
               const genConfig = {
-                temperature: 0.2,
+                temperature: variantIndex > 0 ? 0.55 : 0.2,
                 maxOutputTokens: dropThinkConfig ? 1024 : 512
               };
               if (!dropThinkConfig) {
@@ -16921,8 +21384,17 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
               if (useVideoFileData && !dropMediaRes) {
                 genConfig.mediaResolution = 'MEDIA_RESOLUTION_LOW';
               }
+              const effectiveReqParts =
+                variantIndex > 0
+                  ? [
+                      ...reqParts,
+                      {
+                        text: `\nRegeneration pass #${variantIndex + 1}: compose a fresh, distinct factual headline highlighting the core topic from a clean angle.`
+                      }
+                    ]
+                  : reqParts;
               const body = {
-                contents: [{ role: 'user', parts: reqParts }],
+                contents: [{ role: 'user', parts: effectiveReqParts }],
                 generationConfig: genConfig
               };
 
@@ -16930,10 +21402,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
                 const data = await callGeminiRaw(candidateModel, keyObj.key, body, useVideoFileData ? 25000 : 15000);
                 const parts = data.candidates?.[0]?.content?.parts || [];
                 const candidate = extractGeminiNonThoughtText(parts);
-                generated = candidate.replace(/^["'`]+|["'`]+$/g, '').trim();
+                generated = candidate.replace(/^["'“”`]+|["'“”`]+$/g, '').trim();
                 generatedFromContent = Boolean(generated && generated.length >= 5);
                 if (generatedFromContent) break;
-                // Empty non-thought response when model emitted thinking-only parts: retry once without thinkingConfig/larger token budget
                 if (!dropThinkConfig && parts.some((p) => p && p.thought)) {
                   dropThinkConfig = true;
                   continue;
@@ -16973,22 +21444,18 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
         const usedOfflineNoKeyFallback = !primaryKeyObj?.key;
         if (!generatedFromContent && (hasTranscript || cachedSummaryText)) {
-          // Offline / no-key OR all-API-models failed: extract descriptive key takeaways from transcript or cached summary
-          const extracted = extractDescriptiveTitleFromTranscript(hasTranscript ? tx : cachedSummaryText);
+          const extracted = extractDescriptiveTitleFromTranscript(cachedSummaryText || tx, { variantIndex });
           if (extracted) {
             generated = extracted;
             generatedFromContent = true;
           }
         }
 
-        generated = generated.replace(/^["'#*`]+|["'#*`]+$/g, '').replace(/\s+/g, ' ').trim();
-        if (generated.length > 150) {
-          generated = generated.slice(0, 147).trim() + '...';
-        }
+        isAiGenerated = Boolean(isAiGenerated || isVideoTaggedAiGenerated(videoId, cardHint));
+        generated = sanitizeGeneratedAltTitle(generated, '', { isAiGenerated });
 
         const cleanOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
         if (generatedFromContent && generated && generated.length >= 5 && (!cleanOrig || generated.toLowerCase() !== cleanOrig.toLowerCase())) {
-          // Always cache AI-generated titles or offline no-key titles; avoid persisting transient API failure fallbacks over good future API runs
           if (usedOfflineNoKeyFallback || primaryKeyObj?.key) {
             setCachedAltTitle(videoId, generated);
           }
@@ -17023,7 +21490,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   function getCardVideoId(card) {
     if (!card) return null;
     const links = card.querySelectorAll(
-      'a#video-title-link, a#video-title, a[href*="/watch?v="], a[href*="/shorts/"], a[href*="/live/"], a#thumbnail, a.yt-lockup-metadata-view-model__title'
+      'a#video-title-link, a#video-title, a[href*="/watch?v="], a[href*="/shorts/"], a[href*="/live/"], a#thumbnail, a.yt-lockup-metadata-view-model__title, a.ytLockupMetadataViewModelTitle, a.yt-lockup-metadata-view-model-wiz__title, a.ytLockupViewModelContentImage'
     );
     for (const link of links) {
       const href = link.getAttribute('href') || '';
@@ -17033,6 +21500,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       if (shortsMatch) return shortsMatch[1];
       const liveMatch = /\/live\/([a-zA-Z0-9_-]{8,32})(?:[?&#/]|$)/.exec(href);
       if (liveMatch) return liveMatch[1];
+    }
+    const directAttrId =
+      card.getAttribute?.('video-id') ||
+      card.getAttribute?.('data-video-id') ||
+      card.getAttribute?.('videoid') ||
+      card.querySelector?.('[videoid]')?.getAttribute?.('videoid') ||
+      '';
+    if (/^[a-zA-Z0-9_-]{8,32}$/.test(directAttrId)) {
+      return directAttrId;
     }
     return null;
   }
@@ -17069,26 +21545,117 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     return matched;
   }
 
+  function isElementHiddenForTitle(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hasAttribute?.('hidden') || el.getAttribute?.('aria-hidden') === 'true') return true;
+    const inlineDisp = String(el.style?.display || '').trim().toLowerCase();
+    if (inlineDisp === 'none') return true;
+    const inlineVis = String(el.style?.visibility || '').trim().toLowerCase();
+    if (inlineVis === 'hidden') return true;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' && el.isConnected) {
+      try {
+        const cs = window.getComputedStyle(el);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
   function getCardTitleElement(card) {
     if (!card) return null;
+    const customNodes = card.querySelectorAll('.cbCustomTitle');
+    for (let i = 0; i < customNodes.length; i++) {
+      const c = customNodes[i];
+      if (!c || c.closest?.('.cbThumbnailButtonContainer')) continue;
+      if (!isElementHiddenForTitle(c)) {
+        const txt = getVisibleElementText(c);
+        if (txt) return c;
+      }
+    }
+
+    const selectorOrder = [
+      '#video-title',
+      '#movie-title',
+      '.ytLockupMetadataViewModelTitle .ytAttributedStringHost',
+      '.ytLockupMetadataViewModelTitle .yt-core-attributed-string',
+      '.ytLockupMetadataViewModelTitle',
+      '.yt-lockup-metadata-view-model-wiz__title .yt-core-attributed-string',
+      '.yt-lockup-metadata-view-model__title a',
+      '.yt-lockup-metadata-view-model__title .yt-core-attributed-string',
+      '.yt-lockup-metadata-view-model__title',
+      'a#video-title-link',
+      '.cbTitle24',
+      'h3 a',
+      'h3'
+    ];
+    let firstMatch = null;
+    for (let s = 0; s < selectorOrder.length; s++) {
+      const nodes = card.querySelectorAll(selectorOrder[s]);
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        if (!node || node.classList?.contains('cbCustomTitle')) continue;
+        if (!firstMatch) firstMatch = node;
+        if (!isElementHiddenForTitle(node)) {
+          return node;
+        }
+      }
+    }
+    return firstMatch;
+  }
+
+  function isDeArrowControlElement(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (typeof node.closest === 'function' && node.closest('.cbThumbnailButtonContainer')) return false;
+    const cl = node.classList;
+    if (!cl) return false;
+    if (cl.contains('cbCustomTitle')) return false;
+    if (cl.contains('cbThumbnailButtonContainer') || cl.contains('cbThumbnailButton')) return false;
     return (
-      card.querySelector('#video-title') ||
-      card.querySelector('.yt-lockup-metadata-view-model__title a') ||
-      card.querySelector('.yt-lockup-metadata-view-model__title') ||
-      card.querySelector('a#video-title-link') ||
-      card.querySelector('h3 a') ||
-      card.querySelector('h3')
+      cl.contains('cbShowOriginal') ||
+      cl.contains('cbShowOriginalImage') ||
+      cl.contains('cbTitleButtonContainer') ||
+      cl.contains('cbTitleButton') ||
+      cl.contains('dearrow-title-container') ||
+      cl.contains('dearrow-title-button') ||
+      cl.contains('cbButton') ||
+      String(node.className || '').includes('cbTitleButton')
     );
+  }
+
+  function isTitleControlElement(node) {
+    if (!node || node.nodeType !== 1) return false;
+    const cl = node.classList;
+    if (
+      cl &&
+      (cl.contains('yt-alt-title-btn') ||
+        cl.contains('yt-regen-title-btn') ||
+        cl.contains('yt-channel-rule-btn') ||
+        cl.contains('yt-channel-rule-menu') ||
+        cl.contains('yt-music-exempt-icon') ||
+        cl.contains('yt-dearrow-original-sibling'))
+    ) {
+      return true;
+    }
+    return isDeArrowControlElement(node);
   }
 
   function getTitleTextTarget(titleEl) {
     if (!titleEl) return null;
+    const ctrlClosest =
+      '.yt-alt-title-btn, .yt-regen-title-btn, .yt-dearrow-original-sibling, .cbShowOriginal, .cbTitleButtonContainer, .cbTitleButton, .dearrow-title-container';
+    if (titleEl.classList?.contains('cbCustomTitle')) {
+      const innerCustom = titleEl.querySelector('yt-formatted-string, yt-attributed-string, .yt-core-attributed-string, .ytAttributedStringHost');
+      if (innerCustom && !innerCustom.closest(ctrlClosest)) {
+        return innerCustom;
+      }
+      return titleEl;
+    }
     const nested = titleEl.querySelector(
-      'yt-formatted-string, yt-attributed-string, .yt-core-attributed-string, span#video-title'
+      'yt-formatted-string:not(.cbCustomTitle), yt-attributed-string:not(.cbCustomTitle), .ytAttributedStringHost:not(.cbCustomTitle), .yt-core-attributed-string:not(.cbCustomTitle), span#video-title:not(.cbCustomTitle)'
     );
-    if (nested && !nested.closest('.yt-alt-title-btn, .cbTitleButtonContainer, .dearrow-title-container')) {
-      const deeper = nested.querySelector('yt-attributed-string, .yt-core-attributed-string');
-      if (deeper && !deeper.closest('.yt-alt-title-btn, .cbTitleButtonContainer, .dearrow-title-container')) {
+    if (nested && !nested.closest(ctrlClosest) && !isElementHiddenForTitle(nested)) {
+      const deeper = nested.querySelector('yt-attributed-string, .yt-core-attributed-string, .ytAttributedStringHost');
+      if (deeper && !deeper.closest(ctrlClosest) && !isElementHiddenForTitle(deeper)) {
         return deeper;
       }
       if (
@@ -17119,9 +21686,10 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
     if (titleEl.tagName?.toLowerCase() === 'a') return titleEl;
     const a = titleEl.querySelector('a');
-    if (a) {
-      const innerInA = a.querySelector('yt-formatted-string, yt-attributed-string, .yt-core-attributed-string');
-      return innerInA || a;
+    if (a && !isElementHiddenForTitle(a)) {
+      const innerInA = a.querySelector('yt-formatted-string, yt-attributed-string, .yt-core-attributed-string, .ytAttributedStringHost');
+      if (innerInA && !innerInA.closest(ctrlClosest) && !isElementHiddenForTitle(innerInA)) return innerInA;
+      return a;
     }
     return titleEl;
   }
@@ -17137,26 +21705,21 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       }
       if (node.nodeType !== 1) return;
       const tag = node.tagName?.toLowerCase() || '';
+      const inlineDisp = String(node.style?.display || '').trim().toLowerCase();
+      const inlineVis = String(node.style?.visibility || '').trim().toLowerCase();
       if (
         tag === 'template' ||
         tag === 'style' ||
         tag === 'script' ||
         tag === 'tp-yt-paper-tooltip' ||
         node.hasAttribute?.('hidden') ||
-        node.getAttribute?.('aria-hidden') === 'true'
+        node.getAttribute?.('aria-hidden') === 'true' ||
+        inlineDisp === 'none' ||
+        inlineVis === 'hidden'
       ) {
         return;
       }
-      const cl = node.classList;
-      if (
-        cl &&
-        (cl.contains('yt-alt-title-btn') ||
-          cl.contains('yt-channel-rule-btn') ||
-          cl.contains('yt-channel-rule-menu') ||
-          cl.contains('yt-music-exempt-icon') ||
-          cl.contains('cbTitleButtonContainer') ||
-          cl.contains('dearrow-title-container'))
-      ) {
+      if (isTitleControlElement(node)) {
         return;
       }
       const children = node.childNodes;
@@ -17166,6 +21729,28 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     };
     walk(el);
     return out.replace(/\s+/g, ' ').trim();
+  }
+
+  function getElementRawCleanText(el) {
+    if (!el) return '';
+    let out = '';
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        out += node.textContent || '';
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName?.toLowerCase() || '';
+      if (tag === 'template' || tag === 'style' || tag === 'script' || tag === 'tp-yt-paper-tooltip') return;
+      if (isTitleControlElement(node)) return;
+      const children = node.childNodes;
+      if (children && children.length > 0) {
+        for (let i = 0; i < children.length; i++) walk(children[i]);
+      }
+    };
+    walk(el);
+    return dedupeAdjacentTitleDuplicate(out.replace(/\s+/g, ' ').trim());
   }
 
   function getTitleCleanText(titleEl) {
@@ -17182,9 +21767,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     const direct = chEl ? (chEl.getAttribute('title') || chEl.textContent || '').trim() : '';
     if (direct) return direct;
 
-    // Modern yt-lockup-view-model renders channel link inside yt-content-metadata-view-model
     const modernLinks = card.querySelectorAll(
-      'yt-content-metadata-view-model a, .yt-content-metadata-view-model__metadata-row a'
+      'yt-content-metadata-view-model a, .yt-content-metadata-view-model__metadata-row a, .ytContentMetadataViewModelMetadataRow a'
     );
     for (const a of modernLinks) {
       const txt = (a.getAttribute('title') || a.textContent || '').trim();
@@ -17193,7 +21777,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       }
     }
     const modernRows = card.querySelectorAll(
-      'yt-content-metadata-view-model .yt-content-metadata-view-model__metadata-text, yt-content-metadata-view-model .yt-core-attributed-string'
+      'yt-content-metadata-view-model .yt-content-metadata-view-model__metadata-text, yt-content-metadata-view-model .yt-core-attributed-string, yt-content-metadata-view-model .ytAttributedStringHost'
     );
     for (const node of modernRows) {
       const txt = (node.textContent || '').trim();
@@ -17221,36 +21805,215 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     return titleEl;
   }
 
+  function findFirstNonThumbnailDeArrowEl(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return null;
+    const matches = rootEl.querySelectorAll(
+      '.cbTitleButtonContainer, .dearrow-title-container, .cbShowOriginal, [class*="cbTitleButton"], [data-dearrow-title], .dearrow-title-button, .cbButton:not(.cbThumbnailButton)'
+    );
+    for (let i = 0; i < matches.length; i++) {
+      const candidate = matches[i];
+      if (!candidate || candidate.classList?.contains('cbThumbnailButton') || candidate.classList?.contains('cbThumbnailButtonContainer')) {
+        continue;
+      }
+      if (typeof candidate.closest === 'function' && candidate.closest('.cbThumbnailButtonContainer')) {
+        continue;
+      }
+      return candidate;
+    }
+    return null;
+  }
+
   function getDeArrowTitleContainer(card, titleEl) {
     if (!card) return null;
     const mountAnchor = getCardButtonMountAnchor(titleEl, card) || titleEl;
     return (
-      card.querySelector('.cbTitleButtonContainer, .dearrow-title-container, [class*="cbTitleButton"], [data-dearrow-title], .dearrow-title-button') ||
-      (titleEl && titleEl.parentElement ? titleEl.parentElement.querySelector('.cbTitleButtonContainer, .dearrow-title-container, [class*="cbTitleButton"]') : null) ||
-      (mountAnchor && mountAnchor.parentElement ? mountAnchor.parentElement.querySelector('.cbTitleButtonContainer, .dearrow-title-container, [class*="cbTitleButton"]') : null)
+      findFirstNonThumbnailDeArrowEl(card) ||
+      (titleEl ? findFirstNonThumbnailDeArrowEl(titleEl) : null) ||
+      (titleEl && titleEl.parentElement ? findFirstNonThumbnailDeArrowEl(titleEl.parentElement) : null) ||
+      (mountAnchor && mountAnchor.parentElement ? findFirstNonThumbnailDeArrowEl(mountAnchor.parentElement) : null)
     );
+  }
+
+  function getDeArrowDomElements(scopeEl, isWatchScope = false) {
+    const empty = {
+      cbCustomTitleEl: null,
+      cbCustomTitleText: '',
+      cbCustomTitleHidden: false,
+      originalTitleEl: null,
+      originalTitleText: '',
+      originalTitleHidden: false,
+      titleButtonContainer: null,
+      showOriginalBtn: null,
+      showOriginalImg: null,
+      explicitDeArrowTitleAttr: '',
+      hasExplicitDeArrowAttr: false,
+      hasCbCustomTitle: false
+    };
+    if (!scopeEl || typeof scopeEl.querySelectorAll !== 'function') return empty;
+
+    const nonThumb = (el) => Boolean(el && !el.closest?.('.cbThumbnailButtonContainer') && !el.classList?.contains('cbThumbnailButton') && !el.classList?.contains('cbThumbnailButtonContainer'));
+
+    const customCandidates = Array.from(scopeEl.querySelectorAll('.cbCustomTitle')).filter(nonThumb);
+    let cbCustomTitleEl = null;
+    for (const c of customCandidates) {
+      const hidden = isElementHiddenForTitle(c);
+      const txt = getElementRawCleanText(c);
+      if (!hidden && txt) {
+        cbCustomTitleEl = c;
+        break;
+      }
+    }
+    if (!cbCustomTitleEl) {
+      cbCustomTitleEl = customCandidates.find((c) => getElementRawCleanText(c).length > 0) || customCandidates[0] || null;
+    }
+
+    const cbCustomTitleHidden = cbCustomTitleEl ? isElementHiddenForTitle(cbCustomTitleEl) : false;
+    const cbCustomTitleText = cbCustomTitleEl ? getElementRawCleanText(cbCustomTitleEl) : '';
+
+    // Find original title sibling or primary title node (never selecting .cbCustomTitle)
+    let originalTitleEl = null;
+    const searchParent = cbCustomTitleEl?.parentElement || scopeEl;
+    const origSelectors = isWatchScope
+      ? ['yt-formatted-string', '.yt-core-attributed-string', '.ytAttributedStringHost', 'h1', '#title']
+      : [
+          '.yt-dearrow-original-sibling',
+          '#video-title',
+          '#movie-title',
+          'yt-formatted-string',
+          '.ytAttributedStringHost',
+          '.yt-core-attributed-string',
+          '.ytLockupMetadataViewModelTitle',
+          '.yt-lockup-metadata-view-model__title',
+          '.yt-lockup-metadata-view-model-wiz__title',
+          'a#video-title-link',
+          '.cbTitle24',
+          'h3 a',
+          'h3'
+        ];
+    for (const sel of origSelectors) {
+      const found = Array.from(searchParent.querySelectorAll(sel));
+      for (const el of found) {
+        if (!el || el === cbCustomTitleEl || el.closest?.('.cbCustomTitle') || !nonThumb(el) || isTitleControlElement(el) && !el.classList?.contains('yt-dearrow-original-sibling')) {
+          continue;
+        }
+        if (cbCustomTitleEl && isElementHiddenForTitle(el)) {
+          originalTitleEl = el;
+          break;
+        }
+        if (!originalTitleEl) originalTitleEl = el;
+      }
+      if (originalTitleEl && (!cbCustomTitleEl || isElementHiddenForTitle(originalTitleEl))) break;
+    }
+    if (!originalTitleEl && searchParent !== scopeEl) {
+      for (const sel of origSelectors) {
+        const found = Array.from(scopeEl.querySelectorAll(sel));
+        for (const el of found) {
+          if (!el || el === cbCustomTitleEl || el.closest?.('.cbCustomTitle') || !nonThumb(el)) continue;
+          if (isTitleControlElement(el) && !el.classList?.contains('yt-dearrow-original-sibling')) continue;
+          originalTitleEl = el;
+          break;
+        }
+        if (originalTitleEl) break;
+      }
+    }
+
+    const originalTitleHidden = originalTitleEl ? isElementHiddenForTitle(originalTitleEl) : false;
+    const originalTitleText = originalTitleEl ? getElementRawCleanText(originalTitleEl) : '';
+
+    const titleButtonContainer =
+      Array.from(scopeEl.querySelectorAll('.cbTitleButtonContainer, .dearrow-title-container')).find(nonThumb) || null;
+    const showOriginalBtn =
+      Array.from(
+        scopeEl.querySelectorAll('.cbShowOriginal, .dearrow-title-button, .cbButton:not(.cbThumbnailButton):not(.yt-alt-title-btn):not(.yt-regen-title-btn)')
+      ).find(nonThumb) || null;
+    const showOriginalImg =
+      (showOriginalBtn && showOriginalBtn.querySelector('.cbShowOriginalImage')) ||
+      Array.from(scopeEl.querySelectorAll('.cbShowOriginalImage')).find(nonThumb) ||
+      null;
+
+    const attrNode = Array.from(scopeEl.querySelectorAll('[data-dearrow-title], [data-dearrow], .dearrow-title')).find(nonThumb) || null;
+    const explicitDeArrowTitleAttr = String(
+      scopeEl.getAttribute?.('data-dearrow-title') ||
+        attrNode?.getAttribute?.('data-dearrow-title') ||
+        ''
+    ).trim();
+    const hasExplicitDeArrowAttr = Boolean(
+      scopeEl.hasAttribute?.('data-dearrow') ||
+        scopeEl.hasAttribute?.('data-dearrow-title') ||
+        attrNode
+    );
+
+    return {
+      cbCustomTitleEl,
+      cbCustomTitleText,
+      cbCustomTitleHidden,
+      originalTitleEl,
+      originalTitleText,
+      originalTitleHidden,
+      titleButtonContainer,
+      showOriginalBtn,
+      showOriginalImg,
+      explicitDeArrowTitleAttr,
+      hasExplicitDeArrowAttr,
+      hasCbCustomTitle: Boolean(cbCustomTitleEl)
+    };
+  }
+
+  function inspectScopeDeArrowDom(scopeEl, titleEl, isWatchScope = false) {
+    const domInfo = getDeArrowDomElements(scopeEl, isWatchScope);
+    const parentInfo =
+      !domInfo.showOriginalBtn && titleEl?.parentElement && titleEl.parentElement !== scopeEl
+        ? getDeArrowDomElements(titleEl.parentElement, isWatchScope)
+        : null;
+    const showBtn = domInfo.showOriginalBtn || parentInfo?.showOriginalBtn || null;
+    const showImg = domInfo.showOriginalImg || parentInfo?.showOriginalImg || null;
+    const container = domInfo.titleButtonContainer || parentInfo?.titleButtonContainer || null;
+
+    const fallbackTitleTxt = titleEl ? getElementRawCleanText(titleEl) : '';
+    const rawAttrTitle =
+      titleEl?.getAttribute?.('title') ||
+      titleEl?.closest?.('h3[title]')?.getAttribute?.('title') ||
+      '';
+
+    const snapshot = {
+      hasCbCustomTitle: domInfo.hasCbCustomTitle,
+      cbCustomTitleText: domInfo.cbCustomTitleText,
+      cbCustomTitleHidden: domInfo.cbCustomTitleHidden,
+      originalTitleText:
+        domInfo.originalTitleText ||
+        (domInfo.hasCbCustomTitle ? dedupeAdjacentTitleDuplicate(rawAttrTitle) : fallbackTitleTxt),
+      originalTitleHidden: domInfo.originalTitleHidden,
+      hasTitleButtonContainer: Boolean(container),
+      hasShowOriginalButton: Boolean(showBtn),
+      hasOriginalShownClass: Boolean(
+        showImg?.classList?.contains('cbOriginalShown') ||
+          showBtn?.classList?.contains('cbOriginalShown')
+      ),
+      hasAutoFormatClass: Boolean(showImg?.classList?.contains('cbAutoFormat')),
+      hasCasualClass: Boolean(showImg?.classList?.contains('cbCasual')),
+      showOriginalTitleAttr: showBtn?.getAttribute?.('title') || '',
+      explicitDeArrowTitleAttr:
+        domInfo.explicitDeArrowTitleAttr || titleEl?.getAttribute?.('data-dearrow-title') || '',
+      hasExplicitDeArrowAttr: Boolean(
+        domInfo.hasExplicitDeArrowAttr ||
+          titleEl?.hasAttribute?.('data-dearrow') ||
+          titleEl?.hasAttribute?.('data-dearrow-title') ||
+          titleEl?.classList?.contains('dearrow-title')
+      ),
+      ytaisDearrowDataset: scopeEl?.dataset?.ytaisDearrow === 'true'
+    };
+
+    const classification = classifyDeArrowDomState(snapshot);
+    return Object.assign({}, classification, { domInfo });
+  }
+
+  function inspectCardDeArrowDom(card, titleEl) {
+    return inspectScopeDeArrowDom(card, titleEl, false);
   }
 
   function isDeArrowPresent(card, titleEl) {
     if (!card) return false;
-    // Strictly scope DeArrow title detection to THIS card/titleEl (never global document/window or thumbnail-only buttons)
-    const titleContainer = getDeArrowTitleContainer(card, titleEl);
-    if (titleContainer) return true;
-    const cardLevelTitleMarker = card.querySelector(
-      '[data-dearrow-title], .dearrow-title, [data-dearrow]:not(.cbThumbnailButtonContainer)'
-    );
-    return Boolean(
-      cardLevelTitleMarker ||
-      card.hasAttribute('data-dearrow') ||
-      card.hasAttribute('data-dearrow-title') ||
-      card.dataset?.ytaisDearrow === 'true' ||
-      (titleEl && (
-        titleEl.hasAttribute('data-dearrow') ||
-        titleEl.dataset?.dearrow ||
-        titleEl.hasAttribute('data-dearrow-title') ||
-        titleEl.classList.contains('dearrow-title')
-      ))
-    );
+    return inspectCardDeArrowDom(card, titleEl || getCardTitleElement(card)).hasDeArrowTitle;
   }
 
   function syncDeArrowState(card) {
@@ -17261,13 +22024,14 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     const btnParent = mountAnchor.parentElement;
     if (!btnParent) return;
 
-    // If Polymer bound channel name lazily after initial scan, inject .yt-channel-rule-btn now
     if (!card.dataset.ytaisChannelName) {
       const lateChannel = getCardChannelName(card);
       if (lateChannel) {
         card.dataset.ytaisChannelName = lateChannel;
         const switchBtn = card.querySelector('.yt-alt-title-btn');
-        if (switchBtn && !card.querySelector('.yt-channel-rule-btn')) {
+        const regenBtn = card.querySelector('.yt-regen-title-btn');
+        const insertAnchor = regenBtn || switchBtn;
+        if (insertAnchor && !card.querySelector('.yt-channel-rule-btn')) {
           const decision = resolveAutoTitleDecision({
             altTitlesEnabled: getAltTitlesEnabled(),
             altTitleMode: getAltTitleMode(),
@@ -17293,36 +22057,83 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             }
           });
           updateChannelRuleButtonUI(ruleBtn, decision.rule, lateChannel);
-          switchBtn.insertAdjacentElement('afterend', ruleBtn);
+          insertAnchor.insertAdjacentElement('afterend', ruleBtn);
         }
       }
     }
 
     const dearrowContainer = getDeArrowTitleContainer(card, titleEl);
-    const dearrowNowPresent = Boolean(dearrowContainer || isDeArrowPresent(card, titleEl));
+    const classification = inspectCardDeArrowDom(card, titleEl);
+    const dearrowNowPresent = classification.hasDeArrowTitle;
 
     if (dearrowNowPresent) {
       const wasDeArrow = card.dataset.ytaisDearrow === 'true';
       card.dataset.ytaisDearrow = 'true';
 
-      const attrDeArrowTitle = (
-        card.getAttribute('data-dearrow-title') ||
-        titleEl?.getAttribute('data-dearrow-title') ||
-        dearrowContainer?.getAttribute?.('data-dearrow-title') ||
-        ''
-      ).trim();
+      const domInfo = classification.domInfo;
+      // Preserve true original title on hidden original element if late DeArrow cloned an AI-replaced title
+      if (
+        domInfo?.cbCustomTitleEl &&
+        domInfo?.originalTitleEl &&
+        domInfo.originalTitleEl !== domInfo.cbCustomTitleEl &&
+        isElementHiddenForTitle(domInfo.originalTitleEl) &&
+        card._originalTitle &&
+        card._aiTitle &&
+        getElementRawCleanText(domInfo.originalTitleEl) === card._aiTitle
+      ) {
+        card._ytaisMutatingTitle = true;
+        card._ytaisSelfMutatedTs = Date.now();
+        try {
+          setCardTitleText(card, domInfo.originalTitleEl, card._originalTitle);
+        } finally {
+          card._ytaisMutatingTitle = false;
+          card._ytaisSelfMutatedTs = Date.now();
+        }
+      }
+
+      const detectedDa = classification.detectedDeArrowTitle;
       const currentTitleText = getTitleCleanText(titleEl);
-      if (attrDeArrowTitle && attrDeArrowTitle !== 'true') {
-        card._dearrowTitle = attrDeArrowTitle;
+      if (detectedDa && detectedDa !== 'true' && detectedDa !== card._aiTitle) {
+        if (!card._dearrowTitle || detectedDa !== card._originalTitle) {
+          card._dearrowTitle = detectedDa;
+        }
       } else if (currentTitleText && currentTitleText !== card._aiTitle) {
         if (!card._dearrowTitle || currentTitleText !== card._originalTitle) {
           card._dearrowTitle = currentTitleText;
         }
       }
 
+      if (
+        dearrowContainer &&
+        !dearrowContainer.classList?.contains('cbCustomTitle') &&
+        dearrowContainer.style?.display === 'none'
+      ) {
+        dearrowContainer.style.display = '';
+      }
+
+      const syncRawAttr =
+        titleEl?.getAttribute?.('title') || titleEl?.closest?.('h3[title]')?.getAttribute?.('title') || '';
+      const canCompareSync = hasComparableDeArrowOriginal(card, classification, syncRawAttr);
+      card._hasComparableDearrowPair = canCompareSync;
+      const cachedComp = canCompareSync
+        ? getCachedDeArrowComparison(card._originalTitle, card._dearrowTitle)
+        : null;
+      const syncSame = canCompareSync
+        ? cachedComp
+          ? cachedComp.sameAsOriginal
+          : typeof card._dearrowSameAsOriginal === 'boolean'
+            ? card._dearrowSameAsOriginal
+            : isDeArrowTitleSameAsOriginal(card._originalTitle, card._dearrowTitle)
+        : false;
+      card._dearrowSameAsOriginal = syncSame;
+      card.dataset.ytaisDearrowSameAsOrig = syncSame ? 'true' : 'false';
+      if (canCompareSync) {
+        scheduleDeArrowDecisionCheckForCard(card);
+      }
+
       const switchBtn = card.querySelector('.yt-alt-title-btn');
+      const regenBtn = card.querySelector('.yt-regen-title-btn');
       if (switchBtn) {
-        // Ensure switchBtn sits cleanly outside <a> and after dearrowContainer without colliding or nesting inside it
         if (dearrowContainer && dearrowContainer.parentElement === btnParent) {
           if (switchBtn.nextSibling === dearrowContainer || switchBtn.parentElement === dearrowContainer) {
             if (dearrowContainer.nextSibling) {
@@ -17330,11 +22141,42 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             } else {
               btnParent.appendChild(switchBtn);
             }
+            if (regenBtn && regenBtn.parentElement === btnParent) {
+              switchBtn.insertAdjacentElement('afterend', regenBtn);
+            }
           }
         }
 
-        if ((!wasDeArrow && card._currentTitleMode === 'original') ||
-            (!card._userChoseAi && currentTitleText && currentTitleText !== card._aiTitle && card._currentTitleMode === 'ai')) {
+        if (classification.reason === 'custom_title_toggled_original' && classification.isShowingOriginalOverlay && card._currentTitleMode !== 'ai') {
+          card._currentTitleMode = 'original';
+          updateSwitchButtonUI(switchBtn, 'original', true);
+        } else if (syncSame) {
+          updateSwitchButtonUI(switchBtn, card._currentTitleMode || 'dearrow', true);
+          if (
+            !card._userManualOriginal &&
+            card._currentTitleMode !== 'ai' &&
+            !card._ytaisAutoFetchStarted &&
+            getAltTitleMode() === 'on'
+          ) {
+            const lateDecision = resolveAutoTitleDecision({
+              altTitlesEnabled: true,
+              altTitleMode: 'on',
+              isMusic: false,
+              hasDeArrowTitle: true,
+              dearrowSameAsOriginal: true,
+              channelName: card.dataset.ytaisChannelName || getCardChannelName(card),
+              channelRules: getChannelTitleRules(),
+              manualOverride: null
+            });
+            if (lateDecision.shouldAutoFetchAi) {
+              card._ytaisAutoFetchStarted = true;
+              applyAiTitleToCard(card, false);
+            }
+          }
+        } else if (
+          (!wasDeArrow && card._currentTitleMode === 'original') ||
+          (!card._userChoseAi && currentTitleText && currentTitleText !== card._aiTitle && card._currentTitleMode === 'ai')
+        ) {
           card._currentTitleMode = 'dearrow';
           updateSwitchButtonUI(switchBtn, 'dearrow', true);
         } else {
@@ -17349,6 +22191,136 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         setCardTitleText(card, titleEl, deduped);
       }
     }
+
+    const cardVideoId = card.dataset.ytaisVideoId || getCardVideoId(card);
+    const hasCardAiBadge = hasAiMadeBadgeInRoot(card);
+    if (cardVideoId && hasCardAiBadge) {
+      setVideoAiMadeTag(cardVideoId, true);
+    } else if (cardVideoId) {
+      syncCardAiSyntheticThumbLabel(card, isVideoTaggedAiGenerated(cardVideoId, card));
+    }
+  }
+
+  function getCardThumbnailContainer(card) {
+    if (!card || typeof card.querySelector !== 'function') return null;
+    return (
+      card.querySelector('ytd-thumbnail #thumbnail') ||
+      card.querySelector('ytd-thumbnail') ||
+      card.querySelector('yt-thumbnail-view-model a') ||
+      card.querySelector('yt-thumbnail-view-model') ||
+      card.querySelector('a.ytLockupViewModelContentImage') ||
+      card.querySelector('.yt-lockup-view-model__content-image') ||
+      card.querySelector('a#thumbnail') ||
+      card.querySelector('#thumbnail') ||
+      null
+    );
+  }
+
+  function getCardDurationBadgeElement(thumbContainer, card) {
+    const roots = [thumbContainer, card].filter(Boolean);
+    const selectors = [
+      'ytd-thumbnail-overlay-time-status-renderer #text',
+      'ytd-thumbnail-overlay-time-status-renderer',
+      'badge-shape.yt-badge-shape--thumbnail-default',
+      '.yt-badge-shape--thumbnail-default',
+      '.ytThumbnailOverlayTimeStatusRendererHost',
+      '[class*="TimeStatus"]',
+      '.yt-card-duration-label'
+    ];
+    for (const root of roots) {
+      for (const sel of selectors) {
+        const match = root.querySelector(sel);
+        if (match && !match.classList?.contains('yt-ai-synthetic-thumb-label')) {
+          return match;
+        }
+      }
+    }
+    return null;
+  }
+
+  function syncCardAiSyntheticThumbLabel(card, isAiTagged) {
+    if (!card || typeof document === 'undefined') return null;
+    if (!isAiTagged) {
+      card.querySelectorAll('.yt-ai-synthetic-thumb-label').forEach((n) => n.remove());
+      delete card.dataset.ytaisAiMade;
+      return null;
+    }
+
+    card.dataset.ytaisAiMade = 'true';
+    const thumbContainer = getCardThumbnailContainer(card);
+    const mountTarget = thumbContainer || card;
+    if (!mountTarget) return null;
+
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' && mountTarget.isConnected) {
+      try {
+        const pos = window.getComputedStyle(mountTarget).position;
+        if (!pos || pos === 'static') {
+          mountTarget.style.position = 'relative';
+        }
+      } catch (_) {}
+    }
+
+    let labelEl = card.querySelector('.yt-ai-synthetic-thumb-label');
+    if (labelEl && labelEl.parentElement !== mountTarget) {
+      labelEl.remove();
+      labelEl = null;
+    }
+    if (!labelEl) {
+      labelEl = h(
+        'div',
+        {
+          className: 'yt-ai-synthetic-thumb-label',
+          title: 'Ai: content was made with Ai',
+          'data-tooltip': 'Ai: content was made with Ai',
+          'aria-label': 'Ai: content was made with Ai',
+          tabIndex: 0
+        },
+        'ⓘ AI: synthetic media'
+      );
+      card._ytaisSelfMutatedTs = Date.now();
+      mountTarget.appendChild(labelEl);
+    } else {
+      if (labelEl.textContent !== 'ⓘ AI: synthetic media') labelEl.textContent = 'ⓘ AI: synthetic media';
+      if (labelEl.getAttribute('title') !== 'Ai: content was made with Ai') {
+        labelEl.setAttribute('title', 'Ai: content was made with Ai');
+      }
+      if (labelEl.getAttribute('data-tooltip') !== 'Ai: content was made with Ai') {
+        labelEl.setAttribute('data-tooltip', 'Ai: content was made with Ai');
+      }
+      if (labelEl.getAttribute('aria-label') !== 'Ai: content was made with Ai') {
+        labelEl.setAttribute('aria-label', 'Ai: content was made with Ai');
+      }
+    }
+
+    const durEl = getCardDurationBadgeElement(thumbContainer, card);
+    if (durEl && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' && durEl.isConnected) {
+      try {
+        const durCs = window.getComputedStyle(durEl);
+        if (durCs.fontFamily) labelEl.style.fontFamily = durCs.fontFamily;
+        if (durCs.fontSize && parseFloat(durCs.fontSize) > 0) labelEl.style.fontSize = durCs.fontSize;
+        if (durCs.fontWeight) labelEl.style.fontWeight = durCs.fontWeight;
+        let bg = durCs.backgroundColor;
+        let bgProbe = durEl.parentElement;
+        while ((!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') && bgProbe && bgProbe !== mountTarget) {
+          const candidateBg = window.getComputedStyle(bgProbe).backgroundColor;
+          if (candidateBg && candidateBg !== 'rgba(0, 0, 0, 0)' && candidateBg !== 'transparent') {
+            bg = candidateBg;
+            break;
+          }
+          bgProbe = bgProbe.parentElement;
+        }
+        if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+          labelEl.style.backgroundColor = bg;
+        }
+      } catch (_) {}
+    }
+
+    const hasDeArrowThumb = Boolean(
+      thumbContainer && thumbContainer.querySelector?.('.cbThumbnailButtonContainer')
+    );
+    labelEl.style.top = hasDeArrowThumb ? '34px' : '8px';
+    labelEl.style.right = '8px';
+    return labelEl;
   }
 
   function resetRecycledFeedCardState(card) {
@@ -17360,17 +22332,25 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     delete card._originalTitle;
     delete card._aiTitle;
     delete card._dearrowTitle;
+    delete card._dearrowSameAsOriginal;
+    delete card._hasComparableDearrowPair;
+    delete card._ytaisDearrowCheckKey;
     delete card._currentTitleMode;
     delete card._userManualOriginal;
     delete card._userChoseAi;
+    delete card._regenTitleSeq;
     delete card._ytaisAutoFetchStarted;
     delete card.dataset.ytaisDearrow;
+    delete card.dataset.ytaisDearrowSameAsOrig;
+    delete card.dataset.ytaisAiMade;
     delete card.dataset.ytaisMusicExempt;
     delete card.dataset.ytaisChannelRule;
     delete card.dataset.ytaisChannelName;
     delete card.dataset.ytaisProcessed;
     delete card.dataset.ytaisVideoId;
-    card.querySelectorAll('.yt-alt-title-btn, .yt-channel-rule-btn, .yt-channel-rule-menu, .yt-music-exempt-icon').forEach((n) => n.remove());
+    card
+      .querySelectorAll('.yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-channel-rule-menu, .yt-music-exempt-icon, .yt-ai-synthetic-thumb-label')
+      .forEach((n) => n.remove());
   }
 
   function updateChannelRuleButtonUI(ruleBtn, rule, channelName) {
@@ -17462,9 +22442,12 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     const titleEl = getCardTitleElement(card);
     if (!titleEl) return;
 
+    const classification = inspectCardDeArrowDom(card, titleEl);
     const rawAttrTitle = titleEl.getAttribute('title') || titleEl.closest?.('h3[title]')?.getAttribute?.('title') || '';
-    const originalTitle = dedupeAdjacentTitleDuplicate(rawAttrTitle || getTitleCleanText(titleEl));
-    // Wait for Polymer to populate title text before marking card processed
+    const cleanVisible = getTitleCleanText(titleEl);
+    const originalTitle = dedupeAdjacentTitleDuplicate(
+      classification.detectedOriginalTitle || rawAttrTitle || cleanVisible
+    );
     if (!originalTitle) return;
 
     const mountAnchor = getCardButtonMountAnchor(titleEl, card) || titleEl;
@@ -17477,9 +22460,10 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
     const channelName = getCardChannelName(card);
     if (channelName) card.dataset.ytaisChannelName = channelName;
+    const cardIsAiTagged = isVideoTaggedAiGenerated(videoId, card);
+    syncCardAiSyntheticThumbLabel(card, cardIsAiTagged);
     card._originalTitle = originalTitle;
 
-    // Check if music video (exempt from auto replacement; clicking icon manually generates/toggles AI title)
     const isMusic = isMusicVideo(card, originalTitle, channelName);
     if (isMusic) {
       card.dataset.ytaisMusicExempt = 'true';
@@ -17514,10 +22498,29 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
 
     const dearrowContainer = getDeArrowTitleContainer(card, titleEl);
-    const deArrowActive = Boolean(dearrowContainer || isDeArrowPresent(card, titleEl));
+    const deArrowActive = classification.hasDeArrowTitle;
+    let dearrowSameAsOriginal = false;
+    let canCompareCard = false;
     if (deArrowActive) {
-      card._dearrowTitle = getTitleCleanText(titleEl) || originalTitle;
+      card._dearrowTitle = classification.detectedDeArrowTitle || cleanVisible || originalTitle;
+      if (classification.detectedOriginalTitle) {
+        card._originalTitle = classification.detectedOriginalTitle;
+      } else if (rawAttrTitle && cleanVisible && rawAttrTitle !== cleanVisible) {
+        card._originalTitle = dedupeAdjacentTitleDuplicate(rawAttrTitle);
+      }
       card.dataset.ytaisDearrow = 'true';
+      canCompareCard = hasComparableDeArrowOriginal(card, classification, rawAttrTitle);
+      card._hasComparableDearrowPair = canCompareCard;
+      if (canCompareCard) {
+        const cachedComp = getCachedDeArrowComparison(card._originalTitle, card._dearrowTitle);
+        dearrowSameAsOriginal = cachedComp
+          ? cachedComp.sameAsOriginal
+          : isDeArrowTitleSameAsOriginal(card._originalTitle, card._dearrowTitle);
+      } else {
+        dearrowSameAsOriginal = false;
+      }
+      card._dearrowSameAsOriginal = dearrowSameAsOriginal;
+      card.dataset.ytaisDearrowSameAsOrig = dearrowSameAsOriginal ? 'true' : 'false';
     }
 
     const altTitleMode =
@@ -17536,14 +22539,17 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       altTitleMode,
       isMusic,
       hasDeArrowTitle: deArrowActive,
+      dearrowSameAsOriginal,
       channelName,
       channelRules,
       manualOverride: null
     });
-    // Button mode MUST reflect what is currently visible in DOM (never claim 'ai' until AI title actually applies!)
-    const initialDisplayMode = deArrowActive ? 'dearrow' : 'original';
+    const initialDisplayMode = deArrowActive && !classification.isShowingOriginalOverlay ? 'dearrow' : 'original';
     card._currentTitleMode = initialDisplayMode;
     card.dataset.ytaisChannelRule = decision.rule;
+    if (deArrowActive && canCompareCard && card._dearrowTitle && card._originalTitle) {
+      scheduleDeArrowDecisionCheckForCard(card, scanContext);
+    }
 
     let switchBtn = card.querySelector('.yt-alt-title-btn');
     if (!switchBtn) {
@@ -17566,7 +22572,6 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       );
       updateSwitchButtonUI(switchBtn, initialDisplayMode, deArrowActive);
 
-      // Safe insertion outside <a> & without clashing with DeArrow's injected container
       if (dearrowContainer && dearrowContainer.parentElement === btnParent) {
         if (dearrowContainer.nextSibling) {
           btnParent.insertBefore(switchBtn, dearrowContainer.nextSibling);
@@ -17586,6 +22591,30 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       }
     }
 
+    let regenBtn = card.querySelector('.yt-regen-title-btn');
+    if (!regenBtn) {
+      regenBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-regen-title-btn',
+          'data-video-id': videoId,
+          'aria-label': 'Regenerate AI video title',
+          title: 'Regenerate AI video title',
+          onmousedown: (e) => e.stopPropagation(),
+          onpointerdown: (e) => e.stopPropagation(),
+          onclick: async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+            await regenerateCardTitle(card);
+          }
+        },
+        iconRefresh(12)
+      );
+      switchBtn.insertAdjacentElement('afterend', regenBtn);
+    }
+
     if (channelName && !card.querySelector('.yt-channel-rule-btn')) {
       const ruleBtn = h('button', {
         type: 'button',
@@ -17602,7 +22631,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         }
       });
       updateChannelRuleButtonUI(ruleBtn, decision.rule, channelName);
-      switchBtn.insertAdjacentElement('afterend', ruleBtn);
+      (regenBtn || switchBtn).insertAdjacentElement('afterend', ruleBtn);
     }
 
     if (decision.shouldAutoFetchAi) {
@@ -17667,39 +22696,55 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       card._ytaisSelfMutatedTs = Date.now();
     }
     try {
-      const target = getTitleTextTarget(titleEl);
+      const target = getTitleTextTarget(titleEl) || titleEl;
       if (target) {
-        // Clean any sibling Polymer text nodes or duplicate sibling spans inside yt-formatted-string
+        const nodeHasControl = (node) =>
+          Boolean(
+            node &&
+              node.nodeType === 1 &&
+              (isTitleControlElement(node) ||
+                node.querySelector?.(
+                  '.cbShowOriginal, .cbTitleButtonContainer, .cbTitleButton, .dearrow-title-container, .yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-music-exempt-icon, .yt-dearrow-original-sibling'
+                ))
+          );
+
         const fmtParent = target.parentElement;
         if (fmtParent && fmtParent.tagName?.toLowerCase() === 'yt-formatted-string') {
           for (const child of Array.from(fmtParent.childNodes || [])) {
             if (child === target) continue;
             if (child.nodeType === 3) {
               child.textContent = '';
-            } else if (child.nodeType === 1) {
-              const cl = child.classList;
-              const isControl = Boolean(
-                cl &&
-                  (cl.contains('yt-alt-title-btn') ||
-                    cl.contains('yt-channel-rule-btn') ||
-                    cl.contains('yt-channel-rule-menu') ||
-                    cl.contains('yt-music-exempt-icon') ||
-                    cl.contains('cbTitleButtonContainer') ||
-                    cl.contains('dearrow-title-container'))
-              );
-              if (!isControl) {
-                child.textContent = '';
-              }
+            } else if (child.nodeType === 1 && !nodeHasControl(child)) {
+              child.textContent = '';
             }
           }
         }
+
+        const preservedControls = Array.from(target.childNodes || []).filter(nodeHasControl);
         if (target.childNodes?.length === 1 && target.firstChild?.nodeType === 3) {
           target.firstChild.nodeValue = cleanText;
+        } else if (preservedControls.length > 0) {
+          let updatedPrimaryText = false;
+          for (const child of Array.from(target.childNodes || [])) {
+            if (nodeHasControl(child)) continue;
+            if (child.nodeType === 3) {
+              if (!updatedPrimaryText) {
+                child.nodeValue = cleanText;
+                updatedPrimaryText = true;
+              } else {
+                child.nodeValue = '';
+              }
+            } else if (child.nodeType === 1) {
+              child.textContent = '';
+            }
+          }
+          if (!updatedPrimaryText) {
+            const textNode = document.createTextNode(cleanText);
+            target.insertBefore(textNode, preservedControls[0] || target.firstChild || null);
+          }
         } else {
           target.textContent = cleanText;
         }
-      } else {
-        titleEl.textContent = cleanText;
       }
     } finally {
       if (card) {
@@ -17715,28 +22760,53 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     const switchBtn = card.querySelector('.yt-alt-title-btn');
     const musicIcon = card.querySelector('.yt-music-exempt-icon');
     if (!titleEl) return;
-    const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
+    const domInfo = getDeArrowDomElements(card, false);
+    const classification = inspectCardDeArrowDom(card, titleEl);
+    const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || classification.hasDeArrowTitle);
     if (isDeArrow) {
       card.dataset.ytaisDearrow = 'true';
-      const attrDeArrow = (
-        card.getAttribute('data-dearrow-title') ||
-        titleEl?.getAttribute('data-dearrow-title') ||
-        card.querySelector('[data-dearrow-title]')?.getAttribute('data-dearrow-title') ||
-        ''
-      ).trim();
-      if (attrDeArrow && attrDeArrow !== 'true') {
-        card._dearrowTitle = attrDeArrow;
+      const dearrowEl = getDeArrowTitleContainer(card, titleEl);
+      if (dearrowEl && !dearrowEl.classList?.contains('cbCustomTitle') && dearrowEl.style?.display === 'none') {
+        dearrowEl.style.display = '';
+      }
+      if (classification.detectedDeArrowTitle && classification.detectedDeArrowTitle !== card._aiTitle) {
+        card._dearrowTitle = classification.detectedDeArrowTitle;
       }
     }
     const revertTitle = dedupeAdjacentTitleDuplicate(
       isDeArrow ? (card._dearrowTitle || card._originalTitle) : card._originalTitle
     );
-    const currentDisplayed = getTitleCleanText(titleEl);
-    if (revertTitle && currentDisplayed !== revertTitle) {
-      setCardTitleText(card, titleEl, revertTitle);
+
+    let writeEl = titleEl;
+    if (isDeArrow && domInfo.cbCustomTitleEl) {
+      card._ytaisMutatingTitle = true;
+      card._ytaisSelfMutatedTs = Date.now();
+      try {
+        if (domInfo.cbCustomTitleEl.style?.display === 'none') {
+          domInfo.cbCustomTitleEl.style.display = '';
+        }
+        if (domInfo.originalTitleEl && domInfo.originalTitleEl !== domInfo.cbCustomTitleEl) {
+          domInfo.originalTitleEl.style.display = 'none';
+        }
+        if (domInfo.showOriginalImg) {
+          domInfo.showOriginalImg.classList.remove('cbOriginalShown');
+        }
+        if (domInfo.showOriginalBtn && domInfo.showOriginalBtn.title?.includes('Show Formatted')) {
+          domInfo.showOriginalBtn.title = 'Show Original Details';
+        }
+      } finally {
+        card._ytaisMutatingTitle = false;
+        card._ytaisSelfMutatedTs = Date.now();
+      }
+      writeEl = domInfo.cbCustomTitleEl;
     }
-    if (revertTitle && (!titleEl.title || titleEl.title.startsWith('[AI Summary Title]'))) {
-      titleEl.title = revertTitle;
+
+    const currentDisplayed = getTitleCleanText(writeEl);
+    if (revertTitle && currentDisplayed !== revertTitle) {
+      setCardTitleText(card, writeEl, revertTitle);
+    }
+    if (revertTitle && (!writeEl.title || writeEl.title.startsWith('[AI Summary Title]'))) {
+      writeEl.title = revertTitle;
     }
     card._userChoseAi = false;
     card._currentTitleMode = isDeArrow ? 'dearrow' : 'original';
@@ -17749,7 +22819,13 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
   }
 
-  async function applyAiTitleToCard(card, forceManual = false, scanContext = null, allowMusicManual = false) {
+  async function applyAiTitleToCard(
+    card,
+    forceManual = false,
+    scanContext = null,
+    allowMusicManual = false,
+    regenOptions = null
+  ) {
     if (!card || (card.dataset.ytaisMusicExempt === 'true' && !allowMusicManual)) return;
     const videoId = card.dataset.ytaisVideoId;
     if (!videoId) return;
@@ -17758,7 +22834,17 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     if (!titleEl) return;
 
     const channelName = card.dataset.ytaisChannelName || getCardChannelName(card);
-    const isDeArrowCheck = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
+    const cardClassification = inspectCardDeArrowDom(card, titleEl);
+    const isDeArrowCheck = Boolean(card.dataset.ytaisDearrow === 'true' || cardClassification.hasDeArrowTitle);
+    const rawCardAttr =
+      titleEl?.getAttribute?.('title') || titleEl?.closest?.('h3[title]')?.getAttribute?.('title') || '';
+    const canCompareCard = isDeArrowCheck && hasComparableDeArrowOriginal(card, cardClassification, rawCardAttr);
+    const cardSameAsOrig = Boolean(
+      canCompareCard &&
+        (typeof card._dearrowSameAsOriginal === 'boolean'
+          ? card._dearrowSameAsOriginal
+          : isDeArrowTitleSameAsOriginal(card._originalTitle || '', card._dearrowTitle || ''))
+    );
     const initAltMode =
       scanContext && scanContext.altTitleMode
         ? scanContext.altTitleMode
@@ -17775,6 +22861,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       altTitleMode: initAltMode,
       isMusic: false,
       hasDeArrowTitle: isDeArrowCheck,
+      dearrowSameAsOriginal: cardSameAsOrig,
       channelName,
       channelRules: initRules,
       manualOverride: forceManual ? 'ai' : null
@@ -17788,7 +22875,13 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       if (card._userManualOriginal) return;
     }
 
-    let aiTitle = card._aiTitle || getCachedAltTitle(videoId);
+    const bypassCache = Boolean(regenOptions && regenOptions.bypassCache);
+    const variantIndex = Math.max(0, Math.floor(Number(regenOptions && regenOptions.variantIndex) || 0));
+    let aiTitle = bypassCache ? null : (card._aiTitle || getCachedAltTitle(videoId));
+    const isAiTagged = isVideoTaggedAiGenerated(videoId, card);
+    if (aiTitle && isAiTagged) {
+      aiTitle = applyAiMadePrefix(aiTitle, true);
+    }
     if (!aiTitle) {
       if (
         !forceManual &&
@@ -17801,22 +22894,38 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         return;
       }
       const switchBtn = card.querySelector('.yt-alt-title-btn');
+      const regenBtn = card.querySelector('.yt-regen-title-btn');
       const musicIcon = card.querySelector('.yt-music-exempt-icon');
       if (switchBtn) switchBtn.classList.add('loading');
+      if (regenBtn) regenBtn.classList.add('loading');
       if (musicIcon) musicIcon.classList.add('loading');
-      aiTitle = await generateAlternativeTitle(videoId, card._originalTitle || getTitleCleanText(titleEl));
+      aiTitle = await generateAlternativeTitle(videoId, card._originalTitle || getTitleCleanText(titleEl), {
+        cardEl: card,
+        isAiGenerated: isAiTagged,
+        bypassCache,
+        variantIndex
+      });
       if (switchBtn) switchBtn.classList.remove('loading');
+      if (regenBtn) regenBtn.classList.remove('loading');
       if (musicIcon) musicIcon.classList.remove('loading');
     }
 
-    // Re-check invariants after async fetch to avoid overriding late DeArrow arrival or disabled/exempt rule
     if (!forceManual) {
-      const postDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
+      const postClass = inspectCardDeArrowDom(card, titleEl);
+      const postDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || postClass.hasDeArrowTitle);
+      const canComparePostCard = postDeArrow && hasComparableDeArrowOriginal(card, postClass, rawCardAttr);
+      const postSameAsOrig = Boolean(
+        canComparePostCard &&
+          (typeof card._dearrowSameAsOriginal === 'boolean'
+            ? card._dearrowSameAsOriginal
+            : isDeArrowTitleSameAsOriginal(card._originalTitle || '', card._dearrowTitle || ''))
+      );
       const postDecision = resolveAutoTitleDecision({
         altTitlesEnabled: getAltTitlesEnabled(),
         altTitleMode: getAltTitleMode(),
         isMusic: false,
         hasDeArrowTitle: postDeArrow,
+        dearrowSameAsOriginal: postSameAsOrig,
         channelName,
         channelRules: getChannelTitleRules(),
         manualOverride: null
@@ -17829,13 +22938,37 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
 
     if (aiTitle) {
+      const finalIsAi = isVideoTaggedAiGenerated(videoId, card);
+      if (finalIsAi) {
+        aiTitle = applyAiMadePrefix(aiTitle, true);
+      }
+      const domInfo = getDeArrowDomElements(card, false);
       const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
       card._aiTitle = aiTitle;
       card._currentTitleMode = 'ai';
       if (forceManual) card._userChoseAi = true;
-      setCardTitleText(card, titleEl, aiTitle);
+
+      let writeEl = titleEl;
+      if (isDeArrow && domInfo.cbCustomTitleEl) {
+        card._ytaisMutatingTitle = true;
+        card._ytaisSelfMutatedTs = Date.now();
+        try {
+          if (domInfo.cbCustomTitleEl.style?.display === 'none') {
+            domInfo.cbCustomTitleEl.style.display = '';
+          }
+          if (domInfo.originalTitleEl && domInfo.originalTitleEl !== domInfo.cbCustomTitleEl) {
+            domInfo.originalTitleEl.style.display = 'none';
+          }
+        } finally {
+          card._ytaisMutatingTitle = false;
+          card._ytaisSelfMutatedTs = Date.now();
+        }
+        writeEl = domInfo.cbCustomTitleEl;
+      }
+
+      setCardTitleText(card, writeEl, aiTitle);
       const baseTitle = isDeArrow ? (card._dearrowTitle || card._originalTitle || '') : (card._originalTitle || '');
-      titleEl.title = `[AI Summary Title] ${aiTitle} (${isDeArrow ? 'DeArrow' : 'Original'}: ${baseTitle})`;
+      writeEl.title = `[AI Summary Title] ${aiTitle} (${isDeArrow ? 'DeArrow' : 'Original'}: ${baseTitle})`;
 
       const switchBtn = card.querySelector('.yt-alt-title-btn');
       if (switchBtn) {
@@ -17847,7 +22980,6 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         musicIcon.title = 'Music video (exempt from title replacement) — Showing AI summary title (Click to revert)';
       }
     } else {
-      // Ensure button reflects truthful visible state when transcript/AI title unavailable
       const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
       const fallbackMode = isDeArrow ? 'dearrow' : 'original';
       card._currentTitleMode = fallbackMode;
@@ -17888,6 +23020,31 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
   }
 
+  async function regenerateCardTitle(card, allowMusicManual = false) {
+    if (!card || (card.dataset.ytaisMusicExempt === 'true' && !allowMusicManual)) return null;
+    const videoId = card.dataset.ytaisVideoId || getCardVideoId(card);
+    if (!videoId) return null;
+    deleteCachedAltTitle(videoId);
+    delete card._aiTitle;
+    card._regenTitleSeq = (card._regenTitleSeq || 0) + 1;
+    card._userManualOriginal = false;
+    await applyAiTitleToCard(card, true, null, allowMusicManual, {
+      bypassCache: true,
+      variantIndex: card._regenTitleSeq
+    });
+    if (card._aiTitle) {
+      const openWin = activeWindows.get(videoId);
+      if (openWin) {
+        openWin.aiTitle = card._aiTitle;
+        openWin.titleDisplayMode = 'ai';
+        openWin.syncHeaderTitleDom();
+        openWin.commit(true);
+      }
+      announceLive('Regenerated AI video title');
+    }
+    return card._aiTitle || null;
+  }
+
   function refreshAllFeedCardTitles() {
     const mode = getAltTitleMode();
     const enabled = mode === 'on';
@@ -17898,12 +23055,23 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       if (card.dataset.ytaisMusicExempt === 'true') continue;
       const titleEl = getCardTitleElement(card);
       const channelName = card.dataset.ytaisChannelName || getCardChannelName(card);
-      const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
+      const cardClass = inspectCardDeArrowDom(card, titleEl);
+      const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || cardClass.hasDeArrowTitle);
+      const cardRawAttr =
+        titleEl?.getAttribute?.('title') || titleEl?.closest?.('h3[title]')?.getAttribute?.('title') || '';
+      const canCompareRefresh = isDeArrow && hasComparableDeArrowOriginal(card, cardClass, cardRawAttr);
+      const cardSameAsOrig = Boolean(
+        canCompareRefresh &&
+          (typeof card._dearrowSameAsOriginal === 'boolean'
+            ? card._dearrowSameAsOriginal
+            : isDeArrowTitleSameAsOriginal(card._originalTitle || '', card._dearrowTitle || ''))
+      );
       const decision = resolveAutoTitleDecision({
         altTitlesEnabled: enabled,
         altTitleMode: mode,
         isMusic: false,
         hasDeArrowTitle: isDeArrow,
+        dearrowSameAsOriginal: cardSameAsOrig,
         channelName,
         channelRules,
         manualOverride: null
@@ -17923,16 +23091,48 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         }
       }
     }
+    if (typeof document !== 'undefined') {
+      const watchTitleScope = getWatchPageTitleScope();
+      if (watchTitleScope) {
+        const watchClass = inspectScopeDeArrowDom(watchTitleScope, watchTitleScope, true);
+        const hasDeArrowWatch = Boolean(watchTitleScope.dataset?.ytaisDearrow === 'true' || watchClass.hasDeArrowTitle);
+        const canCompareRefreshWatch = hasDeArrowWatch && hasComparableDeArrowOriginal(watchTitleScope, watchClass, '');
+        const watchSameAsOrig = Boolean(
+          canCompareRefreshWatch &&
+            (typeof watchTitleScope._dearrowSameAsOriginal === 'boolean'
+              ? watchTitleScope._dearrowSameAsOriginal
+              : isDeArrowTitleSameAsOriginal(watchTitleScope._originalTitle || '', watchTitleScope._dearrowTitle || ''))
+        );
+        const wDecision = resolveAutoTitleDecision({
+          altTitlesEnabled: enabled,
+          altTitleMode: mode,
+          isMusic: false,
+          hasDeArrowTitle: hasDeArrowWatch,
+          dearrowSameAsOriginal: watchSameAsOrig,
+          channelName: '',
+          channelRules,
+          manualOverride: null
+        });
+        watchTitleScope._userManualOriginal = false;
+        if (wDecision.shouldAutoFetchAi) {
+          if (watchTitleScope._currentTitleMode !== 'ai') {
+            applyAiTitleToWatchPage(watchTitleScope, false);
+          }
+        } else if (watchTitleScope._currentTitleMode === 'ai') {
+          revertWatchPageToNonAiTitle(watchTitleScope);
+        }
+      }
+    }
   }
 
   const FEED_CARD_SELECTOR =
     'ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model, ytd-reel-item-renderer';
   const FEED_RELEVANT_NODE_SELECTOR =
-    'ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model, ytd-reel-item-renderer, .cbTitleButtonContainer, .dearrow-title-container, [data-dearrow-title]';
+    'ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model, ytd-reel-item-renderer, ytd-watch-metadata, .cbCustomTitle, .cbTitleButtonContainer, .cbShowOriginal, .dearrow-title-container, [data-dearrow-title]';
   const FEED_NOISE_CLOSEST_SELECTOR =
     '#movie_player, ytd-player, .ytp-chrome-bottom, .ytp-time-display, yt-live-chat-app, #chat-container, .ytp-tooltip, .ytp-caption-window-container';
   const FEED_TITLE_DEARROW_CLOSEST_SELECTOR =
-    '#video-title, #video-title-link, .yt-lockup-metadata-view-model__title, .cbTitleButtonContainer, .dearrow-title-container, [data-dearrow-title]';
+    '#video-title, #video-title-link, .yt-lockup-metadata-view-model__title, .ytLockupMetadataViewModelTitle, .yt-lockup-metadata-view-model-wiz__title, ytd-watch-metadata #title, #movie-title, .cbCustomTitle, .cbTitleButtonContainer, .cbShowOriginal, .cbShowOriginalImage, .dearrow-title-container, [data-dearrow-title]';
 
   let feedScanCount = 0;
   let pageLoadSettled = false;
@@ -18135,26 +23335,44 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
   function isFeedMutationRelevant(mutation) {
     if (!mutation) return false;
-    if (mutation.type === 'attributes') {
-      return mutation.attributeName === 'data-dearrow' || mutation.attributeName === 'data-dearrow-title';
-    }
     const rawTarget = mutation.target;
     const targetEl = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
+
+    if (targetEl && typeof targetEl.closest === 'function') {
+      if (targetEl.id === 'yt-ai-summary-host' || targetEl.closest('#yt-ai-summary-host, .yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-channel-rule-menu, .yt-music-exempt-icon, .yt-topbar-launcher-btn, .yt-ai-synthetic-thumb-label')) {
+        return false;
+      }
+      const ownerCard = targetEl.closest(FEED_CARD_SELECTOR);
+      if (ownerCard && ownerCard._ytaisSelfMutatedTs && Date.now() - ownerCard._ytaisSelfMutatedTs < 80) {
+        return false;
+      }
+      const watchScope = targetEl.closest?.('ytd-watch-metadata #title');
+      if (watchScope && watchScope._ytaisSelfMutatedTs && Date.now() - watchScope._ytaisSelfMutatedTs < 80) {
+        return false;
+      }
+    }
+
+    const inNoise = Boolean(targetEl?.closest?.(FEED_NOISE_CLOSEST_SELECTOR));
+    const inTitleOrDeArrow = Boolean(targetEl?.closest?.(FEED_TITLE_DEARROW_CLOSEST_SELECTOR));
+
+    if (mutation.type === 'attributes') {
+      return isRelevantMutationSignal({
+        type: 'attributes',
+        attributeName: mutation.attributeName,
+        inNoiseSubtree: inNoise,
+        inTitleOrDeArrowSubtree: inTitleOrDeArrow
+      });
+    }
+
     if (!targetEl || typeof targetEl.closest !== 'function') return true;
-    if (targetEl.id === 'yt-ai-summary-host' || targetEl.closest('#yt-ai-summary-host, .yt-alt-title-btn, .yt-channel-rule-btn, .yt-channel-rule-menu, .yt-music-exempt-icon, .yt-topbar-launcher-btn')) {
-      return false;
-    }
-
     const ownerCard = targetEl.closest(FEED_CARD_SELECTOR);
-    if (ownerCard && ownerCard._ytaisSelfMutatedTs && Date.now() - ownerCard._ytaisSelfMutatedTs < 80) {
-      return false;
-    }
-
-    const inNoise = Boolean(targetEl.closest(FEED_NOISE_CLOSEST_SELECTOR));
-    const inTitleOrDeArrow = Boolean(targetEl.closest(FEED_TITLE_DEARROW_CLOSEST_SELECTOR));
 
     if (mutation.type === 'characterData') {
-      return inTitleOrDeArrow && !inNoise;
+      return isRelevantMutationSignal({
+        type: 'characterData',
+        inNoiseSubtree: inNoise,
+        inTitleOrDeArrowSubtree: inTitleOrDeArrow
+      });
     }
 
     if (mutation.type === 'childList') {
@@ -18168,7 +23386,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         for (let i = 0; i < addedNodes.length; i++) {
           const n = addedNodes[i];
           const cl = n?.nodeType === 1 ? n.classList : null;
-          if (!cl || !(cl.contains('yt-alt-title-btn') || cl.contains('yt-channel-rule-btn') || cl.contains('yt-channel-rule-menu') || cl.contains('yt-music-exempt-icon') || cl.contains('yt-topbar-launcher-btn'))) {
+          if (!cl || !(cl.contains('yt-alt-title-btn') || cl.contains('yt-regen-title-btn') || cl.contains('yt-channel-rule-btn') || cl.contains('yt-channel-rule-menu') || cl.contains('yt-music-exempt-icon') || cl.contains('yt-topbar-launcher-btn') || cl.contains('yt-ai-synthetic-thumb-label'))) {
             allOurs = false;
             break;
           }
@@ -18179,7 +23397,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         for (let i = 0; i < removedNodes.length; i++) {
           const n = removedNodes[i];
           const cl = n?.nodeType === 1 ? n.classList : null;
-          if (!cl || !(cl.contains('yt-alt-title-btn') || cl.contains('yt-channel-rule-btn') || cl.contains('yt-channel-rule-menu') || cl.contains('yt-music-exempt-icon') || cl.contains('yt-topbar-launcher-btn'))) {
+          if (!cl || !(cl.contains('yt-alt-title-btn') || cl.contains('yt-regen-title-btn') || cl.contains('yt-channel-rule-btn') || cl.contains('yt-channel-rule-menu') || cl.contains('yt-music-exempt-icon') || cl.contains('yt-topbar-launcher-btn') || cl.contains('yt-ai-synthetic-thumb-label'))) {
             allOurs = false;
             break;
           }
@@ -18189,10 +23407,23 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         return false;
       }
 
+      const inWatchMeta = Boolean(targetEl.closest('ytd-watch-metadata'));
+      if (inWatchMeta && targetEl.closest('ytd-badge-supported-renderer, yt-badge-supported-renderer, yt-metadata-badge-renderer, badge-shape')) {
+        return true;
+      }
+
       if (addedNodes && addedNodes.length > 0) {
         for (let i = 0; i < addedNodes.length; i++) {
           const n = addedNodes[i];
           if (n?.nodeType === 1) {
+            if (
+              n.matches?.('ytd-watch-metadata') ||
+              n.querySelector?.('ytd-watch-metadata') ||
+              (inWatchMeta && (n.matches?.('ytd-badge-supported-renderer, yt-badge-supported-renderer, yt-metadata-badge-renderer, badge-shape') || hasAiMadeBadgeInRoot(n))) ||
+              hasAiMadeBadgeInRoot(n)
+            ) {
+              return true;
+            }
             if (n.matches?.(FEED_RELEVANT_NODE_SELECTOR) || n.querySelector?.(FEED_RELEVANT_NODE_SELECTOR)) {
               return true;
             }
@@ -18200,7 +23431,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         }
       }
       if (inNoise && !inTitleOrDeArrow) return false;
-      return Boolean(ownerCard || inTitleOrDeArrow);
+      return Boolean(ownerCard || inTitleOrDeArrow || (inWatchMeta && Boolean(targetEl.closest('#title'))));
     }
 
     return false;
@@ -18209,6 +23440,44 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   function observeFeedCards() {
     ensureFeedStylesInjected();
     schedulePageLoadSettle();
+
+    if (typeof document !== 'undefined' && typeof window !== 'undefined' && !window.__ytaisDeArrowClickHooked) {
+      window.__ytaisDeArrowClickHooked = true;
+      document.addEventListener(
+        'click',
+        (ev) => {
+          const cbBtn = ev.target?.closest?.('.cbShowOriginal, .cbTitleButton, .cbButton:not(.cbThumbnailButton)');
+          if (!cbBtn || cbBtn.closest?.('.cbThumbnailButtonContainer')) return;
+          const card = getCanonicalFeedCard(cbBtn);
+          if (card) {
+            if (card._currentTitleMode === 'ai') {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+              card.dataset.ytaisDearrow = 'true';
+              card._userManualOriginal = true;
+              card._userChoseAi = false;
+              revertCardToNonAiTitle(card);
+              announceLive('Switched to DeArrow title');
+            }
+            return;
+          }
+          const watchMetaEl = cbBtn.closest?.('ytd-watch-metadata');
+          const watchTitleScope = watchMetaEl ? (watchMetaEl.querySelector('#title') || getWatchPageTitleScope()) : null;
+          if (watchTitleScope && watchTitleScope._currentTitleMode === 'ai') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            watchTitleScope.dataset.ytaisDearrow = 'true';
+            watchTitleScope._userManualOriginal = true;
+            watchTitleScope._userChoseAi = false;
+            revertWatchPageToNonAiTitle(watchTitleScope);
+            announceLive('Switched to DeArrow title');
+          }
+        },
+        true
+      );
+    }
 
     const pendingCards = new Set();
     const pendingSyncCards = new Set();
@@ -18287,15 +23556,20 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       }
     }
 
+    let watchMetaDirty = false;
     function collectFromMutation(m) {
       if (m.type === 'attributes') {
         const t = m.target;
+        if (t?.closest?.('ytd-watch-metadata')) watchMetaDirty = true;
         const card = getCanonicalFeedCard(t);
         if (card) pendingSyncCards.add(card);
         return;
       }
       const rawTarget = m.target;
       const targetEl = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
+      if (targetEl?.closest?.('ytd-watch-metadata')) {
+        watchMetaDirty = true;
+      }
       const ownerCard = getCanonicalFeedCard(targetEl);
       if (ownerCard) {
         if (!processedFeedCards.has(ownerCard)) pendingCards.add(ownerCard);
@@ -18305,6 +23579,13 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         for (let i = 0; i < m.addedNodes.length; i++) {
           const n = m.addedNodes[i];
           if (n?.nodeType !== 1) continue;
+          if (
+            n.matches?.('ytd-watch-metadata') ||
+            n.querySelector?.('ytd-watch-metadata') ||
+            hasAiMadeBadgeInRoot(n)
+          ) {
+            watchMetaDirty = true;
+          }
           if (n.matches?.(FEED_CARD_SELECTOR)) {
             const canonical = getCanonicalFeedCard(n) || n;
             if (!isNestedFeedCard(canonical)) pendingCards.add(canonical);
@@ -18337,6 +23618,11 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       if (!anyRelevant) return;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
+        if (watchMetaDirty) {
+          watchMetaDirty = false;
+          if (typeof syncWatchPageAiMadeBadge === 'function') syncWatchPageAiMadeBadge();
+          if (typeof syncWatchPageTitle === 'function') syncWatchPageTitle();
+        }
         feedScanCount++;
         if (pendingCards.size === 0 && pendingSyncCards.size === 0) {
           const cards = document.querySelectorAll(FEED_CARD_SELECTOR);
@@ -18356,15 +23642,23 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         subtree: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ['data-dearrow', 'data-dearrow-title']
+        attributeFilter: ['data-dearrow', 'data-dearrow-title', 'style', 'class']
       });
     }
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       const onSpaNavigate = () => {
+        if (typeof attachFullscreenDomObservers === 'function') attachFullscreenDomObservers();
+        if (typeof syncFullscreenDockVisibility === 'function') syncFullscreenDockVisibility();
         if (typeof updateDockHistoryTab === 'function') updateDockHistoryTab();
+        if (typeof syncWatchPageAiMadeBadge === 'function') syncWatchPageAiMadeBadge();
+        if (typeof syncWatchPageTitle === 'function') syncWatchPageTitle();
         setTimeout(() => {
+          if (typeof attachFullscreenDomObservers === 'function') attachFullscreenDomObservers();
+          if (typeof syncFullscreenDockVisibility === 'function') syncFullscreenDockVisibility();
           if (typeof updateDockHistoryTab === 'function') updateDockHistoryTab();
+          if (typeof syncWatchPageAiMadeBadge === 'function') syncWatchPageAiMadeBadge();
+          if (typeof syncWatchPageTitle === 'function') syncWatchPageTitle();
           enqueueAllVisibleAndExistingCards();
           runVisibleUnfetchedCardSweep();
         }, 180);
@@ -18382,6 +23676,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       window.addEventListener('popstate', onSpaNavigate);
       window.addEventListener('scroll', onScrollSweep, { passive: true });
     }
+    syncWatchPageAiMadeBadge();
+    syncWatchPageTitle();
   }
 
   const FEED_CSS = `
@@ -18435,13 +23731,54 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       0%, 100% { opacity: 0.45; transform: scale(0.95); }
       50% { opacity: 1; transform: scale(1.05); }
     }
+    .yt-regen-title-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      margin-left: 3px;
+      margin-right: 2px;
+      vertical-align: middle;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 10;
+      pointer-events: auto;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 4px;
+      color: #aaa;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      user-select: none;
+      text-decoration: none;
+      box-sizing: border-box;
+      line-height: normal;
+    }
+    .yt-regen-title-btn:hover {
+      background: rgba(255, 255, 255, 0.2);
+      border-color: rgba(255, 255, 255, 0.35);
+      color: #fff;
+      transform: translateY(-1px);
+    }
+    .yt-regen-title-btn.loading {
+      opacity: 0.8;
+      pointer-events: none;
+      animation: yt-alt-pulse 1s ease-in-out infinite;
+    }
+    .yt-regen-title-btn.loading svg {
+      animation: ytSpin 0.8s linear infinite;
+    }
     .yt-alt-title-btn.loading {
       opacity: 0.8;
       pointer-events: none;
       animation: yt-alt-pulse 1s ease-in-out infinite;
     }
     h3:has(> .yt-alt-title-btn),
-    .yt-lockup-metadata-view-model__heading-reset:has(> .yt-alt-title-btn) {
+    h3:has(> .yt-regen-title-btn),
+    .yt-lockup-metadata-view-model__heading-reset:has(> .yt-alt-title-btn),
+    .yt-lockup-metadata-view-model__heading-reset:has(> .yt-regen-title-btn) {
       overflow: visible !important;
       max-height: none !important;
       -webkit-line-clamp: unset !important;
@@ -18520,26 +23857,87 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
     /* DeArrow Interoperability & Zero Clash Rules */
     .cbTitleButtonContainer,
-    .dearrow-title-container {
+    .dearrow-title-container,
+    button.cbShowOriginal.cbButton,
+    .cbShowOriginal {
       display: inline-flex !important;
       align-items: center !important;
+      justify-content: center !important;
       vertical-align: middle !important;
       flex-shrink: 0 !important;
       position: relative !important;
       z-index: 2 !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+    }
+    .cbCustomTitle {
+      visibility: visible !important;
+      opacity: 1 !important;
     }
     .cbTitleButtonContainer + .yt-alt-title-btn,
     .dearrow-title-container + .yt-alt-title-btn,
+    .cbShowOriginal + .yt-alt-title-btn,
     [data-dearrow] + .yt-alt-title-btn {
       margin-left: 4px !important;
     }
     .yt-alt-title-btn + .cbTitleButtonContainer,
-    .yt-alt-title-btn + .dearrow-title-container {
+    .yt-alt-title-btn + .dearrow-title-container,
+    .yt-regen-title-btn + .cbTitleButtonContainer,
+    .yt-regen-title-btn + .dearrow-title-container {
       margin-left: 4px !important;
+    }
+    ytd-watch-metadata #title h1 {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
     }
     .cbThumbnailButtonContainer {
       pointer-events: auto !important;
       z-index: 3 !important;
+    }
+    .yt-ai-synthetic-thumb-label {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      z-index: 25;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background-color: rgba(0, 0, 0, 0.8);
+      color: #ffffff;
+      font-family: "Roboto", "Arial", sans-serif;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.2;
+      letter-spacing: 0.3px;
+      pointer-events: auto;
+      cursor: help;
+      user-select: none;
+      white-space: nowrap;
+      box-sizing: border-box;
+    }
+    .yt-ai-synthetic-thumb-label:hover::after,
+    .yt-ai-synthetic-thumb-label:focus-visible::after {
+      content: attr(data-tooltip);
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      z-index: 40;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: rgba(15, 15, 15, 0.94);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+      font-family: "Roboto", "Arial", sans-serif;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.3;
+      white-space: nowrap;
+      pointer-events: none;
     }
     .yt-channel-rule-btn {
       display: inline-flex;
@@ -18773,6 +24171,12 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     align-items: flex-end;
     pointer-events: auto;
   }
+  :host([data-ytais-fullscreen="true"]) .yt-dock,
+  .yt-dock.yt-dock-fullscreen-hidden {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
   .yt-dock-tab {
     flex: 0 1 320px;
     min-width: 150px;
@@ -18920,12 +24324,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     min-height: 300px;
     max-width: calc(100vw - 24px);
     max-height: calc(100vh - 64px);
-    transition: box-shadow 0.15s ease, border-color 0.15s ease;
+    transform-origin: center center;
+    transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.22s cubic-bezier(0.2, 0, 0, 1), border-color 0.2s ease;
   }
   .yt-window-box.yt-floating-window.focused,
   .yt-key-dialog-box.yt-floating-window.focused {
     border-color: var(--md-sys-color-primary, #a3c9ff);
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 24px 60px -10px rgba(0, 0, 0, 0.56);
+  }
+  @media (min-width: 640px) {
+    .yt-window-box.yt-floating-window.focused,
+    .yt-key-dialog-box.yt-floating-window.focused {
+      transform: scale(1.015);
+    }
   }
   .yt-dock-tab.active-focus {
     outline: 2px solid var(--md-sys-color-primary);
@@ -19569,7 +24980,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     gap: 8px;
     min-width: 0;
   }
-  .yt-win-title-switch-btn {
+  .yt-win-title-switch-btn,
+  .yt-win-title-regen-btn {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -19583,11 +24995,18 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     cursor: pointer;
     flex-shrink: 0;
     margin-top: 1px;
-    transition: background 0.15s, border-color 0.15s;
+    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
   }
-  .yt-win-title-switch-btn:hover {
+  .yt-win-title-regen-btn {
+    padding: 4px 6px;
+  }
+  .yt-win-title-switch-btn:hover,
+  .yt-win-title-regen-btn:hover {
     background: var(--yt-accent-tint, rgba(62, 166, 255, 0.22));
     border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.55));
+  }
+  .yt-win-title-regen-btn.loading svg {
+    animation: yt-spin 0.9s linear infinite;
   }
   .yt-win-title-switch-btn.active-ai {
     background: var(--yt-accent-tint, rgba(62, 166, 255, 0.18));
@@ -20855,13 +26274,135 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     padding: var(--yt-ui-density-pad, 10px) 16px;
     border-top: 1px solid rgba(255,255,255,0.08);
     display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: stretch;
+    background: var(--md-sys-color-surface-container, #1d2026);
+  }
+  .yt-composer-input-row {
+    display: flex;
     gap: 8px;
     align-items: center;
     flex-wrap: wrap;
-    background: var(--md-sys-color-surface-container, #1d2026);
+    width: 100%;
+  }
+  .yt-composer-mode-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .yt-composer-mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--yt-spec-text-secondary, #aaa);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .yt-composer-mode-btn.active {
+    background: var(--md-sys-color-primary, var(--yt-spec-call-to-action, #3ea6ff));
+    color: var(--md-sys-color-on-primary, #0f0f0f);
+  }
+  .yt-composer-live-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: var(--yt-accent-tint, rgba(62,166,255,0.1));
+    border: 1px solid var(--yt-accent-border, rgba(62,166,255,0.3));
+  }
+  .yt-live-status-pill {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-composer-recovery-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    font-size: 12px;
+  }
+  .yt-composer-recovery-msg {
+    color: #fca5a5;
+    flex: 1;
+    min-width: 160px;
+  }
+  .yt-composer-recovery-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .yt-translate-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    border-radius: 12px;
+    margin-bottom: 10px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.09);
+  }
+  .yt-thread-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 12px 0 6px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .yt-turn-delete-btn {
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
+    border: 1px solid rgba(239, 68, 68, 0.32);
+    border-radius: 8px;
+    padding: 2px 7px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .yt-turn-delete-btn:hover {
+    background: rgba(239, 68, 68, 0.25);
+  }
+  .yt-clear-chat-btn {
+    font-size: 11px;
+    padding: 3px 9px;
+  }
+  .yt-voice-design-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 12px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .yt-coord-status-badge {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--md-sys-color-primary, #3ea6ff);
   }
   .yt-composer-model-select {
-    max-width: 155px;
+    max-width: 175px;
     font-size: 11px;
     height: 32px;
     flex-shrink: 0;
@@ -21237,15 +26778,50 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
   /* History dock tab */
   .yt-dock-history-tab {
-    background: linear-gradient(135deg, var(--yt-accent-tint, rgba(62, 166, 255, 0.15)), rgba(168, 85, 247, 0.15));
-    border: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.35));
+    background: rgba(0, 74, 119, 0.8);
+    background: color-mix(in srgb, var(--md-sys-color-primary-container, #004a77) 80%, transparent);
+    color: var(--md-sys-color-on-primary-container, #d3e4ff);
+    border: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.45));
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
   .yt-dock-history-tab:hover {
-    background: linear-gradient(135deg, var(--yt-accent-tint-strong, rgba(62, 166, 255, 0.25)), rgba(168, 85, 247, 0.25));
+    background: rgba(0, 74, 119, 0.9);
+    background: color-mix(in srgb, var(--md-sys-color-primary-container, #004a77) 90%, transparent);
   }
   .yt-dock-history-title {
     font-weight: 600;
-    color: var(--md-sys-color-primary, #e0e7ff);
+    color: var(--md-sys-color-on-primary-container, var(--md-sys-color-primary, #e0e7ff));
+  }
+  .yt-settings-transfer-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255,255,255,0.12));
+  }
+  .yt-export-keys-warning {
+    padding: 7px 10px;
+    border-radius: 10px;
+    font-size: 11px;
+    line-height: 1.4;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.42);
+    color: var(--md-sys-color-on-surface, #fde68a);
+  }
+  .yt-settings-transfer-status {
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-size: 12px;
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.2));
+    color: var(--md-sys-color-on-primary-container, #d3e4ff);
+    border: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.35));
+  }
+  .yt-settings-transfer-status.is-error {
+    background: var(--md-sys-color-error-container, rgba(239, 68, 68, 0.2));
+    color: var(--md-sys-color-on-error-container, #fecaca);
+    border-color: rgba(239, 68, 68, 0.45);
   }
   .yt-dock-open-history-btn {
     opacity: 0.8;
@@ -22132,10 +27708,20 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-podcast-qa-bar,
   :host(.yt-ui-light) .yt-history-card,
   :host(.yt-ui-light) .yt-key-row,
-  :host(.yt-ui-light) .yt-quick-menu-item {
+  :host(.yt-ui-light) .yt-quick-menu-item,
+  :host(.yt-ui-light) .yt-translate-bar,
+  :host(.yt-ui-light) .yt-composer-live-bar,
+  :host(.yt-ui-light) .yt-voice-design-card {
     background: var(--md-sys-color-surface-container-high);
     border-color: var(--md-sys-color-outline-variant);
     color: var(--md-sys-color-on-surface);
+  }
+  :host(.yt-ui-light) .yt-composer-recovery-msg {
+    color: #b91c1c;
+  }
+  :host(.yt-ui-light) .yt-turn-delete-btn {
+    color: #b91c1c;
+    background: rgba(239, 68, 68, 0.08);
   }
   :host(.yt-ui-light) .yt-seg-btn.active {
     background: var(--md-sys-color-secondary-container);
@@ -22153,6 +27739,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-composer-mic-btn,
   :host(.yt-ui-light) .yt-tts-speed-btn,
   :host(.yt-ui-light) .yt-win-title-switch-btn,
+  :host(.yt-ui-light) .yt-win-title-regen-btn,
   :host(.yt-ui-light) .yt-turn-ver-pager,
   :host(.yt-ui-light) .yt-turn-regen-btn {
     background: var(--md-sys-color-surface);
@@ -22286,6 +27873,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
     applyShadowAppTheme();
     ensureAppThemeMediaListener();
+    if (typeof syncFullscreenDockVisibility === 'function') syncFullscreenDockVisibility();
     return true;
   }
 
@@ -22782,6 +28370,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   function onDomReady() {
     ensureFeedStylesInjected();
     ensureHostAndShadow();
+    setupFullscreenListeners();
     ensureTopbarLauncher();
     initMenuIntegration();
     observeFeedCards();
@@ -22858,6 +28447,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     getAllCachedSummaries,
     deleteCachedVideo,
     updateDockHistoryTab,
+    isPageInFullscreen,
+    syncFullscreenDockVisibility,
+    attachFullscreenDomObservers,
     getHistoryTabVisibility,
     setHistoryTabVisibility,
     shouldShowHistoryTab,
@@ -22914,12 +28506,26 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     fetchTranscriptRouteB,
     silenceWatchDocumentMedia,
     getDeArrowTitleContainer,
+    getDeArrowDomElements,
+    inspectCardDeArrowDom,
+    inspectScopeDeArrowDom,
     isDeArrowPresent,
     syncDeArrowState,
+    syncWatchPageTitle,
+    toggleWatchPageTitle,
+    regenerateWatchPageTitle,
+    cleanDeArrowEmojis,
+    cleanDeArrowUnformattedTitle,
+    cleanDeArrowPunctuation,
+    formatDeArrowTitle,
+    classifyDeArrowDomState,
+    isRelevantMutationSignal,
     processFeedCard,
     toggleCardTitle,
+    regenerateCardTitle,
     getCachedAltTitle,
     setCachedAltTitle,
+    deleteCachedAltTitle,
     getDraftFollowUp,
     setDraftFollowUp,
     clearDraftFollowUp,
@@ -22927,6 +28533,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     revertCardToNonAiTitle,
     observeFeedCards,
     getCardVideoId,
+    getCardTitleElement,
     getAltTitleIndex,
     touchCacheIndex,
     isFeedMutationRelevant,
@@ -23069,6 +28676,81 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     resolveMaterialAccentPalette,
     resolveAccentCssVars,
     getUiAccentColor,
-    setUiAccentColor
+    setUiAccentColor,
+    applyAiMadePrefix,
+    sanitizeGeneratedAltTitle,
+    sampleTranscriptForOverview,
+    isWatchHtmlTaggedAiGenerated,
+    hasAiMadeBadgeInRoot,
+    isVideoTaggedAiGenerated,
+    setVideoAiMadeTag,
+    syncWatchPageAiMadeBadge,
+    getCardThumbnailContainer,
+    syncCardAiSyntheticThumbLabel,
+    FREE_TEXT_MODELS,
+    FREE_FACT_CHECK_MODELS,
+    FREE_TRANSCRIBE_MODELS,
+    FREE_IMAGE_MODELS,
+    IMAGE_MODEL_DISPLAY_NAMES,
+    FREE_TTS_MODELS,
+    FREE_TRANSLATE_MODELS,
+    FREE_LIVE_MODELS,
+    DECISION_COORDINATOR_MODEL,
+    TRANSLATE_TARGET_LANGUAGES,
+    classifyGeminiApiError,
+    parsePcmSampleRate,
+    ensurePlayableWavBase64,
+    extractAudioPartFromGeminiResponse,
+    buildTtsRequestBody,
+    rankBrowserSpeechVoices,
+    normalizeCustomVoiceProfiles,
+    deleteFollowUpTurnAtIndex,
+    clearFollowUpTurns,
+    buildTranslatePrompt,
+    buildTranslatedTranscriptPrompt,
+    buildLiveTranslateSetupPayload,
+    buildLiveFollowUpSetupPayload,
+    buildDecisionRequestBody,
+    parseDecisionChoice,
+    readFollowUpChatHistory,
+    saveFollowUpChatHistory,
+    getTranscribeModel,
+    setTranscribeModel,
+    getTranslatedTranscriptEnabled,
+    setTranslatedTranscriptEnabled,
+    getTranslateTargetLang,
+    setTranslateTargetLang,
+    getTranslateModel,
+    setTranslateModel,
+    getSelectedTtsModel,
+    setSelectedTtsModel,
+    getCustomVoiceProfiles,
+    setCustomVoiceProfiles,
+    getLiveFollowUpModel,
+    setLiveFollowUpModel,
+    getDecisionCoordinatorEnabled,
+    setDecisionCoordinatorEnabled,
+    isDecisionCoordinatorAvailable,
+    resetDecisionCoordinatorSession,
+    getDecisionCoordinatorSessionStatus,
+    coordinateWithDecisionModel,
+    translateTextWithGemini,
+    generateAiSpeech,
+    generatePodcastTurnAudio,
+    SETTINGS_EXPORT_FORMAT,
+    SETTINGS_EXPORT_VERSION,
+    normalizeExportedApiKeys,
+    buildSettingsExportPayload,
+    parseSettingsImportPayload,
+    mergeImportedApiKeys,
+    buildUserscriptSettingsSnapshot,
+    exportUserscriptSettings,
+    importUserscriptSettings,
+    DEARROW_COMPARISON_CHOICES,
+    normalizeTitleForComparison,
+    isDeArrowTitleSameAsOriginal,
+    buildDeArrowComparisonDecisionBody,
+    parseDeArrowComparisonChoice,
+    compareDeArrowWithDecisionModel
   };
 })();

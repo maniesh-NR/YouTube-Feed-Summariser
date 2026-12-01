@@ -10,7 +10,13 @@ import {
   FastForward
 } from 'lucide-react';
 import { TtsWaveformVisualizer } from './TtsWaveformVisualizer';
-import { getGranularTtsRates, type AdaptiveWindowFlags, type EffectiveTheme } from '../utils/userscript-helpers';
+import {
+  getGranularTtsRates,
+  rankBrowserSpeechVoices,
+  type AdaptiveWindowFlags,
+  type CustomVoiceProfile,
+  type EffectiveTheme
+} from '../utils/userscript-helpers';
 
 interface TtsControlBarProps {
   videoId: string;
@@ -22,6 +28,9 @@ interface TtsControlBarProps {
   skipSilence: boolean;
   selectedVoice: string;
   browserVoices: SpeechSynthesisVoice[];
+  customVoiceProfiles?: CustomVoiceProfile[];
+  preferredLanguage?: string;
+  ttsModel?: string;
   activeTtsTs: string | null;
   adaptive: AdaptiveWindowFlags;
   effectiveTheme?: EffectiveTheme;
@@ -45,6 +54,9 @@ export const TtsControlBar: React.FC<TtsControlBarProps> = ({
   skipSilence,
   selectedVoice,
   browserVoices,
+  customVoiceProfiles = [],
+  preferredLanguage = 'en',
+  ttsModel = 'gemini-3.8-flash-tts',
   activeTtsTs,
   adaptive,
   effectiveTheme = 'light',
@@ -62,6 +74,10 @@ export const TtsControlBar: React.FC<TtsControlBarProps> = ({
   const isPlaying = tts.status === 'playing';
   const isPaused = tts.status === 'paused';
   const granularRates = getGranularTtsRates();
+  const rankedBrowserVoices = React.useMemo(
+    () => rankBrowserSpeechVoices(browserVoices, preferredLanguage),
+    [browserVoices, preferredLanguage]
+  );
 
   return (
     <div
@@ -80,22 +96,31 @@ export const TtsControlBar: React.FC<TtsControlBarProps> = ({
         value={selectedVoice}
         onChange={(e) => onSelectVoice(e.target.value)}
         className={`m3-select bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2.5 py-0.5 text-[11px] focus:outline-none cursor-pointer truncate min-w-0 max-w-full yt-tts-voice-select ${
-          adaptive.isCompact ? 'flex-1 basis-[110px]' : 'max-w-[140px] flex-shrink'
+          adaptive.isCompact ? 'flex-1 basis-[110px]' : 'max-w-[165px] flex-shrink'
         }`}
-        title="Select TTS Voice (Google AI Studio Neural Voice or Browser Voice)"
+        title={`Select TTS Voice (Natural AI model: ${ttsModel}, Voice Design Studio, or Ranked Browser Voice)`}
       >
-        <optgroup label="Google AI Studio (Studio Neural)">
+        <optgroup label={`Gemini Natural Voices (${ttsModel})`}>
           <option value="ai:Kore">Kore (Warm)</option>
           <option value="ai:Puck">Puck (Narrator)</option>
           <option value="ai:Zephyr">Zephyr (Bright)</option>
           <option value="ai:Fenrir">Fenrir (Deep)</option>
           <option value="ai:Charon">Charon (Calm)</option>
         </optgroup>
-        <optgroup label="Browser Voices (Web Speech)">
-          {browserVoices.length > 0 ? (
-            browserVoices.map((v) => (
+        {customVoiceProfiles.length > 0 && (
+          <optgroup label="Voice Design Studio">
+            {customVoiceProfiles.map((vp) => (
+              <option key={vp.id} value={vp.id}>
+                {vp.name} ({vp.baseVoiceName})
+              </option>
+            ))}
+          </optgroup>
+        )}
+        <optgroup label="Browser Voices (Ranked)">
+          {rankedBrowserVoices.length > 0 ? (
+            rankedBrowserVoices.map((v) => (
               <option key={v.voiceURI} value={v.voiceURI}>
-                {v.name.slice(0, 18)}
+                {v.name.slice(0, 22)}
               </option>
             ))
           ) : (
@@ -116,7 +141,7 @@ export const TtsControlBar: React.FC<TtsControlBarProps> = ({
             ? 'bg-[var(--md-sys-color-warning-container)] text-[var(--md-sys-color-on-warning-container)] border border-[var(--md-sys-color-warning)]/40'
             : 'text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
         }`}
-        title={isPlaying ? 'Pause speech' : isPaused ? 'Resume speech' : 'Listen to summary (Web Speech / AI Studio TTS)'}
+        title={isPlaying ? 'Pause speech' : isPaused ? 'Resume speech' : `Listen using ${ttsModel} / ranked browser voice`}
       >
         {isPlaying ? (
           <Pause className="w-3.5 h-3.5 fill-current" />

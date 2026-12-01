@@ -34,6 +34,8 @@ export interface MockVideo {
   transcript: string;
   factCheck?: FactCheckData;
   isMusic?: boolean;
+  isAiGenerated?: boolean;
+  renderAiBadge?: boolean;
 }
 
 export interface HistoryItem {
@@ -54,6 +56,7 @@ export interface ChatTurn {
   q: string;
   a: string;
   model: string;
+  mode?: 'standard' | 'live';
   fallbackFrom?: string;
   versions?: FollowUpTurnVersion[];
   activeVersionIndex?: number;
@@ -61,6 +64,20 @@ export interface ChatTurn {
   sources?: Array<{ uri: string; title: string }>;
   imageUri?: string;
 }
+
+export interface TranslationCacheEntry {
+  text: string;
+  targetLanguage: string;
+  model: string;
+  showTranslated: boolean;
+}
+
+export type FollowUpSimulatedErrorKind =
+  | 'none'
+  | 'unavailable'
+  | 'rate_limit'
+  | 'tool_limit'
+  | 'quota_exhausted';
 
 export interface ActiveSeekState {
   seconds: number;
@@ -400,6 +417,90 @@ Essential reference lecture for distributed database engineers building fault-to
       sources: [
         { uri: 'https://raft.github.io/raft.pdf', title: 'In Search of an Understandable Consensus Algorithm (Raft Paper)' },
         { uri: 'https://groups.csail.mit.edu/tds/papers/Lynch/jacm85.pdf', title: 'Impossibility of Distributed Consensus with One Faulty Process (FLP85)' }
+      ]
+    }
+  },
+  {
+    id: 'D_ai_synthetic',
+    title: 'I Built an ENTIRE City Simulation Overnight With One Prompt!',
+    originalTitle: 'I Built an ENTIRE City Simulation Overnight With One Prompt!',
+    aiTitle: 'Procedural urban traffic and crowd simulation generated via diffusion textures and fluid solvers',
+    channel: 'Synthetic Media Studio',
+    views: '340K views • 6 hours ago',
+    duration: '12:18',
+    badge: 'Synthetic Media',
+    isAiGenerated: true,
+    summary: `## TL;DR
+Demonstrates a procedural 3D urban simulation pipeline combining diffusion-generated facade textures, multi-agent traffic routing, and real-time weather shaders [00:00].
+
+[[FRAME 04:10 | Real-time crowd and intersection flow visualization under wet-road shader pass]]
+
+## Key takeaways
+- Synthetic streetscapes generated via tileable diffusion material maps [01:30].
+- Agent pathfinding handles 25,000 pedestrians and 4,200 vehicles at 60 FPS [04:10].
+- Post-process volumetric rain and reflection passes synthesized entirely offline.`,
+    transcript: `[00:00] Wait look at how crazy these procedural skyscrapers came out!
+[00:18] Hey guys welcome back, before we dive in smash that subscribe button for more city sims.
+[00:35] This video is sponsored by CloudRender Pro, use discount code CITY50 for 20% off!
+[01:30] First we synthesize seamless tileable brick facade textures using latent diffusion models.
+[02:15] Each facade texture pipeline runs normal estimation across 400 city blocks without seams.
+[03:10] Oh man wait look at that weird floating bench over there, haha what do you think?
+[04:10] Next the WebGPU crowd solver uses spatial hashing to route 25,000 pedestrians and 4,200 vehicles at 60 FPS.
+[05:30] Traffic signal state machines balance intersection throughput dynamically inside our crowd solver.
+[07:05] Wait hold on let me zoom over to the harbor district for a quick camera pan.
+[09:45] Finally a volumetric rain shader composites surface reflections across downtown intersections.
+[11:30] Overall benchmark results confirm diffusion facade textures and GPU crowd solvers render urban simulations at 60 FPS.`,
+    factCheck: {
+      model: 'gemini-3.8-flash',
+      summary: 'Synthetic pipeline capabilities match standard WebGPU compute boids and procedural texture workflows.',
+      claims: [
+        {
+          timestamp: '[04:10]',
+          claim: 'GPU spatial hashing can update 25,000+ crowd agents in real time.',
+          verdict: 'supported',
+          evidence: 'Grid-accelerated GPU flocking and Boids compute shaders routinely sustain >50k agents above 60 FPS.'
+        }
+      ],
+      sources: [
+        { uri: 'https://gpuweb.github.io/gpuweb/', title: 'W3C WebGPU Compute Specification' }
+      ]
+    }
+  },
+  {
+    id: 'D_dearrow_format_copy',
+    title: 'WHY THIS AEROGEL INSULATION IS IMPOSSIBLE TO MELT!!',
+    originalTitle: 'WHY THIS AEROGEL INSULATION IS IMPOSSIBLE TO MELT!!',
+    dearrowTitle: 'Why this aerogel insulation is impossible to melt',
+    aiTitle: 'Silica aerogel thermal barrier withstands 1,200C blowtorch with 0.015 W/mK conductivity',
+    channel: 'Materials Breakdown',
+    views: '710K views • 3 days ago',
+    duration: '10:12',
+    badge: 'Thermodynamics',
+    summary: `## TL;DR
+Demonstrates nanoporous silica aerogel monoliths blocking sustained 1,200C propane blowtorch heat while keeping the unheated side below 38C [00:00]. Because 99% of the volume is trapped nanoscale air pores, Knudsen diffusion suppresses conductive heat transfer to 0.015 W/mK [03:40].
+
+[[FRAME 03:40 | Infrared thermal camera comparison showing 1,200C flame vs 36C rear surface]]
+
+## Key takeaways
+- 99% porosity silica matrix traps air inside sub-50nm pores [03:40].
+- Thermal conductivity drops below still air to 0.015 W/mK.
+- Hydrophobic surface treatment prevents atmospheric moisture collapse.`,
+    transcript: `[00:00] Watch what happens when we hold a 1,200 degree torch directly against a four millimeter silica aerogel tile.
+[03:40] Nanopores smaller than the mean free path of air molecules shut down thermal convection via the Knudsen effect.
+[07:15] Even after four minutes of continuous heating, the thermometer behind the panel stays under 38 degrees Celsius.`,
+    factCheck: {
+      model: 'gemini-3.8-flash',
+      summary: 'Thermal conductivity values verified against NASA Aerogel thermal protection specifications.',
+      claims: [
+        {
+          timestamp: '[03:40]',
+          claim: 'Silica aerogel thermal conductivity reaches roughly 0.015 W/mK at ambient pressure.',
+          verdict: 'supported',
+          evidence: 'Published NASA Glenn and commercial Cabogel/Aspen Aerogels datasheets report 0.013–0.018 W/mK due to Knudsen gas suppression.'
+        }
+      ],
+      sources: [
+        { uri: 'https://www.nasa.gov/aerogel/', title: 'NASA Aerogel Thermal Insulation Research' }
       ]
     }
   }

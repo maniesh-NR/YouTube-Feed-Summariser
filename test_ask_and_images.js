@@ -195,10 +195,11 @@ export async function runAskAndImagesTests() {
     await page.evaluate(() => {
       const host = document.getElementById('yt-ai-summary-host');
       const win = window.__yt_summariser_test.activeWindows.get('D_visuals_test');
+      window.__forceImageInteractionsFallback = true;
       win.modelId = 'gemini-3.8-flash';
       win.opts.img = true;
       win.opts.gen = true;
-      win.opts.imgModel = 'gemini-nano-banana-2.1'; // Test Interactions API fallback
+      win.opts.imgModel = 'gemini-3.1-flash-lite-image'; // Test Nano Banana 2 Lite + Interactions API fallback
       win.saveOpts();
       win.renderAll();
       const startBtn = host?.shadowRoot?.querySelector('.yt-primary-btn');
@@ -212,6 +213,7 @@ export async function runAskAndImagesTests() {
     }, { timeout: 12000 });
 
     const visualsCheck = await page.evaluate(() => {
+      window.__forceImageInteractionsFallback = false;
       const host = document.getElementById('yt-ai-summary-host');
       const frameBadge = host?.shadowRoot?.querySelector('.yt-frame-badge');
       const commonsCard = host?.shadowRoot?.querySelector('.yt-commons-card');
@@ -230,7 +232,7 @@ export async function runAskAndImagesTests() {
 
     assert.ok(visualsCheck.hasFrameBadge, 'FRAME marker rendered with timestamp badge');
     assert.ok(visualsCheck.hasCommons, 'Wikimedia Commons illustration card rendered');
-    assert.ok(visualsCheck.hasAiImage, 'AI-generated illustration (Nano Banana via Interactions API) placed and rendered');
+    assert.ok(visualsCheck.hasAiImage, 'AI-generated illustration (Nano Banana 2 Lite via Interactions API) placed and rendered');
     assert.ok(visualsCheck.scriptSafeText, 'Raw <script> text in summary rendered as literal text without execution');
     passed += 4;
 
@@ -336,7 +338,7 @@ export async function runAskAndImagesTests() {
       return win && win.status === 'done';
     }, { timeout: 12000 });
 
-    const askAutoFallbackPaid = await page.evaluate(() => {
+    const askAutoFallbackTop = await page.evaluate(() => {
       const host = document.getElementById('yt-ai-summary-host');
       const win = window.__yt_summariser_test.activeWindows.get('N_no_ask');
       const sel = host?.shadowRoot?.querySelector('.yt-model-select');
@@ -345,15 +347,15 @@ export async function runAskAndImagesTests() {
         status: win.status,
         modelId: win.modelId,
         selectedValue: sel ? sel.value : '',
-        hasFallbackNote: noteText.includes('YouTube Ask failed') && noteText.includes('Automatically proceeding with gemini-3.1-pro-preview'),
+        hasFallbackNote: noteText.includes('YouTube Ask failed') && noteText.includes('Automatically proceeding with gemini-3.8-flash'),
         hasText: Boolean(win.text && win.text.length > 20)
       };
     });
 
-    assert.equal(askAutoFallbackPaid.status, 'done', 'Completes summary automatically when Ask fails and paid API key is configured');
-    assert.equal(askAutoFallbackPaid.modelId, 'gemini-3.1-pro-preview', 'Proceeds with top model on fallback ladder (gemini-3.1-pro-preview)');
-    assert.ok(askAutoFallbackPaid.hasFallbackNote, 'Records automatic Ask fallback note');
-    assert.ok(askAutoFallbackPaid.hasText, 'Produces non-empty fallback summary text');
+    assert.equal(askAutoFallbackTop.status, 'done', 'Completes summary automatically when Ask fails and API key is configured');
+    assert.equal(askAutoFallbackTop.modelId, 'gemini-3.8-flash', 'Proceeds with top free model on fallback ladder (gemini-3.8-flash)');
+    assert.ok(askAutoFallbackTop.hasFallbackNote, 'Records automatic Ask fallback note');
+    assert.ok(askAutoFallbackTop.hasText, 'Produces non-empty fallback summary text');
     passed += 4;
 
     // 11. Automatic ladder fallback with free-tier key skips unsupported Pro and uses gemini-3.8-flash
@@ -426,21 +428,21 @@ export async function runAskAndImagesTests() {
     assert.ok(askFollowUpFallback.hasFollowNote, 'Records follow-up automatic fallback note');
     passed += 3;
 
-    // 13. Simulated HTTP 429 fault after Ask failure cascades from gemini-3.1-pro-preview down to gemini-3.8-flash
+    // 13. Simulated HTTP 429 fault after Ask failure cascades from gemini-3.8-flash down to gemini-3.5-flash-lite
     await page.evaluate(() => {
       for (const [, w] of Array.from(window.__yt_summariser_test.activeWindows.entries())) w.close();
       window.__yt_summariser_test.deleteCachedVideo('N_no_ask');
-      window.GM_setValue('keys', [{ id: 'k1', name: 'Paid Key', key: 'AIzaSyKey123' }]);
+      window.GM_setValue('keys', [{ id: 'k1', name: 'Free Key', key: 'AIzaSyKey123' }]);
       window.__origGmRequestStage1 = window.GM_xmlhttpRequest;
       window.GM_xmlhttpRequest = function (opts) {
         const url = opts.url || '';
-        if (url.includes('models/gemini-3.1-pro-preview:generateContent')) {
+        if (url.includes('models/gemini-3.8-flash:generateContent')) {
           setTimeout(() => {
             opts.onload({
               status: 429,
               responseText: JSON.stringify({
                 error: {
-                  message: 'Simulated 429 rate limit on gemini-3.1-pro-preview',
+                  message: 'Simulated 429 rate limit on gemini-3.8-flash',
                   details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '90s' }]
                 }
               })
@@ -479,11 +481,11 @@ export async function runAskAndImagesTests() {
         hasText: Boolean(win.text && win.text.length > 20)
       };
     });
-    assert.equal(cascadeResult.status, 'done', 'Completes summary after Ask failure + Pro 429 cascade');
+    assert.equal(cascadeResult.status, 'done', 'Completes summary after Ask failure + 3.8 Flash 429 cascade');
     assert.equal(cascadeResult.busy, false, 'Clears busy flag after cascade completes');
-    assert.equal(cascadeResult.modelId, 'gemini-3.8-flash', 'Cascades down from failed Pro (429) to gemini-3.8-flash');
+    assert.equal(cascadeResult.modelId, 'gemini-3.5-flash-lite', 'Cascades down from failed 3.8 Flash (429) to gemini-3.5-flash-lite');
     assert.ok(cascadeResult.notes.some((n) => n.includes('YouTube Ask failed')), 'Retains Ask failure diagnostic note');
-    assert.ok(cascadeResult.notes.some((n) => n.includes('gemini-3.1-pro-preview failed')), 'Retains intermediate Pro 429 failure note');
+    assert.ok(cascadeResult.notes.some((n) => n.includes('gemini-3.8-flash failed')), 'Retains intermediate 3.8 Flash 429 failure note');
     assert.ok(cascadeResult.hasText, 'Produces valid summary output after multi-hop cascade');
     passed += 6;
 

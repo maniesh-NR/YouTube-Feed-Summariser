@@ -217,33 +217,74 @@
           return opts.onload({ status: 400, responseText: JSON.stringify({ error: { message: 'API key not valid' } }) });
         }
 
-        const isFree = key.includes('free');
-        const models = isFree
-          ? [
-              { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.5-flash-preview', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] }, // should be filtered
-              { name: 'models/gemini-3.5-transcribe', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.8-flash-lite-tts', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-nano-banana-2.1', supportedGenerationMethods: ['generateContent'] }
-            ]
-          : [
-              { name: 'models/gemini-3.1-pro-preview', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.7-flash', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3-pro-image', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-nano-banana-2.1', supportedGenerationMethods: ['interactions'] },
-              { name: 'models/gemini-3.1-flash-image', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.8-flash-lite-tts', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.5-transcribe', supportedGenerationMethods: ['generateContent'] }
-            ];
+        const models = [
+          { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-flash-lite-latest', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemma-4-31b-it', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemma-4-26b-a4b-it', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] }, // should be filtered
+          { name: 'models/gemini-3.5-transcribe', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.5-transcribe-live', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.5-live-translate-preview', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.1-flash-lite-image', supportedGenerationMethods: ['generateContent', 'interactions'] },
+          { name: 'models/gemini-3.8-flash-tts', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.8-flash-tts-preview', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.5-flash-preview-tts', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.5-pro-preview-tts', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3.8-live', supportedGenerationMethods: ['bidiGenerateContent'] },
+          { name: 'models/gemini-3.8-live-extended-thinking', supportedGenerationMethods: ['bidiGenerateContent'] },
+          { name: 'models/gemini-decision-1', supportedGenerationMethods: ['decisions'] }
+        ];
 
         return opts.onload({
           status: 200,
           responseText: JSON.stringify({ models })
+        });
+      }
+
+      // 1b. Gemini Decisions Coordinator (/v1beta/decisions)
+      if (url.includes('/decisions')) {
+        if (window.__failDecisions) {
+          return opts.onload({
+            status: 503,
+            responseText: JSON.stringify({ error: { message: 'gemini-decision-1 temporarily unavailable' } })
+          });
+        }
+        let decBody = {};
+        try {
+          decBody = JSON.parse(opts.data || '{}');
+        } catch (_) {}
+        if (decBody?.questions?.dearrow_comparison) {
+          const crit = decBody.questions.dearrow_comparison.criteria || {};
+          const origT = String(crit.original_title || '').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
+          const daT = String(crit.dearrow_title || '').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
+          const verdict = origT && daT && origT === daT ? 'SAME_FORMATTED_COPY' : 'DISTINCT_DEARROW_TITLE';
+          window.__decisions_requested = window.__decisions_requested || [];
+          window.__decisions_requested.push({ body: decBody, picked: verdict });
+          return opts.onload({
+            status: 200,
+            responseText: JSON.stringify({
+              answers: {
+                dearrow_comparison: { choice: verdict }
+              }
+            })
+          });
+        }
+        const choices = decBody?.questions?.route?.choices || [];
+        const picked = choices[0] || 'gemini-3.8-flash';
+        window.__decisions_requested = window.__decisions_requested || [];
+        window.__decisions_requested.push({ body: decBody, picked });
+        return opts.onload({
+          status: 200,
+          responseText: JSON.stringify({
+            answers: {
+              route: { choice: picked }
+            }
+          })
         });
       }
 
@@ -334,22 +375,14 @@
           });
         }
 
-        // Image model generateContent mocks
-        if (modelName === 'gemini-3-pro-image') {
-          return opts.onload({
-            status: 429,
-            responseText: JSON.stringify({ error: { message: 'Image model quota exhausted' } })
-          });
-        }
-
-        if (modelName === 'gemini-nano-banana-2.1') {
-          return opts.onload({
-            status: 404,
-            responseText: JSON.stringify({ error: { message: 'Model does not support generateContent' } })
-          });
-        }
-
-        if (modelName === 'gemini-3.1-flash-image') {
+        // Image model generateContent mock (Nano Banana 2 Lite)
+        if (modelName === 'gemini-3.1-flash-lite-image') {
+          if (window.__forceImageInteractionsFallback) {
+            return opts.onload({
+              status: 404,
+              responseText: JSON.stringify({ error: { message: 'Model does not support generateContent' } })
+            });
+          }
           return opts.onload({
             status: 200,
             responseText: JSON.stringify({
@@ -371,11 +404,37 @@
           });
         }
 
-        // Audio TTS model generateContent mock
-        if (modelName === 'gemini-3.8-flash-lite-tts' || body.generationConfig?.responseModalities?.includes('AUDIO')) {
-          const wavBase64 = 'UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+        // Audio TTS model generateContent mock (4 free TTS models + PCM/speechMetadata retry support)
+        const freeTtsSet = new Set([
+          'gemini-3.8-flash-tts',
+          'gemini-3.8-flash-tts-preview',
+          'gemini-2.5-flash-preview-tts',
+          'gemini-2.5-pro-preview-tts'
+        ]);
+        if (freeTtsSet.has(modelName) || body.generationConfig?.responseModalities?.includes('AUDIO')) {
+          if (
+            (window.__failTtsSpeechMetadata || modelName.startsWith('gemini-2.5-')) &&
+            body.contents?.[0]?.parts?.some((p) => p.speechMetadata)
+          ) {
+            return opts.onload({
+              status: 400,
+              responseText: JSON.stringify({ error: { message: 'Invalid argument: speechMetadata unsupported' } })
+            });
+          }
+          if (Array.isArray(window.__failTtsModels) && window.__failTtsModels.includes(modelName)) {
+            return opts.onload({
+              status: 503,
+              responseText: JSON.stringify({ error: { message: `${modelName} temporarily unavailable` } })
+            });
+          }
+          const returnPcm = Boolean(window.__mockPcmAudio || modelName === 'gemini-3.8-flash-tts');
+          // 16 bytes (8 zero Int16 samples) of headerless raw L16 PCM at 24kHz, or RIFF WAV
+          const audioData = returnPcm
+            ? 'AAAAAAAAAAAAAAAAAAAAAA=='
+            : 'UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+          const audioMime = returnPcm ? 'audio/L16;codec=pcm;rate=24000' : 'audio/wav';
           window.__tts_ai_requested = window.__tts_ai_requested || [];
-          window.__tts_ai_requested.push({ model: modelName, body });
+          window.__tts_ai_requested.push({ model: modelName, body, mimeType: audioMime });
           return opts.onload({
             status: 200,
             responseText: JSON.stringify({
@@ -385,8 +444,8 @@
                     parts: [
                       {
                         inline_data: {
-                          mime_type: 'audio/wav',
-                          data: wavBase64
+                          mime_type: audioMime,
+                          data: audioData
                         }
                       }
                     ]
@@ -500,6 +559,45 @@
                     parts: [
                       {
                         text: `Regarding "${question}": In the video at [02:15], the speaker explains that this mechanism operates using electromagnetic induction rather than mechanical friction.`
+                      }
+                    ]
+                  }
+                }
+              ]
+            })
+          });
+        }
+
+        // Translate summary / translated transcript mock
+        if (userText.includes('TRANSCRIPT TO TRANSLATE:')) {
+          return opts.onload({
+            status: 200,
+            responseText: JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: `[00:05] Bienvenidos al canal. Hoy examinamos el almacenamiento revolucionario de energía.\n\n[01:10] El reto fundamental de las baterías actuales es la degradación térmica tras múltiples ciclos.`
+                      }
+                    ]
+                  }
+                }
+              ]
+            })
+          });
+        }
+
+        if (userText.includes('TEXT TO TRANSLATE:')) {
+          return opts.onload({
+            status: 200,
+            responseText: JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: `## Resumen\nEste video analiza innovaciones en baterías de sodio de estado sólido [00:15].\n\n- Menor costo de materiales y mayor seguridad térmica [01:45].`
                       }
                     ]
                   }
@@ -641,5 +739,143 @@ Yes, highly informative for engineers and investors looking past hype into real 
       // Default fallback
       opts.onload({ status: 200, responseText: '{}' });
     }, delay);
+  };
+
+  // --- REAL AJAYYY/DEARROW DOM SIMULATOR FOR E2E TESTS ---
+  // Models DeArrow titleRenderer / titleFormatter DOM mutations cleanly without credentials
+  window.formatDeArrowTitle = function (title, options) {
+    var raw = String(title || '');
+    if (!raw.trim()) return '';
+    var opts = options || {};
+    var out = raw;
+    if (opts.cleanEmojis !== false) {
+      try {
+        out = out
+          .replace(/\s+(?=\p{Extended_Pictographic}|☆)(?=[^🅰🆎🅱🆑🅾])\S(?:\uFE0F?\uFE0E?\p{Emoji_Modifier}?\u200D?)+(?=\s|$)/gu, ' ')
+          .replace(/(?=\p{Extended_Pictographic}|☆)(?=[^🅰🆎🅱🆑🅾])\S(?:\uFE0F?\uFE0E?\p{Emoji_Modifier}?\u200D?)*/gu, '')
+          .replace(/[\uFE0E\uFE0F\u200D]/g, '');
+      } catch (_) {}
+    }
+    out = out.replace(/(^|\s)>(\S)/g, '$1$2').replace(/\s+/g, ' ').trim();
+    if (!out) return '';
+    // Strip trailing shout punctuation while preserving a single '?'
+    var qCount = 0;
+    var cutIdx = out.length - 1;
+    while (cutIdx >= 0) {
+      var ch = out[cutIdx];
+      if (ch === '?') { qCount++; cutIdx--; }
+      else if (ch === '!' || ch === '.' || ch === ' ') { cutIdx--; }
+      else break;
+    }
+    out = out.slice(0, cutIdx + 1).trim();
+    if (qCount > 0 && out) out += '?';
+    return out;
+  };
+
+  window.simulateDeArrowBranding = function (rootEl, options) {
+    if (!rootEl) return null;
+    var opts = options || {};
+    var replaceTitle = opts.replaceTitle !== undefined ? Boolean(opts.replaceTitle) : Boolean(opts.title);
+    var replaceThumbnail = Boolean(opts.replaceThumbnail);
+    var startWithOriginalShown = Boolean(opts.showOriginal) || !replaceTitle;
+    var isWatch = Boolean(opts.isWatchPage) || String(rootEl.tagName || '').toLowerCase() === 'ytd-watch-metadata';
+
+    window.__dearrowSim = window.__dearrowSim || { installed: true, count: 0 };
+    window.__dearrowSim.count += 1;
+
+    var origTitleEl = isWatch
+      ? (rootEl.querySelector('#title h1 yt-formatted-string, #title yt-formatted-string, h1.ytd-watch-metadata yt-formatted-string, #title h1, h1') || rootEl)
+      : (rootEl.querySelector('.ytLockupMetadataViewModelTitle .ytAttributedStringHost, .ytLockupMetadataViewModelTitle .yt-core-attributed-string, .yt-lockup-metadata-view-model__title a, .yt-lockup-metadata-view-model__title, #video-title, #movie-title, a#video-title-link, h3 a, h3') || rootEl);
+    if (!origTitleEl || !origTitleEl.parentElement) return null;
+
+    var existingCustom = Array.from(origTitleEl.parentElement.querySelectorAll('.cbCustomTitle')).find(function (n) {
+      return !n.closest('.cbThumbnailButtonContainer');
+    });
+    var cbCustomTitleEl = existingCustom;
+    if (!cbCustomTitleEl) {
+      cbCustomTitleEl = isWatch ? document.createElement('span') : origTitleEl.cloneNode(false);
+      cbCustomTitleEl.classList.add('cbCustomTitle');
+      origTitleEl.parentElement.insertBefore(cbCustomTitleEl, origTitleEl);
+    }
+
+    var formattedTitle = replaceTitle
+      ? window.formatDeArrowTitle(opts.title || '', { cleanEmojis: opts.cleanEmojis, formatMode: opts.formatMode })
+      : '';
+    cbCustomTitleEl.textContent = formattedTitle;
+
+    var showingOriginal = startWithOriginalShown || !replaceTitle || !formattedTitle;
+    if (showingOriginal) {
+      cbCustomTitleEl.style.setProperty('display', 'none', 'important');
+      origTitleEl.style.removeProperty('display');
+    } else {
+      cbCustomTitleEl.style.removeProperty('display');
+      origTitleEl.style.setProperty('display', 'none', 'important');
+    }
+
+    var btnContainer = rootEl.querySelector('.cbTitleButtonContainer');
+    if (!btnContainer) {
+      btnContainer = document.createElement('div');
+      btnContainer.className = 'cbTitleButtonContainer';
+      origTitleEl.parentElement.appendChild(btnContainer);
+    }
+
+    var showBtn = btnContainer.querySelector('.cbShowOriginal');
+    var showImg = showBtn ? showBtn.querySelector('.cbShowOriginalImage') : null;
+    if (!showBtn) {
+      showBtn = document.createElement('button');
+      showBtn.className = 'cbShowOriginal cbButton';
+      showBtn.setAttribute('draggable', 'false');
+      if (opts.videoId) showBtn.setAttribute('videoid', String(opts.videoId));
+      showImg = document.createElement('img');
+      showImg.className = 'cbShowOriginalImage cbAutoFormat';
+      showImg.alt = 'DeArrow';
+      showBtn.appendChild(showImg);
+      btnContainer.appendChild(showBtn);
+
+      showBtn.addEventListener('click', function () {
+        if (rootEl._currentTitleMode === 'ai') return;
+        var isNowShowingOrig = cbCustomTitleEl.style.display === 'none';
+        if (isNowShowingOrig && cbCustomTitleEl.textContent.trim().length > 0) {
+          cbCustomTitleEl.style.removeProperty('display');
+          origTitleEl.style.setProperty('display', 'none', 'important');
+          showImg.classList.remove('cbOriginalShown');
+          showBtn.title = 'Show Original Details';
+        } else {
+          cbCustomTitleEl.style.setProperty('display', 'none', 'important');
+          origTitleEl.style.removeProperty('display');
+          showImg.classList.add('cbOriginalShown');
+          showBtn.title = replaceTitle ? 'Show DeArrow Title' : 'Show Formatted';
+        }
+      });
+    }
+
+    if (showingOriginal) {
+      showImg.classList.add('cbOriginalShown');
+      showBtn.title = replaceTitle ? 'Show DeArrow Title' : 'Show Formatted';
+    } else {
+      showImg.classList.remove('cbOriginalShown');
+      showBtn.title = 'Show Original Details';
+    }
+
+    if (replaceThumbnail) {
+      var thumbHost = rootEl.querySelector('.thumb, #thumbnail, ytd-thumbnail, yt-thumbnail-view-model') || rootEl;
+      if (thumbHost && !thumbHost.querySelector('.cbThumbnailButtonContainer')) {
+        var thumbWrap = document.createElement('div');
+        thumbWrap.className = 'cbThumbnailButtonContainer';
+        thumbWrap.setAttribute('data-dearrow', 'true');
+        var thumbBtn = document.createElement('button');
+        thumbBtn.type = 'button';
+        thumbBtn.className = 'cbButton cbThumbnailButton';
+        thumbWrap.appendChild(thumbBtn);
+        thumbHost.appendChild(thumbWrap);
+      }
+    }
+
+    return {
+      cbCustomTitleEl: cbCustomTitleEl,
+      originalTitleEl: origTitleEl,
+      showOriginalBtn: showBtn,
+      titleButtonContainer: btnContainer
+    };
   };
 })();

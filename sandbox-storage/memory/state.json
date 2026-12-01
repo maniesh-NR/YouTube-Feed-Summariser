@@ -1,28 +1,28 @@
 {
   "schemaVersion": "1.0.0",
   "currentStageId": "stage-5-offline-export-bundle",
-  "stageStatus": "completed",
+  "stageStatus": "consensus_reached",
   "nextStageId": null,
   "latestAuditReport": "sandbox-storage/reviews/multi-team-adversarial-audit-and-roadmap.md",
   "workflowMode": "adversarial-consensus-gated",
   "backupMode": "prompt-end-only",
   "lastBackup": {
-    "id": "snap-20261124-091147-prompt-end",
-    "createdAt": "2026-11-24T09:11:48.081Z",
+    "id": "snap-20261201-140613-prompt-end",
+    "createdAt": "2026-12-01T14:06:14.993Z",
     "trigger": "prompt-end",
-    "stageId": "v2.12-minimized-audio-accent-audit",
-    "archivePath": "sandbox-storage/backups/snap-20261124-091147-prompt-end.tar.gz",
-    "archiveSha256": "6de489b9dc3e362fd0a153c7f0d34227d41cd5ba7edbf850afda7921b4bee5e6",
-    "workspaceDigest": "830964e190000f4a2da82eceb0fb696aeafb460360a40cac18982a283d764e53",
-    "fileCount": 141,
-    "bytes": 9869509
+    "stageId": "dearrow-decision-and-export",
+    "archivePath": "sandbox-storage/backups/snap-20261201-140613-prompt-end.tar.gz",
+    "archiveSha256": "c1e4450203a4240f70d72bbe7dac02fd3a4592b258d6b5872bd5e378acf2af58",
+    "workspaceDigest": "c474ab3ec0c9ae8bdc756331782bac2ef9333429bd1c5877a45ea98223f2486f",
+    "fileCount": 159,
+    "bytes": 11782949
   },
   "lastVerification": {
-    "unitTests": "passed (38/38 including Zero-Drift Parity & Backup CLI)",
+    "unitTests": "passed",
     "e2eTests": "passed (494/494 across 5 suites)",
     "build": "passed",
     "lint": "passed",
     "browserVisual": "passed (0 console errors/warnings; desktop 1440x900 & mobile 375x812 Round 2 verified)"
   },
-  "updatedAt": "2026-11-24T09:11:48.081Z"
+  "updatedAt": "2026-12-01T14:06:14.993Z"
 }

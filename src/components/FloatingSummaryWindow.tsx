@@ -36,9 +36,15 @@ import {
   ArrowLeftRight,
   Pencil,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Trash2,
+  Languages,
+  Radio,
+  AlertTriangle,
+  RotateCcw
 } from 'lucide-react';
 import {
+  applyAiMadePrefix,
   formatMathSymbolsInText,
   resolveSummaryPersonaInstruction,
   normalizeSummaryPersona,
@@ -51,7 +57,13 @@ import {
   normalizeFollowUpTurn,
   getActiveFollowUpVersion,
   SUMMARY_PERSONA_PRESETS,
+  FREE_TEXT_MODELS,
+  FREE_LIVE_MODELS,
+  TRANSLATE_TARGET_LANGUAGES,
+  IMAGE_MODEL_DISPLAY_NAMES,
+  DECISION_COORDINATOR_MODEL,
   type AdaptiveWindowFlags,
+  type CustomVoiceProfile,
   type EffectiveTheme,
   type GeneratedTextFormattingPrefs,
   type ResizeDirection,
@@ -68,7 +80,9 @@ import {
   type ActiveSeekState,
   type ChatTurn,
   type FactCheckData,
-  type MockVideo
+  type FollowUpSimulatedErrorKind,
+  type MockVideo,
+  type TranslationCacheEntry
 } from './SimulatorTypes';
 import { TimestampText } from './TimestampText';
 import { ResponseRatingBar } from './ResponseRatingBar';
@@ -82,6 +96,7 @@ interface FloatingSummaryWindowProps {
   bounds: WindowBounds;
   zIndex: number;
   isFocused: boolean;
+  isFocusAnimating?: boolean;
   adaptive: AdaptiveWindowFlags;
   showOptionsRow: boolean;
   compactOptionsExpanded: boolean;
@@ -138,6 +153,7 @@ interface FloatingSummaryWindowProps {
   onSetAltTitlesEnabled: (enabled: boolean) => void;
   headerTitleMode?: SummaryWindowTitleMode;
   onToggleHeaderTitleMode?: () => void;
+  onRegenerateTitle?: () => void;
   showFactCheck?: boolean;
   autoFactCheck?: boolean;
   showSources?: boolean;
@@ -214,6 +230,32 @@ interface FloatingSummaryWindowProps {
   isRecordingVoice: boolean;
   onToggleVoiceInput: () => void;
   onSendFollowUp: () => void;
+  // Request 10: Chat Delete/Clear, Error Recovery, Live Conversation, Translation, Coordinator & Voice Profiles
+  onDeleteTurn?: (turnIdx: number) => void;
+  onClearChatHistory?: () => void;
+  followUpMode?: 'standard' | 'live';
+  onChangeFollowUpMode?: (mode: 'standard' | 'live') => void;
+  liveSessionActive?: boolean;
+  onToggleLiveSession?: () => void;
+  simFollowUpErrorKind?: FollowUpSimulatedErrorKind;
+  onChangeSimFollowUpErrorKind?: (kind: FollowUpSimulatedErrorKind) => void;
+  followUpErrorState?: { kind: string; message: string; model: string } | null;
+  onRetryFollowUpError?: () => void;
+  onTryNextFollowUpModel?: () => void;
+  onResetModelCooldowns?: () => void;
+  customVoiceProfiles?: CustomVoiceProfile[];
+  ttsModel?: string;
+  translateTargetLang?: string;
+  onChangeTranslateTargetLang?: (lang: string) => void;
+  translationEntry?: TranslationCacheEntry | null;
+  isTranslating?: boolean;
+  onTranslateActive?: () => void;
+  onToggleTranslationView?: () => void;
+  translatedTranscriptEnabled?: boolean;
+  onToggleTranslatedTranscript?: () => void;
+  decisionCoordinatorEnabled?: boolean;
+  decisionCoordinatorSessionUnavailable?: boolean;
+  onToggleSimDecisionUnavailable?: (val: boolean) => void;
   // FEAT-07 Podcast Props
   podcastHostCount: number;
   podcastHosts: PodcastHost[];
@@ -309,6 +351,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   bounds,
   zIndex,
   isFocused,
+  isFocusAnimating = false,
   adaptive,
   showOptionsRow,
   setContainerRef,
@@ -364,6 +407,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   onSetAltTitlesEnabled,
   headerTitleMode = 'ai',
   onToggleHeaderTitleMode,
+  onRegenerateTitle,
   showFactCheck = true,
   autoFactCheck = true,
   showSources = true,
@@ -429,6 +473,31 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   isRecordingVoice,
   onToggleVoiceInput,
   onSendFollowUp,
+  onDeleteTurn,
+  onClearChatHistory,
+  followUpMode = 'standard',
+  onChangeFollowUpMode,
+  liveSessionActive = false,
+  onToggleLiveSession,
+  simFollowUpErrorKind = 'none',
+  onChangeSimFollowUpErrorKind,
+  followUpErrorState = null,
+  onRetryFollowUpError,
+  onTryNextFollowUpModel,
+  onResetModelCooldowns,
+  customVoiceProfiles = [],
+  ttsModel = 'gemini-3.8-flash-tts',
+  translateTargetLang = 'Spanish',
+  onChangeTranslateTargetLang,
+  translationEntry = null,
+  isTranslating = false,
+  onTranslateActive,
+  onToggleTranslationView,
+  translatedTranscriptEnabled = false,
+  onToggleTranslatedTranscript,
+  decisionCoordinatorEnabled = true,
+  decisionCoordinatorSessionUnavailable = false,
+  onToggleSimDecisionUnavailable,
   podcastHostCount,
   podcastHosts,
   podcastEpisode,
@@ -452,15 +521,21 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   onTogglePodcastVoiceQuestion
 }) => {
   const videoId = video.id;
-  const contentText = winState.mode === 'summary' ? video.summary : video.transcript;
+  const isShowingTranslation = Boolean(translationEntry?.showTranslated && translationEntry?.text);
+  const activeSummaryText = winState.mode === 'summary' && isShowingTranslation ? translationEntry!.text : video.summary;
+  const activeTranscriptText = winState.mode === 'transcript' && isShowingTranslation ? translationEntry!.text : video.transcript;
+  const contentText = winState.mode === 'summary' ? activeSummaryText : activeTranscriptText;
   const personaPreset = SUMMARY_PERSONA_PRESETS[persona];
   const effectiveSystemInstruction = resolveSummaryPersonaInstruction(persona, transcriptMode);
   const [editingTurnIdx, setEditingTurnIdx] = React.useState<number | null>(null);
   const [editingQuestionDraft, setEditingQuestionDraft] = React.useState('');
 
+  const resolvedAiTitle = video.aiTitle
+    ? applyAiMadePrefix(video.aiTitle, Boolean(video.isAiGenerated))
+    : video.aiTitle;
   const headerTitleState = resolveSummaryWindowDisplayTitle({
     mode: headerTitleMode,
-    aiTitle: video.aiTitle,
+    aiTitle: resolvedAiTitle,
     originalTitle: video.originalTitle || video.title,
     fallbackTitle: video.title
   });
@@ -497,16 +572,19 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
         width: `${bounds.width}px`,
         height: `${bounds.height}px`,
         zIndex,
+        transform: isFocused && !adaptive.isCompact ? 'scale(1.015)' : 'scale(1)',
         fontFamily: 'var(--yt-ui-font, var(--font-sans))',
         fontSize: 'var(--yt-ui-font-size, 14px)'
       }}
       data-size-tier={adaptive.tier}
       data-video-id={videoId}
+      data-focused={isFocused ? 'true' : 'false'}
+      data-focus-animating={isFocusAnimating ? 'true' : 'false'}
       onMouseDown={onFocus}
-      className={`fixed bg-[var(--md-sys-color-surface-container-low)] border rounded-[24px] shadow-2xl flex flex-col overflow-hidden text-[var(--md-sys-color-on-surface)] yt-window-box yt-floating-window ${
+      className={`fixed bg-[var(--md-sys-color-surface-container-low)] border rounded-[24px] flex flex-col overflow-hidden text-[var(--md-sys-color-on-surface)] yt-window-box yt-floating-window transition-[transform,box-shadow,border-color] duration-200 ease-out origin-center ${
         isFocused
-          ? 'border-[var(--md-sys-color-primary)] ring-2 ring-[var(--md-sys-color-primary)]/20'
-          : 'border-[var(--md-sys-color-outline-variant)]'
+          ? 'yt-window-focused shadow-[0_24px_60px_-12px_rgba(0,0,0,0.52)] border-[var(--md-sys-color-primary)] ring-2 ring-[var(--md-sys-color-primary)]/25'
+          : 'shadow-lg border-[var(--md-sys-color-outline-variant)]'
       } ${adaptive.isCompact ? 'yt-win-compact' : adaptive.isMedium ? 'yt-win-medium' : 'yt-win-wide'} ${
         adaptive.isShort ? 'yt-win-short' : ''
       }`}
@@ -599,6 +677,21 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                 <span>{headerTitleState.mode === 'ai' ? 'Original' : 'AI Title'}</span>
               )}
             </button>
+            {onRegenerateTitle && (
+              <button
+                type="button"
+                data-testid="win-regen-title-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRegenerateTitle();
+                }}
+                aria-label="Regenerate AI video title"
+                title="Regenerate AI video title"
+                className="yt-win-title-regen-btn inline-flex items-center justify-center p-1 rounded-full border text-[10px] font-medium flex-shrink-0 transition-colors cursor-pointer bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:border-[var(--md-sys-color-primary)]/40 border-[var(--md-sys-color-outline-variant)]"
+              >
+                <RefreshCw className="w-2.5 h-2.5" />
+              </button>
+            )}
           </div>
           <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-0.5 flex items-center gap-2 truncate">
             {!adaptive.isCompact && (
@@ -916,6 +1009,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
             <div className="flex rounded-full bg-[var(--md-sys-color-surface-container-high)] p-0.5 border border-[var(--md-sys-color-outline-variant)]">
               <button
                 type="button"
+                data-mode="summary"
                 onClick={() => onChangeWinMode('summary')}
                 className={`px-3 py-1 rounded-full font-medium cursor-pointer transition-colors ${
                   winState.mode === 'summary'
@@ -927,6 +1021,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
               </button>
               <button
                 type="button"
+                data-mode="transcript"
                 onClick={() => onChangeWinMode('transcript')}
                 className={`px-3 py-1 rounded-full font-medium cursor-pointer transition-colors ${
                   winState.mode === 'transcript'
@@ -938,6 +1033,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
               </button>
               <button
                 type="button"
+                data-mode="podcast"
                 onClick={() => onChangeWinMode('podcast')}
                 className={`px-3 py-1 rounded-full font-medium cursor-pointer transition-colors yt-podcast-mode-btn ${
                   winState.mode === 'podcast'
@@ -987,33 +1083,18 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                 YouTube Ask (Gemini in the page) — Free, no API limit
               </option>
               <optgroup
-                label="Recommended models"
+                label="Free Gemini &amp; Gemma models"
                 className="bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-primary)] font-semibold"
               >
-                <option
-                  value="gemini-3.8-flash"
-                  className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
-                >
-                  gemini-3.8-flash (Recommended)
-                </option>
-                <option
-                  value="gemini-3.7-flash"
-                  className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
-                >
-                  gemini-3.7-flash
-                </option>
-                <option
-                  value="gemini-3.5-flash"
-                  className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
-                >
-                  gemini-3.5-flash
-                </option>
-                <option
-                  value="gemini-3.1-pro-preview"
-                  className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
-                >
-                  gemini-3.1-pro-preview
-                </option>
+                {FREE_TEXT_MODELS.map((m) => (
+                  <option
+                    key={m}
+                    value={m}
+                    className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
+                  >
+                    {m === 'gemini-3.8-flash' ? `${m} (Recommended)` : m}
+                  </option>
+                ))}
               </optgroup>
             </select>
 
@@ -1153,6 +1234,9 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                   skipSilence={skipSilence}
                   selectedVoice={selectedVoice}
                   browserVoices={browserVoices}
+                  customVoiceProfiles={customVoiceProfiles}
+                  preferredLanguage={isShowingTranslation && translationEntry ? translationEntry.targetLanguage : 'en'}
+                  ttsModel={ttsModel}
                   activeTtsTs={activeTtsTs}
                   adaptive={adaptive}
                   effectiveTheme={effectiveTheme}
@@ -1251,6 +1335,111 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                     <Clock className="w-3.5 h-3.5" />
                     <span>Previous summaries ({closedSummariesCount})</span>
                   </button>
+                </div>
+
+                {/* Translate & Coordinator Action Bar */}
+                <div
+                  data-testid="translate-bar"
+                  className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl text-xs yt-translate-bar"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 font-semibold text-[var(--md-sys-color-primary)]">
+                      <Languages className="w-3.5 h-3.5" />
+                      <span>Translate:</span>
+                    </span>
+                    <select
+                      aria-label="Translate target language"
+                      data-testid="translate-lang-select"
+                      value={translateTargetLang}
+                      onChange={(e) => onChangeTranslateTargetLang?.(e.target.value)}
+                      className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2.5 py-1 text-xs text-[var(--md-sys-color-on-surface)] cursor-pointer"
+                    >
+                      {TRANSLATE_TARGET_LANGUAGES.map((lang) => (
+                        <option key={lang} value={lang}>
+                          {lang}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      data-testid="translate-action-btn"
+                      disabled={isTranslating}
+                      onClick={onTranslateActive}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer yt-translate-btn"
+                    >
+                      {isTranslating ? (
+                        <>
+                          <RefreshCw className="w-3 h-3 animate-spin" />
+                          <span>Translating&hellip;</span>
+                        </>
+                      ) : (
+                        <span>Translate {winState.mode === 'transcript' ? 'Transcript' : 'Summary'}</span>
+                      )}
+                    </button>
+                    {translationEntry?.text && (
+                      <button
+                        type="button"
+                        data-testid="translation-toggle-btn"
+                        onClick={onToggleTranslationView}
+                        className={`px-2.5 py-1 rounded-full border font-medium cursor-pointer transition-colors yt-translate-view-toggle ${
+                          isShowingTranslation
+                            ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] border-[var(--md-sys-color-primary)]/40'
+                            : 'bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)]'
+                        }`}
+                      >
+                        {isShowingTranslation
+                          ? `Showing ${translationEntry.targetLanguage} · Switch to Original`
+                          : `Show ${translationEntry.targetLanguage}`}
+                      </button>
+                    )}
+                    {winState.mode === 'transcript' && onToggleTranslatedTranscript && (
+                      <button
+                        type="button"
+                        data-testid="translated-transcript-toggle"
+                        aria-pressed={translatedTranscriptEnabled}
+                        onClick={onToggleTranslatedTranscript}
+                        className={`px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer yt-translated-tx-toggle ${
+                          translatedTranscriptEnabled
+                            ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40'
+                            : 'bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)]'
+                        }`}
+                        title="Auto-translate transcripts via gemini-3.5-live-translate-preview"
+                      >
+                        {translatedTranscriptEnabled ? 'Translated Transcript: ON' : 'Translated Transcript'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span
+                      data-testid="win-decision-status"
+                      className={`px-2 py-0.5 rounded-full border font-mono ${
+                        !decisionCoordinatorEnabled
+                          ? 'bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)]'
+                          : decisionCoordinatorSessionUnavailable
+                          ? 'bg-[var(--md-sys-color-warning-container)] text-[var(--md-sys-color-on-warning-container)] border-[var(--md-sys-color-warning)]/40'
+                          : 'bg-[var(--md-sys-color-success-container)] text-[var(--md-sys-color-on-success-container)] border-[var(--md-sys-color-success)]/40'
+                      }`}
+                    >
+                      {!decisionCoordinatorEnabled
+                        ? 'Ladder Routing'
+                        : decisionCoordinatorSessionUnavailable
+                        ? `${DECISION_COORDINATOR_MODEL} unavailable -> Ladder`
+                        : `${DECISION_COORDINATOR_MODEL}: Active`}
+                    </span>
+                    {onToggleSimDecisionUnavailable && decisionCoordinatorEnabled && (
+                      <label className="inline-flex items-center gap-1 cursor-pointer text-[var(--md-sys-color-on-surface-variant)] select-none">
+                        <input
+                          type="checkbox"
+                          data-testid="sim-decision-unavailable"
+                          checked={decisionCoordinatorSessionUnavailable}
+                          onChange={(e) => onToggleSimDecisionUnavailable(e.target.checked)}
+                          className="rounded accent-[var(--md-sys-color-primary)]"
+                        />
+                        <span>Sim {DECISION_COORDINATOR_MODEL} offline</span>
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 {/* Settings & Live System Prompt Inspector */}
@@ -1420,8 +1609,8 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                   >
                     {(() => {
                       const preparedSummary = showVisuals
-                        ? ensureFallbackVisualMarkers(video.summary, 3)
-                        : video.summary.replace(/\[\[(?:FRAME|IMG|IMAGE|GEN)\s+[^\]]+\]\]/gi, '');
+                        ? ensureFallbackVisualMarkers(activeSummaryText, 3)
+                        : activeSummaryText.replace(/\[\[(?:FRAME|IMG|IMAGE|GEN)\s+[^\]]+\]\]/gi, '');
                       const segments = tokenizeSummaryTextWithVisuals(renderFormattedText(preparedSummary));
                       return segments.map((seg, idx) => {
                         if (seg.kind === 'markdown') {
@@ -1673,7 +1862,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
               <div className="space-y-3">
                 {(() => {
                   const query = transcriptSearchQuery.trim();
-                  const lines = formatMathSymbolsInText(video.transcript).split('\n');
+                  const lines = formatMathSymbolsInText(activeTranscriptText).split('\n');
                   const matches: { lineIdx: number; start: number; end: number }[] = [];
                   if (query) {
                     const qLower = query.toLowerCase();
@@ -1940,9 +2129,23 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
             {/* Follow-up Discussion Thread */}
             {winState.mode !== 'podcast' && turns.length > 0 && (
               <div className="mt-6 pt-5 border-t border-[var(--md-sys-color-outline-variant)] space-y-4 yt-thread-wrap">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-sys-color-on-surface-variant)] uppercase tracking-wider">
-                  <Bot className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-                  <span>Follow-up Discussion</span>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--md-sys-color-on-surface-variant)] uppercase tracking-wider">
+                    <Bot className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+                    <span>Follow-up Discussion ({turns.length})</span>
+                  </div>
+                  {onClearChatHistory && (
+                    <button
+                      type="button"
+                      data-testid="clear-chat-history-btn"
+                      onClick={onClearChatHistory}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)] text-[11px] font-medium text-[var(--md-sys-color-error)] cursor-pointer transition-colors yt-clear-chat-history-btn"
+                      title="Delete entire follow-up chat history for this video"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear Chat History</span>
+                    </button>
+                  )}
                 </div>
                 {turns.map((turn, tIdx) => {
                   const normTurn = normalizeFollowUpTurn(turn);
@@ -2014,8 +2217,26 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
+                            {onDeleteTurn && (
+                              <button
+                                type="button"
+                                data-testid={`delete-turn-btn-${tIdx}`}
+                                onClick={() => onDeleteTurn(tIdx)}
+                                disabled={isRegenThis}
+                                aria-label="Delete follow-up message"
+                                title="Delete this follow-up message from history"
+                                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]/50 disabled:opacity-40 cursor-pointer yt-turn-delete-btn"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <div className="bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] rounded-2xl rounded-tr-xs px-4 py-2 text-xs max-w-[85%] shadow-xs flex items-center gap-1.5 yt-user-bubble">
                               {turn.isVoice && <Mic className="w-3 h-3" />}
+                              {turn.mode === 'live' && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-black/20 text-[9px] font-bold uppercase tracking-wider">
+                                  LIVE
+                                </span>
+                              )}
                               <span>{formatMathSymbolsInText(activeVer.question)}</span>
                             </div>
                           </>
@@ -2067,7 +2288,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                               />
                               <div className="p-1.5 bg-[var(--md-sys-color-surface-container-high)] text-[10px] text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1 font-mono">
                                 <ImageIcon className="w-3 h-3 text-[var(--md-sys-color-tertiary)]" />
-                                <span>gemini-nano-banana-2.1 &middot; Structural Diagram</span>
+                                <span>{IMAGE_MODEL_DISPLAY_NAMES['gemini-3.1-flash-lite-image']} (gemini-3.1-flash-lite-image) &middot; Structural Diagram</span>
                               </div>
                             </div>
                           )}
@@ -2175,17 +2396,141 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                   {followUpFallbackNote}
                 </div>
               )}
+
+              {followUpErrorState && (
+                <div
+                  role="alert"
+                  data-testid="followup-error-recovery"
+                  className="px-3 py-2 rounded-xl bg-[var(--md-sys-color-error-container)]/75 text-[var(--md-sys-color-on-error-container)] border border-[var(--md-sys-color-error)]/40 text-[11px] space-y-1.5 yt-followup-error-recovery"
+                >
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{followUpErrorState.kind}: {followUpErrorState.message}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onRetryFollowUpError && (
+                      <button
+                        type="button"
+                        data-testid="followup-retry-btn"
+                        onClick={onRetryFollowUpError}
+                        className="px-2.5 py-0.5 rounded-full bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] font-medium hover:opacity-90 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    )}
+                    {onTryNextFollowUpModel && (
+                      <button
+                        type="button"
+                        data-testid="followup-next-model-btn"
+                        onClick={onTryNextFollowUpModel}
+                        className="px-2.5 py-0.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold hover:opacity-90 cursor-pointer"
+                      >
+                        Try Next Free Model
+                      </button>
+                    )}
+                    {onResetModelCooldowns && (
+                      <button
+                        type="button"
+                        data-testid="followup-reset-cooldowns-btn"
+                        onClick={onResetModelCooldowns}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)] font-medium hover:opacity-90 cursor-pointer"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        <span>Reset Cooldowns</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Standard Q&A vs Real-Time Live Conversation + Error Simulation Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--md-sys-color-on-surface-variant)] px-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div
+                    className="inline-flex rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-0.5"
+                    role="group"
+                    aria-label="Follow-up conversation mode"
+                  >
+                    <button
+                      type="button"
+                      data-followup-mode="standard"
+                      aria-pressed={followUpMode === 'standard'}
+                      onClick={() => onChangeFollowUpMode?.('standard')}
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                        followUpMode === 'standard'
+                          ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-semibold'
+                          : 'hover:text-[var(--md-sys-color-on-surface)]'
+                      }`}
+                    >
+                      Standard Q&amp;A
+                    </button>
+                    <button
+                      type="button"
+                      data-followup-mode="live"
+                      aria-pressed={followUpMode === 'live'}
+                      onClick={() => onChangeFollowUpMode?.('live')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                        followUpMode === 'live'
+                          ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold'
+                          : 'hover:text-[var(--md-sys-color-on-surface)]'
+                      }`}
+                    >
+                      <Radio className="w-3 h-3" />
+                      <span>Live Conversation</span>
+                    </button>
+                  </div>
+
+                  {followUpMode === 'live' && onToggleLiveSession && (
+                    <button
+                      type="button"
+                      data-testid="live-session-toggle-btn"
+                      onClick={onToggleLiveSession}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold cursor-pointer ${
+                        liveSessionActive
+                          ? 'bg-[var(--md-sys-color-success-container)] text-[var(--md-sys-color-on-success-container)] border-[var(--md-sys-color-success)]/45'
+                          : 'bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)]'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${liveSessionActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
+                      <span>{liveSessionActive ? 'Live Active · End Session' : 'Start Live Session'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label className="flex items-center gap-1 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      data-testid="sim-followup-unavailable"
+                      checked={simFollowUpUnavailable}
+                      onChange={(e) => onToggleSimFollowUpUnavailable(e.target.checked)}
+                      className="rounded accent-[var(--md-sys-color-primary)]"
+                    />
+                    <span>Sim unavailable</span>
+                  </label>
+                  {onChangeSimFollowUpErrorKind && (
+                    <select
+                      aria-label="Simulate follow-up API error"
+                      data-testid="sim-followup-error-kind"
+                      value={simFollowUpErrorKind}
+                      onChange={(e) => onChangeSimFollowUpErrorKind(e.target.value as FollowUpSimulatedErrorKind)}
+                      className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2 py-0.5 text-[10px] text-[var(--md-sys-color-on-surface)] cursor-pointer"
+                    >
+                      <option value="none">Fault: None</option>
+                      <option value="rate_limit">Fault: 429 Rate Limit</option>
+                      <option value="tool_limit">Fault: Search Tool Limit</option>
+                      <option value="quota_exhausted">Fault: Quota Exhausted</option>
+                    </select>
+                  )}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[var(--md-sys-color-on-surface-variant)] px-1">
-                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    data-testid="sim-followup-unavailable"
-                    checked={simFollowUpUnavailable}
-                    onChange={(e) => onToggleSimFollowUpUnavailable(e.target.checked)}
-                    className="rounded accent-[var(--md-sys-color-primary)]"
-                  />
-                  <span>Simulate follow-up model unavailable</span>
-                </label>
+                <span className="text-[10px] opacity-80">
+                  {followUpMode === 'live'
+                    ? 'Real-time duplex session using gemini-3.8-live / extended-thinking'
+                    : 'Composer stays unlocked on errors so you can switch models immediately'}
+                </span>
                 <div className="flex items-center gap-2 flex-wrap">
                   {Boolean(composerText.trim()) && (
                     <span
@@ -2236,23 +2581,56 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                       onSendFollowUp();
                     }
                   }}
-                  placeholder="Ask follow-up, request diagram, or use mic (Enter to send)..."
+                  placeholder={
+                    followUpMode === 'live'
+                      ? 'Speak or type in Live Conversation mode (Enter to send)...'
+                      : 'Ask follow-up, request diagram, or use mic (Enter to send)...'
+                  }
                   className="flex-1 min-w-[160px] bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-4 py-2 text-xs text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] placeholder:text-[var(--md-sys-color-on-surface-variant)] yt-composer-textarea"
                 />
                 <select
                   aria-label="Follow-up question model"
                   value={composerModel}
                   onChange={(e) => onSelectComposerModel(e.target.value)}
-                  title="Select model for follow-up questions (steps down ladder automatically if unavailable)"
-                  className="m3-select yt-composer-model-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-3 py-2 text-[11px] font-medium text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] max-w-[175px] shrink-0 cursor-pointer"
+                  title="Select free model for follow-up questions (steps down ladder automatically if unavailable)"
+                  className="m3-select yt-composer-model-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-3 py-2 text-[11px] font-medium text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] max-w-[195px] shrink-0 cursor-pointer"
                 >
-                  <option value="gemini-4-argon">gemini-4-argon (Complex)</option>
-                  <option value="gemini-3.8-flash">gemini-3.8-flash (Default)</option>
-                  <option value="gemini-3.7-flash">gemini-3.7-flash</option>
-                  <option value="gemini-3.6-flash">gemini-3.6-flash</option>
-                  <option value="gemini-3.5-flash">gemini-3.5-flash</option>
-                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
-                  <option value="YouTube Ask (Gemini in the page)">YouTube Ask</option>
+                  {followUpMode === 'live' ? (
+                    <>
+                      <optgroup label="Real-Time Live Models (Free)">
+                        {FREE_LIVE_MODELS.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Standard Free Models">
+                        {FREE_TEXT_MODELS.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </optgroup>
+                    </>
+                  ) : (
+                    <>
+                      <optgroup label="Free Gemini &amp; Gemma Models">
+                        {FREE_TEXT_MODELS.map((m) => (
+                          <option key={m} value={m}>
+                            {m === 'gemini-3.8-flash' ? `${m} (Default)` : m}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Real-Time Live Conversation">
+                        {FREE_LIVE_MODELS.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <option value="YouTube Ask (Gemini in the page)">YouTube Ask</option>
+                    </>
+                  )}
                 </select>
                 <button
                   type="button"

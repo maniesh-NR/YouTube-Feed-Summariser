@@ -619,6 +619,34 @@ export function isYouTubeHomeFeedPage(pathnameOrUrl: unknown): boolean {
   return pathOnly === '/' || pathOnly === '' || pathOnly.startsWith('/feed');
 }
 
+export function isPageInFullscreen(docOverride?: Document | null): boolean {
+  const doc: any = docOverride ?? (typeof document !== 'undefined' ? document : null);
+  if (!doc) return false;
+  if (
+    doc.fullscreenElement ||
+    doc.webkitFullscreenElement ||
+    doc.mozFullScreenElement ||
+    doc.msFullscreenElement ||
+    doc.fullscreen === true ||
+    doc.webkitIsFullScreen === true
+  ) {
+    return true;
+  }
+  try {
+    if (
+      typeof doc.querySelector === 'function' &&
+      doc.querySelector(
+        'ytd-app[fullscreen], ytd-watch-flexy:not([hidden])[fullscreen], .html5-video-player.ytp-fullscreen, [data-sim-fullscreen="true"]'
+      )
+    ) {
+      return true;
+    }
+  } catch {
+    // Ignore selector errors in minimal document shims
+  }
+  return false;
+}
+
 export function shouldShowHistoryTab(options: {
   visibility: unknown;
   cachedCount: number;
@@ -627,7 +655,9 @@ export function shouldShowHistoryTab(options: {
   pageScope?: HistoryPageScope | string;
   currentPage?: string;
   isHomeFeedPage?: boolean;
+  isFullscreen?: boolean;
 }): boolean {
+  if (options.isFullscreen) return false;
   if (options.showHistoryBottomTab === false) return false;
   const scope = normalizeHistoryPageScope(options.pageScope);
   if (scope === 'home_only') {
@@ -1048,23 +1078,66 @@ export function resolveFeedCardTitleMode(options: {
     return options.hasDeArrowTitle ? 'dearrow' : 'original';
   }
   if (options.manualOverride === 'original') {
-    return options.hasDeArrowTitle ? 'dearrow' : 'original';
+    return 'original';
   }
   if (options.hasDeArrowTitle) return 'dearrow';
   return options.altTitlesEnabled !== false ? 'ai' : 'original';
 }
 
-export function sanitizeGeneratedAltTitle(rawTitle: string, fallbackTitle = ''): string {
-  const cleaned = String(rawTitle || '')
-    .replace(/^["'#*`]+|["'#*`]+$/g, '')
+export function resolveNextFeedCardTitleModeOnToggle(options: {
+  currentMode: FeedCardTitleMode;
+  hasDeArrowTitle?: boolean;
+}): 'ai' | 'dearrow' | 'original' {
+  if (options.currentMode === 'ai') {
+    return options.hasDeArrowTitle ? 'dearrow' : 'original';
+  }
+  return 'ai';
+}
+
+export function resolveDeArrowButtonClickResult(options: {
+  currentMode: FeedCardTitleMode;
+  dearrowToggledOriginal?: boolean;
+  hasDeArrowTitle?: boolean;
+}): {
+  nextMode: 'dearrow' | 'original';
+  nextDearrowToggledOriginal: boolean;
+} {
+  if (!options.hasDeArrowTitle) {
+    return { nextMode: 'original', nextDearrowToggledOriginal: false };
+  }
+  if (options.currentMode === 'ai') {
+    return { nextMode: 'dearrow', nextDearrowToggledOriginal: false };
+  }
+  const nextOrig = options.currentMode === 'original' ? false : !Boolean(options.dearrowToggledOriginal);
+  return {
+    nextMode: nextOrig ? 'original' : 'dearrow',
+    nextDearrowToggledOriginal: nextOrig
+  };
+}
+
+export function applyAiMadePrefix(titleText: string, _isAiGenerated: boolean): string {
+  const clean = String(titleText || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const stripped = clean.replace(/^(?:\[AI\s*made\]\s*:?\s*)+/i, '').trim();
+  if (!stripped) return '';
+  return stripped.length > 150 ? stripped.slice(0, 147).trim() + '...' : stripped;
+}
+
+export function sanitizeGeneratedAltTitle(
+  rawTitle: string,
+  fallbackTitle = '',
+  options?: { isAiGenerated?: boolean }
+): string {
+  let cleaned = String(rawTitle || '')
+    .replace(/^(?:(?:Alternative\s+)?Title|Headline|Overview)\s*:\s*/i, '')
+    .replace(/^["'“”#*`]+|["'“”#*`]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  // Strip outer quotes a second time if nested inside markdown
+  cleaned = cleaned.replace(/^["'“”#*`]+|["'“”#*`]+$/g, '').trim();
   const candidate = cleaned || String(fallbackTitle || '').replace(/\s+/g, ' ').trim();
   if (!candidate) return '';
-  if (candidate.length > 150) {
-    return candidate.slice(0, 147).trim() + '...';
-  }
-  return candidate;
+  return applyAiMadePrefix(candidate, Boolean(options?.isAiGenerated));
 }
 
 export function shouldCacheGeneratedAltTitle(
@@ -1159,7 +1232,13 @@ export interface MutationSignalInput {
 export function isRelevantMutationSignal(sig: MutationSignalInput): boolean {
   if (!sig) return false;
   if (sig.type === 'attributes') {
-    return sig.attributeName === 'data-dearrow' || sig.attributeName === 'data-dearrow-title';
+    if (sig.attributeName === 'data-dearrow' || sig.attributeName === 'data-dearrow-title') {
+      return true;
+    }
+    if (sig.attributeName === 'style' || sig.attributeName === 'class') {
+      return Boolean(!sig.inNoiseSubtree && sig.inTitleOrDeArrowSubtree);
+    }
+    return false;
   }
   if (sig.inNoiseSubtree && !sig.inTitleOrDeArrowSubtree) {
     return false;
@@ -1250,6 +1329,7 @@ export function resolveAutoTitleDecision(options: {
   altTitleMode?: AltTitleGenerationMode | string;
   isMusic?: boolean;
   hasDeArrowTitle?: boolean;
+  dearrowSameAsOriginal?: boolean;
   channelName?: string;
   channelRules?: Record<string, 'exempt' | 'force_ai'>;
   manualOverride?: 'ai' | 'dearrow' | 'original' | null;
@@ -1266,6 +1346,7 @@ export function resolveAutoTitleDecision(options: {
       : options.altTitlesEnabled === false
       ? 'off'
       : 'on';
+  const effectiveHasDeArrow = Boolean(options.hasDeArrowTitle && !options.dearrowSameAsOriginal);
 
   if (options.manualOverride === 'ai') {
     return { mode: 'ai', rule, shouldAutoFetchAi: true };
@@ -1274,7 +1355,7 @@ export function resolveAutoTitleDecision(options: {
     return { mode: options.hasDeArrowTitle ? 'dearrow' : 'original', rule, shouldAutoFetchAi: false };
   }
   if (options.manualOverride === 'original') {
-    return { mode: options.hasDeArrowTitle ? 'dearrow' : 'original', rule, shouldAutoFetchAi: false };
+    return { mode: 'original', rule, shouldAutoFetchAi: false };
   }
 
   if (rule === 'exempt') {
@@ -1289,11 +1370,11 @@ export function resolveAutoTitleDecision(options: {
   if (options.isMusic) {
     return { mode: 'music', rule, shouldAutoFetchAi: false };
   }
-  if (options.hasDeArrowTitle) {
+  if (effectiveHasDeArrow) {
     return { mode: 'dearrow', rule, shouldAutoFetchAi: false };
   }
   if (globalMode !== 'on') {
-    return { mode: 'original', rule, shouldAutoFetchAi: false };
+    return { mode: options.hasDeArrowTitle ? 'dearrow' : 'original', rule, shouldAutoFetchAi: false };
   }
   return { mode: 'ai', rule, shouldAutoFetchAi: true };
 }
@@ -2906,21 +2987,376 @@ export function stripSponsorAndPromoFromText(text: string): string {
   return keptLines.join('\n').trim();
 }
 
-export function extractDescriptiveTitleFromTranscript(transcriptText: string): string {
-  const cleanLines = String(transcriptText || '')
+export function sampleTranscriptForOverview(transcriptText: string, maxChars = 15000): string {
+  const normalized = String(transcriptText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!normalized) return '';
+  const cap = Math.max(800, Math.round(Number(maxChars) || 15000));
+  if (normalized.length <= cap) return normalized;
+
+  let lines = normalized
     .split('\n')
-    .map((l) => l.replace(/^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*/, '').trim())
-    .filter(
-      (l) =>
-        l.length > 15 &&
-        !l.startsWith('##') &&
-        !l.startsWith('[') &&
-        !l.includes('...truncated...') &&
-        !isSponsorOrPromoLine(l)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 4) {
+    lines = normalized
+      .split(/(?<=[.!?])\s+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  }
+  if (lines.length < 4) {
+    return normalized.slice(0, cap).trim();
+  }
+
+  const labels = ['[OPENING]', '[EARLY-MID]', '[LATE-MID]', '[CONCLUSION]'];
+  const anchorRatios = [0, 0.28, 0.62, 0.85];
+  const perSectionBudget = Math.max(200, Math.floor((cap - 140) / labels.length));
+  const usedLineIndices = new Set<number>();
+  const sections: string[] = [];
+
+  for (let s = 0; s < labels.length; s++) {
+    let idx = Math.floor(anchorRatios[s] * lines.length);
+    if (s === labels.length - 1) {
+      let startTail = lines.length - 1;
+      let tailChars = Math.min(perSectionBudget, lines[startTail].length + 1);
+      while (
+        startTail > 0 &&
+        !usedLineIndices.has(startTail - 1) &&
+        tailChars + lines[startTail - 1].length + 1 <= perSectionBudget
+      ) {
+        startTail--;
+        tailChars += lines[startTail].length + 1;
+      }
+      idx = startTail;
+    }
+    const collected: string[] = [];
+    let chars = 0;
+    while (idx < lines.length && chars + lines[idx].length + 1 <= perSectionBudget) {
+      if (!usedLineIndices.has(idx)) {
+        usedLineIndices.add(idx);
+        collected.push(lines[idx]);
+        chars += lines[idx].length + 1;
+      }
+      idx++;
+    }
+    if (collected.length === 0 && s === labels.length - 1 && !usedLineIndices.has(lines.length - 1)) {
+      usedLineIndices.add(lines.length - 1);
+      collected.push(lines[lines.length - 1].slice(0, Math.max(80, perSectionBudget - 4)).trim());
+    }
+    if (collected.length > 0) {
+      sections.push(`${labels[s]}\n${collected.join('\n')}`);
+    }
+  }
+
+  const joined = sections.join('\n\n').trim();
+  return joined.length > cap ? joined.slice(0, cap).trim() : (joined || normalized.slice(0, cap).trim());
+}
+
+const DIALOGUE_OPENER_RE =
+  /^(?:(?:hey|hi|hello|yo|what'?s\s+up)(?:\s+(?:everyone|everybody|guys|folks|there|y'?all|all))?|welcome\s+back(?:\s+to\s+[^.!?,:;]+)?|welcome\s+(?:everyone|everybody|guys|folks)(?:\s+to\s+[^.!?,:;]+)?|good\s+(?:morning|afternoon|evening)(?:\s+(?:everyone|guys))?|alright(?:\s+(?:guys|everyone|folks|so))?|okay\s+so|so\s+yeah|you\s+know\s+what|before\s+we\s+(?:begin|start|get\s+started|jump\s+in|dive\s+in)[^.!?]*|don'?t\s+forget\s+to\s+(?:like|subscribe|hit\s+the\s+bell)[^.!?]*|if\s+you\s+(?:enjoy(?:ed)?|like(?:d)?)\s+(?:this|the)\s+video[^.!?]*|let'?s\s+(?:jump|dive|get)\s+(?:right\s+|straight\s+)?in(?:to\s+it)?)[,!.\s—–-]*/i;
+
+const PURE_BANTER_LINE_RE =
+  /^(?:(?:thanks?|thank\s+you)\s+(?:so\s+much\s+)?for\s+watching|see\s+(?:you|ya)\s+(?:all\s+)?(?:in\s+the\s+next|next\s+time)|let\s+me\s+know\s+what\s+you\s+(?:guys\s+)?think|leave\s+a\s+comment|subscribe\s+to|hit\s+that\s+(?:like|subscribe)|yeah\s+(?:totally|right|exactly|i\s+(?:know|think\s+so))|oh\s+(?:my\s+god|man|wow)|haha+|wait\s+(?:a\s+second|what|hold\s+on)|no\s+way\s+dude|bro\s+what)/i;
+
+function cleanTranscriptSentenceForTitle(rawLine: string): string {
+  let s = String(rawLine || '')
+    .replace(/^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*/, '')
+    .replace(/^>>+\s*/, '')
+    .replace(/^(?:\[[A-Za-z0-9 _.-]{1,24}\]|[A-Z][A-Za-z0-9 ._-]{0,24})\s*:\s+/, '')
+    .replace(/\[(?:music|applause|laughter|cheering|inaudible|silence)\]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Strip outer quote marks if a whole line is a quote snippet
+  s = s.replace(/^["'“”]+|["'“”]+$/g, '').trim();
+  for (let pass = 0; pass < 3; pass++) {
+    const next = s.replace(DIALOGUE_OPENER_RE, '').trim();
+    if (next === s) break;
+    if (next.length < 15) return '';
+    s = next;
+  }
+  if (PURE_BANTER_LINE_RE.test(s)) return '';
+  if (s.length > 0 && /^[a-z]/.test(s)) {
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+  }
+  return s;
+}
+
+const TITLE_STOPWORDS = new Set([
+  'the', 'and', 'for', 'that', 'this', 'with', 'from', 'they', 'have', 'been', 'were',
+  'was', 'are', 'will', 'would', 'could', 'should', 'about', 'into', 'over', 'after',
+  'before', 'between', 'under', 'above', 'just', 'like', 'really', 'actually', 'going',
+  'gonna', 'wanna', 'what', 'when', 'where', 'which', 'while', 'here', 'there', 'their',
+  'them', 'then', 'than', 'some', 'more', 'most', 'very', 'also', 'even', 'only', 'such',
+  'your', 'you', 'guys', 'everyone', 'everybody', 'today', 'video', 'look', 'wait',
+  'right', 'well', 'know', 'think', 'make', 'made', 'much', 'many', 'does', 'done'
+]);
+
+function tokenizeTitleKeywords(text: string): string[] {
+  const matches = String(text || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
+  const out: string[] = [];
+  for (let i = 0; i < matches.length; i++) {
+    const tok = matches[i];
+    if (!TITLE_STOPWORDS.has(tok) && !/^\d+$/.test(tok)) {
+      out.push(tok);
+    }
+  }
+  return out;
+}
+
+export function extractDescriptiveTitleFromTranscript(
+  transcriptText: string,
+  options?: { maxChars?: number; variantIndex?: number }
+): string {
+  const raw = String(transcriptText || '');
+  if (!raw.trim()) return '';
+  const maxCap = Math.max(60, Math.min(150, Math.round(Number(options?.maxChars) || 145)));
+  const variantIdx = Math.max(0, Math.floor(Number(options?.variantIndex) || 0));
+
+  // 1. Structured summary path: prioritize TL;DR / Key takeaways overview instead of raw dialogue
+  const rawLines = raw.split(/\r?\n/);
+  const hasStructuredSummary = rawLines.some((l) =>
+    /^##\s*(?:tl;dr|key\s+takeaways|detailed\s+summary|overview)\b/i.test(l.trim())
+  );
+  if (hasStructuredSummary) {
+    const tldrLines: string[] = [];
+    const takeawayLines: string[] = [];
+    const detailLines: string[] = [];
+    let activeSection = '';
+    for (const rawLine of rawLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      if (/^##\s+/i.test(trimmed)) {
+        const heading = trimmed.replace(/^##\s+/, '').toLowerCase();
+        if (heading.includes('tl;dr') || heading.includes('overview')) activeSection = 'tldr';
+        else if (heading.includes('takeaway')) activeSection = 'takeaway';
+        else if (heading.includes('detailed')) activeSection = 'detail';
+        else activeSection = 'other';
+        continue;
+      }
+      if (trimmed.startsWith('###') || /^\[\[(?:FRAME|IMG|GEN|IMAGE)\b/i.test(trimmed)) continue;
+      const cleaned = trimmed
+        .replace(/\[\[(?:FRAME|IMG|GEN|IMAGE)[^\]]*\]\]/gi, ' ')
+        .replace(/\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g, ' ')
+        .replace(/^[-*•]\s+/, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleaned.length <= 15 || isSponsorOrPromoLine(cleaned)) continue;
+      if (activeSection === 'tldr') tldrLines.push(cleaned);
+      else if (activeSection === 'takeaway') takeawayLines.push(cleaned);
+      else if (activeSection === 'detail') detailLines.push(cleaned);
+    }
+    const preferred = tldrLines.length > 0 ? tldrLines : takeawayLines;
+    if (preferred.length > 0) {
+      if (variantIdx > 0) {
+        const allFacets = Array.from(new Set([...tldrLines, ...takeawayLines, ...detailLines]));
+        if (allFacets.length > 1) {
+          const facetStart = variantIdx % allFacets.length;
+          const ordered = [
+            allFacets[facetStart],
+            ...allFacets.filter((_, i) => i !== facetStart)
+          ];
+          const altPair = ordered.slice(0, 2).join('; ').replace(/\s+/g, ' ').trim();
+          return altPair.length > maxCap ? altPair.slice(0, maxCap - 3).trim() + '...' : altPair;
+        }
+      }
+      const combined = preferred.slice(0, 2).join('; ').replace(/\s+/g, ' ').trim();
+      return combined.length > maxCap ? combined.slice(0, maxCap - 3).trim() + '...' : combined;
+    }
+  }
+
+  // 2. Large-window transcript path: sample across the whole video (up to 16,000 chars) rather than just first few cues
+  const windowedSource =
+    raw.length > 16000 && !/\[(?:OPENING|EARLY-MID|LATE-MID|CONCLUSION)\]/.test(raw)
+      ? sampleTranscriptForOverview(raw, 16000)
+      : raw;
+  const lines = windowedSource.split(/\r?\n/);
+
+  const rawFiltered: string[] = [];
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (/^\[(?:OPENING|EARLY-MID|LATE-MID|CONCLUSION)\]$/i.test(trimmed)) continue;
+    const noTs = trimmed.replace(/^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*/, '').trim();
+    if (!noTs || noTs.length <= 15) continue;
+    if (noTs.startsWith('##') || noTs.startsWith('[') || noTs.includes('...truncated...')) continue;
+    if (isSponsorOrPromoLine(noTs)) continue;
+    if (PURE_BANTER_LINE_RE.test(noTs)) continue;
+    const cleaned = cleanTranscriptSentenceForTitle(trimmed);
+    if (!cleaned || cleaned.length <= 15 || isSponsorOrPromoLine(cleaned) || PURE_BANTER_LINE_RE.test(cleaned)) {
+      continue;
+    }
+    rawFiltered.push(cleaned);
+  }
+  if (!rawFiltered.length) return '';
+
+  // For short 1-3 substantive-line transcripts, preserve all substantive clauses in order (or rotate when regenerating)
+  if (rawFiltered.length <= 3) {
+    const seqLines =
+      variantIdx > 0 && rawFiltered.length > 1
+        ? [
+            rawFiltered[variantIdx % rawFiltered.length],
+            ...rawFiltered.filter((_, i) => i !== variantIdx % rawFiltered.length)
+          ]
+        : rawFiltered;
+    const combined = seqLines.join('; ').replace(/\s+/g, ' ').trim();
+    return combined.length > maxCap ? combined.slice(0, maxCap - 3).trim() + '...' : combined;
+  }
+
+  // 3. Sophisticated multi-factor representative segment selection across corpus TF-salience, technical/metric density & discourse role
+  const nonDialogue = rawFiltered.filter((l) => !/\?\s*$/.test(l) || l.length >= 45);
+  const pool = nonDialogue.length >= 3 ? nonDialogue : rawFiltered;
+
+  const lineTokenSets = pool.map((line) => new Set(tokenizeTitleKeywords(line)));
+  const termFreq = new Map<string, number>();
+  for (let i = 0; i < lineTokenSets.length; i++) {
+    lineTokenSets[i].forEach((tok) => {
+      termFreq.set(tok, (termFreq.get(tok) || 0) + 1);
+    });
+  }
+
+  const scoreLine = (line: string, idx: number): number => {
+    let score = 0;
+    if (line.length >= 35 && line.length <= 125) score += 4;
+    else if (line.length > 125) score += 2;
+    else score += 1;
+
+    // Bounded TF-IDF salience: rewards recurring domain topics (df >= 2) while dampening ubiquitous boilerplate (>35% of cues)
+    const tokens = Array.from(lineTokenSets[idx] || []);
+    const ubiquitousCutoff = Math.max(4, Math.floor(pool.length * 0.35));
+    let tfSum = 0;
+    for (let t = 0; t < tokens.length; t++) {
+      const freq = termFreq.get(tokens[t]) || 0;
+      if (freq > ubiquitousCutoff) {
+        tfSum += 0.1;
+      } else if (freq >= 2) {
+        tfSum += Math.min(freq, 4) * 1.6;
+      } else {
+        tfSum += 0.15;
+      }
+    }
+    score += tfSum / Math.max(1, Math.sqrt(tokens.length + 1));
+
+    if (/\d/.test(line)) score += 3;
+    if (
+      /\b(?:benchmarks?|architectures?|systems?|models?|protocols?|experiments?|analys[ei]s|methods?|results?|summary|conclusions?|efficiency|latency|batter(?:y|ies)|chips?|quantum|algorithms?|diffusion|simulations?|shaders?|solvers?|consensus|procedural|throughput|thermal|aerogel|silica|percent|%|°C|ms|GHz|FPS|GPU|WebGPU|Wh\/kg)\b/i.test(
+        line
+      )
+    ) {
+      score += 4;
+    }
+    if (
+      /\b(?:overall|in\s+summary|in\s+conclusion|confirm(?:s|ed|ing)?|demonstrat(?:e|es|ed|ing)|outperform(?:s|ed|ing)?|synthesiz(?:e|es|ed|ing)|comput(?:e|es|ing)|achiev(?:e|es|ed|ing)|reduc(?:e|es|ed|ing)|combin(?:e|es|ed|ing)|compar(?:e|es|ed|ing))\b/i.test(
+        line
+      )
+    ) {
+      score += 3;
+    }
+    if (idx === 0 && pool.length >= 6) {
+      score -= 1.5;
+    }
+    if (
+      /\b(?:I'm|I was|you guys|gonna|wanna|kinda|literally|basically|honestly|yeah|haha|dude|bro|wow|look at|crazy|insane)\b/i.test(
+        line
+      )
+    ) {
+      score -= 5;
+    }
+    if (/[?!]$/.test(line)) score -= 3;
+    return score;
+  };
+
+  const scores = pool.map((line, i) => scoreLine(line, i));
+  const regionCount = 3;
+  const candidatePool: number[] = [];
+
+  let anchorIdx = 0;
+  for (let i = 1; i < scores.length; i++) {
+    if (scores[i] > scores[anchorIdx]) anchorIdx = i;
+  }
+  candidatePool.push(anchorIdx);
+
+  for (let r = 0; r < regionCount; r++) {
+    const start = Math.floor((r * pool.length) / regionCount);
+    const end = Math.max(start + 1, Math.floor(((r + 1) * pool.length) / regionCount));
+    let bestIdx = start;
+    for (let i = start; i < end; i++) {
+      if (scores[i] > scores[bestIdx]) bestIdx = i;
+    }
+    if (!candidatePool.includes(bestIdx)) candidatePool.push(bestIdx);
+  }
+
+  // Prioritize by descending representative score, filter near-duplicate segments (Jaccard >= 0.55), then pack up to budget
+  candidatePool.sort((a, b) => scores[b] - scores[a] || a - b);
+
+  // When regenerating (variantIdx > 0), expand ranked candidate ordering across all scored segments
+  let orderedCandidates = candidatePool;
+  if (variantIdx > 0 && pool.length > 1) {
+    const fullRanked = pool
+      .map((_, i) => i)
+      .sort((a, b) => scores[b] - scores[a] || a - b);
+    const merged = [...candidatePool];
+    for (const idx of fullRanked) {
+      if (!merged.includes(idx)) merged.push(idx);
+    }
+    const anchorOffset = variantIdx % merged.length;
+    orderedCandidates = [
+      merged[anchorOffset],
+      ...merged.filter((_, i) => i !== anchorOffset)
+    ];
+  }
+
+  const jaccardSimilarity = (aIdx: number, bIdx: number): number => {
+    const aSet = lineTokenSets[aIdx];
+    const bSet = lineTokenSets[bIdx];
+    if (!aSet || !bSet || (aSet.size === 0 && bSet.size === 0)) return 0;
+    let inter = 0;
+    aSet.forEach((tok) => {
+      if (bSet.has(tok)) inter++;
+    });
+    const union = aSet.size + bSet.size - inter;
+    return union > 0 ? inter / union : 0;
+  };
+
+  const acceptedIndices: number[] = [];
+  let packedLength = 0;
+  for (const idx of orderedCandidates) {
+    const candidate = pool[idx];
+    const isRedundant = acceptedIndices.some(
+      (prevIdx) =>
+        pool[prevIdx].toLowerCase() === candidate.toLowerCase() || jaccardSimilarity(prevIdx, idx) >= 0.55
     );
-  if (!cleanLines.length) return '';
-  const combined = cleanLines.slice(0, 3).join('; ').replace(/\s+/g, ' ').trim();
-  return combined.length > 145 ? combined.slice(0, 142).trim() + '...' : combined;
+    if (isRedundant) continue;
+    const projectedLen = packedLength === 0 ? candidate.length : packedLength + 2 + candidate.length;
+    if (acceptedIndices.length === 0 || projectedLen <= maxCap) {
+      acceptedIndices.push(idx);
+      packedLength = projectedLen;
+      if (acceptedIndices.length >= 3) break;
+    }
+  }
+
+  // Present selected representative segments in chronological video flow order (or anchor-first when regenerating variant)
+  if (variantIdx === 0) {
+    acceptedIndices.sort((a, b) => a - b);
+  }
+
+  let combined = '';
+  for (const idx of acceptedIndices) {
+    const clause = pool[idx];
+    const next = combined ? `${combined}; ${clause}` : clause;
+    if (next.length <= maxCap) {
+      combined = next;
+    } else if (!combined) {
+      combined = clause.slice(0, maxCap - 3).trim() + '...';
+      break;
+    } else {
+      break;
+    }
+  }
+  return combined.length > maxCap ? combined.slice(0, maxCap - 3).trim() + '...' : combined;
 }
 
 export function dedupeAdjacentTitleDuplicate(titleText: string): string {
@@ -3035,6 +3471,7 @@ export interface WatchMetadataInfo {
   visitorData: string;
   innertubeApiKey: string;
   clientVersion: string;
+  isAiGenerated: boolean;
 }
 
 export function isMeaningfulDescriptionForTitle(desc: string): boolean {
@@ -3047,11 +3484,86 @@ export function isMeaningfulDescriptionForTitle(desc: string): boolean {
   return cleaned.length >= 35;
 }
 
+export function isWatchHtmlTaggedAiGenerated(html: string): boolean {
+  const src = String(html || '');
+  if (!src) return false;
+  if (/"containsSyntheticMedia"\s*:\s*true/i.test(src)) return true;
+  if (/"isAiGenerated"\s*:\s*true/i.test(src)) return true;
+  if (/AI:\s*Content was made with AI/i.test(src)) return true;
+  if (/Altered or synthetic content/i.test(src)) return true;
+  if (/Sound or visuals were significantly edited or digitally generated/i.test(src)) return true;
+  return false;
+}
+
+export function hasAiMadeBadgeInRoot(rootEl: ParentNode | null | undefined): boolean {
+  if (!rootEl || typeof (rootEl as any).querySelectorAll !== 'function') return false;
+  const selector = [
+    'badge-shape',
+    'yt-metadata-badge-renderer',
+    'yt-badge-supported-renderer',
+    'ytd-badge-supported-renderer',
+    'yt-badge-view-model',
+    '.ytBadgeShapeHost',
+    '.ytBadgeSupportedRendererHost',
+    '.ytMetadataBadgeRendererHost',
+    '.badge-shape-wiz',
+    '[aria-label*="made with AI" i]',
+    '[aria-label*="synthetic content" i]'
+  ].join(', ');
+  const nodes = (rootEl as ParentNode).querySelectorAll(selector);
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i] as any;
+    if (!el) continue;
+    if (
+      typeof el.closest === 'function' &&
+      el.closest('#yt-ai-summary-host, [data-ytais-item], .yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-music-exempt-icon, .yt-win-title-switch-btn, .yt-win-title-regen-btn, .yt-ai-synthetic-thumb-label, .cbShowOriginal, .cbTitleButton')
+    ) {
+      continue;
+    }
+    const aria = String(el.getAttribute?.('aria-label') || '').trim();
+    if (
+      /^AI\s*:\s*Content was made with AI/i.test(aria) ||
+      /\bContent was made with AI\b/i.test(aria) ||
+      /\bAltered or synthetic content\b/i.test(aria) ||
+      /\b(?:made|generated|created)\s+with\s+AI\b/i.test(aria)
+    ) {
+      return true;
+    }
+    const tag = String(el.tagName || '').toLowerCase();
+    const isBadgeEl =
+      tag === 'badge-shape' ||
+      tag === 'yt-metadata-badge-renderer' ||
+      el.classList?.contains?.('ytBadgeShapeHost') ||
+      el.classList?.contains?.('ytMetadataBadgeRendererHost');
+    if (isBadgeEl) {
+      const badgeTxtEl = el.querySelector?.('.ytBadgeShapeText, .badge-shape-wiz__text, .badge-shape__text');
+      const badgeTxt = String(badgeTxtEl ? badgeTxtEl.textContent : el.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (/^AI$/i.test(badgeTxt)) {
+        if (
+          /\bAI\b/i.test(aria) ||
+          tag === 'yt-metadata-badge-renderer' ||
+          Boolean(
+            el.closest?.(
+              'yt-metadata-badge-renderer, ytd-badge-supported-renderer, yt-badge-supported-renderer, .ytMetadataBadgeRendererHost, .ytBadgeSupportedRendererHost, .ytBadgeSupportedRendererBadgeShape'
+            )
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 export function extractWatchMetadataFromPlayerData(playerData: any): {
   title: string;
   shortDescription: string;
   author: string;
   keywords: string[];
+  isAiGenerated: boolean;
 } {
   const vd = playerData?.videoDetails || {};
   const mf = playerData?.microformat?.playerMicroformatRenderer || {};
@@ -3061,7 +3573,13 @@ export function extractWatchMetadataFromPlayerData(playerData: any): {
   const keywords = Array.isArray(vd.keywords)
     ? vd.keywords.map((k: unknown) => String(k || '').trim()).filter(Boolean).slice(0, 15)
     : [];
-  return { title, shortDescription, author, keywords };
+  const isAiGenerated = Boolean(
+    vd.containsSyntheticMedia === true ||
+      mf.containsSyntheticMedia === true ||
+      vd.isAiGenerated === true ||
+      mf.isAiGenerated === true
+  );
+  return { title, shortDescription, author, keywords, isAiGenerated };
 }
 
 export function extractWatchMetadataFromHtml(html: string): WatchMetadataInfo {
@@ -3073,13 +3591,15 @@ export function extractWatchMetadataFromHtml(html: string): WatchMetadataInfo {
     keywords: [],
     visitorData: '',
     innertubeApiKey: '',
-    clientVersion: ''
+    clientVersion: '',
+    isAiGenerated: false
   };
   if (!src) return empty;
 
   const visitorData = /"VISITOR_DATA"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
   const innertubeApiKey = /"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
   const clientVersion = /"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
+  let isAiGenerated = isWatchHtmlTaggedAiGenerated(src);
 
   let title = '';
   let shortDescription = '';
@@ -3122,6 +3642,9 @@ export function extractWatchMetadataFromHtml(html: string): WatchMetadataInfo {
           keywords = Array.isArray(parsed.keywords)
             ? parsed.keywords.map((k: unknown) => String(k || '').trim()).filter(Boolean).slice(0, 15)
             : [];
+          if (parsed.containsSyntheticMedia === true || parsed.isAiGenerated === true) {
+            isAiGenerated = true;
+          }
           if (title || shortDescription || author) break;
         }
       } catch (_) {
@@ -3153,7 +3676,8 @@ export function extractWatchMetadataFromHtml(html: string): WatchMetadataInfo {
     keywords,
     visitorData,
     innertubeApiKey,
-    clientVersion
+    clientVersion,
+    isAiGenerated
   };
 }
 
@@ -3306,7 +3830,7 @@ export function buildFollowUpModelCandidates(options: {
   const isTextEligible = (m: string) => {
     const lower = String(m || '').trim().toLowerCase();
     if (!lower) return false;
-    return !/(?:transcribe|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm)/.test(lower);
+    return !/(?:transcribe|translate|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm|decision-)/.test(lower);
   };
 
   const ladder = Array.isArray(opts.fallbackLadder) ? opts.fallbackLadder : [];
@@ -3342,6 +3866,17 @@ export function buildFollowUpModelCandidates(options: {
     }
   }
 
+  // If the chosen model is at the bottom of the ladder (or had no downward rungs),
+  // wrap around to earlier ladder rungs so users never dead-end on a 404/unavailable rung.
+  if (ordered.length <= 1 && ladder.length > 0) {
+    for (let i = 0; i < ladder.length; i++) {
+      const candidate = String(ladder[i] || '').trim();
+      if (candidate && isTextEligible(candidate)) {
+        pushUnique(candidate);
+      }
+    }
+  }
+
   const avail = Array.isArray(opts.availableModels)
     ? opts.availableModels.map((m) => String(m || '').trim()).filter(Boolean)
     : [];
@@ -3363,6 +3898,16 @@ export function buildFollowUpModelCandidates(options: {
     } else if (candidate === selected && !filtered.includes(candidate)) {
       // Always keep the user's explicit selected model first so it is tried or visibly triggers fallback
       filtered.push(candidate);
+    }
+  }
+  if (filtered.length <= 1 && ladder.length > 0) {
+    for (const candidate of ladder) {
+      if (!candidate || !isTextEligible(candidate)) continue;
+      if (availSet.has(candidate) && !filtered.includes(candidate)) {
+        filtered.push(candidate);
+      } else if (availSet.has(candidate + '-preview') && !filtered.includes(candidate + '-preview')) {
+        filtered.push(candidate + '-preview');
+      }
     }
   }
   return filtered.length > 0 ? filtered : ordered;
@@ -3402,7 +3947,7 @@ export function buildFactCheckModelCandidates(options: {
   const isFactEligible = (m: string) => {
     const lower = String(m || '').trim().toLowerCase();
     if (!lower) return false;
-    return !/(?:ask|transcribe|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm)/.test(lower);
+    return !/(?:ask|transcribe|translate|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm|decision-)/.test(lower);
   };
 
   const orderedBase: string[] = [];
@@ -3439,7 +3984,7 @@ export function buildFactCheckModelCandidates(options: {
   }
 
   const discovered = avail
-    .filter((m) => /^gemini-/i.test(m) && isFactEligible(m) && !resolved.includes(m))
+    .filter((m) => /^(?:gemini|gemma)-/i.test(m) && isFactEligible(m) && !resolved.includes(m))
     .sort((a, b) => {
       const rank = (name: string) => {
         const lower = name.toLowerCase();
@@ -4197,5 +4742,1519 @@ export function resolveAccentCssVars(
     '--yt-accent-border-strong': palette.borderStrong
   };
 }
+
+// --- CANONICAL FREE MODEL LISTS (NO PAID MODELS) ---
+
+export const FREE_TEXT_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-flash-latest',
+  'gemini-flash-lite-latest',
+  'gemma-4-31b-it',
+  'gemma-4-26b-a4b-it'
+] as const;
+
+export const FREE_FACT_CHECK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-flash-latest',
+  'gemini-flash-lite-latest',
+  'gemma-4-31b-it',
+  'gemma-4-26b-a4b-it'
+] as const;
+
+export const FREE_TRANSCRIBE_MODELS = [
+  'gemini-3.5-transcribe',
+  'gemini-3.5-transcribe-live',
+  'gemini-3.5-live-translate-preview'
+] as const;
+
+export const FREE_IMAGE_MODELS = ['gemini-3.1-flash-lite-image'] as const;
+
+export const IMAGE_MODEL_DISPLAY_NAMES: Record<string, string> = {
+  'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite'
+};
+
+export const FREE_TTS_MODELS = [
+  'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-tts-preview',
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-pro-preview-tts'
+] as const;
+
+export const FREE_TRANSLATE_MODELS = [
+  'gemini-3.5-live-translate-preview',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview'
+] as const;
+
+export const FREE_LIVE_MODELS = [
+  'gemini-3.8-live',
+  'gemini-3.8-live-extended-thinking'
+] as const;
+
+export const DECISION_COORDINATOR_MODEL = 'gemini-decision-1';
+
+export const TRANSLATE_TARGET_LANGUAGES = [
+  'English',
+  'Spanish',
+  'French',
+  'German',
+  'Japanese',
+  'Korean',
+  'Chinese (Simplified)',
+  'Portuguese',
+  'Hindi',
+  'Arabic',
+  'Italian',
+  'Russian'
+] as const;
+
+// --- SMART GEMINI API ERROR CLASSIFICATION ---
+
+export type GeminiErrorKind =
+  | 'RATE_LIMIT'
+  | 'TOOL_LIMIT'
+  | 'VIDEO_LIMIT'
+  | 'UNSUPPORTED_FEATURE'
+  | 'QUOTA_EXHAUSTED'
+  | 'MODEL_UNAVAILABLE'
+  | 'AUTH'
+  | 'NETWORK'
+  | 'UNKNOWN';
+
+export interface GeminiErrorClassification {
+  kind: GeminiErrorKind;
+  shouldDropFileData: boolean;
+  shouldDropTools: boolean;
+  shouldCooldownModel: boolean;
+  userFriendlyMessage: string;
+}
+
+export function classifyGeminiApiError(
+  statusOrErr: unknown,
+  rawText = ''
+): GeminiErrorClassification {
+  const errObj = statusOrErr && typeof statusOrErr === 'object' ? (statusOrErr as Record<string, any>) : null;
+  const status = typeof statusOrErr === 'number' ? statusOrErr : Number(errObj?.status || 0);
+  const msg = String(errObj?.message || '');
+  const violations = Array.isArray(errObj?.violations) ? errObj.violations.join(' ') : '';
+  const combined = `${msg} ${String(errObj?.raw || '')} ${rawText} ${violations}`.toLowerCase();
+  const retryMs = typeof errObj?.retryMs === 'number' ? errObj.retryMs : 0;
+
+  if (status === 401 || /api key not valid|invalid api key|permission_denied.*api key|unauthenticated/.test(combined)) {
+    return {
+      kind: 'AUTH',
+      shouldDropFileData: false,
+      shouldDropTools: false,
+      shouldCooldownModel: false,
+      userFriendlyMessage: 'Invalid or missing Gemini API key. Check your API key in Settings.'
+    };
+  }
+
+  if (
+    /youtubevideoinput|8\s*hour|video\s*input\s*(limit|hour|quota)|file_data.*(?:unsupported|invalid|not supported)|gemma.*file_data/.test(combined)
+  ) {
+    return {
+      kind: 'VIDEO_LIMIT',
+      shouldDropFileData: true,
+      shouldDropTools: false,
+      shouldCooldownModel: false,
+      userFriendlyMessage: 'Direct video stream limit or format unsupported on this model — retrying with transcript context.'
+    };
+  }
+
+  if (
+    /searchgrounding|grounding.*quota|google_search.*(?:unsupported|quota|not enabled)|google_maps.*unsupported|tool.*(?:unsupported|not supported|quota)/.test(combined)
+  ) {
+    return {
+      kind: 'TOOL_LIMIT',
+      shouldDropFileData: false,
+      shouldDropTools: true,
+      shouldCooldownModel: false,
+      userFriendlyMessage: 'Search or grounding tool unavailable for this request — retrying directly.'
+    };
+  }
+
+  if (
+    status === 400 &&
+    /developer instruction|systeminstruction|speechmetadata|thinking|resolution|multimodal|unsupported|invalid argument/.test(combined)
+  ) {
+    return {
+      kind: 'UNSUPPORTED_FEATURE',
+      shouldDropFileData: /file_data|multimodal|video|media/.test(combined),
+      shouldDropTools: /tool|search|map|function|code/.test(combined),
+      shouldCooldownModel: false,
+      userFriendlyMessage: 'Model parameter adjusted automatically for compatibility.'
+    };
+  }
+
+  if (status === 404 || status === 503 || /not found|overloaded|model.*unavailable|does not support generatecontent/.test(combined)) {
+    return {
+      kind: 'MODEL_UNAVAILABLE',
+      shouldDropFileData: false,
+      shouldDropTools: false,
+      shouldCooldownModel: true,
+      userFriendlyMessage: 'This model is currently unavailable — switching to next free model.'
+    };
+  }
+
+  if (status === 429) {
+    const isDailyOrTierHard =
+      /perday|daily.*quota|daily.*limit|billing|protier|plan.*exhausted|insufficient.*quota|resource has been exhausted.*day/.test(combined) ||
+      retryMs > 120000;
+    if (isDailyOrTierHard) {
+      return {
+        kind: 'QUOTA_EXHAUSTED',
+        shouldDropFileData: false,
+        shouldDropTools: false,
+        shouldCooldownModel: true,
+        userFriendlyMessage: 'Model quota limit reached — automatically trying next free model.'
+      };
+    }
+    return {
+      kind: 'RATE_LIMIT',
+      shouldDropFileData: false,
+      shouldDropTools: /tool|search|ground/.test(combined),
+      shouldCooldownModel: true,
+      userFriendlyMessage: 'Rate limit reached briefly on this model — try another free model or retry in a few seconds.'
+    };
+  }
+
+  if (/timed out|network error|failed to fetch|offline/.test(combined)) {
+    return {
+      kind: 'NETWORK',
+      shouldDropFileData: false,
+      shouldDropTools: false,
+      shouldCooldownModel: false,
+      userFriendlyMessage: 'Temporary network error contacting Gemini — please retry or switch models.'
+    };
+  }
+
+  return {
+    kind: 'UNKNOWN',
+    shouldDropFileData: false,
+    shouldDropTools: false,
+    shouldCooldownModel: false,
+    userFriendlyMessage: msg || rawText || `Request failed (${status || 'error'}).`
+  };
+}
+
+// --- NATURAL TTS WAV/PCM SYNTHESIS & VOICE DESIGN ---
+
+export function parsePcmSampleRate(mimeType = ''): number {
+  const m = /(?:^|;)\s*rate=(\d+)/i.exec(String(mimeType || ''));
+  const parsed = m ? parseInt(m[1], 10) : 24000;
+  return Number.isFinite(parsed) && parsed >= 8000 && parsed <= 192000 ? parsed : 24000;
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const clean = String(b64 || '').replace(/\s+/g, '');
+  if (typeof Buffer !== 'undefined') {
+    return Uint8Array.from(Buffer.from(clean, 'base64'));
+  }
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+export function ensurePlayableWavBase64(
+  base64Data: string,
+  mimeType = ''
+): { base64: string; mimeType: string } {
+  const cleanB64 = String(base64Data || '').replace(/\s+/g, '');
+  const cleanMime = String(mimeType || '').trim().toLowerCase();
+  if (!cleanB64) {
+    return { base64: '', mimeType: cleanMime || 'audio/wav' };
+  }
+
+  // Compressed or already RIFF/WAV
+  if (
+    cleanB64.startsWith('UklGR') ||
+    /(?:audio\/wav|audio\/x-wav|audio\/mp3|audio\/mpeg|audio\/ogg|audio\/webm|audio\/aac|audio\/flac)/.test(cleanMime)
+  ) {
+    return { base64: cleanB64, mimeType: cleanMime || 'audio/wav' };
+  }
+
+  // Headerless raw PCM (audio/L16;codec=pcm;rate=24000, audio/pcm, or empty mime) -> prepend 44-byte RIFF/WAVE header
+  const pcmBytes = decodeBase64ToBytes(cleanB64);
+  const sampleRate = parsePcmSampleRate(cleanMime);
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const wav = new Uint8Array(44 + pcmBytes.length);
+  const view = new DataView(wav.buffer);
+
+  // "RIFF"
+  view.setUint8(0, 0x52); view.setUint8(1, 0x49); view.setUint8(2, 0x46); view.setUint8(3, 0x46);
+  view.setUint32(4, 36 + pcmBytes.length, true);
+  // "WAVE"
+  view.setUint8(8, 0x57); view.setUint8(9, 0x41); view.setUint8(10, 0x56); view.setUint8(11, 0x45);
+  // "fmt "
+  view.setUint8(12, 0x66); view.setUint8(13, 0x6d); view.setUint8(14, 0x74); view.setUint8(15, 0x20);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  // "data"
+  view.setUint8(36, 0x64); view.setUint8(37, 0x61); view.setUint8(38, 0x74); view.setUint8(39, 0x61);
+  view.setUint32(40, pcmBytes.length, true);
+  wav.set(pcmBytes, 44);
+
+  return {
+    base64: encodeBytesToBase64(wav),
+    mimeType: 'audio/wav'
+  };
+}
+
+export function extractAudioPartFromGeminiResponse(
+  res: any
+): { data: string; mimeType: string } | null {
+  const candidates = Array.isArray(res?.candidates) ? res.candidates : [];
+  for (const cand of candidates) {
+    const parts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+    for (const part of parts) {
+      const inline = part?.inlineData || part?.inline_data;
+      if (inline?.data && typeof inline.data === 'string' && inline.data.trim()) {
+        return {
+          data: inline.data.trim(),
+          mimeType: String(inline.mimeType || inline.mime_type || 'audio/wav').trim()
+        };
+      }
+    }
+  }
+  return null;
+}
+
+export function buildTtsRequestBody(
+  modelId: string,
+  text: string,
+  opts: {
+    voiceName?: string;
+    stylePrompt?: string;
+    includeSpeechMetadata?: boolean;
+  } = {}
+): Record<string, any> {
+  const cleanModel = String(modelId || '').toLowerCase();
+  const voiceName = String(opts.voiceName || 'Kore').trim() || 'Kore';
+  const stylePrompt = String(opts.stylePrompt || '').trim();
+  const includeMeta = opts.includeSpeechMetadata !== false && !cleanModel.startsWith('gemini-2.5-');
+
+  const part: Record<string, any> = {
+    text: String(text || '').slice(0, 6000)
+  };
+  if (includeMeta) {
+    part.speechMetadata = {
+      style: stylePrompt || 'Natural, warm, articulate and engaging narrator'
+    };
+  } else if (stylePrompt) {
+    part.text = `[Voice direction: ${stylePrompt}]\n\n${part.text}`;
+  }
+
+  return {
+    contents: [{ role: 'user', parts: [part] }],
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName }
+        }
+      }
+    }
+  };
+}
+
+export function rankBrowserSpeechVoices<T extends { name?: string; lang?: string; localService?: boolean }>(
+  voices: T[],
+  preferredLang = 'en'
+): T[] {
+  const list = Array.isArray(voices) ? voices.slice() : [];
+  const langPrefix = String(preferredLang || 'en').toLowerCase().split(/[-_]/)[0];
+
+  const scoreVoice = (v: T): number => {
+    const name = String(v?.name || '').toLowerCase();
+    const lang = String(v?.lang || '').toLowerCase();
+    let score = 0;
+    if (/natural|online|neural|wavenet|studio|aria|jenny|guy|enhanced|premium/.test(name)) score += 50;
+    if (/google/.test(name)) score += 35;
+    if (v?.localService === false) score += 15;
+    if (lang.startsWith(langPrefix)) score += 20;
+    if (/microsoft\s+(?:david|zira|mark|hazel|george|susan|heera|ravi|sabina|hortense)|espeak|festival|desktop/.test(name)) {
+      score -= 45;
+    }
+    return score;
+  };
+
+  return list.sort((a, b) => {
+    const diff = scoreVoice(b) - scoreVoice(a);
+    if (diff !== 0) return diff;
+    return String(a?.name || '').localeCompare(String(b?.name || ''));
+  });
+}
+
+export interface CustomVoiceProfile {
+  id: string;
+  name: string;
+  baseVoiceName: string;
+  stylePrompt: string;
+}
+
+export function normalizeCustomVoiceProfiles(list: unknown): CustomVoiceProfile[] {
+  if (!Array.isArray(list)) return [];
+  const out: CustomVoiceProfile[] = [];
+  const seen = new Set<string>();
+  const validBases = ['Kore', 'Puck', 'Zephyr', 'Fenrir', 'Charon'];
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, any>;
+    const name = String(rec.name || '').trim().slice(0, 48);
+    const stylePrompt = String(rec.stylePrompt || rec.prompt || '').trim().slice(0, 260);
+    if (!name || !stylePrompt) continue;
+    const rawBase = String(rec.baseVoiceName || 'Kore').trim();
+    const baseVoiceName = validBases.includes(rawBase) ? rawBase : 'Kore';
+    const rawId = String(rec.id || '').trim();
+    const slug = rawId.startsWith('design:')
+      ? rawId
+      : 'design:' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push({ id: slug, name, baseVoiceName, stylePrompt });
+  }
+  return out.slice(0, 20);
+}
+
+// --- FOLLOW-UP CHAT DELETION HELPERS ---
+
+export function deleteFollowUpTurnAtIndex(turns: any[], idx: number): NormalizedFollowUpTurn[] {
+  const normList = normalizeFollowUpTurnsList(turns);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= normList.length) {
+    return normList;
+  }
+  return [...normList.slice(0, idx), ...normList.slice(idx + 1)];
+}
+
+export function clearFollowUpTurns(): NormalizedFollowUpTurn[] {
+  return [];
+}
+
+// --- TRANSLATE & TRANSLATED TRANSCRIPT PROMPTS ---
+
+export function buildTranslatePrompt(
+  text: string,
+  targetLanguage: string,
+  mode: 'summary' | 'transcript' = 'summary'
+): string {
+  const lang = normalizeOutputLanguage(targetLanguage);
+  const clipped = String(text || '').slice(0, 60000);
+  if (mode === 'transcript') {
+    return buildTranslatedTranscriptPrompt(clipped, lang);
+  }
+  return `Translate the following YouTube video summary accurately into ${lang}.
+Preserve all Markdown headings, bullet lists, [MM:SS] / [H:MM:SS] timestamps, URLs, and [[FRAME ...]] / [[IMG ...]] / [[GEN ...]] / [[IMAGE ...]] visual markers exactly as formatted.
+Do not add commentary or omit sections.
+
+TEXT TO TRANSLATE:
+"""
+${clipped}
+"""`;
+}
+
+export function buildTranslatedTranscriptPrompt(
+  transcriptText: string,
+  targetLanguage: string
+): string {
+  const lang = normalizeOutputLanguage(targetLanguage);
+  const clipped = String(transcriptText || '').slice(0, 60000);
+  return `Translate every spoken line in this YouTube transcript faithfully into ${lang}.
+Preserve every [MM:SS] or [H:MM:SS] timestamp prefix and speaker label verbatim at the start of each line.
+Keep natural meaning and tone; do not summarize or skip lines.
+
+TRANSCRIPT TO TRANSLATE:
+"""
+${clipped}
+"""`;
+}
+
+export function buildLiveTranslateSetupPayload(targetLanguage: string): Record<string, any> {
+  const lang = normalizeOutputLanguage(targetLanguage);
+  return {
+    setup: {
+      model: 'models/gemini-3.5-live-translate-preview',
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Kore' }
+          }
+        }
+      },
+      outputAudioTranscription: {},
+      systemInstruction: {
+        parts: [
+          {
+            text: `Translate all incoming speech accurately and naturally into ${lang}. Output only the translated speech.`
+          }
+        ]
+      }
+    }
+  };
+}
+
+// --- REAL-TIME LIVE CONVERSATION PAYLOAD ---
+
+export function buildLiveFollowUpSetupPayload(
+  modelId: string,
+  opts: {
+    systemInstruction?: string;
+    voiceName?: string;
+    thinkingLevel?: string;
+  } = {}
+): Record<string, any> {
+  const cleanModel = String(modelId || FREE_LIVE_MODELS[0]).replace(/^models\//, '').trim();
+  const isExtendedThinking = cleanModel.includes('extended-thinking');
+  const genConfig: Record<string, any> = {
+    responseModalities: ['AUDIO'],
+    speechConfig: {
+      voiceConfig: {
+        prebuiltVoiceConfig: { voiceName: String(opts.voiceName || 'Kore').trim() || 'Kore' }
+      }
+    }
+  };
+  if (isExtendedThinking) {
+    genConfig.thinkingConfig = {
+      thinkingLevel: String(opts.thinkingLevel || 'medium').trim() || 'medium'
+    };
+  }
+  return {
+    setup: {
+      model: `models/${cleanModel}`,
+      generationConfig: genConfig,
+      outputAudioTranscription: {},
+      inputAudioTranscription: {},
+      systemInstruction: {
+        parts: [
+          {
+            text:
+              String(opts.systemInstruction || '').trim() ||
+              'You are having a concise, factual real-time voice conversation about a YouTube video. Cite timestamps [MM:SS] when helpful and skip sponsor segments.'
+          }
+        ]
+      }
+    }
+  };
+}
+
+// --- GEMINI-DECISION-1 PROCESS COORDINATOR ---
+
+export function buildDecisionRequestBody(
+  task: 'summary' | 'translation' | 'tts' | 'followup' | 'factcheck',
+  candidates: string[],
+  criteria: Record<string, string | number | boolean> = {}
+): Record<string, any> {
+  const cleanCandidates = Array.from(
+    new Set((Array.isArray(candidates) ? candidates : []).map((c) => String(c || '').trim()).filter(Boolean))
+  );
+  // Sort criteria keys alphabetically (lexicographical ASCII) for Decisions API schema conformance
+  const sortedKeys = Object.keys(criteria || {})
+    .map((k) => k.replace(/[^a-zA-Z0-9_.-]/g, '_'))
+    .filter(Boolean)
+    .sort();
+  const normalizedCriteria: Record<string, string> = {};
+  for (const k of sortedKeys) {
+    normalizedCriteria[k] = String((criteria as Record<string, any>)[k]);
+  }
+
+  return {
+    model: DECISION_COORDINATOR_MODEL,
+    questions: {
+      route: {
+        type: 'CHOICE',
+        prompt: `Select the best available free Gemini model candidate for task "${task}" given runtime constraints.`,
+        choices: cleanCandidates.length > 0 ? cleanCandidates : [...FREE_TEXT_MODELS],
+        criteria: normalizedCriteria
+      }
+    }
+  };
+}
+
+export function parseDecisionChoice(res: any, candidates: string[]): string | null {
+  const validSet = new Set((Array.isArray(candidates) ? candidates : []).map((c) => String(c || '').trim()));
+  const rawChoice =
+    res?.answers?.route?.choice ??
+    res?.answers?.route?.value ??
+    res?.decisions?.[0]?.answer ??
+    res?.choice ??
+    res?.selected ??
+    '';
+  const picked = String(rawChoice || '').replace(/^models\//, '').trim();
+  if (picked && (validSet.size === 0 || validSet.has(picked))) {
+    return picked;
+  }
+  return candidates[0] || null;
+}
+
+export type DeArrowComparisonVerdict = 'SAME_FORMATTED_COPY' | 'DISTINCT_DEARROW_TITLE';
+
+export const DEARROW_COMPARISON_CHOICES: DeArrowComparisonVerdict[] = [
+  'SAME_FORMATTED_COPY',
+  'DISTINCT_DEARROW_TITLE'
+];
+
+export function normalizeTitleForComparison(title: string): string {
+  const withoutEmoji = cleanDeArrowEmojis(String(title || ''));
+  const withoutMarkers = cleanDeArrowUnformattedTitle(withoutEmoji);
+  return withoutMarkers
+    .replace(/[“”„‟]/g, '"')
+    .replace(/[‘’‚‛]/g, "'")
+    .replace(/['"`]/g, '')
+    .replace(/[!?,.:;~—–\-_|/\\()[\]{}<>*#@$%^&+=]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function isDeArrowTitleSameAsOriginal(
+  originalTitle: string,
+  dearrowTitle: string
+): boolean {
+  const rawOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
+  const rawDa = String(dearrowTitle || '').replace(/\s+/g, ' ').trim();
+  if (!rawOrig || !rawDa) return false;
+  if (rawOrig.toLowerCase() === rawDa.toLowerCase()) return true;
+  const normOrig = normalizeTitleForComparison(rawOrig);
+  const normDa = normalizeTitleForComparison(rawDa);
+  if (!normOrig || !normDa) return false;
+  if (normOrig === normDa) return true;
+  const autoFormattedOrig = normalizeTitleForComparison(
+    formatDeArrowTitle(rawOrig, { formatMode: 'sentence', cleanEmojis: true })
+  );
+  if (autoFormattedOrig && autoFormattedOrig === normDa) return true;
+  return false;
+}
+
+export function buildDeArrowComparisonDecisionBody(
+  originalTitle: string,
+  dearrowTitle: string,
+  criteria: Record<string, string | number | boolean> = {}
+): Record<string, any> {
+  const rawOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
+  const rawDa = String(dearrowTitle || '').replace(/\s+/g, ' ').trim();
+  const mergedCriteria: Record<string, string | number | boolean> = {
+    ...(criteria || {}),
+    dearrow_title: rawDa.slice(0, 220),
+    normalized_match: String(isDeArrowTitleSameAsOriginal(rawOrig, rawDa)),
+    original_title: rawOrig.slice(0, 220)
+  };
+  const sortedKeys = Object.keys(mergedCriteria)
+    .map((k) => k.replace(/[^a-zA-Z0-9_.-]/g, '_'))
+    .filter(Boolean)
+    .sort();
+  const normalizedCriteria: Record<string, string> = {};
+  for (const k of sortedKeys) {
+    normalizedCriteria[k] = String(mergedCriteria[k]);
+  }
+
+  return {
+    model: DECISION_COORDINATOR_MODEL,
+    questions: {
+      dearrow_comparison: {
+        type: 'CHOICE',
+        prompt: `Compare Original YouTube title ("${rawOrig}") vs DeArrow title ("${rawDa}"). Choose SAME_FORMATTED_COPY if DeArrow only changed capitalization, punctuation, or emojis while keeping essentially the same wording; choose DISTINCT_DEARROW_TITLE if DeArrow provides genuinely distinct non-clickbait replacement wording.`,
+        choices: [...DEARROW_COMPARISON_CHOICES],
+        criteria: normalizedCriteria
+      }
+    }
+  };
+}
+
+export function parseDeArrowComparisonChoice(
+  res: any,
+  originalTitle = '',
+  dearrowTitle = ''
+): DeArrowComparisonVerdict {
+  const rawChoice =
+    res?.answers?.dearrow_comparison?.choice ??
+    res?.answers?.dearrow_comparison?.value ??
+    res?.answers?.route?.choice ??
+    res?.answers?.route?.value ??
+    res?.decisions?.[0]?.answer ??
+    res?.choice ??
+    res?.selected ??
+    '';
+  const normalized = String(rawChoice || '').trim().toUpperCase();
+  if (normalized === 'SAME_FORMATTED_COPY' || normalized === 'DISTINCT_DEARROW_TITLE') {
+    return normalized as DeArrowComparisonVerdict;
+  }
+  return isDeArrowTitleSameAsOriginal(originalTitle, dearrowTitle)
+    ? 'SAME_FORMATTED_COPY'
+    : 'DISTINCT_DEARROW_TITLE';
+}
+
+// --- DEARROW TITLE FORMATTING & DOM DETECTION (ADAPTED FROM ajayyy/DeArrow) ---
+
+const DEARROW_TITLE_LOWER_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'but', 'or', 'nor', 'for', 'yet', 'so',
+  'as', 'at', 'by', 'in', 'of', 'on', 'per', 'to', 'via', 'vs', 'v'
+]);
+
+const DEARROW_ACRONYM_ALLOW_SINGLE = new Set(['A', 'I']);
+
+export function cleanDeArrowEmojis(title: string): string {
+  const raw = String(title || '');
+  if (!raw.trim()) return '';
+  try {
+    const cleaned = raw
+      .replace(/\s+(?=\p{Extended_Pictographic}|☆)(?=[^🅰🆎🅱🆑🅾])\S(?:\uFE0F?\uFE0E?\p{Emoji_Modifier}?\u200D?)+(?=\s|$)/gu, ' ')
+      .replace(/(?=\p{Extended_Pictographic}|☆)(?=[^🅰🆎🅱🆑🅾])\S(?:\uFE0F?\uFE0E?\p{Emoji_Modifier}?\u200D?)*/gu, '')
+      .replace(/[\uFE0E\uFE0F\u200D]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return cleaned.length > 0 ? cleaned : raw.trim();
+  } catch {
+    return raw.replace(/\s+/g, ' ').trim();
+  }
+}
+
+export function cleanDeArrowUnformattedTitle(title: string): string {
+  return String(title || '')
+    .replace(/(^|\s)>(\S)/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isDeArrowStrictAcronym(word: string): boolean {
+  return /^[^\p{L}]*(\S\.)+(\S)?$/u.test(word);
+}
+
+function isDeArrowCompoundAcronym(word: string): boolean {
+  const core = word.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, '');
+  if (!core) return false;
+  if (isDeArrowStrictAcronym(core)) return true;
+  if (/^[A-Z]{2,5}(?:[-/][A-Z0-9]{1,5})+$/.test(core)) return true;
+  if (/^[A-Z0-9]{2,5}[-/]\d+[A-Za-z]?$/.test(core)) return true;
+  if (/^(?:JWST|NASA|RISC|ARM|CPU|GPU|API|SDK|LLM|RAG|TTS|FPS|DNA|RNA|CLI|HTML|CSS|JSON|SQL|USB|LED|OLED|HDMI|NVME|PCIe|GPT|HTTP|HTTPS|WiFi)$/i.test(core)) {
+    return core === core.toUpperCase() || /^(?:PCIe|WiFi)$/.test(core);
+  }
+  return core.length >= 2 && core.length <= 4 && /^[A-Z0-9]+$/.test(core) && /[A-Z]/.test(core);
+}
+
+export function cleanDeArrowPunctuation(title: string): string {
+  let trimmed = String(title || '').replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+  const words = trimmed.split(' ');
+  const lastWord = words[words.length - 1] || '';
+  const keepLast =
+    isDeArrowStrictAcronym(lastWord) && lastWord.endsWith('.');
+  if (!keepLast) {
+    let qCount = 0;
+    let cutIdx = trimmed.length - 1;
+    while (cutIdx >= 0) {
+      const ch = trimmed[cutIdx];
+      if (ch === '?') {
+        qCount++;
+        cutIdx--;
+      } else if (ch === '!' || ch === '.' || ch === ' ') {
+        cutIdx--;
+      } else {
+        break;
+      }
+    }
+    trimmed = trimmed.slice(0, cutIdx + 1).trim();
+    if (qCount > 0 && trimmed) {
+      trimmed += '?';
+    }
+  }
+  // Clean mid-title exclamation runs (`Word! Next` -> `Word. Next` or strip excess `!!`)
+  const outWords = trimmed
+    .split(' ')
+    .map((w, idx, arr) => {
+      if (idx === arr.length - 1) return w;
+      if (/!{2,}$/.test(w) || (idx < arr.length - 1 && /!$/.test(w) && !/^[-:;~—–|]$/.test(arr[idx + 1]))) {
+        return w.replace(/!+$/, '.');
+      }
+      return w;
+    })
+    .filter(Boolean);
+  return outWords.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+export function formatDeArrowTitle(
+  title: string,
+  options: {
+    cleanEmojis?: boolean;
+    formatMode?: 'original' | 'clean' | 'sentence' | 'title';
+  } = {}
+): string {
+  let out = String(title || '');
+  if (!out.trim()) return '';
+  if (options.cleanEmojis !== false) {
+    out = cleanDeArrowEmojis(out);
+  }
+  out = cleanDeArrowUnformattedTitle(out);
+  out = cleanDeArrowPunctuation(out);
+  if (!out) return '';
+
+  const mode = options.formatMode || 'clean';
+  const words = out.split(' ');
+  const multiAlphaWords = words.filter((w) => {
+    const letters = w.replace(/[^A-Za-z]/g, '');
+    return letters.length >= 3;
+  });
+  const allCapsWords = multiAlphaWords.filter((w) => {
+    const core = w.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+    return core === core.toUpperCase() && !isDeArrowCompoundAcronym(w);
+  });
+  const isMostlyShouting =
+    multiAlphaWords.length >= 2 && allCapsWords.length / multiAlphaWords.length >= 0.5;
+
+  if (mode === 'original' || (mode === 'clean' && !isMostlyShouting)) {
+    return out;
+  }
+
+  const effectiveMode = mode === 'clean' ? 'sentence' : mode;
+  const formatted = words.map((word, idx) => {
+    if (DEARROW_ACRONYM_ALLOW_SINGLE.has(word)) return word;
+    if (isDeArrowCompoundAcronym(word)) return word;
+    const isStart = idx === 0 || /^[-:;~—–|]$/.test(words[idx - 1]) || /[:?.!]$/.test(words[idx - 1]);
+    const isEnd = idx === words.length - 1;
+    const lowerCore = word.toLowerCase();
+    if (effectiveMode === 'title') {
+      if (!isStart && !isEnd && DEARROW_TITLE_LOWER_WORDS.has(lowerCore)) {
+        return lowerCore;
+      }
+      return word.replace(/[A-Za-z][A-Za-z']*/, (m) => m.charAt(0).toUpperCase() + m.slice(1).toLowerCase());
+    }
+    // sentence mode
+    if (isStart) {
+      return word.replace(/[A-Za-z][A-Za-z']*/, (m) => m.charAt(0).toUpperCase() + m.slice(1).toLowerCase());
+    }
+    // Preserve intentional mixed/capitalized single words unless shouting
+    if (!isMostlyShouting && /^[A-Z][a-z]/.test(word)) {
+      return word;
+    }
+    return lowerCore;
+  });
+
+  return formatted.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+export interface DeArrowDomSnapshot {
+  hasCbCustomTitle: boolean;
+  cbCustomTitleText: string;
+  cbCustomTitleHidden: boolean;
+  originalTitleText: string;
+  originalTitleHidden: boolean;
+  hasTitleButtonContainer: boolean;
+  hasShowOriginalButton: boolean;
+  hasOriginalShownClass: boolean;
+  hasAutoFormatClass?: boolean;
+  hasCasualClass?: boolean;
+  showOriginalTitleAttr?: string;
+  explicitDeArrowTitleAttr?: string;
+  hasExplicitDeArrowAttr?: boolean;
+  ytaisDearrowDataset?: boolean;
+}
+
+export interface DeArrowDomClassification {
+  hasDeArrowTitle: boolean;
+  reason:
+    | 'custom_title_active'
+    | 'custom_title_toggled_original'
+    | 'explicit_attr'
+    | 'legacy_button_marker'
+    | 'thumbnail_only_empty_custom'
+    | 'thumbnail_only_formatted_marker'
+    | 'none';
+  isShowingOriginalOverlay: boolean;
+  detectedDeArrowTitle: string;
+  detectedOriginalTitle: string;
+}
+
+export function classifyDeArrowDomState(snapshot: DeArrowDomSnapshot): DeArrowDomClassification {
+  const norm = (s: unknown) => String(s || '').replace(/\s+/g, ' ').trim();
+  const customTxt = norm(snapshot?.cbCustomTitleText);
+  const origTxt = norm(snapshot?.originalTitleText);
+  const explicitAttr = norm(snapshot?.explicitDeArrowTitleAttr);
+  const showOrigTitleLower = norm(snapshot?.showOriginalTitleAttr).toLowerCase();
+  const isShowFormattedAttr = showOrigTitleLower.includes('show formatted');
+
+  if (explicitAttr && explicitAttr.toLowerCase() !== 'true') {
+    return {
+      hasDeArrowTitle: true,
+      reason: 'explicit_attr',
+      isShowingOriginalOverlay: Boolean(snapshot?.hasOriginalShownClass),
+      detectedDeArrowTitle: explicitAttr,
+      detectedOriginalTitle: origTxt
+    };
+  }
+
+  if (snapshot?.hasCbCustomTitle) {
+    if (!snapshot.cbCustomTitleHidden && customTxt.length > 0) {
+      return {
+        hasDeArrowTitle: true,
+        reason: 'custom_title_active',
+        isShowingOriginalOverlay: false,
+        detectedDeArrowTitle: customTxt,
+        detectedOriginalTitle: origTxt
+      };
+    }
+
+    // Real DeArrow sets `.cbCustomTitle { display: none }` in TWO distinct cases:
+    // 1. User clicked "Show Original Details": `.cbCustomTitle` keeps non-empty custom text differing from original
+    // 2. Thumbnail-only video (`showOriginalTitle()` in DeArrow): `.cbCustomTitle` is an EMPTY shallow clone
+    if (
+      customTxt.length > 0 &&
+      (!origTxt || customTxt.toLowerCase() !== origTxt.toLowerCase()) &&
+      !isShowFormattedAttr
+    ) {
+      return {
+        hasDeArrowTitle: true,
+        reason: 'custom_title_toggled_original',
+        isShowingOriginalOverlay: Boolean(snapshot.hasOriginalShownClass || !snapshot.originalTitleHidden),
+        detectedDeArrowTitle: customTxt,
+        detectedOriginalTitle: origTxt
+      };
+    }
+
+    return {
+      hasDeArrowTitle: false,
+      reason: 'thumbnail_only_empty_custom',
+      isShowingOriginalOverlay: false,
+      detectedDeArrowTitle: '',
+      detectedOriginalTitle: origTxt
+    };
+  }
+
+  if (snapshot?.hasTitleButtonContainer || snapshot?.hasShowOriginalButton) {
+    // When no `.cbCustomTitle` is present and DeArrow left `Show Formatted` + `.cbOriginalShown`,
+    // only thumbnail / auto-format placeholder was injected rather than a custom DeArrow title
+    if (snapshot.hasOriginalShownClass && isShowFormattedAttr && !snapshot.hasExplicitDeArrowAttr && !snapshot.ytaisDearrowDataset) {
+      return {
+        hasDeArrowTitle: false,
+        reason: 'thumbnail_only_formatted_marker',
+        isShowingOriginalOverlay: false,
+        detectedDeArrowTitle: '',
+        detectedOriginalTitle: origTxt
+      };
+    }
+
+    return {
+      hasDeArrowTitle: true,
+      reason: 'legacy_button_marker',
+      isShowingOriginalOverlay: Boolean(snapshot.hasOriginalShownClass),
+      detectedDeArrowTitle: origTxt,
+      detectedOriginalTitle: origTxt
+    };
+  }
+
+  if (snapshot?.hasExplicitDeArrowAttr || snapshot?.ytaisDearrowDataset) {
+    return {
+      hasDeArrowTitle: true,
+      reason: 'explicit_attr',
+      isShowingOriginalOverlay: Boolean(snapshot?.hasOriginalShownClass),
+      detectedDeArrowTitle: explicitAttr || origTxt,
+      detectedOriginalTitle: origTxt
+    };
+  }
+
+  return {
+    hasDeArrowTitle: false,
+    reason: 'none',
+    isShowingOriginalOverlay: false,
+    detectedDeArrowTitle: '',
+    detectedOriginalTitle: origTxt
+  };
+}
+
+// --- SETTINGS EXPORT & IMPORT HELPERS ---
+
+export const SETTINGS_EXPORT_FORMAT = 'yt-feed-summariser-settings';
+export const SETTINGS_EXPORT_VERSION = 1;
+
+export interface ExportedApiKeyEntry {
+  id: string;
+  name: string;
+  key: string;
+}
+
+export interface ImportedSummaryDefaults {
+  transcriptMode?: 'fast' | 'deep';
+  fc?: boolean;
+  autoFactCheck?: boolean;
+  src?: boolean;
+  img?: boolean;
+  gen?: boolean;
+  gsearch?: boolean;
+  gmaps?: boolean;
+  code?: boolean;
+  fallback?: boolean;
+  txFallback?: boolean;
+  think?: '' | 'low' | 'medium' | 'high';
+  mres?: '' | 'MEDIA_RESOLUTION_LOW' | 'MEDIA_RESOLUTION_MEDIUM' | 'MEDIA_RESOLUTION_HIGH';
+  retries?: number;
+  factModel?: string;
+  imgModel?: string;
+  imgAspect?: string;
+}
+
+export interface ExportableSettingsData {
+  appThemeMode?: AppThemeMode;
+  uiAccentColor?: string;
+  uiFormatting?: UiFormattingPrefs;
+  genFormatting?: GeneratedTextFormattingPrefs;
+  defaultReadabilityTheme?: 'system' | 'light' | 'sepia' | 'dark';
+  syncYouTubeTheme?: boolean;
+  defaultSummaryModel?: string;
+  defaultSummarySource?: 'video' | 'text';
+  summaryPersona?: SummaryPersona;
+  outputLanguage?: string;
+  autoStartSummary?: boolean;
+  decisionCoordinatorEnabled?: boolean;
+  translateModel?: string;
+  translateTargetLang?: string;
+  liveFollowUpModel?: string;
+  summaryDefaults?: ImportedSummaryDefaults;
+  altTitleMode?: AltTitleGenerationMode;
+  channelTitleRules?: Record<string, 'exempt' | 'force_ai'>;
+  defaultPodcastHostCount?: number;
+  defaultPodcastHosts?: PodcastHost[];
+  podcastSynthesisMode?: PodcastSynthesisMode;
+  defaultPodcastRate?: number;
+  continueAudioOnMinimize?: boolean;
+  followAlong?: boolean;
+  defaultSkipSilence?: boolean;
+  voiceInputEngine?: VoiceInputEngine;
+  transcribeModel?: string;
+  translatedTranscriptEnabled?: boolean;
+  selectedTtsModel?: string;
+  defaultTtsVoice?: string;
+  defaultTtsRate?: number;
+  defaultTtsPitch?: number;
+  defaultTtsVolume?: number;
+  customVoiceProfiles?: CustomVoiceProfile[];
+  showHistoryBottomTab?: boolean;
+  historyPageScope?: HistoryPageScope;
+  historyTabVisibility?: HistoryTabVisibility;
+  customModels?: string[];
+}
+
+export interface SettingsExportPayload {
+  format: typeof SETTINGS_EXPORT_FORMAT;
+  version: number;
+  exportedAt: string;
+  appVersion: string;
+  includesApiKeys: boolean;
+  settings: ExportableSettingsData;
+  apiKeys?: ExportedApiKeyEntry[];
+  lastKeyId?: string;
+}
+
+export type SettingsImportParseResult =
+  | {
+      ok: true;
+      formatVersion: number;
+      includesApiKeys: boolean;
+      hasApiKeys: boolean;
+      settings: ExportableSettingsData;
+      appliedKeys: string[];
+      apiKeys: ExportedApiKeyEntry[];
+      lastKeyId: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function stripUnsafeObjectKeys(input: unknown): unknown {
+  if (Array.isArray(input)) {
+    return input.map((item) => stripUnsafeObjectKeys(item));
+  }
+  if (!input || typeof input !== 'object') {
+    return input;
+  }
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(input as Record<string, unknown>)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
+    out[key] = stripUnsafeObjectKeys((input as Record<string, unknown>)[key]);
+  }
+  return out;
+}
+
+function clampFiniteNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof val === 'number' ? val : parseFloat(String(val ?? ''));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function normalizeExportedApiKeys(rawKeys: unknown): ExportedApiKeyEntry[] {
+  if (!Array.isArray(rawKeys)) return [];
+  const seenSecrets = new Set<string>();
+  const seenIds = new Set<string>();
+  const out: ExportedApiKeyEntry[] = [];
+  for (let i = 0; i < rawKeys.length; i++) {
+    const entry = rawKeys[i] as Record<string, unknown> | null | undefined;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const keySecret = typeof entry.key === 'string' ? entry.key.trim() : '';
+    if (!keySecret || seenSecrets.has(keySecret)) continue;
+    seenSecrets.add(keySecret);
+
+    const rawId = typeof entry.id === 'string' ? entry.id.trim().replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    let id = rawId || `k_imp_${out.length + 1}`;
+    while (seenIds.has(id)) {
+      id = `${id}_${out.length + 1}`;
+    }
+    seenIds.add(id);
+
+    const rawName = typeof entry.name === 'string' ? entry.name.trim() : '';
+    out.push({
+      id,
+      name: rawName.slice(0, 64) || `Key ${out.length + 1}`,
+      key: keySecret
+    });
+  }
+  return out;
+}
+
+function sanitizeImportedCustomModels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || clean.length > 100 || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+function sanitizeSummaryDefaultsObject(raw: unknown): ImportedSummaryDefaults | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  const out: ImportedSummaryDefaults = {};
+  if ('transcriptMode' in src) {
+    out.transcriptMode = src.transcriptMode === 'deep' ? 'deep' : 'fast';
+  }
+  const boolKeys = [
+    'fc',
+    'autoFactCheck',
+    'src',
+    'img',
+    'gen',
+    'gsearch',
+    'gmaps',
+    'code',
+    'fallback',
+    'txFallback'
+  ] as const;
+  for (const k of boolKeys) {
+    if (k in src && typeof src[k] === 'boolean') {
+      out[k] = src[k] as boolean;
+    }
+  }
+  if ('think' in src) {
+    const t = String(src.think || '');
+    out.think = t === 'low' || t === 'medium' || t === 'high' ? t : '';
+  }
+  if ('mres' in src) {
+    const m = String(src.mres || '');
+    out.mres =
+      m === 'MEDIA_RESOLUTION_LOW' || m === 'MEDIA_RESOLUTION_MEDIUM' || m === 'MEDIA_RESOLUTION_HIGH'
+        ? m
+        : '';
+  }
+  if ('retries' in src) {
+    out.retries = Math.round(clampFiniteNumber(src.retries, 0, 5, 2));
+  }
+  if ('factModel' in src && typeof src.factModel === 'string') {
+    const fm = src.factModel.trim();
+    out.factModel = !fm || (FREE_FACT_CHECK_MODELS as readonly string[]).includes(fm) ? fm : '';
+  }
+  if ('imgModel' in src) {
+    out.imgModel = FREE_IMAGE_MODELS[0];
+  }
+  if ('imgAspect' in src && typeof src.imgAspect === 'string') {
+    const asp = src.imgAspect.trim();
+    out.imgAspect = ['', '16:9', '1:1', '4:3', '9:16'].includes(asp) ? asp : '';
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeSettingsObject(
+  rawSettings: Record<string, unknown>,
+  options?: { partial?: boolean }
+): { settings: ExportableSettingsData; appliedKeys: string[] } {
+  const partial = Boolean(options?.partial);
+  const src = rawSettings || {};
+  const has = (k: string) => !partial || Object.prototype.hasOwnProperty.call(src, k);
+  const out: ExportableSettingsData = {};
+  const appliedKeys: string[] = [];
+  const customModelsList = has('customModels') ? sanitizeImportedCustomModels(src.customModels) : [];
+
+  if (has('appThemeMode')) {
+    out.appThemeMode = normalizeAppThemeMode(src.appThemeMode);
+    appliedKeys.push('appThemeMode');
+  }
+  if (has('uiAccentColor')) {
+    out.uiAccentColor = normalizeAccentColorHex(src.uiAccentColor);
+    appliedKeys.push('uiAccentColor');
+  }
+  if (has('uiFormatting')) {
+    out.uiFormatting = normalizeUiFormattingPrefs(src.uiFormatting);
+    appliedKeys.push('uiFormatting');
+  }
+  if (has('genFormatting')) {
+    out.genFormatting = normalizeGeneratedTextPrefs(src.genFormatting);
+    appliedKeys.push('genFormatting');
+  }
+  if (has('defaultReadabilityTheme')) {
+    const rt = String(src.defaultReadabilityTheme || '').toLowerCase();
+    out.defaultReadabilityTheme =
+      rt === 'light' || rt === 'sepia' || rt === 'dark' ? rt : 'system';
+    appliedKeys.push('defaultReadabilityTheme');
+  }
+  if (has('syncYouTubeTheme')) {
+    out.syncYouTubeTheme = src.syncYouTubeTheme !== false;
+    appliedKeys.push('syncYouTubeTheme');
+  }
+
+  if (has('customModels')) {
+    out.customModels = customModelsList;
+    appliedKeys.push('customModels');
+  }
+  if (has('defaultSummaryModel')) {
+    const rawMod = typeof src.defaultSummaryModel === 'string' ? src.defaultSummaryModel.trim() : '';
+    const isAllowedBuiltin =
+      rawMod === 'Ask' || (FREE_TEXT_MODELS as readonly string[]).includes(rawMod);
+    const isCustom = rawMod && customModelsList.includes(rawMod);
+    out.defaultSummaryModel = isAllowedBuiltin || isCustom ? rawMod : FREE_TEXT_MODELS[0];
+    appliedKeys.push('defaultSummaryModel');
+  }
+  if (has('defaultSummarySource')) {
+    out.defaultSummarySource = src.defaultSummarySource === 'text' ? 'text' : 'video';
+    appliedKeys.push('defaultSummarySource');
+  }
+  if (has('summaryPersona')) {
+    out.summaryPersona = normalizeSummaryPersona(src.summaryPersona);
+    appliedKeys.push('summaryPersona');
+  }
+  if (has('outputLanguage')) {
+    out.outputLanguage = normalizeOutputLanguage(src.outputLanguage || 'English');
+    appliedKeys.push('outputLanguage');
+  }
+  if (has('autoStartSummary')) {
+    out.autoStartSummary = Boolean(src.autoStartSummary);
+    appliedKeys.push('autoStartSummary');
+  }
+  if (has('decisionCoordinatorEnabled')) {
+    out.decisionCoordinatorEnabled = src.decisionCoordinatorEnabled !== false;
+    appliedKeys.push('decisionCoordinatorEnabled');
+  }
+  if (has('translateModel')) {
+    const tm = typeof src.translateModel === 'string' ? src.translateModel.trim() : '';
+    out.translateModel = (FREE_TRANSLATE_MODELS as readonly string[]).includes(tm)
+      ? tm
+      : FREE_TRANSLATE_MODELS[0];
+    appliedKeys.push('translateModel');
+  }
+  if (has('translateTargetLang')) {
+    out.translateTargetLang = normalizeOutputLanguage(src.translateTargetLang || 'Spanish');
+    appliedKeys.push('translateTargetLang');
+  }
+  if (has('liveFollowUpModel')) {
+    const lm = typeof src.liveFollowUpModel === 'string' ? src.liveFollowUpModel.trim() : '';
+    out.liveFollowUpModel = (FREE_LIVE_MODELS as readonly string[]).includes(lm)
+      ? lm
+      : FREE_LIVE_MODELS[0];
+    appliedKeys.push('liveFollowUpModel');
+  }
+  if (has('summaryDefaults')) {
+    const sd = sanitizeSummaryDefaultsObject(src.summaryDefaults);
+    if (sd) {
+      out.summaryDefaults = sd;
+      appliedKeys.push('summaryDefaults');
+    }
+  }
+
+  if (has('altTitleMode')) {
+    out.altTitleMode = normalizeAltTitleMode(src.altTitleMode);
+    appliedKeys.push('altTitleMode');
+  }
+  if (has('channelTitleRules')) {
+    out.channelTitleRules = normalizeChannelTitleRules(src.channelTitleRules);
+    appliedKeys.push('channelTitleRules');
+  }
+
+  const hostCount = has('defaultPodcastHostCount')
+    ? normalizePodcastHostCount(src.defaultPodcastHostCount)
+    : undefined;
+  if (hostCount !== undefined) {
+    out.defaultPodcastHostCount = hostCount;
+    appliedKeys.push('defaultPodcastHostCount');
+  }
+  if (has('defaultPodcastHosts')) {
+    const cnt = hostCount ?? (Array.isArray(src.defaultPodcastHosts) ? normalizePodcastHostCount(src.defaultPodcastHosts.length) : 2);
+    out.defaultPodcastHosts = buildDefaultPodcastHosts(cnt, src.defaultPodcastHosts as Array<Partial<PodcastHost>>);
+    appliedKeys.push('defaultPodcastHosts');
+  }
+  if (has('podcastSynthesisMode')) {
+    out.podcastSynthesisMode = normalizePodcastSynthesisMode(src.podcastSynthesisMode);
+    appliedKeys.push('podcastSynthesisMode');
+  }
+  if (has('defaultPodcastRate')) {
+    out.defaultPodcastRate = Math.round(clampFiniteNumber(src.defaultPodcastRate, 0.75, 2.0, 1.0) * 100) / 100;
+    appliedKeys.push('defaultPodcastRate');
+  }
+  if (has('continueAudioOnMinimize')) {
+    out.continueAudioOnMinimize = normalizeContinueAudioOnMinimize(src.continueAudioOnMinimize);
+    appliedKeys.push('continueAudioOnMinimize');
+  }
+
+  if (has('followAlong')) {
+    out.followAlong = src.followAlong !== false;
+    appliedKeys.push('followAlong');
+  }
+  if (has('defaultSkipSilence')) {
+    out.defaultSkipSilence = src.defaultSkipSilence !== false;
+    appliedKeys.push('defaultSkipSilence');
+  }
+  if (has('voiceInputEngine')) {
+    out.voiceInputEngine = normalizeVoiceInputEngine(src.voiceInputEngine);
+    appliedKeys.push('voiceInputEngine');
+  }
+  if (has('transcribeModel')) {
+    const trm = typeof src.transcribeModel === 'string' ? src.transcribeModel.trim() : '';
+    out.transcribeModel = (FREE_TRANSCRIBE_MODELS as readonly string[]).includes(trm)
+      ? trm
+      : FREE_TRANSCRIBE_MODELS[0];
+    appliedKeys.push('transcribeModel');
+  }
+  if (has('translatedTranscriptEnabled')) {
+    out.translatedTranscriptEnabled = src.translatedTranscriptEnabled === true;
+    appliedKeys.push('translatedTranscriptEnabled');
+  }
+  if (has('selectedTtsModel')) {
+    const ttsm = typeof src.selectedTtsModel === 'string' ? src.selectedTtsModel.trim() : '';
+    out.selectedTtsModel = (FREE_TTS_MODELS as readonly string[]).includes(ttsm)
+      ? ttsm
+      : FREE_TTS_MODELS[0];
+    appliedKeys.push('selectedTtsModel');
+  }
+  if (has('defaultTtsVoice')) {
+    const v = typeof src.defaultTtsVoice === 'string' ? src.defaultTtsVoice.trim() : '';
+    out.defaultTtsVoice = v || 'ai:Kore';
+    appliedKeys.push('defaultTtsVoice');
+  }
+  if (has('defaultTtsRate')) {
+    out.defaultTtsRate = Math.round(clampFiniteNumber(src.defaultTtsRate, 0.5, 2.0, 1.0) * 100) / 100;
+    appliedKeys.push('defaultTtsRate');
+  }
+  if (has('defaultTtsPitch')) {
+    out.defaultTtsPitch = clampPitch(src.defaultTtsPitch);
+    appliedKeys.push('defaultTtsPitch');
+  }
+  if (has('defaultTtsVolume')) {
+    out.defaultTtsVolume = Math.round(clampFiniteNumber(src.defaultTtsVolume, 0, 1, 1.0) * 100) / 100;
+    appliedKeys.push('defaultTtsVolume');
+  }
+  if (has('customVoiceProfiles')) {
+    out.customVoiceProfiles = normalizeCustomVoiceProfiles(src.customVoiceProfiles);
+    appliedKeys.push('customVoiceProfiles');
+  }
+
+  if (has('showHistoryBottomTab')) {
+    out.showHistoryBottomTab = src.showHistoryBottomTab !== false;
+    appliedKeys.push('showHistoryBottomTab');
+  }
+  if (has('historyPageScope')) {
+    out.historyPageScope = normalizeHistoryPageScope(src.historyPageScope);
+    appliedKeys.push('historyPageScope');
+  }
+  if (has('historyTabVisibility')) {
+    out.historyTabVisibility = normalizeHistoryTabVisibility(src.historyTabVisibility);
+    appliedKeys.push('historyTabVisibility');
+  }
+
+  return { settings: out, appliedKeys };
+}
+
+export function buildSettingsExportPayload(
+  settingsInput: ExportableSettingsData & {
+    apiKeys?: ExportedApiKeyEntry[];
+    lastKeyId?: string;
+  },
+  options?: {
+    includeApiKeys?: boolean;
+    exportedAt?: string;
+    appVersion?: string;
+  }
+): SettingsExportPayload {
+  const includeKeys = Boolean(options?.includeApiKeys);
+  const safeInput = (stripUnsafeObjectKeys(settingsInput || {}) || {}) as Record<string, unknown>;
+  const { settings } = sanitizeSettingsObject(safeInput, { partial: false });
+
+  const payload: SettingsExportPayload = {
+    format: SETTINGS_EXPORT_FORMAT,
+    version: SETTINGS_EXPORT_VERSION,
+    exportedAt: options?.exportedAt || new Date().toISOString(),
+    appVersion: options?.appVersion || '2.12.0',
+    includesApiKeys: includeKeys,
+    settings
+  };
+
+  if (includeKeys) {
+    payload.apiKeys = normalizeExportedApiKeys(safeInput.apiKeys);
+    const lkid = typeof safeInput.lastKeyId === 'string' ? safeInput.lastKeyId.trim() : '';
+    if (lkid) {
+      payload.lastKeyId = lkid;
+    }
+  }
+
+  return payload;
+}
+
+export function parseSettingsImportPayload(rawInput: unknown): SettingsImportParseResult {
+  let parsed: unknown = rawInput;
+  if (typeof rawInput === 'string') {
+    const trimmed = rawInput.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Settings import JSON is empty.' };
+    }
+    if (trimmed.length > 524288) {
+      return { ok: false, error: 'Settings file exceeds the 512 KB size limit.' };
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (_) {
+      return { ok: false, error: 'Invalid JSON syntax in imported settings file.' };
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Imported data must be a JSON object.' };
+  }
+
+  const cleanRoot = stripUnsafeObjectKeys(parsed) as Record<string, unknown>;
+  if (
+    typeof cleanRoot.format === 'string' &&
+    cleanRoot.format !== SETTINGS_EXPORT_FORMAT
+  ) {
+    return {
+      ok: false,
+      error: `Unrecognized settings format "${cleanRoot.format}". Expected "${SETTINGS_EXPORT_FORMAT}".`
+    };
+  }
+
+  const rawVersion = typeof cleanRoot.version === 'number' ? cleanRoot.version : 1;
+  if (rawVersion > SETTINGS_EXPORT_VERSION) {
+    return {
+      ok: false,
+      error: `Unsupported settings export version (${rawVersion}). Please update first.`
+    };
+  }
+
+  const settingsCandidate =
+    cleanRoot.settings && typeof cleanRoot.settings === 'object' && !Array.isArray(cleanRoot.settings)
+      ? (cleanRoot.settings as Record<string, unknown>)
+      : cleanRoot;
+
+  const { settings, appliedKeys } = sanitizeSettingsObject(settingsCandidate, { partial: true });
+  const apiKeys = Array.isArray(cleanRoot.apiKeys) ? normalizeExportedApiKeys(cleanRoot.apiKeys) : [];
+  const lastKeyId = typeof cleanRoot.lastKeyId === 'string' ? cleanRoot.lastKeyId.trim() : '';
+
+  if (appliedKeys.length === 0 && apiKeys.length === 0) {
+    return {
+      ok: false,
+      error: 'No valid YouTube Feed Summariser settings found in imported JSON.'
+    };
+  }
+
+  return {
+    ok: true,
+    formatVersion: rawVersion,
+    includesApiKeys: Boolean(cleanRoot.includesApiKeys) || apiKeys.length > 0,
+    hasApiKeys: apiKeys.length > 0,
+    settings,
+    appliedKeys,
+    apiKeys,
+    lastKeyId
+  };
+}
+
+export function mergeImportedApiKeys(
+  existingKeys: unknown,
+  importedKeys: unknown
+): ExportedApiKeyEntry[] {
+  const existing = normalizeExportedApiKeys(existingKeys);
+  const incoming = normalizeExportedApiKeys(importedKeys);
+  if (incoming.length === 0) return existing;
+
+  const bySecret = new Map<string, ExportedApiKeyEntry>();
+  const usedIds = new Set<string>();
+  const result: ExportedApiKeyEntry[] = [];
+
+  for (const item of existing) {
+    usedIds.add(item.id);
+    const clone = { ...item };
+    bySecret.set(clone.key, clone);
+    result.push(clone);
+  }
+
+  for (const imp of incoming) {
+    const matched = bySecret.get(imp.key);
+    if (matched) {
+      if (imp.name && !/^Key \d+$/.test(imp.name)) {
+        matched.name = imp.name;
+      }
+      continue;
+    }
+    let nextId = imp.id || `k_imp_${result.length + 1}`;
+    while (usedIds.has(nextId)) {
+      nextId = `${nextId}_${result.length + 1}`;
+    }
+    usedIds.add(nextId);
+    const created: ExportedApiKeyEntry = {
+      id: nextId,
+      name: imp.name || `Key ${result.length + 1}`,
+      key: imp.key
+    };
+    bySecret.set(created.key, created);
+    result.push(created);
+  }
+
+  return result;
+}
+
+
+
 
 

@@ -34,6 +34,7 @@ interface HistoryDockProps {
   showHistoryBottomTab: boolean;
   historyPageScope: HistoryPageScope;
   currentSimPage: string;
+  isFullscreen?: boolean;
   openWindows: Record<string, { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' }>;
   focusedVideoId: string | null;
   videos: MockVideo[];
@@ -84,6 +85,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
   showHistoryBottomTab,
   historyPageScope,
   currentSimPage,
+  isFullscreen = false,
   openWindows,
   focusedVideoId,
   videos,
@@ -328,19 +330,28 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
         </div>
       )}
 
-      {/* Bottom Right Dock */}
-      <div className="fixed bottom-0 left-2 right-2 sm:left-auto sm:right-6 z-40 flex items-end justify-start sm:justify-end gap-2 max-w-[calc(100vw-16px)] overflow-x-auto pointer-events-auto">
+      {/* Bottom Right Dock (hidden automatically in video/page fullscreen) */}
+      {!isFullscreen && (
+      <div
+        data-testid="sim-bottom-dock"
+        className="fixed bottom-0 left-2 right-2 sm:left-auto sm:right-6 z-40 flex items-end justify-start sm:justify-end gap-2 max-w-[calc(100vw-16px)] overflow-x-auto pointer-events-auto yt-dock"
+      >
         {shouldShowHistoryTab({
           visibility: historyTabVisibility,
           cachedCount: closedSummaries.length,
           activeTabCount: Object.keys(openWindows).length,
           showHistoryBottomTab,
           pageScope: historyPageScope,
-          currentPage: currentSimPage
+          currentPage: currentSimPage,
+          isFullscreen
         }) && (
           <div
             onClick={() => setHistoryOpen(true)}
-            className="h-10 bg-[var(--md-sys-color-primary-container)] hover:opacity-95 text-[var(--md-sys-color-on-primary-container)] rounded-t-2xl px-3.5 flex items-center justify-between gap-2 shadow-lg border border-[var(--md-sys-color-primary)]/40 cursor-pointer transition-opacity border-b-0 yt-dock-tab yt-dock-history-tab"
+            data-testid="sim-history-dock-tab"
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--md-sys-color-primary-container) 80%, transparent)'
+            }}
+            className="h-10 backdrop-blur-md hover:brightness-105 text-[var(--md-sys-color-on-primary-container)] rounded-t-2xl px-3.5 flex items-center justify-between gap-2 shadow-lg border border-[var(--md-sys-color-primary)]/40 cursor-pointer transition-all border-b-0 yt-dock-tab yt-dock-history-tab"
             title="Browse previous summaries that were closed"
           >
             <div className="flex items-center gap-2">
@@ -480,6 +491,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
           );
         })}
       </div>
+      )}
     </>
   );
 };

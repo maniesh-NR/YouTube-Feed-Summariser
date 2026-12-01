@@ -17,13 +17,29 @@ import {
   Plus,
   Trash2,
   RefreshCw,
-  Palette
+  Palette,
+  Download,
+  Upload,
+  Copy,
+  ShieldAlert
 } from 'lucide-react';
+import { copyTextWithFallback } from '../utils/clipboard';
 import {
   DEFAULT_GENERATED_TEXT_PREFS,
   DEFAULT_UI_FORMATTING_PREFS,
   SUMMARY_PERSONA_PRESETS,
   PASTEL_ACCENT_PRESETS,
+  FREE_TEXT_MODELS,
+  FREE_FACT_CHECK_MODELS,
+  FREE_TRANSCRIBE_MODELS,
+  FREE_IMAGE_MODELS,
+  IMAGE_MODEL_DISPLAY_NAMES,
+  FREE_TTS_MODELS,
+  FREE_TRANSLATE_MODELS,
+  FREE_LIVE_MODELS,
+  DECISION_COORDINATOR_MODEL,
+  TRANSLATE_TARGET_LANGUAGES,
+  rankBrowserSpeechVoices,
   normalizePodcastHostCount,
   normalizeAccentColorHex,
   hexToRgb,
@@ -34,6 +50,7 @@ import {
   type AltTitleGenerationMode,
   type AppThemeMode,
   type ChannelTitleRule,
+  type CustomVoiceProfile,
   type EffectiveTheme,
   type GeneratedFontFamily,
   type GeneratedParagraphSpacing,
@@ -48,7 +65,8 @@ import {
   type UiFontFamily,
   type UiFormattingPrefs,
   type VoiceInputEngine,
-  type WindowBounds
+  type WindowBounds,
+  type SettingsExportPayload
 } from '../utils/userscript-helpers';
 
 export interface SummaryDefaultOpts {
@@ -169,6 +187,33 @@ interface SettingsModalProps {
   onRemoveCustomModel: (modelId: string) => void;
   onRefreshModels: () => void;
   onResetAllSettings: () => void;
+  // Request 10: Free Models, Coordinator, Translate, Transcribe, Natural TTS & Voice Design, Live
+  decisionCoordinatorEnabled?: boolean;
+  onSetDecisionCoordinatorEnabled?: (enabled: boolean) => void;
+  decisionCoordinatorSessionUnavailable?: boolean;
+  onRestoreDecisionCoordinatorSession?: () => void;
+  transcribeModel?: string;
+  onSetTranscribeModel?: (model: string) => void;
+  translatedTranscriptEnabled?: boolean;
+  onSetTranslatedTranscriptEnabled?: (enabled: boolean) => void;
+  translateModel?: string;
+  onSetTranslateModel?: (model: string) => void;
+  translateTargetLang?: string;
+  onSetTranslateTargetLang?: (lang: string) => void;
+  selectedTtsModel?: string;
+  onSetSelectedTtsModel?: (model: string) => void;
+  liveFollowUpModel?: string;
+  onSetLiveFollowUpModel?: (model: string) => void;
+  customVoiceProfiles?: CustomVoiceProfile[];
+  onAddCustomVoiceProfile?: (profile: Omit<CustomVoiceProfile, 'id'>) => void;
+  onDeleteCustomVoiceProfile?: (id: string) => void;
+  onBuildExportPayload?: (includeApiKeys: boolean) => SettingsExportPayload;
+  onImportSettingsJson?: (rawInput: string) => {
+    ok: boolean;
+    error?: string;
+    importedCount?: number;
+    importedKeysCount?: number;
+  };
 }
 
 type SettingsCategory =
@@ -208,19 +253,7 @@ const SETTINGS_RESIZE_HANDLES: Array<{
   { dir: 'se', orientation: 'horizontal', label: 'Resize settings bottom-right corner', cls: 'right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-se' }
 ];
 
-const BUILTIN_SUMMARY_MODELS = [
-  'gemini-4-argon',
-  'gemini-3.8-flash',
-  'gemini-3.7-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemini-3-flash-preview',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3.1-pro-preview',
-  'gemini-flash-latest',
-  'Ask'
-];
+const BUILTIN_SUMMARY_MODELS = [...FREE_TEXT_MODELS, 'Ask'];
 
 const AI_VOICE_OPTIONS = [
   { id: 'ai:Kore', name: 'Gemini Kore (Natural Female)' },
@@ -314,7 +347,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onAddCustomModel,
   onRemoveCustomModel,
   onRefreshModels,
-  onResetAllSettings
+  onResetAllSettings,
+  decisionCoordinatorEnabled = true,
+  onSetDecisionCoordinatorEnabled,
+  decisionCoordinatorSessionUnavailable = false,
+  onRestoreDecisionCoordinatorSession,
+  transcribeModel = FREE_TRANSCRIBE_MODELS[0],
+  onSetTranscribeModel,
+  translatedTranscriptEnabled = false,
+  onSetTranslatedTranscriptEnabled,
+  translateModel = FREE_TRANSLATE_MODELS[0],
+  onSetTranslateModel,
+  translateTargetLang = 'Spanish',
+  onSetTranslateTargetLang,
+  selectedTtsModel = FREE_TTS_MODELS[0],
+  onSetSelectedTtsModel,
+  liveFollowUpModel = FREE_LIVE_MODELS[0],
+  onSetLiveFollowUpModel,
+  customVoiceProfiles = [],
+  onAddCustomVoiceProfile,
+  onDeleteCustomVoiceProfile,
+  onBuildExportPayload,
+  onImportSettingsJson
 }) => {
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>('all');
   const [newRuleChannel, setNewRuleChannel] = useState('');
@@ -322,10 +376,95 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [newKeyName, setNewKeyName] = useState('');
   const [newKeyValue, setNewKeyValue] = useState('');
   const [newCustomModel, setNewCustomModel] = useState('');
+  const [newVoiceName, setNewVoiceName] = useState('');
+  const [newVoiceBase, setNewVoiceBase] = useState('Kore');
+  const [newVoiceStylePrompt, setNewVoiceStylePrompt] = useState('');
   const [hexDraft, setHexDraft] = useState<string | null>(null);
+  const [includeApiKeysInExport, setIncludeApiKeysInExport] = useState(false);
+  const [showPasteImportBox, setShowPasteImportBox] = useState(false);
+  const [pasteImportText, setPasteImportText] = useState('');
+  const [transferStatus, setTransferStatus] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const wheelRef = useRef<HTMLDivElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+  const transferCardRef = useRef<HTMLDivElement | null>(null);
+
+  const rankedBrowserVoices = React.useMemo(
+    () => rankBrowserSpeechVoices(browserVoices),
+    [browserVoices]
+  );
 
   if (!open) return null;
+
+  const triggerDownloadSettings = () => {
+    if (!onBuildExportPayload) return;
+    const payload = onBuildExportPayload(includeApiKeysInExport);
+    const jsonText = JSON.stringify(payload, null, 2);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const filename = `youtube-feed-summariser-settings-${dateStamp}.json`;
+    try {
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const keyMsg = payload.includesApiKeys
+        ? `${payload.apiKeys?.length || 0} API key(s) included`
+        : 'API keys excluded';
+      setTransferStatus({
+        kind: 'success',
+        message: `Exported settings to ${filename} (${keyMsg}).`
+      });
+    } catch (_) {
+      setTransferStatus({ kind: 'error', message: 'Could not trigger browser download.' });
+    }
+  };
+
+  const triggerCopyExportJson = async () => {
+    if (!onBuildExportPayload) return;
+    const payload = onBuildExportPayload(includeApiKeysInExport);
+    const jsonText = JSON.stringify(payload, null, 2);
+    const res = await copyTextWithFallback(jsonText);
+    if (res.ok) {
+      const keyMsg = payload.includesApiKeys
+        ? `${payload.apiKeys?.length || 0} API key(s) included`
+        : 'API keys excluded';
+      setTransferStatus({
+        kind: 'success',
+        message: `Copied settings JSON to clipboard (${keyMsg}).`
+      });
+    } else {
+      setTransferStatus({
+        kind: 'error',
+        message: 'Clipboard unavailable; use Export (.json) download instead.'
+      });
+    }
+  };
+
+  const handleApplyImportRaw = (rawText: string) => {
+    if (!onImportSettingsJson) return;
+    const result = onImportSettingsJson(rawText);
+    if (result.ok) {
+      const parts: string[] = [];
+      if (result.importedCount) parts.push(`${result.importedCount} setting(s)`);
+      if (result.importedKeysCount) parts.push(`${result.importedKeysCount} API key(s)`);
+      setTransferStatus({
+        kind: 'success',
+        message: `Imported ${parts.join(' and ') || 'settings'} successfully.`
+      });
+      setPasteImportText('');
+      setShowPasteImportBox(false);
+    } else {
+      setTransferStatus({
+        kind: 'error',
+        message: result.error || 'Could not import settings JSON.'
+      });
+    }
+  };
 
   const normalizedAccent = normalizeAccentColorHex(uiAccentColor);
   const wheelPoint = hexToColorWheelPoint(normalizedAccent || '#93C5FD');
@@ -421,6 +560,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex items-center gap-1.5 flex-shrink-0">
             <button
               type="button"
+              data-setting="jump-export-import-btn"
+              onClick={() => {
+                setActiveCategory('keys');
+                requestAnimationFrame(() => {
+                  transferCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                });
+              }}
+              className="px-2.5 py-1 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[11px] font-medium text-[var(--md-sys-color-on-surface)] transition-colors cursor-pointer yt-jump-export-import-btn"
+              title="Jump to Export & Import Settings"
+            >
+              Export / Import
+            </button>
+            <button
+              type="button"
               onClick={onResetAllSettings}
               className="px-2.5 py-1 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[11px] font-medium text-[var(--md-sys-color-on-surface)] transition-colors cursor-pointer yt-reset-all-settings-btn"
               title="Reset all settings to defaults"
@@ -454,7 +607,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 role="tab"
                 data-settings-tab={cat.id}
                 aria-selected={active}
-                onClick={() => setActiveCategory(cat.id)}
+                onClick={() => {
+                  setActiveCategory(cat.id);
+                  if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+                }}
                 className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap yt-settings-tab ${
                   active
                     ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold active'
@@ -468,7 +624,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-5 overflow-y-auto space-y-5 flex-1">
+        <div ref={scrollBodyRef} className="p-5 overflow-y-auto space-y-5 flex-1 yt-settings-scroll-body">
           {/* 1. Appearance & Formatting */}
           {showSection('appearance') && (
             <section
@@ -485,43 +641,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--md-sys-color-on-surface)]">Material You UI Theme</span>
-                <div
-                  className="inline-flex items-center bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full p-1 gap-1"
-                  role="group"
-                  aria-label="Settings Material You theme selector"
-                >
-                  {(
-                    [
-                      { id: 'system', label: 'System', Icon: Monitor },
-                      { id: 'light', label: 'Light', Icon: Sun },
-                      { id: 'dark', label: 'Dark', Icon: Moon }
-                    ] as const
-                  ).map(({ id, label, Icon }) => {
-                    const active = appThemeMode === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        data-app-theme={id}
-                        aria-pressed={active}
-                        onClick={() => onSetAppThemeMode(id)}
-                        className={`yt-app-theme-btn inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          active
-                            ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold'
-                            : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* UI Accent Color: Color Wheel + 12 Pastel Swatches */}
+              {/* UI Accent Color: Color Wheel + 12 Pastel Swatches (top of Appearance & All Settings) */}
               <div
                 data-testid="sim-accent-picker"
                 className="bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl p-3.5 space-y-3"
@@ -689,6 +809,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                   </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--md-sys-color-on-surface)]">Material You UI Theme</span>
+                <div
+                  className="inline-flex items-center bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full p-1 gap-1"
+                  role="group"
+                  aria-label="Settings Material You theme selector"
+                >
+                  {(
+                    [
+                      { id: 'system', label: 'System', Icon: Monitor },
+                      { id: 'light', label: 'Light', Icon: Sun },
+                      { id: 'dark', label: 'Dark', Icon: Moon }
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = appThemeMode === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        data-app-theme={id}
+                        aria-pressed={active}
+                        onClick={() => onSetAppThemeMode(id)}
+                        className={`yt-app-theme-btn inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold'
+                            : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1033,7 +1189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1 text-xs">
-                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Fact-Check Model</span>
+                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Fact-Check Model (Free)</span>
                   <select
                     aria-label="Fact-Check Model"
                     data-setting="default-fact-model"
@@ -1041,15 +1197,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => onChangeSummaryDefaults({ factModel: e.target.value })}
                     className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
                   >
-                    <option value="">Auto</option>
-                    <option value="gemini-3.8-flash">gemini-3.8-flash</option>
-                    <option value="gemini-3.7-flash">gemini-3.7-flash</option>
-                    <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+                    <option value="">Auto (Free Ladder)</option>
+                    {FREE_FACT_CHECK_MODELS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
                 <label className="flex flex-col gap-1 text-xs">
-                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">AI Image Model &amp; Aspect</span>
+                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">AI Image Model (Free) &amp; Aspect</span>
                   <div className="flex gap-1.5">
                     <select
                       aria-label="AI Image Model"
@@ -1058,10 +1216,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => onChangeSummaryDefaults({ imgModel: e.target.value })}
                       className="m3-select flex-1 min-w-0 bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2 py-1.5 text-xs text-[var(--md-sys-color-on-surface)]"
                     >
-                      <option value="">Auto</option>
-                      <option value="gemini-3-pro-image">Nano Banana Pro</option>
-                      <option value="gemini-nano-banana-2.1">Nano Banana 2.1</option>
-                      <option value="gemini-3.1-flash-image">Nano Banana 2</option>
+                      <option value="">Auto (Nano Banana 2 Lite)</option>
+                      {FREE_IMAGE_MODELS.map((m) => (
+                        <option key={m} value={m}>
+                          {IMAGE_MODEL_DISPLAY_NAMES[m] || m} ({m})
+                        </option>
+                      ))}
                     </select>
                     <select
                       aria-label="AI Image Aspect Ratio"
@@ -1078,6 +1238,106 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </select>
                   </div>
                 </label>
+              </div>
+
+              {/* Translation, Live Conversation & gemini-decision-1 Coordinator */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Default Translate Model</span>
+                  <select
+                    aria-label="Default Translate Model"
+                    data-setting="default-translate-model"
+                    value={translateModel}
+                    onChange={(e) => onSetTranslateModel?.(e.target.value)}
+                    className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--md-sys-color-on-surface)]"
+                  >
+                    {FREE_TRANSLATE_MODELS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Translate Target Language</span>
+                  <select
+                    aria-label="Default Translate Target Language"
+                    data-setting="default-translate-lang"
+                    value={translateTargetLang}
+                    onChange={(e) => onSetTranslateTargetLang?.(e.target.value)}
+                    className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--md-sys-color-on-surface)]"
+                  >
+                    {TRANSLATE_TARGET_LANGUAGES.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Default Live Follow-Up Model</span>
+                  <select
+                    aria-label="Default Live Follow-Up Model"
+                    data-setting="default-live-followup-model"
+                    value={liveFollowUpModel}
+                    onChange={(e) => onSetLiveFollowUpModel?.(e.target.value)}
+                    className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--md-sys-color-on-surface)]"
+                  >
+                    {FREE_LIVE_MODELS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div
+                data-testid="decision-coordinator-card"
+                className="flex flex-wrap items-center justify-between gap-2 bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-3 py-2 text-xs"
+              >
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-setting="decision-coordinator-enabled"
+                    checked={decisionCoordinatorEnabled}
+                    onChange={(e) => onSetDecisionCoordinatorEnabled?.(e.target.checked)}
+                    className="rounded accent-[var(--md-sys-color-primary)]"
+                  />
+                  <span className="font-medium text-[var(--md-sys-color-on-surface)]">
+                    Coordinate summaries, translation, TTS &amp; follow-up via <code className="font-mono text-[var(--md-sys-color-primary)]">{DECISION_COORDINATOR_MODEL}</code>
+                  </span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <span
+                    data-testid="decision-coordinator-status"
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                      !decisionCoordinatorEnabled
+                        ? 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)]'
+                        : decisionCoordinatorSessionUnavailable
+                        ? 'bg-[var(--md-sys-color-warning-container)] text-[var(--md-sys-color-on-warning-container)] border-[var(--md-sys-color-warning)]/40'
+                        : 'bg-[var(--md-sys-color-success-container)] text-[var(--md-sys-color-on-success-container)] border-[var(--md-sys-color-success)]/40'
+                    }`}
+                  >
+                    {!decisionCoordinatorEnabled
+                      ? 'Disabled (Ladder)'
+                      : decisionCoordinatorSessionUnavailable
+                      ? 'Reverted to Ladder (Session)'
+                      : 'Active'}
+                  </span>
+                  {decisionCoordinatorSessionUnavailable && decisionCoordinatorEnabled && onRestoreDecisionCoordinatorSession && (
+                    <button
+                      type="button"
+                      data-testid="restore-decision-coordinator-btn"
+                      onClick={onRestoreDecisionCoordinatorSession}
+                      className="px-2.5 py-0.5 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[11px] font-medium cursor-pointer"
+                    >
+                      Restore Coordinator
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
@@ -1467,7 +1727,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <label className="flex flex-col gap-1 text-xs">
                   <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Voice Question Input Engine</span>
                   <select
@@ -1483,6 +1743,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </label>
 
                 <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Default Transcribe Model (Free)</span>
+                  <select
+                    aria-label="Default Transcribe Model"
+                    data-setting="default-transcribe-model"
+                    value={transcribeModel}
+                    onChange={(e) => onSetTranscribeModel?.(e.target.value)}
+                    className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--md-sys-color-on-surface)]"
+                  >
+                    {FREE_TRANSCRIBE_MODELS.map((m) => (
+                      <option key={m} value={m}>
+                        {m === 'gemini-3.5-live-translate-preview' ? `${m} (Translated)` : m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Natural AI TTS Model (Free)</span>
+                  <select
+                    aria-label="Natural AI TTS Model"
+                    data-setting="default-tts-model"
+                    value={selectedTtsModel}
+                    onChange={(e) => onSetSelectedTtsModel?.(e.target.value)}
+                    className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--md-sys-color-on-surface)]"
+                  >
+                    {FREE_TTS_MODELS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <label className="flex items-center gap-2 text-xs cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-setting="default-translated-transcript"
+                    checked={translatedTranscriptEnabled}
+                    onChange={(e) => onSetTranslatedTranscriptEnabled?.(e.target.checked)}
+                    className="rounded accent-[var(--md-sys-color-primary)]"
+                  />
+                  <span className="text-[var(--md-sys-color-on-surface)] font-medium">
+                    Enable Translated Transcript via gemini-3.5-live-translate-preview
+                  </span>
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs">
                   <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium">Default TTS Voice</span>
                   <select
                     aria-label="Default TTS Voice"
@@ -1491,18 +1800,135 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => onSetDefaultTtsVoice(e.target.value)}
                     className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--md-sys-color-on-surface)]"
                   >
-                    {AI_VOICE_OPTIONS.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}
-                      </option>
+                    <optgroup label="Gemini Natural Voices">
+                      {AI_VOICE_OPTIONS.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {customVoiceProfiles.length > 0 && (
+                      <optgroup label="Voice Design Studio">
+                        {customVoiceProfiles.map((vp) => (
+                          <option key={vp.id} value={vp.id}>
+                            {vp.name} ({vp.baseVoiceName})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="Browser Voices (Ranked)">
+                      {rankedBrowserVoices.slice(0, 12).map((bv) => (
+                        <option key={bv.voiceURI} value={bv.voiceURI}>
+                          {bv.name} ({bv.lang})
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </label>
+              </div>
+
+              {/* Voice Design Studio */}
+              <div
+                data-testid="voice-design-studio"
+                className="bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl p-3 space-y-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-semibold text-[var(--md-sys-color-on-surface)]">
+                    Voice Design Studio (Custom Gemini Voice Profiles)
+                  </span>
+                  <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                    Guides natural narration delivery via SpeechMetadata
+                  </span>
+                </div>
+                {customVoiceProfiles.length > 0 && (
+                  <div className="space-y-1.5">
+                    {customVoiceProfiles.map((vp) => (
+                      <div
+                        key={vp.id}
+                        className="flex items-center justify-between gap-2 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-semibold text-[var(--md-sys-color-on-surface)]">{vp.name}</span>{' '}
+                          <span className="text-[11px] font-mono text-[var(--md-sys-color-primary)]">
+                            ({vp.baseVoiceName})
+                          </span>
+                          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+                            {vp.stylePrompt}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onSetDefaultTtsVoice(vp.id)}
+                            className={`px-2 py-0.5 rounded-full border text-[11px] cursor-pointer ${
+                              defaultTtsVoice === vp.id
+                                ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] border-[var(--md-sys-color-primary)] font-semibold'
+                                : 'border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
+                            }`}
+                          >
+                            {defaultTtsVoice === vp.id ? 'Active' : 'Use'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete voice profile ${vp.name}`}
+                            onClick={() => onDeleteCustomVoiceProfile?.(vp.id)}
+                            className="p-1 text-[var(--md-sys-color-error)] hover:opacity-80 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
                     ))}
-                    {browserVoices.slice(0, 12).map((bv) => (
-                      <option key={bv.voiceURI} value={bv.voiceURI}>
-                        {bv.name} ({bv.lang})
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    value={newVoiceName}
+                    onChange={(e) => setNewVoiceName(e.target.value)}
+                    placeholder="Profile name (e.g. Warm Documentary)"
+                    aria-label="Custom voice profile name"
+                    data-setting="voice-design-name"
+                    className="sm:col-span-3 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-[var(--md-sys-color-primary)]"
+                  />
+                  <select
+                    value={newVoiceBase}
+                    onChange={(e) => setNewVoiceBase(e.target.value)}
+                    aria-label="Custom voice base timbre"
+                    data-setting="voice-design-base"
+                    className="sm:col-span-2 m3-select bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2 py-1.5 text-xs"
+                  >
+                    {['Kore', 'Puck', 'Zephyr', 'Fenrir', 'Charon'].map((b) => (
+                      <option key={b} value={b}>
+                        {b}
                       </option>
                     ))}
                   </select>
-                </label>
+                  <input
+                    type="text"
+                    value={newVoiceStylePrompt}
+                    onChange={(e) => setNewVoiceStylePrompt(e.target.value)}
+                    placeholder="Style prompt (e.g. Warm calm documentary narrator, clear pacing)"
+                    aria-label="Custom voice style prompt"
+                    data-setting="voice-design-prompt"
+                    className="sm:col-span-5 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-[var(--md-sys-color-primary)]"
+                  />
+                  <button
+                    type="button"
+                    data-setting="voice-design-add-btn"
+                    onClick={() => {
+                      const n = newVoiceName.trim();
+                      const p = newVoiceStylePrompt.trim();
+                      if (!n || !p) return;
+                      onAddCustomVoiceProfile?.({ name: n, baseVoiceName: newVoiceBase, stylePrompt: p });
+                      setNewVoiceName('');
+                      setNewVoiceStylePrompt('');
+                    }}
+                    className="sm:col-span-2 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold hover:opacity-90 cursor-pointer"
+                  >
+                    Save Voice
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1803,7 +2229,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="text"
                     value={newCustomModel}
                     onChange={(e) => setNewCustomModel(e.target.value)}
-                    placeholder="Custom model ID (e.g. gemini-3.9-pro-exp)"
+                    placeholder="Custom model ID (e.g. gemini-3.8-flash)"
                     aria-label="Custom Gemini model ID"
                     data-setting="custom-model-input"
                     className="flex-1 min-w-0 bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-[var(--md-sys-color-primary)]"
@@ -1822,6 +2248,143 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Add Model
                   </button>
                 </div>
+              </div>
+
+              {/* Export & Import Settings */}
+              <div
+                ref={transferCardRef}
+                data-setting="settings-transfer-card"
+                className="space-y-3 pt-3 border-t border-[var(--md-sys-color-outline-variant)] yt-settings-transfer-card"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-[var(--md-sys-color-on-surface)]">
+                    Export &amp; Import Settings
+                  </div>
+                  <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                    Back up your appearance, summary, title, podcast, and TTS preferences to JSON or restore them on another browser.
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-3 rounded-xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] px-3 py-2 text-xs cursor-pointer select-none">
+                  <div>
+                    <div className="font-medium text-[var(--md-sys-color-on-surface)]">
+                      Include API keys in export
+                    </div>
+                    <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                      Off by default for safety. Turn on only if migrating keys to a trusted device.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="Include API keys in export"
+                    data-setting="export-include-keys"
+                    checked={includeApiKeysInExport}
+                    onChange={(e) => setIncludeApiKeysInExport(e.target.checked)}
+                    className="rounded accent-[var(--md-sys-color-primary)] yt-export-include-keys-checkbox"
+                  />
+                </label>
+
+                {includeApiKeysInExport && (
+                  <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span>Exported file will contain plaintext Gemini API keys ({apiKeys.length} profile{apiKeys.length === 1 ? '' : 's'}). Keep it private.</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-setting="export-settings-btn"
+                    onClick={triggerDownloadSettings}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-xs font-semibold hover:opacity-90 cursor-pointer yt-export-settings-btn"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export Settings (.json)</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-setting="copy-settings-btn"
+                    onClick={triggerCopyExportJson}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-xs font-medium cursor-pointer yt-copy-settings-btn"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy JSON</span>
+                  </button>
+                  <input
+                    ref={importFileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    aria-label="Import settings JSON file"
+                    data-setting="import-settings-file"
+                    className="hidden yt-import-settings-file"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const text = await file.text();
+                        handleApplyImportRaw(text);
+                      } catch (_) {
+                        setTransferStatus({ kind: 'error', message: 'Could not read selected file.' });
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    data-setting="import-settings-btn"
+                    onClick={() => importFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-xs font-medium cursor-pointer yt-import-settings-btn"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import Settings (.json)</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-setting="import-settings-paste-toggle"
+                    onClick={() => setShowPasteImportBox((v) => !v)}
+                    className="px-3 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-xs font-medium cursor-pointer"
+                  >
+                    {showPasteImportBox ? 'Hide JSON Box' : 'Paste JSON'}
+                  </button>
+                </div>
+
+                {showPasteImportBox && (
+                  <div className="space-y-2 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-3">
+                    <textarea
+                      value={pasteImportText}
+                      onChange={(e) => setPasteImportText(e.target.value)}
+                      rows={4}
+                      placeholder='Paste exported settings JSON ({ "format": "yt-feed-summariser-settings", ... })'
+                      aria-label="Paste exported settings JSON"
+                      data-setting="import-settings-json-input"
+                      className="w-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2.5 py-2 text-[11px] font-mono text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        data-setting="apply-import-json-btn"
+                        onClick={() => handleApplyImportRaw(pasteImportText)}
+                        className="px-3.5 py-1 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-xs font-semibold hover:opacity-90 cursor-pointer"
+                      >
+                        Apply Imported JSON
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {transferStatus && (
+                  <div
+                    role="status"
+                    data-testid="settings-transfer-status"
+                    className={`rounded-xl px-3 py-2 text-xs border ${
+                      transferStatus.kind === 'error'
+                        ? 'border-[var(--md-sys-color-error)]/40 bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)]'
+                        : 'border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                    } yt-settings-transfer-status`}
+                  >
+                    {transferStatus.message}
+                  </div>
+                )}
               </div>
             </section>
           )}

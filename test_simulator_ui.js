@@ -534,8 +534,8 @@ export async function runSimulatorUiTests() {
     assert.equal(simHeaderAndComposerOrder.modelNextToTextbox, true, 'Sim Section 9: Follow-up dropdown sits right next to composer textbox');
     assert.equal(simHeaderAndComposerOrder.plainClassActive, true, 'Sim Section 9: Plain-text mode applies yt-gen-plain-text to generated body');
 
-    // Follow-up unavailable model simulation steps down ladder from gemini-4-argon -> gemini-3.8-flash
-    await simWin9.locator('.yt-composer-model-select').selectOption('gemini-4-argon');
+    // Follow-up unavailable model simulation steps down ladder from gemma-4-26b-a4b-it -> gemini-3.8-flash
+    await simWin9.locator('.yt-composer-model-select').selectOption('gemma-4-26b-a4b-it');
     await simWin9.locator('[data-testid="sim-followup-unavailable"]').check();
     await simWin9.locator('.yt-composer-textarea').fill('What is the sparse tensor throughput gain?');
     await simWin9.locator('.yt-composer-send-btn').click();
@@ -591,7 +591,7 @@ export async function runSimulatorUiTests() {
     assert.equal(await sDlg10.locator('[data-settings-cat="summaries"]').count(), 1, 'Sim Section 10: All Settings tab restores all sections');
 
     // Update Summary, Output Language, Podcast & Voice Engine settings
-    await sDlg10.locator('[data-setting="default-summary-model"]').selectOption('gemini-3.5-flash');
+    await sDlg10.locator('[data-setting="default-summary-model"]').selectOption('gemini-3.5-flash-lite');
     await sDlg10.locator('[data-setting="output-language"]').fill('French');
     await sDlg10.locator('[data-setting="default-podcast-host-count"]').selectOption('4');
     await sDlg10.locator('[data-setting="podcast-synthesis-mode"]').selectOption('webspeech');
@@ -774,13 +774,13 @@ export async function runSimulatorUiTests() {
     assert.ok(((await turn0.locator('.yt-user-bubble').textContent()) || '').includes('Edited question on Majorana braiding?'), 'Sim Section 12: Active turn reflects edited question text');
 
     // Switch model selector and click Regenerate directly -> 3 / 3
-    await simWin12Fc.locator('.yt-composer-model-select').selectOption('gemini-3.5-flash');
+    await simWin12Fc.locator('.yt-composer-model-select').selectOption('gemini-3.5-flash-lite');
     await turn0.locator('.yt-turn-regen-btn').click();
     await page.waitForFunction(
       () => (document.querySelector('.yt-window-box[data-video-id="D_quantum_101"] .yt-turn-ver-label')?.textContent || '').trim() === '3 / 3'
     );
     assert.equal((await turn0.locator('.yt-turn-ver-label').textContent())?.trim(), '3 / 3', 'Sim Section 12: Direct Regenerate appends version 3 / 3 with selected model');
-    assert.ok(((await turn0.locator('.yt-turn-model-pill').textContent()) || '').includes('gemini-3.5-flash'), 'Sim Section 12: Version 3 / 3 displays regenerated model badge');
+    assert.ok(((await turn0.locator('.yt-turn-model-pill').textContent()) || '').includes('gemini-3.5-flash-lite'), 'Sim Section 12: Version 3 / 3 displays regenerated model badge');
 
     // Navigate back to 1 / 3 via Previous arrow & confirm original question/answer history kept
     await turn0.locator('.yt-turn-ver-prev').click();
@@ -917,6 +917,639 @@ export async function runSimulatorUiTests() {
     await dockTab13.locator('button[aria-label="Close docked window"]').click();
     assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 13 tests (${pageErrors.join('; ')})`);
     passed += 17;
+
+    // 14. Settings "UI Accent Color" at top of All Settings & Appearance tabs + Fullscreen hides lower-right dock tabs & History tab
+    await page.locator('.yt-topbar-launcher-btn[data-ytais-launcher="true"]').click();
+    await page.locator('.yt-quick-menu-box .yt-quick-open-settings-btn').click();
+    const sDlg14 = page.locator('.yt-settings-dialog-box');
+    await sDlg14.waitFor({ state: 'visible' });
+
+    // A) All Settings tab: UI Accent Color box appears above Material You UI Theme
+    const accentBoxAll = await sDlg14.locator('[data-testid="sim-accent-picker"]').boundingBox();
+    const themeBtnAll = await sDlg14.locator('button[data-app-theme="system"]').boundingBox();
+    assert.ok(accentBoxAll && themeBtnAll && accentBoxAll.y < themeBtnAll.y, `Sim Section 14: UI Accent Color sits at top above Material You UI Theme in All Settings (${accentBoxAll?.y} < ${themeBtnAll?.y})`);
+
+    // Scroll settings body down, then switch to Appearance tab -> scrolls back to top with UI Accent Color first
+    await sDlg14.locator('.yt-settings-scroll-body').evaluate((el) => { el.scrollTop = 220; });
+    await sDlg14.locator('button[data-settings-tab="appearance"]').click();
+    const scrollAfterSwitch14 = await sDlg14.locator('.yt-settings-scroll-body').evaluate((el) => el.scrollTop);
+    const accentBoxApp = await sDlg14.locator('[data-testid="sim-accent-picker"]').boundingBox();
+    const themeBtnApp = await sDlg14.locator('button[data-app-theme="system"]').boundingBox();
+    assert.equal(scrollAfterSwitch14, 0, 'Sim Section 14: Switching to Appearance tab resets scrollTop to 0');
+    assert.ok(accentBoxApp && themeBtnApp && accentBoxApp.y < themeBtnApp.y, `Sim Section 14: UI Accent Color renders at top of Appearance tab (${accentBoxApp?.y} < ${themeBtnApp?.y})`);
+    await sDlg14.locator('.yt-win-close-btn').click();
+
+    // B) Lower-right minimized dock tab & History tab disappear in fullscreen and reappear on exit
+    await page.locator('[data-card-video-id="D_quantum_101"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const simWin14 = page.locator('.yt-window-box[data-video-id="D_quantum_101"]');
+    await simWin14.waitFor({ state: 'visible' });
+    // Ensure a closed history item exists and keep one active minimized tab
+    await simWin14.locator('button[aria-label="Close window"]').click();
+    await page.locator('[data-card-video-id="D_quantum_101"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    await simWin14.waitFor({ state: 'visible' });
+    await simWin14.locator('button[aria-label="Minimize window"]').click();
+    await simWin14.waitFor({ state: 'hidden' });
+
+    const bottomDock14 = page.locator('[data-testid="sim-bottom-dock"]');
+    const dockTab14 = page.locator('.yt-dock-tab[data-dock-video-id="D_quantum_101"]');
+    const histTab14 = page.locator('.yt-dock-history-tab');
+    assert.equal(await bottomDock14.isVisible(), true, 'Sim Section 14: Bottom dock is visible before fullscreen');
+    assert.equal(await dockTab14.isVisible(), true, 'Sim Section 14: Minimized tab is visible before fullscreen');
+    assert.equal(await histTab14.isVisible(), true, 'Sim Section 14: History tab is visible before fullscreen');
+
+    // Enter fullscreen
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-sim-fullscreen', 'true');
+      document.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
+    });
+    await bottomDock14.waitFor({ state: 'detached' });
+    assert.equal(await bottomDock14.count(), 0, 'Sim Section 14: Lower-right dock container disappears in fullscreen');
+    assert.equal(await page.locator('.yt-dock-tab').count(), 0, 'Sim Section 14: Minimized tabs disappear in fullscreen');
+    assert.equal(await histTab14.count(), 0, 'Sim Section 14: History button disappears in fullscreen');
+
+    // Exit fullscreen -> both minimized tab and History tab reappear
+    await page.evaluate(() => {
+      document.documentElement.removeAttribute('data-sim-fullscreen');
+      document.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
+    });
+    await bottomDock14.waitFor({ state: 'visible' });
+    assert.equal(await dockTab14.isVisible(), true, 'Sim Section 14: Minimized tab reappears after exiting fullscreen');
+    assert.equal(await histTab14.isVisible(), true, 'Sim Section 14: History button reappears after exiting fullscreen');
+
+    await dockTab14.locator('button[aria-label="Close docked window"]').click();
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 14 tests (${pageErrors.join('; ')})`);
+    passed += 11;
+
+    // 15. YouTube AI-Generated Thumbnail Label ("ⓘ AI: synthetic media"), Hover Tooltip & Clean Overview Titles
+    const aiCard15 = page.locator('[data-card-video-id="D_ai_synthetic"]');
+    await aiCard15.waitFor({ state: 'visible' });
+    const aiBadgeHost15 = aiCard15.locator('[role="img"][aria-label="AI: Content was made with AI"]');
+    const aiBadgeText15 = (await aiCard15.locator('.ytBadgeShapeText').textContent())?.trim();
+    const cardAiTitle15 = (await aiCard15.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.equal(await aiBadgeHost15.isVisible(), true, 'Sim Section 15: AI-generated simulator card renders YouTube AI disclosure badge');
+    assert.equal(aiBadgeText15, 'AI', 'Sim Section 15: AI badge displays exact "AI" label');
+    assert.equal(cardAiTitle15.startsWith('[AI made]'), false, `Sim Section 15: AI-tagged card does NOT prepend [AI made] to title (${cardAiTitle15})`);
+    assert.equal(cardAiTitle15.includes('Wait look at how crazy'), false, 'Sim Section 15: Card title summarizes overall video instead of opening transcript banter');
+
+    // Verify upper-right thumbnail label, duration font/opacity match, and hover tooltip
+    const thumbLabel15 = aiCard15.locator('[data-testid="ai-synthetic-thumb-label"]');
+    await thumbLabel15.waitFor({ state: 'visible' });
+    const thumbLabelText15 = (await thumbLabel15.textContent())?.trim() || '';
+    assert.equal(thumbLabelText15, 'ⓘ AI: synthetic media', `Sim Section 15: Thumbnail label displays "ⓘ AI: synthetic media" (${thumbLabelText15})`);
+    const styleAndPos15 = await aiCard15.evaluate((cardEl) => {
+      const lbl = cardEl.querySelector('[data-testid="ai-synthetic-thumb-label"]');
+      const dur = cardEl.querySelector('[data-testid="card-duration-label"]');
+      const thumb = dur?.parentElement;
+      if (!lbl || !dur || !thumb) return null;
+      const lblStyle = window.getComputedStyle(lbl);
+      const durStyle = window.getComputedStyle(dur);
+      const lblRect = lbl.getBoundingClientRect();
+      const thumbRect = thumb.getBoundingClientRect();
+      return {
+        fontFamilyMatches: lblStyle.fontFamily === durStyle.fontFamily,
+        fontSizeMatches: lblStyle.fontSize === durStyle.fontSize,
+        fontWeightMatches: lblStyle.fontWeight === durStyle.fontWeight,
+        bgMatches: lblStyle.backgroundColor === durStyle.backgroundColor,
+        isUpperRight:
+          lblRect.top >= thumbRect.top &&
+          lblRect.top <= thumbRect.top + 30 &&
+          lblRect.right <= thumbRect.right + 1 &&
+          lblRect.right >= thumbRect.right - 30
+      };
+    });
+    assert.ok(styleAndPos15?.isUpperRight, 'Sim Section 15: Thumbnail AI label renders in upper-right corner of thumbnail');
+    assert.ok(
+      styleAndPos15?.fontFamilyMatches && styleAndPos15?.fontSizeMatches && styleAndPos15?.fontWeightMatches,
+      'Sim Section 15: Thumbnail AI label font matches duration label font'
+    );
+    assert.ok(styleAndPos15?.bgMatches, 'Sim Section 15: Thumbnail AI label background opacity matches duration label');
+
+    // Hover label to verify tooltip "Ai: content was made with Ai"
+    const thumbTooltip15 = aiCard15.locator('[data-testid="ai-synthetic-thumb-tooltip"]');
+    assert.equal(await thumbTooltip15.count(), 0, 'Sim Section 15: Tooltip hidden before hover');
+    await thumbLabel15.hover();
+    await thumbTooltip15.waitFor({ state: 'visible' });
+    assert.equal((await thumbTooltip15.textContent())?.trim(), 'Ai: content was made with Ai', 'Sim Section 15: Hover tooltip reads "Ai: content was made with Ai"');
+    await aiCard15.locator('.yt-card-display-title').hover();
+    assert.equal(await thumbTooltip15.count(), 0, 'Sim Section 15: Tooltip hides on mouse leave');
+
+    // Card title switch toggles cleanly to original title and back without [AI made]
+    await aiCard15.locator('.yt-alt-title-btn').click();
+    const cardOrigTitle15 = (await aiCard15.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.equal(cardOrigTitle15.startsWith('[AI made]'), false, `Sim Section 15: Original title mode omits [AI made] prefix (${cardOrigTitle15})`);
+    await aiCard15.locator('.yt-alt-title-btn').click();
+    const cardBackToAi15 = (await aiCard15.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.equal(cardBackToAi15.startsWith('[AI made]'), false, 'Sim Section 15: Switching card back keeps clean overview title without [AI made]');
+    assert.equal(await thumbLabel15.isVisible(), true, 'Sim Section 15: Thumbnail label stays visible regardless of title toggle');
+
+    // Open Summary Window for AI-tagged video and check header switch
+    await aiCard15.locator('button[title="Action menu"]').click();
+    await aiCard15.locator('span:text-is("Summarize")').click();
+    const simWin15 = page.locator('.yt-window-box[data-video-id="D_ai_synthetic"]');
+    await simWin15.waitFor({ state: 'visible' });
+    const winHeaderAi15 = (await simWin15.locator('.yt-win-title-link').textContent())?.trim() || '';
+    assert.equal(winHeaderAi15.startsWith('[AI made]'), false, `Sim Section 15: Summary window header displays clean AI title (${winHeaderAi15})`);
+    await simWin15.locator('.yt-win-title-switch-btn').click();
+    const winHeaderOrig15 = (await simWin15.locator('.yt-win-title-link').textContent())?.trim() || '';
+    assert.equal(winHeaderOrig15.startsWith('[AI made]'), false, 'Sim Section 15: Summary window toggle flips back to original video title');
+    await simWin15.locator('button[aria-label="Close window"]').click();
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 15 tests (${pageErrors.join('; ')})`);
+    passed += 14;
+
+    // 16. Large-Window Representative Title Synthesis & MutationObserver AI Badge Thumbnail Label Detection in App.tsx
+    const synthTitle16 = (await aiCard15.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.ok(
+      !synthTitle16.startsWith('[AI made]') &&
+        /diffusion|crowd solver/i.test(synthTitle16) &&
+        !/floating bench|smash that subscribe|CloudRender Pro|CITY50/i.test(synthTitle16),
+      `Sim Section 16: App.tsx synthesizes representative summary title from large transcript window (${synthTitle16})`
+    );
+
+    // Verify D_quantum_101 starts without thumbnail AI label before badge injection
+    const quantumCard16 = page.locator('[data-card-video-id="D_quantum_101"]');
+    const quantumBeforeBadge = (await quantumCard16.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.equal(
+      quantumBeforeBadge.startsWith('[AI made]'),
+      false,
+      `Sim Section 16: Non-AI video starts without [AI made] prefix (${quantumBeforeBadge})`
+    );
+    assert.equal(
+      await quantumCard16.locator('[data-testid="ai-synthetic-thumb-label"]').count(),
+      0,
+      'Sim Section 16: Non-AI video starts without upper-right AI synthetic media thumbnail label'
+    );
+
+    // Open Summary Window for D_quantum_101 while monitoring live badge update via MutationObserver
+    await quantumCard16.locator('button[title="Action menu"]').click();
+    await quantumCard16.locator('span:text-is("Summarize")').click();
+    const quantumWin16 = page.locator('.yt-window-box[data-video-id="D_quantum_101"]');
+    await quantumWin16.waitFor({ state: 'visible' });
+
+    // Dynamically inject YouTube's "AI: Content was made with AI" badge into [data-card-video-id="D_quantum_101"]
+    await page.evaluate(() => {
+      const card = document.querySelector('[data-card-video-id="D_quantum_101"]');
+      if (!card) return;
+      const host = document.createElement('ytd-badge-supported-renderer');
+      host.setAttribute('data-test-injected-ai-badge', 'true');
+      const supported = document.createElement('yt-badge-supported-renderer');
+      supported.className = 'ytBadgeSupportedRendererHost';
+      const metaBadge = document.createElement('yt-metadata-badge-renderer');
+      metaBadge.className = 'ytMetadataBadgeRendererHost';
+      const shape = document.createElement('badge-shape');
+      shape.className = 'ytBadgeShapeHost ytBadgeShapeDefault ytBadgeShapeModern ytBadgeShapeTypography';
+      shape.setAttribute('role', 'img');
+      shape.setAttribute('aria-label', 'AI: Content was made with AI');
+      const txt = document.createElement('div');
+      txt.className = 'ytBadgeShapeText';
+      txt.textContent = 'AI';
+      shape.appendChild(txt);
+      metaBadge.appendChild(shape);
+      supported.appendChild(metaBadge);
+      host.appendChild(supported);
+      card.appendChild(host);
+    });
+
+    const quantumThumbLabel16 = quantumCard16.locator('[data-testid="ai-synthetic-thumb-label"]');
+    await quantumThumbLabel16.waitFor({ state: 'visible' });
+    const quantumCardAfterBadge = (await quantumCard16.locator('.yt-card-display-title').textContent())?.trim() || '';
+    const quantumWinAfterBadge = (await quantumWin16.locator('.yt-win-title-link').textContent())?.trim() || '';
+    assert.equal(quantumCardAfterBadge.startsWith('[AI made]'), false, `Sim Section 16: MutationObserver keeps card title clean without [AI made] (${quantumCardAfterBadge})`);
+    assert.equal(quantumWinAfterBadge.startsWith('[AI made]'), false, `Sim Section 16: MutationObserver keeps open summary window title clean (${quantumWinAfterBadge})`);
+    assert.equal((await quantumThumbLabel16.textContent())?.trim(), 'ⓘ AI: synthetic media', 'Sim Section 16: MutationObserver renders upper-right thumbnail AI label dynamically');
+
+    // Remove the injected AI badge -> MutationObserver removes the thumbnail label cleanly
+    await page.evaluate(() => {
+      document.querySelector('[data-card-video-id="D_quantum_101"] [data-test-injected-ai-badge="true"]')?.remove();
+    });
+    await page.waitForFunction(() => {
+      return document.querySelectorAll('[data-card-video-id="D_quantum_101"] [data-testid="ai-synthetic-thumb-label"]').length === 0;
+    });
+    await quantumWin16.locator('button[aria-label="Close window"]').click();
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 16 tests (${pageErrors.join('; ')})`);
+    passed += 7;
+
+    // 17. DeArrow cbShowOriginal Preservation/Direct Switchback, Regenerate Video Title Buttons & Smooth Focus Transition
+    const clickbaitCard17 = page.locator('[data-card-video-id="D_clickbait_chip"]');
+    await clickbaitCard17.waitFor({ state: 'visible' });
+    const dearrowBtn17 = clickbaitCard17.locator('button.cbShowOriginal.cbButton');
+    assert.equal(await dearrowBtn17.isVisible(), true, 'Sim Section 17: DeArrow cbShowOriginal button visible before AI title');
+
+    // Toggle to AI title -> DeArrow cbShowOriginal MUST stay visible and NOT disappear
+    await clickbaitCard17.locator('.yt-alt-title-btn').click();
+    const cbAfterAi17 = (await clickbaitCard17.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.ok(!cbAfterAi17.includes('New RISC-V 128-Core'), `Sim Section 17: AI title displayed on D_clickbait_chip (${cbAfterAi17})`);
+    assert.equal(await dearrowBtn17.isVisible(), true, 'Sim Section 17: DeArrow cbShowOriginal remains visible when AI title is displayed');
+
+    // Click cbShowOriginal while AI title is displayed -> switches back directly to DeArrow title (NOT trapped in AI/Original binary)
+    await dearrowBtn17.click();
+    const cbBackToDearrow17 = (await clickbaitCard17.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.equal(cbBackToDearrow17, 'New RISC-V 128-Core Server Processor Announced', 'Sim Section 17: Clicking cbShowOriginal in AI mode returns directly to DeArrow title');
+
+    // Click cbShowOriginal again -> flips DeArrow -> Original; click again -> Original -> DeArrow
+    await dearrowBtn17.click();
+    const cbOrig17 = (await clickbaitCard17.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.ok(cbOrig17.includes('THIS CHANGES EVERYTHING'), `Sim Section 17: Second DeArrow click shows Original title (${cbOrig17})`);
+    await dearrowBtn17.click();
+    assert.equal((await clickbaitCard17.locator('.yt-card-display-title').textContent())?.trim(), 'New RISC-V 128-Core Server Processor Announced', 'Sim Section 17: Third DeArrow click returns to DeArrow title');
+
+    // Test Regenerate Title button on card (quantum + AI-tagged)
+    const quantumCard17 = page.locator('[data-card-video-id="D_quantum_101"]');
+    const quantumBeforeRegen = (await quantumCard17.locator('.yt-card-display-title').textContent())?.trim() || '';
+    await quantumCard17.locator('[data-testid="regen-title-btn"]').click();
+    const quantumAfterRegen = (await quantumCard17.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.notEqual(quantumAfterRegen, quantumBeforeRegen, `Sim Section 17: Regenerate button updates D_quantum_101 title (${quantumAfterRegen})`);
+
+    const aiCard17 = page.locator('[data-card-video-id="D_ai_synthetic"]');
+    const aiBeforeRegen = (await aiCard17.locator('.yt-card-display-title').textContent())?.trim() || '';
+    await aiCard17.locator('[data-testid="regen-title-btn"]').click();
+    const aiAfterRegen = (await aiCard17.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.equal(aiAfterRegen.startsWith('[AI made]'), false, `Sim Section 17: Regenerated AI-tagged card title stays clean without [AI made] (${aiAfterRegen})`);
+    assert.equal(await aiCard17.locator('[data-testid="ai-synthetic-thumb-label"]').isVisible(), true, 'Sim Section 17: Regenerating title preserves upper-right thumbnail AI label');
+    assert.notEqual(aiAfterRegen, aiBeforeRegen, `Sim Section 17: Regenerated AI-tagged card title updates to fresh facet (${aiAfterRegen})`);
+
+    // Test Summary Window Regenerate Title button & Smooth Focus Scale + Drop-Shadow animation managed by React state
+    await quantumCard17.locator('button[title="Action menu"]').click();
+    await quantumCard17.locator('span:text-is("Summarize")').click();
+    const winQuantum17 = page.locator('.yt-window-box[data-video-id="D_quantum_101"]');
+    await winQuantum17.waitFor({ state: 'visible' });
+    await winQuantum17.locator('button[aria-label="Minimize window"]').click();
+    await winQuantum17.waitFor({ state: 'hidden' });
+
+    await clickbaitCard17.locator('button[title="Action menu"]').click();
+    await clickbaitCard17.locator('span:text-is("Summarize")').first().click();
+    const winChip17 = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+    await winChip17.waitFor({ state: 'visible' });
+
+    // Stagger winChip17 right+left margin via grip so both windows have wide unobscured click regions after restore
+    const chipGrip17 = winChip17.locator('.yt-win-drag-grip');
+    await chipGrip17.focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Shift+ArrowRight');
+
+    await page.locator('.yt-dock-tab[data-dock-video-id="D_quantum_101"] button[title="Restore window"]').click();
+    await winQuantum17.waitFor({ state: 'visible' });
+
+    // Focus winChip17 first (right-hand exposed region), then click left-hand exposed region of winQuantum17
+    const chipBox17 = await winChip17.boundingBox();
+    await winChip17.click({ position: { x: Math.max(20, (chipBox17?.width || 400) - 24), y: 120 } });
+    assert.equal(await winChip17.getAttribute('data-focused'), 'true', 'Sim Section 17: Clicking second window transfers focus to D_clickbait_chip');
+
+    await winQuantum17.click({ position: { x: 24, y: 120 } });
+    assert.equal(await winQuantum17.getAttribute('data-focused'), 'true', 'Sim Section 17: Focused window sets data-focused="true"');
+    assert.equal(await winQuantum17.getAttribute('data-focus-animating'), 'true', 'Sim Section 17: Focus click sets React data-focus-animating="true"');
+    const winStyles17 = await winQuantum17.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        transitionDuration: cs.transitionDuration,
+        boxShadow: cs.boxShadow,
+        transform: cs.transform,
+        hasFocusedClass: el.classList.contains('yt-window-focused')
+      };
+    });
+    assert.equal(winStyles17.hasFocusedClass, true, 'Sim Section 17: Focused window gets .yt-window-focused class');
+    assert.notEqual(winStyles17.transitionDuration, '0s', `Sim Section 17: Smooth CSS transition duration active (${winStyles17.transitionDuration})`);
+    assert.notEqual(winStyles17.boxShadow, 'none', 'Sim Section 17: Focused window applies enhanced drop-shadow');
+    assert.ok(winStyles17.transform.includes('1.015') || winStyles17.transform.includes('matrix'), `Sim Section 17: Desktop focused window applies slight scale (${winStyles17.transform})`);
+
+    // Focus animation settles to false after timer
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.yt-window-box[data-video-id="D_quantum_101"]');
+      return el?.getAttribute('data-focus-animating') === 'false';
+    });
+
+    // Header regenerate title button inside summary window updates header title
+    const headerBefore17 = (await winQuantum17.locator('.yt-win-title-link').textContent())?.trim() || '';
+    await winQuantum17.locator('[data-testid="win-regen-title-btn"]').click();
+    const headerAfter17 = (await winQuantum17.locator('.yt-win-title-link').textContent())?.trim() || '';
+    assert.notEqual(headerAfter17, headerBefore17, `Sim Section 17: Summary window regenerate title button refreshes header title (${headerAfter17})`);
+
+    await winQuantum17.locator('button[aria-label="Close window"]').click();
+    await winChip17.locator('button[aria-label="Close window"]').click();
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 17 tests (${pageErrors.join('; ')})`);
+    passed += 17;
+
+    // 18. Free-Only Model Purge, Non-Freezing Error Recovery, Cached Chat History + Single/Clear Delete,
+    // Translate + Translated Transcript, Live Conversation, Voice Design Studio & gemini-decision-1 Session Revert
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: 'networkidle' });
+
+    // A) Settings Modal: verify free-only dropdowns, Voice Design Studio profile creation & Coordinator controls
+    await page.locator('.yt-topbar-launcher-btn[data-ytais-launcher="true"]').click();
+    await page.locator('.yt-quick-menu-box .yt-quick-open-settings-btn').click();
+    const sDlg18 = page.locator('.yt-settings-dialog-box');
+    await sDlg18.waitFor({ state: 'visible' });
+
+    const settingsModels18 = await sDlg18.evaluate((dlg) => {
+      const getOpts = (sel) => Array.from(dlg.querySelectorAll(`${sel} option`)).map((o) => o.value);
+      return {
+        summaryOpts: getOpts('[data-setting="default-summary-model"]'),
+        imgOpts: getOpts('[data-setting="default-img-model"]'),
+        ttsOpts: getOpts('[data-setting="default-tts-model"]'),
+        transcribeOpts: getOpts('[data-setting="default-transcribe-model"]'),
+        translateOpts: getOpts('[data-setting="default-translate-model"]'),
+        liveOpts: getOpts('[data-setting="default-live-followup-model"]'),
+        coordChecked: Boolean(dlg.querySelector('[data-setting="decision-coordinator-enabled"]')?.checked),
+        coordStatusText: dlg.querySelector('[data-testid="decision-coordinator-status"]')?.textContent || ''
+      };
+    });
+    const removedPaid = [
+      'gemini-4-argon',
+      'gemini-3.1-pro-preview',
+      'gemini-3.7-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash',
+      'gemini-3-pro-image',
+      'gemini-nano-banana-2.1',
+      'gemini-3.1-flash-image',
+      'gemini-3.8-flash-lite-tts'
+    ];
+    for (const paid of removedPaid) {
+      assert.equal(settingsModels18.summaryOpts.includes(paid), false, `Sim Section 18: Paid model ${paid} purged from Summary dropdown`);
+    }
+    assert.deepEqual(settingsModels18.imgOpts.filter(Boolean), ['gemini-3.1-flash-lite-image'], 'Sim Section 18: Only Nano Banana 2 Lite in Image dropdown');
+    assert.deepEqual(settingsModels18.ttsOpts, ['gemini-3.8-flash-tts', 'gemini-3.8-flash-tts-preview', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'], 'Sim Section 18: All 4 free TTS models listed');
+    assert.deepEqual(settingsModels18.transcribeOpts, ['gemini-3.5-transcribe', 'gemini-3.5-transcribe-live', 'gemini-3.5-live-translate-preview'], 'Sim Section 18: Free transcribe models listed');
+    assert.deepEqual(settingsModels18.liveOpts, ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking'], 'Sim Section 18: Live follow-up models listed');
+    assert.equal(settingsModels18.coordChecked, true, 'Sim Section 18: gemini-decision-1 coordinator enabled by default');
+
+    // Add Voice Design Studio custom profile
+    await sDlg18.locator('[data-setting="voice-design-name"]').fill('Studio Breeze');
+    await sDlg18.locator('[data-setting="voice-design-base"]').selectOption('Zephyr');
+    await sDlg18.locator('[data-setting="voice-design-prompt"]').fill('Warm articulate science podcast host');
+    await sDlg18.locator('[data-setting="voice-design-add-btn"]').click();
+    assert.ok(((await sDlg18.locator('[data-testid="voice-design-studio"]').textContent()) || '').includes('Studio Breeze'), 'Sim Section 18: Voice Design Studio saves custom profile');
+    await sDlg18.locator('.yt-win-close-btn').click();
+
+    // B) Summary Window: Non-freezing error recovery, Chat history cache + Single/Full Delete, Live Conversation, Translate & gemini-decision-1 revert
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const simWin18 = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+    await simWin18.waitFor({ state: 'visible' });
+
+    // 1. Trigger 429 Rate Limit fault -> recovery bar appears AND composer stays unlocked
+    await simWin18.locator('[data-testid="sim-followup-error-kind"]').selectOption('rate_limit');
+    await simWin18.locator('.yt-composer-textarea').fill('First test question under rate limit');
+    await simWin18.locator('.yt-composer-send-btn').click();
+    await simWin18.locator('[data-testid="followup-error-recovery"]').waitFor({ state: 'visible' });
+    assert.equal(await simWin18.locator('.yt-composer-textarea').isDisabled(), false, 'Sim Section 18: Composer remains enabled after 429 rate limit');
+    assert.equal(await simWin18.locator('.yt-composer-model-select').isDisabled(), false, 'Sim Section 18: Model selector remains unlocked after 429 rate limit');
+
+    // Switch fault to none and click Try Next Free Model -> answer succeeds immediately!
+    await simWin18.locator('[data-testid="sim-followup-error-kind"]').selectOption('none');
+    await simWin18.locator('[data-testid="followup-next-model-btn"]').click();
+    await simWin18.locator('.yt-turn-block[data-turn-idx="1"]').waitFor({ state: 'visible' });
+    assert.equal(await simWin18.locator('.yt-turn-block').count(), 2, 'Sim Section 18: Try Next Free Model resolves follow-up cleanly');
+
+    // 2. Ask Live Conversation turn & verify caching across close/reopen + reload
+    await simWin18.locator('button[data-followup-mode="live"]').click();
+    await simWin18.locator('[data-testid="live-session-toggle-btn"]').click();
+    await simWin18.locator('.yt-composer-textarea').fill('How does vector tiling scale in real time?');
+    await simWin18.locator('.yt-composer-send-btn').click();
+    await simWin18.locator('.yt-turn-block[data-turn-idx="2"]').waitFor({ state: 'visible' });
+
+    await simWin18.locator('button[aria-label="Close window"]').click();
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const simWin18Reopened = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+    await simWin18Reopened.waitFor({ state: 'visible' });
+    assert.equal(await simWin18Reopened.locator('.yt-turn-block').count(), 3, 'Sim Section 18: Follow-up chat history persists across window close and page reload');
+
+    // Single turn delete & Clear entire chat history
+    await simWin18Reopened.locator('[data-testid="delete-turn-btn-0"]').click();
+    assert.equal(await simWin18Reopened.locator('.yt-turn-block').count(), 2, 'Sim Section 18: Single delete removes targeted turn only');
+    await simWin18Reopened.locator('[data-testid="clear-chat-history-btn"]').click();
+    assert.equal(await simWin18Reopened.locator('.yt-turn-block').count(), 0, 'Sim Section 18: Clear Chat History empties entire thread');
+
+    // 3. Translate Summary & Translated Transcript + gemini-decision-1 session revert
+    await simWin18Reopened.locator('[data-testid="sim-decision-unavailable"]').check();
+    assert.ok(((await simWin18Reopened.locator('[data-testid="win-decision-status"]').textContent()) || '').includes('Ladder'), 'Sim Section 18: Decision coordinator offline reverts window badge to Ladder');
+    await simWin18Reopened.locator('[data-testid="translate-lang-select"]').selectOption('Spanish');
+    await simWin18Reopened.locator('[data-testid="translate-action-btn"]').click();
+    await simWin18Reopened.locator('[data-testid="translation-toggle-btn"]').waitFor({ state: 'visible' });
+    const summaryBodyTxt18 = (await simWin18Reopened.locator('.yt-summary-text-body').textContent()) || '';
+    const toggleBtnTxt18 = (await simWin18Reopened.locator('[data-testid="translation-toggle-btn"]').textContent()) || '';
+    assert.ok(summaryBodyTxt18.includes('[Spanish]') && toggleBtnTxt18.includes('Spanish'), 'Sim Section 18: Translate button renders translated summary');
+
+    // Switch to Transcript mode -> enable Translated Transcript
+    await simWin18Reopened.locator('button[data-mode="transcript"]').click();
+    await simWin18Reopened.locator('[data-testid="translated-transcript-toggle"]').click();
+    await page.waitForTimeout(100);
+    assert.ok(((await simWin18Reopened.locator('[data-testid="translated-transcript-toggle"]').textContent()) || '').includes('ON'), 'Sim Section 18: Translated Transcript toggle activates');
+
+    // Close window & check Settings Restore Coordinator button resets session unavailability
+    await simWin18Reopened.locator('.yt-win-settings-btn').click();
+    const sDlg18b = page.locator('.yt-settings-dialog-box');
+    await sDlg18b.waitFor({ state: 'visible' });
+    await sDlg18b.locator('[data-testid="restore-decision-coordinator-btn"]').click();
+    assert.ok(((await sDlg18b.locator('[data-testid="decision-coordinator-status"]').textContent()) || '').includes('Active'), 'Sim Section 18: Restore Coordinator resets gemini-decision-1 session state');
+    await sDlg18b.locator('.yt-win-close-btn').click();
+    await simWin18Reopened.locator('button[aria-label="Close window"]').click();
+
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 18 tests (${pageErrors.join('; ')})`);
+    passed += 18;
+
+    // 19. Real DeArrow DOM Parity (.cbCustomTitle + hidden original sibling) & Watch Page Header Toggle
+    const clickbaitCard19 = page.locator('[data-card-video-id="D_clickbait_chip"]');
+    const hasCustomClass19 = await clickbaitCard19.locator('.yt-card-display-title.cbCustomTitle').count();
+    const hiddenOrigText19 = (await clickbaitCard19.locator('.yt-dearrow-original-sibling').textContent())?.trim() || '';
+    assert.equal(hasCustomClass19, 1, 'Sim Section 19: DeArrow card renders .cbCustomTitle display node');
+    assert.ok(hiddenOrigText19.includes('THIS CHANGES EVERYTHING'), 'Sim Section 19: Hidden original sibling keeps original clickbait title');
+
+    // Switch to Video Page context -> Watch Page Header appears with DeArrow title + original switcher + non-DeArrow auto-AI switcher
+    await page.locator('[data-sim-page="video"]').click();
+    const watchHeader19 = page.locator('[data-testid="sim-watch-page-header"]');
+    await watchHeader19.waitFor({ state: 'visible' });
+    assert.equal((await watchHeader19.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(), 'dearrow', 'Sim Section 19: Watch Page DeArrow video defaults to dearrow mode');
+    await watchHeader19.locator('[data-testid="sim-watch-alt-title-btn"]').click();
+    assert.equal((await watchHeader19.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(), 'ai', 'Sim Section 19: Watch Page button generates/switches to AI title');
+    await watchHeader19.locator('[data-testid="sim-watch-dearrow-btn"]').click();
+    assert.equal((await watchHeader19.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(), 'dearrow', 'Sim Section 19: Watch Page cbShowOriginal restores DeArrow title');
+
+    // Switch Watch Page video to D_quantum_101 (no DeArrow) -> auto-generates AI title, toggle back to Original
+    await watchHeader19.locator('[data-sim-watch-video="D_quantum_101"]').click();
+    assert.equal((await watchHeader19.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(), 'ai', 'Sim Section 19: Non-DeArrow Watch Page video starts in auto-AI mode');
+    await watchHeader19.locator('[data-testid="sim-watch-alt-title-btn"]').click();
+    assert.equal((await watchHeader19.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(), 'original', 'Sim Section 19: Non-DeArrow Watch Page button toggles back to original title');
+    await page.locator('[data-sim-page="home"]').click();
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 19 tests (${pageErrors.join('; ')})`);
+    passed += 8;
+
+    // 20. Minimized History Dock Tab 80% Opacity & Settings Export/Import (with Optional API Keys Toggle)
+    const simHistoryTab20 = page.locator('[data-testid="sim-history-dock-tab"]');
+    await simHistoryTab20.waitFor({ state: 'visible' });
+    const simTabOpacity20 = await simHistoryTab20.evaluate((el) => {
+      const bg = getComputedStyle(el).backgroundColor || '';
+      const rgbaMatch = bg.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i);
+      const srgbMatch = bg.match(/color\([^)]*\/\s*([0-9.]+%?)\s*\)/i);
+      let alpha = /^rgb\(/i.test(bg) ? 1 : -1;
+      if (rgbaMatch) alpha = parseFloat(rgbaMatch[1]);
+      else if (srgbMatch) {
+        alpha = srgbMatch[1].endsWith('%') ? parseFloat(srgbMatch[1]) / 100 : parseFloat(srgbMatch[1]);
+      }
+      return { bg, alpha };
+    });
+    assert.ok(
+      Math.abs(simTabOpacity20.alpha - 0.8) < 0.03,
+      `Sim Section 20: Minimized History dock tab background opacity is ~0.8 (got ${simTabOpacity20.alpha} from ${simTabOpacity20.bg})`
+    );
+
+    // Open Settings -> configure custom accent, language, and temporary API key
+    await page.locator('.yt-topbar-launcher-btn[data-ytais-launcher="true"]').click();
+    await page.locator('.yt-quick-menu-box .yt-quick-open-settings-btn').click();
+    const sDlg20 = page.locator('.yt-settings-dialog-box');
+    await sDlg20.waitFor({ state: 'visible' });
+
+    await sDlg20.locator('[data-settings-tab="all"]').click();
+    await sDlg20.locator('[data-setting="output-language"]').fill('Portuguese');
+    await sDlg20.locator('[data-setting="default-summary-persona"]').selectOption('technical');
+
+    await sDlg20.locator('[data-setting="jump-export-import-btn"]').click();
+    const includeKeysToggle20 = sDlg20.locator('[data-setting="export-include-keys"]');
+    await includeKeysToggle20.waitFor({ state: 'visible' });
+    assert.equal(await includeKeysToggle20.isChecked(), false, 'Sim Section 20: Include API keys toggle defaults to false');
+
+    await sDlg20.getByLabel('New API key nickname').fill('Sim Export Key');
+    await sDlg20.getByLabel('New API key secret').fill('AIzaSimExportSecret20');
+    await sDlg20.getByRole('button', { name: 'Add Key' }).click();
+
+    // 20a) Export WITHOUT API keys (real download event)
+    const [dlNoKeys] = await Promise.all([
+      page.waitForEvent('download'),
+      sDlg20.locator('[data-setting="export-settings-btn"]').click()
+    ]);
+    const dlNoKeysPath = await dlNoKeys.path();
+    const fsModule = await import('fs');
+    const dlNoKeysJson = fsModule.readFileSync(dlNoKeysPath, 'utf8');
+    const dlNoKeysObj = JSON.parse(dlNoKeysJson);
+    assert.equal(dlNoKeysObj.includesApiKeys, false, 'Sim Section 20: Exported JSON without toggle sets includesApiKeys=false');
+    assert.equal('apiKeys' in dlNoKeysObj, false, 'Sim Section 20: Exported JSON without toggle omits apiKeys');
+    assert.equal(dlNoKeysObj.settings.outputLanguage, 'Portuguese', 'Sim Section 20: Exported JSON captures outputLanguage');
+
+    // 20b) Toggle ON "Include API keys in export" -> Export WITH API keys
+    await includeKeysToggle20.check();
+    const [dlWithKeys] = await Promise.all([
+      page.waitForEvent('download'),
+      sDlg20.locator('[data-setting="export-settings-btn"]').click()
+    ]);
+    const dlWithKeysPath = await dlWithKeys.path();
+    const dlWithKeysJson = fsModule.readFileSync(dlWithKeysPath, 'utf8');
+    const dlWithKeysObj = JSON.parse(dlWithKeysJson);
+    assert.equal(dlWithKeysObj.includesApiKeys, true, 'Sim Section 20: Exported JSON with toggle sets includesApiKeys=true');
+    assert.ok(
+      Array.isArray(dlWithKeysObj.apiKeys) && dlWithKeysObj.apiKeys.some((k) => k.key === 'AIzaSimExportSecret20'),
+      'Sim Section 20: Exported JSON with toggle includes API key secret'
+    );
+
+    // 20c) Reset All & delete temporary key so we can test Import cleanly
+    await sDlg20.locator('.yt-reset-all-settings-btn').click();
+    const removeSimKeyBtn = sDlg20.getByRole('button', { name: /Delete API key Sim Export Key/i });
+    if ((await removeSimKeyBtn.count()) > 0) {
+      await removeSimKeyBtn.click();
+    }
+    await sDlg20.locator('[data-settings-tab="all"]').click();
+    assert.equal(await sDlg20.locator('[data-setting="output-language"]').inputValue(), 'English', 'Sim Section 20: Output language reset to English');
+
+    // 20d) Import key-less JSON via file upload input
+    await sDlg20.locator('[data-setting="import-settings-file"]').setInputFiles({
+      name: 'yfs-settings-nokeys.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(dlNoKeysJson, 'utf8')
+    });
+    const statusBanner20 = sDlg20.locator('[data-testid="settings-transfer-status"]');
+    await statusBanner20.waitFor({ state: 'visible' });
+    assert.ok(((await statusBanner20.textContent()) || '').includes('Imported'), 'Sim Section 20: File import confirms success');
+    assert.equal(await sDlg20.locator('[data-setting="output-language"]').inputValue(), 'Portuguese', 'Sim Section 20: File import restores outputLanguage');
+    assert.equal(await removeSimKeyBtn.count(), 0, 'Sim Section 20: Key-less import leaves keys untouched');
+
+    // 20e) Test malformed JSON rejection & valid keyed JSON via Paste JSON box
+    await sDlg20.locator('[data-setting="import-settings-paste-toggle"]').click();
+    await sDlg20.locator('[data-setting="import-settings-json-input"]').fill('{bad json');
+    await sDlg20.locator('[data-setting="apply-import-json-btn"]').click();
+    assert.ok(((await statusBanner20.textContent()) || '').toLowerCase().includes('invalid'), 'Sim Section 20: Malformed JSON shows error banner');
+
+    await sDlg20.locator('[data-setting="import-settings-json-input"]').fill(dlWithKeysJson);
+    await sDlg20.locator('[data-setting="apply-import-json-btn"]').click();
+    assert.equal(await removeSimKeyBtn.count(), 1, 'Sim Section 20: Keyed JSON import restores Sim Export Key');
+
+    // Clean up temporary key and reset settings before finishing
+    await removeSimKeyBtn.click();
+    await sDlg20.locator('.yt-reset-all-settings-btn').click();
+    await sDlg20.locator('.yt-win-close-btn').click();
+
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 20 tests (${pageErrors.join('; ')})`);
+    passed += 14;
+
+    // 21. DeArrow vs Original Comparison (Format-Only Copy Auto-Generates AI Title While Keeping DeArrow/Original/Regen Switchers)
+    const formatCopyCard21 = page.locator('[data-card-video-id="D_dearrow_format_copy"]');
+    await formatCopyCard21.waitFor({ state: 'visible' });
+    const initialCopyTitle21 = (await formatCopyCard21.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.ok(
+      initialCopyTitle21.includes('Silica aerogel thermal barrier'),
+      `Sim Section 21: Format-only DeArrow card displays AI-generated title on load (got "${initialCopyTitle21}")`
+    );
+
+    // Click DeArrow cbShowOriginal button from AI mode -> switches directly to DeArrow title
+    await formatCopyCard21.locator('button.cbShowOriginal.cbButton').click();
+    const afterCbDearrow21 = (await formatCopyCard21.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.equal(
+      afterCbDearrow21,
+      'Why this aerogel insulation is impossible to melt',
+      'Sim Section 21: cbShowOriginal switches from AI title to DeArrow title'
+    );
+
+    // Click cbShowOriginal again -> flips DeArrow -> Original YouTube title
+    await formatCopyCard21.locator('button.cbShowOriginal.cbButton').click();
+    const afterCbOrig21 = (await formatCopyCard21.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.equal(
+      afterCbOrig21,
+      'WHY THIS AEROGEL INSULATION IS IMPOSSIBLE TO MELT!!',
+      'Sim Section 21: Second cbShowOriginal click flips to original YouTube title'
+    );
+
+    // Click Regenerate button -> generates & shows AI title again
+    await formatCopyCard21.locator('[data-testid="regen-title-btn"]').click();
+    const afterRegen21 = (await formatCopyCard21.locator('.yt-card-display-title').textContent())?.trim() || '';
+    assert.notEqual(
+      afterRegen21,
+      'WHY THIS AEROGEL INSULATION IS IMPOSSIBLE TO MELT!!',
+      'Sim Section 21: Regenerate button generates & displays new AI title'
+    );
+
+    // Verify Watch Page context on D_dearrow_format_copy behaves identically
+    await page.locator('[data-sim-page="video"]').click();
+    const watchHeader21 = page.locator('[data-testid="sim-watch-page-header"]');
+    await watchHeader21.locator('[data-sim-watch-video="D_dearrow_format_copy"]').click();
+    assert.equal(
+      (await watchHeader21.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(),
+      'ai',
+      'Sim Section 21: Watch Page starts format-copy DeArrow video in AI mode'
+    );
+    await watchHeader21.locator('[data-testid="sim-watch-alt-title-btn"]').click();
+    assert.equal(
+      (await watchHeader21.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(),
+      'dearrow',
+      'Sim Section 21: Watch Page toggle switches format-copy video to DeArrow title'
+    );
+    await watchHeader21.locator('[data-testid="sim-watch-dearrow-btn"]').click();
+    assert.equal(
+      (await watchHeader21.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(),
+      'original',
+      'Sim Section 21: Watch Page cbShowOriginal switches to Original title'
+    );
+    await watchHeader21.locator('[data-testid="sim-watch-regen-btn"]').click();
+    assert.equal(
+      (await watchHeader21.locator('[data-testid="sim-watch-title-mode"]').textContent())?.trim(),
+      'ai',
+      'Sim Section 21: Watch Page Regenerate restores fresh AI title'
+    );
+    await page.locator('[data-sim-page="home"]').click();
+
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 21 tests (${pageErrors.join('; ')})`);
+    passed += 9;
 
     console.log(`✓ Suite 5 passed: ${passed} checks verified.`);
     return { passed, total: passed };

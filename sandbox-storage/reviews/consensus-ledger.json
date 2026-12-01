@@ -317,7 +317,7 @@
     },
     "stage-5-offline-export-bundle": {
       "stageId": "stage-5-offline-export-bundle",
-      "evaluatedAt": "2026-11-18T14:36:10.646Z",
+      "evaluatedAt": "2026-11-26T11:02:11.696Z",
       "consensusReached": true,
       "missingRoles": [],
       "nonApproved": [],
@@ -345,19 +345,15 @@
       "automatedChecks": {
         "unit": {
           "ok": true,
-          "durationMs": 2347
+          "durationMs": 2907
         },
         "lint": {
           "ok": true,
-          "durationMs": 1538
+          "durationMs": 2301
         },
         "build": {
           "ok": true,
-          "durationMs": 1580
-        },
-        "e2e": {
-          "ok": true,
-          "durationMs": 80626
+          "durationMs": 1821
         }
       }
     }

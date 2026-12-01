@@ -1,14 +1,14 @@
 {
-  "id": "snap-20261124-091147-prompt-end",
-  "createdAt": "2026-11-24T09:11:48.081Z",
+  "id": "snap-20261201-140613-prompt-end",
+  "createdAt": "2026-12-01T14:06:14.993Z",
   "trigger": "prompt-end",
   "label": "prompt-end",
-  "stageId": "v2.12-minimized-audio-accent-audit",
-  "fileCount": 141,
-  "archivedEntryCount": 141,
-  "bytes": 9869509,
-  "workspaceDigest": "830964e190000f4a2da82eceb0fb696aeafb460360a40cac18982a283d764e53",
-  "archiveSha256": "6de489b9dc3e362fd0a153c7f0d34227d41cd5ba7edbf850afda7921b4bee5e6",
-  "archivePath": "sandbox-storage/backups/snap-20261124-091147-prompt-end.tar.gz",
+  "stageId": "dearrow-decision-and-export",
+  "fileCount": 159,
+  "archivedEntryCount": 159,
+  "bytes": 11782949,
+  "workspaceDigest": "c474ab3ec0c9ae8bdc756331782bac2ef9333429bd1c5877a45ea98223f2486f",
+  "archiveSha256": "c1e4450203a4240f70d72bbe7dac02fd3a4592b258d6b5872bd5e378acf2af58",
+  "archivePath": "sandbox-storage/backups/snap-20261201-140613-prompt-end.tar.gz",
   "verified": true
 }
