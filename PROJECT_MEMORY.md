@@ -94,19 +94,21 @@
   - [x] Implemented `gemini-decision-1` DeArrow vs Original YouTube Title Comparison across `/youtube-feed-summariser.user.js`, `/src/utils/userscript-helpers.ts`, `/shim.js`, `/src/components/SimulatorTypes.ts`, `/src/components/FeedSimulatorGrid.tsx`, `/src/App.tsx`, `/test_menu_and_ui.js`, and `/test_simulator_ui.js`:
     1. Added `DEARROW_COMPARISON_CHOICES`, `normalizeTitleForComparison`, `isDeArrowTitleSameAsOriginal`, `buildDeArrowComparisonDecisionBody`, and `parseDeArrowComparisonChoice` in both `userscript-helpers.ts` and `youtube-feed-summariser.user.js` with AUD-08 VM parity (`Test 67`).
     2. Updated `resolveAutoTitleDecision` (`dearrowSameAsOriginal`), `compareDeArrowWithDecisionModel`, `hasComparableDeArrowOriginal` (preventing false positives on single-node legacy fixtures), `scheduleDeArrowDecisionCheckForCard`/`Watch`, and React Simulator `D_dearrow_format_copy` so format-only DeArrow copies automatically generate and display AI titles while distinct factual DeArrow titles continue showing DeArrow and switch/DeArrow/Regenerate controls stay available (`Check 65`, `Suite 5 Section 21`, `67/67` + `1044/1044` passing).
+  - [x] Paired Generated AI Video Titles with Representative Video Frame / YouTube `"Most Replayed"` Heatmap Thumbnails across `/youtube-feed-summariser.user.js`, `/src/utils/userscript-helpers.ts`, `/src/components/SimulatorTypes.ts`, `/src/components/FeedSimulatorGrid.tsx`, `/src/App.tsx`, `/watch.js`, `/test_menu_and_ui.js`, `/test_simulator_ui.js`, and `/src/utils/userscript-helpers.test.ts` (`Test 68`, `1088/1088` E2E passing).
+  - [x] Completed Documentation & Release Metadata Audit (v2.12.0 authoritative): wrote `/README.md` covering userscript managers, Gemini API setup, features, exports, dev/test commands, and limitations; aligned `youtube-feed-summariser.user.js` (`CONFIG.version`), `package.json`, `metadata.json`, `index.html`, `SettingsDocsTabs.tsx`, and simulated test runner text (`src/App.tsx`).
 
 ## 3. Verification Contracts
 Before closing any implementation task, all applicable checks below MUST pass **after the final code edit**:
 1. **Userscript Syntax**: `node --check youtube-feed-summariser.user.js`
-2. **Unit & Zero-Drift Parity (67 tests: 62 in userscript-helpers + 5 in clipboard)**: `npx --yes tsx --test src/utils/clipboard.test.ts src/utils/userscript-helpers.test.ts`
-3. **Full E2E Playwright Suite (1044 checks across 5 suites)**: `node run_all_tests.js`
+2. **Unit & Zero-Drift Parity (68 tests: 63 in userscript-helpers + 5 in clipboard)**: `npx --yes tsx --test src/utils/clipboard.test.ts src/utils/userscript-helpers.test.ts`
+3. **Full E2E Playwright Suite (1088 checks across 5 suites)**: `node run_all_tests.js`
 4. **TypeScript Lint & Production Build**: `npm run lint && npm run build` (or `lint_applet` + `compile_applet`)
 5. **Live Browser Check (`playwright-cli` on `http://localhost:3000`)**: Restart dev server when React/UI code changed, verify desktop (`1440x900`) views with 0 console/runtime errors, and close browser (`playwright-cli close`).
 6. **Pre-Session / Post-Commit Memory Sync**: Run `python3 update_memory.py` when `.git` commits are present; update `PROJECT_MEMORY.md` tightly at major milestones.
 7. **Prompt-End Backup Integrity**: `npm run backup -- --label="prompt-end" --stage="<stageId>" && npm run backup:verify`
 
 ## 4. Key Decisions & Snapshot Baseline
-- **Latest Verified Baseline**: `67/67` unit & AUD-08 VM parity tests (`clipboard.test.ts` + `userscript-helpers.test.ts`), `1044/1044` Playwright E2E acceptance checks across 5 suites (`node run_all_tests.js` including Check 64, Check 65, and Suite 5 Sections 20–21), `node --check youtube-feed-summariser.user.js` clean, `tsc --noEmit` (`lint_applet`) & `vite build` (`compile_applet`) clean, and live `playwright-cli` Chromium visual verification at `1440x900` with `0` console errors/warnings.
+- **Latest Verified Baseline**: `68/68` unit & AUD-08 VM parity tests (`5` in `clipboard.test.ts` + `63` in `userscript-helpers.test.ts`), `1088/1088` Playwright E2E acceptance checks across 5 suites (`node run_all_tests.js`: Suite 1 `744`, Suite 2 `17`, Suite 3 `21`, Suite 4 `41`, Suite 5 `265`), `node --check youtube-feed-summariser.user.js` clean, `npm run lint` (`tsc --noEmit`) & `npm run build` (`vite build`) clean.
 - **Git Status Note**: Current workspace does not have a `.git` directory yet (`git` v2+ is installed on PATH; Python 3.11.2 is available). `update_memory.py` gracefully exits with `[!] No git history or changes found to update.` until `git init` + commits exist, and can be wired to `.git/hooks/pre-commit` or `.git/hooks/post-commit` once a repo is initialized.
 
 ## Recent Progress & Git Activity

@@ -50,3 +50,4 @@
 {"ts":"2026-11-30T11:01:06.151Z","type":"backup","stage":"ai-thumb-label","summary":"Prompt-end snapshot snap-20261130-110104-prompt-end (158 files, 11669493 bytes, sha256:49681d1f0d30) verified."}
 {"ts":"2026-12-01T14:06:14.993Z","type":"backup","stage":"dearrow-decision-and-export","summary":"Prompt-end snapshot snap-20261201-140613-prompt-end (159 files, 11782949 bytes, sha256:c1e4450203a4) verified."}
 {"ts":"2026-12-02T09:31:43.303Z","type":"backup","stage":"stage-5-offline-export-bundle","summary":"Prompt-end snapshot snap-20261202-093141-prompt-end (166 files, 12657366 bytes, sha256:7eb7cc72ec65) verified."}
+{"ts":"2026-12-02T11:50:30.515Z","type":"backup","stage":"stage-5-offline-export-bundle","summary":"Prompt-end snapshot snap-20261202-115029-prompt-end (167 files, 12663154 bytes, sha256:5968ba4fdce1) verified."}

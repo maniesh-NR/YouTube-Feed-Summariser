@@ -114,7 +114,7 @@ export const SettingsDocsTabs: React.FC<SettingsDocsTabsProps> = ({
 // @name         YouTube Feed Summariser (Gemini)
 // @namespace    local.yt-feed-summariser
 // @version      2.12.0
-// @description  Adds dockable Gemini video summaries, transcripts, alternative descriptive thumbnail titles, per-channel rules, personas, and TTS shortcuts.
+// @description  Adds dockable Gemini video summaries, transcripts, alternative descriptive thumbnail titles, and global TTS keyboard shortcuts to YouTube feeds without opening videos.
 // @match        https://www.youtube.com/*
 // @noframes
 // @run-at       document-idle
@@ -247,7 +247,7 @@ export const SettingsDocsTabs: React.FC<SettingsDocsTabsProps> = ({
             <strong>Chapter-Aware Long-Video Chunking (&gt;45m):</strong> Transcripts exceeding 45 minutes are partitioned by chapters (or 20-minute windows) via a map-reduce synthesis pass and expose a clickable chapter bar (<code className="text-[var(--md-sys-color-primary)]">.yt-chapter-bar</code>) synced to player seeking.
           </li>
           <li>
-            <strong>Offline Markdown / Obsidian Bundle (.md) &amp; Backup CLI:</strong> Exports self-contained Markdown notes with YAML frontmatter, timestamp deep links, Unicode math, Q&amp;A threads, and ratings/notes alongside <code className="text-[var(--md-sys-color-primary)]">sandbox-backup.mjs --diff / --restore --file</code> verification.
+            <strong>Offline Markdown / Obsidian Bundle (.md) &amp; Backup CLI:</strong> Exports self-contained Markdown notes with YAML frontmatter, timestamp deep links, Unicode math, Q&amp;A threads, and ratings/notes alongside <code className="text-[var(--md-sys-color-primary)]">node scripts/sandbox-backup.mjs --diff latest</code> and <code className="text-[var(--md-sys-color-primary)]">--restore latest --file &lt;path&gt;</code> verification.
           </li>
           <li>
             <strong>Zero-Drift Shared Core &amp; Material You System:</strong> React simulator and Userscript Shadow DOM share normalized System/Light/Dark appearance tokens, validated for parity with zero Trusted Types DOM sinks or blocking dialogs.

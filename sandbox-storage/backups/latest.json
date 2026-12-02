@@ -1,14 +1,14 @@
 {
-  "id": "snap-20261202-093141-prompt-end",
-  "createdAt": "2026-12-02T09:31:43.303Z",
+  "id": "snap-20261202-115029-prompt-end",
+  "createdAt": "2026-12-02T11:50:30.515Z",
   "trigger": "prompt-end",
   "label": "prompt-end",
   "stageId": "stage-5-offline-export-bundle",
-  "fileCount": 166,
-  "archivedEntryCount": 166,
-  "bytes": 12657366,
-  "workspaceDigest": "49d6666c06ce826a3cf45b3b65b419d9de2e08ce2f1d433772283c6ce21f0ec1",
-  "archiveSha256": "7eb7cc72ec65ed64114b36896096dc5df126aee4efaf05e52140336ffa15f447",
-  "archivePath": "sandbox-storage/backups/snap-20261202-093141-prompt-end.tar.gz",
+  "fileCount": 167,
+  "archivedEntryCount": 167,
+  "bytes": 12663154,
+  "workspaceDigest": "3aabbf598beaa79d67e9dab2bc6b5a30ee6e69062bd13362c61e7080e46192a3",
+  "archiveSha256": "5968ba4fdce10a9fae31b7757678b02521151b17e45ad7890a20e1b33e4e02bf",
+  "archivePath": "sandbox-storage/backups/snap-20261202-115029-prompt-end.tar.gz",
   "verified": true
 }
