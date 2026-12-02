@@ -77,8 +77,35 @@ export function generateWatchHtml(videoId) {
   <script>
     // Embedded page scripts simulating YouTube UI behaviors
     window.ytInitialPlayerResponse = {
+      videoDetails: {
+        videoId: ${JSON.stringify(videoId)},
+        lengthSeconds: '240'
+      },
       playerStoryboardSpecRenderer: {
         spec: ${JSON.stringify(storyboardSpec)}
+      }
+    };
+    window.ytInitialData = {
+      frameworkUpdates: {
+        entityBatchUpdate: {
+          mutations: [
+            {
+              payload: {
+                macroMarkersListEntity: {
+                  markersList: {
+                    markerType: 'MARKER_TYPE_HEATMAP',
+                    markers: [
+                      { startMillis: '0', durationMillis: '30000', intensityScoreNormalized: 0.25 },
+                      { startMillis: '75000', durationMillis: '30000', intensityScoreNormalized: 0.55 },
+                      { startMillis: '150000', durationMillis: '30000', intensityScoreNormalized: 0.96 },
+                      { startMillis: '210000', durationMillis: '30000', intensityScoreNormalized: 0.40 }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     };
     window.ytcfg = {
@@ -90,7 +117,9 @@ export function generateWatchHtml(videoId) {
     };
 
     // Make markers searchable in page HTML for regex matching
+    /* "videoDetails":{"videoId":"${videoId}","lengthSeconds":"240"} */
     /* "playerStoryboardSpecRenderer":{"spec":"${storyboardSpec}"} */
+    /* "macroMarkersListEntity":{"markersList":{"markerType":"MARKER_TYPE_HEATMAP","markers":[{"startMillis":"0","durationMillis":"30000","intensityScoreNormalized":0.25},{"startMillis":"75000","durationMillis":"30000","intensityScoreNormalized":0.55},{"startMillis":"150000","durationMillis":"30000","intensityScoreNormalized":0.96},{"startMillis":"210000","durationMillis":"30000","intensityScoreNormalized":0.40}]}} */
     /* ${hasRouteA ? `"getTranscriptEndpoint":{"params":"mock_params_${videoId}"}` : ''} */
     /* "INNERTUBE_API_KEY":"AIzaMockKey" */
     /* "INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20240101.00.00" */

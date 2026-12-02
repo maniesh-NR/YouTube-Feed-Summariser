@@ -93,6 +93,11 @@ import {
   buildSettingsExportPayload,
   parseSettingsImportPayload,
   mergeImportedApiKeys,
+  extractCandidateVideoFrames,
+  findMostReplayedHeatmapTimestamp,
+  buildBestFrameDecisionBody,
+  resolveRepresentativeVideoFrame,
+  NO_BEST_FRAME_CHOICE,
   type TranscriptCue,
   type HistoryTabVisibility,
   type HistoryPageScope,
@@ -112,7 +117,8 @@ import {
   type AppThemeMode,
   type EffectiveTheme,
   type UiFormattingPrefs,
-  type GeneratedTextFormattingPrefs
+  type GeneratedTextFormattingPrefs,
+  type ResolvedVideoFrameSelection
 } from './utils/userscript-helpers';
 import {
   MOCK_VIDEOS,
@@ -1002,6 +1008,75 @@ export default function App() {
   }, [decisionCoordinatorEnabled]);
   const [decisionCoordinatorSessionUnavailable, setDecisionCoordinatorSessionUnavailable] = useState<boolean>(false);
 
+  const cardFrameSelections = React.useMemo<Record<string, ResolvedVideoFrameSelection>>(() => {
+    const out: Record<string, ResolvedVideoFrameSelection> = {};
+    const coordinatorActive = decisionCoordinatorEnabled && !decisionCoordinatorSessionUnavailable;
+    for (const video of MOCK_VIDEOS) {
+      const effectiveVideo = effectiveVideos.find((ev) => ev.id === video.id) || video;
+      const durationSeconds = effectiveVideo.durationSeconds || parseTimestampToSeconds(effectiveVideo.duration) || 180;
+      const candidates = extractCandidateVideoFrames({
+        transcript: effectiveVideo.transcript,
+        summary: effectiveVideo.summary,
+        durationSeconds,
+        maxCandidates: 6
+      });
+      const heatmapPeak = effectiveVideo.heatmapMarkers
+        ? findMostReplayedHeatmapTimestamp(effectiveVideo.heatmapMarkers, durationSeconds)
+        : null;
+      const regenSeq = regeneratedTitleSeqMap[video.id] || 0;
+
+      // Build canonical gemini-decision-1 payload for frame coordination
+      const decisionBody = buildBestFrameDecisionBody({
+        videoTitle: effectiveVideo.originalTitle || effectiveVideo.title,
+        aiTitle: effectiveVideo.aiTitle,
+        candidates,
+        heatmapPeak,
+        durationSeconds,
+        hasStoryboard: true
+      });
+      const availableChoices = decisionBody.questions?.thumbnail_frame?.choices || [];
+
+      let decisionResult: { answers: { thumbnail_frame: { choice: string } } } | null = null;
+      if (coordinatorActive && candidates.length > 0) {
+        if (effectiveVideo.noBestStandoutFrame) {
+          decisionResult = { answers: { thumbnail_frame: { choice: NO_BEST_FRAME_CHOICE } } };
+        } else {
+          const kindRank = (k: string) =>
+            k === 'summary_frame' ? 0 : k === 'chapter' ? 1 : k === 'transcript_cue' ? 2 : 3;
+          const rankedCandidates = [...candidates].sort((a, b) => kindRank(a.kind) - kindRank(b.kind));
+          const picked = rankedCandidates[regenSeq % rankedCandidates.length] || rankedCandidates[0];
+          const safeChoice = availableChoices.includes(picked.id) ? picked.id : NO_BEST_FRAME_CHOICE;
+          decisionResult = { answers: { thumbnail_frame: { choice: safeChoice } } };
+        }
+      }
+
+      out[video.id] = resolveRepresentativeVideoFrame({
+        videoId: video.id,
+        videoTitle: effectiveVideo.originalTitle || effectiveVideo.title,
+        aiTitle: effectiveVideo.aiTitle,
+        decisionResult,
+        candidates,
+        heatmapMarkers: effectiveVideo.heatmapMarkers,
+        durationSeconds,
+        storyboardConfig: {
+          baseUrl: 'https://i.ytimg.com/sb/$L/$N.jpg',
+          level: {
+            levelIdx: 0,
+            w: 160,
+            h: 90,
+            count: Math.max(10, Math.ceil(durationSeconds / 2)),
+            cols: 10,
+            rows: 10,
+            intervalMs: 2000,
+            name: 'M$M',
+            sigh: 'sim'
+          }
+        }
+      });
+    }
+    return out;
+  }, [decisionCoordinatorEnabled, decisionCoordinatorSessionUnavailable, effectiveVideos, regeneratedTitleSeqMap]);
+
   const [transcribeModel, setTranscribeModel] = useState<string>(() => {
     try {
       return localStorage.getItem('yt_transcribe_model') || FREE_TRANSCRIBE_MODELS[0];
@@ -1447,7 +1522,7 @@ export default function App() {
     focusAnimTimerRef.current = window.setTimeout(() => {
       focusAnimTimerRef.current = null;
       setFocusAnimatingVideoId((cur) => (cur === id ? null : cur));
-    }, 260);
+    }, 450);
   };
 
   const ensureWindowBounds = (id: string) => {
@@ -3508,6 +3583,7 @@ export default function App() {
               dearrowToggledOriginal={dearrowToggledOriginal}
               onClickDearrowButton={handleClickDearrowButton}
               cardTitleModes={cardTitleModes}
+              cardFrameSelections={cardFrameSelections}
               onToggleCardTitle={toggleCardTitle}
               onRegenerateCardTitle={handleRegenerateCardTitle}
               activeMenuId={activeMenuId}

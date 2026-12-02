@@ -215,6 +215,9 @@
 
   // In-memory runtime caches (strictly bounded to prevent memory growth across long sessions)
   const storyboardCache = createBoundedMap(50); // videoId -> storyboard config
+  const heatmapCache = createBoundedMap(100); // videoId -> HeatmapMarker[]
+  const frameSelectionCache = createBoundedMap(150); // videoId(+variant) -> ResolvedVideoFrameSelection
+  const frameSelectionInflight = new Map();
   const transcriptCache = createBoundedMap(50); // videoId -> text
   const watchMetadataCache = createBoundedMap(100); // videoId -> { title, shortDescription, author, keywords, visitorData, innertubeApiKey, clientVersion, isAiGenerated }
   const altTitlesMemoryCache = createBoundedMap(100); // videoId -> alternative title string
@@ -3990,6 +3993,443 @@ ${clipped}
       : 'DISTINCT_DEARROW_TITLE';
   }
 
+  // --- REPRESENTATIVE VIDEO FRAME & YOUTUBE HEATMAP ("MOST REPLAYED") HELPERS ---
+
+  const NO_BEST_FRAME_CHOICE = 'NO_BEST_FRAME';
+
+  function extractBalancedJsonObjectFromIndex(src, startBrace, maxLen = 180000) {
+    if (!src || startBrace < 0 || src[startBrace] !== '{') return null;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    const limit = Math.min(src.length, startBrace + maxLen);
+    for (let i = startBrace; i < limit; i++) {
+      const ch = src[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          return src.slice(startBrace, i + 1);
+        }
+      }
+    }
+    return null;
+  }
+
+  function collectHeatmapMarkersFromValue(node, out, depth = 0) {
+    if (!node || typeof node !== 'object' || depth > 14) return;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        collectHeatmapMarkersFromValue(node[i], out, depth + 1);
+      }
+      return;
+    }
+    const obj = node;
+    const hm = obj.heatMarkerRenderer && typeof obj.heatMarkerRenderer === 'object' ? obj.heatMarkerRenderer : obj;
+    const rawStart =
+      hm.timeRangeStartMillis !== undefined
+        ? hm.timeRangeStartMillis
+        : hm.startMillis !== undefined
+          ? hm.startMillis
+          : hm.startMs;
+    const rawScore =
+      hm.heatMarkerIntensityScoreNormalized !== undefined
+        ? hm.heatMarkerIntensityScoreNormalized
+        : hm.intensityScoreNormalized !== undefined
+          ? hm.intensityScoreNormalized
+          : hm.intensityScore;
+    const rawDur =
+      hm.markerDurationMillis !== undefined
+        ? hm.markerDurationMillis
+        : hm.durationMillis !== undefined
+          ? hm.durationMillis
+          : hm.durationMs;
+
+    if (rawStart !== undefined && rawScore !== undefined) {
+      const startMs = Number(rawStart);
+      const score = Number(rawScore);
+      const durationMs = Number(rawDur || 0);
+      if (Number.isFinite(startMs) && startMs >= 0 && Number.isFinite(score) && score >= 0) {
+        out.push({
+          startMs,
+          durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
+          intensityScore: Math.max(0, Math.min(1, score))
+        });
+      }
+    }
+
+    const markerType = String(obj.markerType || '');
+    if (markerType && markerType !== 'MARKER_TYPE_HEATMAP' && Array.isArray(obj.markers)) {
+      return;
+    }
+    const keys = Object.keys(obj);
+    for (let i = 0; i < keys.length; i++) {
+      const val = obj[keys[i]];
+      if (val && typeof val === 'object') {
+        collectHeatmapMarkersFromValue(val, out, depth + 1);
+      }
+    }
+  }
+
+  function parseYouTubeHeatmapFromHtmlOrData(htmlOrData) {
+    const rawList = [];
+    if (!htmlOrData) return rawList;
+
+    if (typeof htmlOrData === 'object') {
+      collectHeatmapMarkersFromValue(htmlOrData, rawList, 0);
+    } else {
+      const src = String(htmlOrData || '');
+      if (
+        src &&
+        (src.includes('MARKER_TYPE_HEATMAP') ||
+          src.includes('heatMarkerRenderer') ||
+          src.includes('intensityScoreNormalized') ||
+          src.includes('heatMarkerIntensityScoreNormalized'))
+      ) {
+        const markerRegex = /"(?:macroMarkersListEntity|markersList|heatMarkersRenderer|frameworkUpdates)"\s*:\s*/g;
+        let match;
+        while ((match = markerRegex.exec(src)) !== null) {
+          let pos = match.index + match[0].length;
+          while (pos < src.length && /\s/.test(src[pos])) pos++;
+          if (src[pos] === '{') {
+            const jsonStr = extractBalancedJsonObjectFromIndex(src, pos, 220000);
+            if (jsonStr) {
+              try {
+                const parsed = JSON.parse(jsonStr);
+                collectHeatmapMarkersFromValue(parsed, rawList, 0);
+                if (rawList.length > 0) break;
+              } catch (_) {}
+            }
+          }
+        }
+
+        if (rawList.length === 0) {
+          const itemRegex = /\{"(?:heatMarkerRenderer|startMillis|timeRangeStartMillis)"[^}]*(?:intensityScoreNormalized|heatMarkerIntensityScoreNormalized)[^}]*\}/g;
+          let m;
+          while ((m = itemRegex.exec(src)) !== null) {
+            try {
+              const parsedItem = JSON.parse(m[0]);
+              collectHeatmapMarkersFromValue(parsedItem, rawList, 0);
+            } catch (_) {}
+          }
+        }
+      }
+    }
+
+    if (rawList.length === 0) return [];
+    const byStart = new Map();
+    for (const item of rawList) {
+      const key = Math.round(item.startMs);
+      const prev = byStart.get(key);
+      if (!prev || item.intensityScore > prev.intensityScore) {
+        byStart.set(key, item);
+      }
+    }
+    return Array.from(byStart.values()).sort((a, b) => a.startMs - b.startMs);
+  }
+
+  function findMostReplayedHeatmapTimestamp(markersInput, durationSeconds = 0) {
+    const markers = Array.isArray(markersInput)
+      ? markersInput
+          .map((m) => {
+            const startMs = Number(m?.startMs ?? m?.startMillis ?? m?.timeRangeStartMillis);
+            const durationMs = Number(m?.durationMs ?? m?.durationMillis ?? m?.markerDurationMillis ?? 0);
+            const intensityScore = Number(
+              m?.intensityScore ?? m?.intensityScoreNormalized ?? m?.heatMarkerIntensityScoreNormalized
+            );
+            if (!Number.isFinite(startMs) || startMs < 0 || !Number.isFinite(intensityScore) || intensityScore < 0) {
+              return null;
+            }
+            return {
+              startMs,
+              durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
+              intensityScore: Math.max(0, Math.min(1, intensityScore))
+            };
+          })
+          .filter(Boolean)
+          .sort((a, b) => a.startMs - b.startMs)
+      : parseYouTubeHeatmapFromHtmlOrData(markersInput);
+
+    if (!markers.length) return null;
+
+    let best = null;
+    for (let i = 0; i < markers.length; i++) {
+      const cur = markers[i];
+      if (!best) {
+        best = cur;
+        continue;
+      }
+      if (cur.intensityScore > best.intensityScore) {
+        best = cur;
+      } else if (cur.intensityScore === best.intensityScore && best.startMs === 0 && cur.startMs > 0) {
+        best = cur;
+      }
+    }
+    if (!best) return null;
+
+    let seconds = Math.max(0, Math.round(best.startMs / 1000));
+    if (durationSeconds > 5 && seconds >= durationSeconds) {
+      seconds = Math.max(0, Math.floor(durationSeconds - 2));
+    }
+    return {
+      seconds,
+      tsStr: formatSecondsToTimestamp(seconds),
+      score: Math.round(best.intensityScore * 1000) / 1000,
+      durationMs: best.durationMs,
+      source: 'most_replayed'
+    };
+  }
+
+  function extractCandidateVideoFrames(options = {}) {
+    const opts = options || {};
+    const maxCandidates = Math.max(1, Math.min(10, Math.floor(Number(opts.maxCandidates) || 6)));
+    const durationSeconds = Math.max(0, Number(opts.durationSeconds) || 0);
+    const minGapSec = durationSeconds > 0 && durationSeconds < 90 ? 6 : 14;
+
+    const rawCandidates = [];
+    const pushCandidate = (seconds, label, kind) => {
+      const sec = Math.max(0, Math.round(seconds));
+      if (durationSeconds > 6 && sec >= durationSeconds) return;
+      if (rawCandidates.some((c) => Math.abs(c.seconds - sec) < minGapSec)) return;
+      const cleanLabel = String(label || '')
+        .replace(/\[\[(?:FRAME|IMG|GEN|IMAGE)[^\]]*\]\]/gi, '')
+        .replace(/\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120);
+      rawCandidates.push({
+        seconds: sec,
+        label: cleanLabel || `Video moment at ${formatSecondsToTimestamp(sec)}`,
+        kind
+      });
+    };
+
+    const summaryLines = String(opts.summary || '').split('\n');
+    for (let i = 0; i < summaryLines.length; i++) {
+      const vm = parseVisualMarkerFromLine(summaryLines[i]);
+      if (vm && vm.kind === 'frame') {
+        pushCandidate(vm.seconds, vm.caption, 'summary_frame');
+      }
+    }
+
+    const chaptersList =
+      Array.isArray(opts.chapters) && opts.chapters.length > 0
+        ? opts.chapters
+        : opts.summary
+          ? extractSummaryChapters(opts.summary, [], durationSeconds)
+          : [];
+    for (let i = 0; i < chaptersList.length; i++) {
+      const ch = chaptersList[i];
+      if (ch && Number.isFinite(ch.startSec) && (ch.startSec > 0 || chaptersList.length === 1)) {
+        if (!isSponsorOrPromoLine(ch.title || '')) {
+          pushCandidate(ch.startSec, ch.title || '', 'chapter');
+        }
+      }
+    }
+
+    const cleanTx = stripSponsorAndPromoFromText(String(opts.transcript || '')) || String(opts.transcript || '');
+    const parsedTx = parseTranscriptCues(cleanTx, { skipSilence: true });
+    const cues = (parsedTx?.cues || []).filter(
+      (c) => c && c.text && c.text.length >= 16 && !isSponsorOrPromoLine(c.text)
+    );
+    if (cues.length > 0) {
+      const step = Math.max(1, Math.floor(cues.length / Math.max(1, maxCandidates)));
+      for (let i = 0; i < cues.length && rawCandidates.length < maxCandidates; i += step) {
+        if (cues[i].startSec === 0 && cues.length > 1) continue;
+        pushCandidate(cues[i].startSec, cues[i].text, 'transcript_cue');
+      }
+      for (let i = 0; i < cues.length && rawCandidates.length < maxCandidates; i++) {
+        pushCandidate(cues[i].startSec, cues[i].text, 'transcript_cue');
+      }
+    }
+
+    if (rawCandidates.length === 0 && durationSeconds > 10) {
+      for (const frac of [0.22, 0.5, 0.78]) {
+        pushCandidate(Math.round(durationSeconds * frac), `Scene at ${Math.round(frac * 100)}%`, 'storyboard_sample');
+      }
+    }
+
+    const sliced = rawCandidates.slice(0, maxCandidates).sort((a, b) => a.seconds - b.seconds);
+    return sliced.map((c, idx) => ({
+      id: `frame_${idx}`,
+      seconds: c.seconds,
+      tsStr: formatSecondsToTimestamp(c.seconds),
+      label: c.label,
+      kind: c.kind
+    }));
+  }
+
+  function buildBestFrameDecisionBody(options = {}) {
+    const opts = options || {};
+    const candidates = Array.isArray(opts.candidates) ? opts.candidates : [];
+    const rawOrigTitle = String(opts.videoTitle || '').replace(/\s+/g, ' ').trim();
+    const rawAiTitle = String(opts.aiTitle || '').replace(/\s+/g, ' ').trim();
+    const candidateIds = candidates.map((c) => c.id).filter(Boolean);
+    const choices = Array.from(new Set([...candidateIds, NO_BEST_FRAME_CHOICE]));
+    const candidateSummary = candidates
+      .map((c) => `${c.id}@${c.tsStr}: ${c.label.slice(0, 72)}`)
+      .join(' | ')
+      .slice(0, 480);
+
+    const mergedCriteria = Object.assign({}, opts.extraCriteria || {}, {
+      ai_title: rawAiTitle.slice(0, 200),
+      candidate_count: candidates.length,
+      candidate_frames: candidateSummary || 'none',
+      duration_seconds: Math.max(0, Math.round(Number(opts.durationSeconds) || 0)),
+      has_heatmap_peak: Boolean(opts.heatmapPeak),
+      has_storyboard: Boolean(opts.hasStoryboard),
+      heatmap_peak_ts: opts.heatmapPeak?.tsStr || '',
+      original_title: rawOrigTitle.slice(0, 200)
+    });
+
+    const sortedKeys = Object.keys(mergedCriteria)
+      .map((k) => k.replace(/[^a-zA-Z0-9_.-]/g, '_'))
+      .filter(Boolean)
+      .sort();
+    const normalizedCriteria = {};
+    for (const k of sortedKeys) {
+      normalizedCriteria[k] = String(mergedCriteria[k]);
+    }
+
+    return {
+      model: DECISION_COORDINATOR_MODEL,
+      questions: {
+        thumbnail_frame: {
+          type: 'CHOICE',
+          prompt: `Select the single candidate frame ID that best visually represents the video and its factual title ("${rawAiTitle || rawOrigTitle}"). Choose ${NO_BEST_FRAME_CHOICE} if there is no particular standout visual frame that uniquely represents the video (for example uniform commentary/talking-head segments), so YouTube's most replayed / most viewed heatmap segment is used instead.`,
+          choices,
+          criteria: normalizedCriteria
+        }
+      }
+    };
+  }
+
+  function parseBestFrameDecisionChoice(res, candidates = []) {
+    const list = Array.isArray(candidates) ? candidates : [];
+    const rawChoice =
+      res?.answers?.thumbnail_frame?.choice ??
+      res?.answers?.thumbnail_frame?.value ??
+      res?.answers?.route?.choice ??
+      res?.answers?.route?.value ??
+      res?.decisions?.[0]?.answer ??
+      res?.choice ??
+      res?.selected ??
+      '';
+    const cleaned = String(rawChoice || '').trim();
+    if (!cleaned || cleaned.toUpperCase() === NO_BEST_FRAME_CHOICE) {
+      return {
+        choice: NO_BEST_FRAME_CHOICE,
+        isNoBestFrame: true,
+        candidate: null
+      };
+    }
+    const byId = list.find((c) => c.id.toLowerCase() === cleaned.toLowerCase());
+    if (byId) {
+      return {
+        choice: byId.id,
+        isNoBestFrame: false,
+        candidate: byId
+      };
+    }
+    const byTs = list.find((c) => c.tsStr === cleaned || c.tsStr === cleaned.replace(/[\[\]]/g, ''));
+    if (byTs) {
+      return {
+        choice: byTs.id,
+        isNoBestFrame: false,
+        candidate: byTs
+      };
+    }
+    return {
+      choice: NO_BEST_FRAME_CHOICE,
+      isNoBestFrame: true,
+      candidate: null
+    };
+  }
+
+  function resolveRepresentativeVideoFrame(options) {
+    const opts = options || {};
+    const videoId = String(opts.videoId || '').trim();
+    const durationSeconds = Math.max(0, Number(opts.durationSeconds) || 0);
+    const candidates = Array.isArray(opts.candidates) ? opts.candidates : [];
+    const heatmapPeak = opts.heatmapMarkers
+      ? findMostReplayedHeatmapTimestamp(opts.heatmapMarkers, durationSeconds)
+      : null;
+
+    let seconds = 0;
+    let source = 'storyboard_fallback';
+    let reason = '';
+    let label = '';
+    let heatmapScore = undefined;
+
+    const parsedDecision =
+      opts.decisionResult !== undefined && opts.decisionResult !== null
+        ? parseBestFrameDecisionChoice(opts.decisionResult, candidates)
+        : null;
+
+    if (parsedDecision && !parsedDecision.isNoBestFrame && parsedDecision.candidate) {
+      seconds = parsedDecision.candidate.seconds;
+      source = 'decision_model';
+      label = parsedDecision.candidate.label;
+      reason = `gemini-decision-1 selected ${parsedDecision.candidate.tsStr}: ${parsedDecision.candidate.label}`;
+    } else if (heatmapPeak) {
+      seconds = heatmapPeak.seconds;
+      source = 'most_replayed';
+      heatmapScore = heatmapPeak.score;
+      const matchedCue = candidates.find((c) => Math.abs(c.seconds - heatmapPeak.seconds) <= 20);
+      label = matchedCue?.label || 'Most replayed segment';
+      reason =
+        parsedDecision?.isNoBestFrame
+          ? `No single standout frame — fell back to most replayed (${heatmapPeak.tsStr})`
+          : `Most replayed segment from YouTube heatmap (${heatmapPeak.tsStr})`;
+    } else if (candidates.length > 0 && !(parsedDecision?.isNoBestFrame)) {
+      const preferred =
+        candidates.find((c) => c.kind === 'summary_frame') ||
+        candidates[Math.min(candidates.length - 1, Math.floor(candidates.length / 2))] ||
+        candidates[0];
+      seconds = preferred.seconds;
+      source = 'candidate_fallback';
+      label = preferred.label;
+      reason = `Representative candidate frame (${preferred.tsStr})`;
+    } else if (candidates.length > 0) {
+      const mid = candidates[Math.min(candidates.length - 1, Math.floor(candidates.length / 2))];
+      seconds = mid.seconds;
+      source = 'candidate_fallback';
+      label = mid.label;
+      reason = `Mid-video candidate frame (${mid.tsStr})`;
+    } else {
+      seconds = durationSeconds > 0 ? Math.max(2, Math.round(durationSeconds * 0.45)) : 45;
+      source = 'storyboard_fallback';
+      label = 'Mid-video frame';
+      reason = `Mid-video storyboard frame (${formatSecondsToTimestamp(seconds)})`;
+    }
+
+    const tsStr = formatSecondsToTimestamp(seconds);
+    const storyboardFrame = opts.storyboardConfig
+      ? computeStoryboardFrameInfo(opts.storyboardConfig, seconds)
+      : null;
+    const fallbackUrl = getVideoThumbnailFallbackUrl(videoId, seconds, durationSeconds);
+
+    return Object.assign(
+      {
+        seconds,
+        tsStr,
+        source,
+        reason,
+        label,
+        storyboardFrame,
+        fallbackUrl
+      },
+      typeof heatmapScore === 'number' ? { heatmapScore } : {}
+    );
+  }
+
   function getAppThemeMode() {
     const raw = GM_getValue('app_theme_mode', 'dark');
     return normalizeAppThemeMode(raw);
@@ -4590,6 +5030,7 @@ ${clipped}
       }
       titleScope._userChoseAi = false;
       titleScope._currentTitleMode = 'dearrow';
+      restoreOriginalThumbnailOnWatchPage(titleScope);
       if (switchBtn) updateSwitchButtonUI(switchBtn, 'dearrow', true);
       return;
     }
@@ -4601,7 +5042,65 @@ ${clipped}
     }
     titleScope._userChoseAi = false;
     titleScope._currentTitleMode = 'original';
+    restoreOriginalThumbnailOnWatchPage(titleScope);
     if (switchBtn) updateSwitchButtonUI(switchBtn, 'original', false);
+  }
+
+  function applyAiThumbnailToWatchPage(titleScope, frameResult) {
+    if (!titleScope || !frameResult || typeof document === 'undefined') return null;
+    titleScope._aiFrameSelection = frameResult;
+    titleScope.dataset.ytaisThumbMode = 'video_frame';
+    titleScope.dataset.ytaisThumbSource = frameResult.source || 'decision_model';
+    titleScope.dataset.ytaisThumbTs = frameResult.tsStr || '';
+
+    const videoId = titleScope.dataset?.ytaisWatchVideoId || getCurrentWatchVideoId();
+    const cuedOverlay = document.querySelector('#movie_player .ytp-cued-thumbnail-overlay');
+    if (cuedOverlay) {
+      renderFrameOverlayInContainer(cuedOverlay, videoId, frameResult);
+    }
+    return frameResult;
+  }
+
+  function restoreOriginalThumbnailOnWatchPage(titleScope) {
+    if (titleScope && titleScope.dataset) {
+      delete titleScope.dataset.ytaisThumbMode;
+      delete titleScope.dataset.ytaisThumbSource;
+      delete titleScope.dataset.ytaisThumbTs;
+    }
+    if (typeof document !== 'undefined') {
+      const cuedOverlay = document.querySelector('#movie_player .ytp-cued-thumbnail-overlay');
+      if (cuedOverlay) {
+        cuedOverlay
+          .querySelectorAll('.yt-ai-frame-thumb-overlay, .yt-ai-frame-thumb-badge')
+          .forEach((n) => n.remove());
+        delete cuedOverlay.dataset.ytaisThumbMode;
+        delete cuedOverlay.dataset.ytaisThumbSource;
+        delete cuedOverlay.dataset.ytaisThumbTs;
+      }
+    }
+  }
+
+  async function applyPairedAiThumbnailForWatchPage(titleScope, videoId, origTitle, aiTitle, regenOptions = null) {
+    if (!titleScope || !videoId) return null;
+    const bypassCache = Boolean(regenOptions && regenOptions.bypassCache);
+    const variantIndex = Math.max(0, Math.floor(Number(regenOptions && regenOptions.variantIndex) || 0));
+    if (!bypassCache && titleScope._aiFrameSelection && titleScope.dataset?.ytaisWatchVideoId === videoId) {
+      if (titleScope._currentTitleMode === 'ai') {
+        applyAiThumbnailToWatchPage(titleScope, titleScope._aiFrameSelection);
+      }
+      return titleScope._aiFrameSelection;
+    }
+    const frameResult = await selectBestThumbnailFrame(videoId, origTitle, aiTitle, {
+      bypassCache,
+      variantIndex
+    });
+    if (!titleScope.isConnected || titleScope.dataset?.ytaisWatchVideoId !== videoId || titleScope._currentTitleMode !== 'ai') {
+      return frameResult;
+    }
+    if (frameResult) {
+      applyAiThumbnailToWatchPage(titleScope, frameResult);
+    }
+    return frameResult;
   }
 
   async function applyAiTitleToWatchPage(titleScope, forceManual = false, regenOptions = null) {
@@ -4710,6 +5209,7 @@ ${clipped}
       const isDeArrow = Boolean(titleScope.dataset?.ytaisDearrow === 'true' || curClass.hasDeArrowTitle);
       const fallbackMode = isDeArrow ? 'dearrow' : 'original';
       titleScope._currentTitleMode = fallbackMode;
+      restoreOriginalThumbnailOnWatchPage(titleScope);
       if (switchBtn) updateSwitchButtonUI(switchBtn, fallbackMode, isDeArrow);
       return null;
     }
@@ -4748,6 +5248,13 @@ ${clipped}
       setWatchPageTitleText(titleScope, writeTarget, aiTitle);
     }
     if (switchBtn) updateSwitchButtonUI(switchBtn, 'ai', isDeArrow);
+    applyPairedAiThumbnailForWatchPage(
+      titleScope,
+      videoId,
+      titleScope._originalTitle || '',
+      aiTitle,
+      regenOptions
+    );
     return aiTitle;
   }
 
@@ -4768,6 +5275,8 @@ ${clipped}
     if (!videoId) return null;
     deleteCachedAltTitle(videoId);
     delete titleScope._aiTitle;
+    delete titleScope._aiFrameSelection;
+    frameSelectionCache.delete(videoId);
     titleScope._regenTitleSeq = (titleScope._regenTitleSeq || 0) + 1;
     titleScope._userManualOriginal = false;
     const res = await applyAiTitleToWatchPage(titleScope, true, {
@@ -7201,6 +7710,7 @@ ${clipped}
     const title = decodeBasicEntities(String(vd.title || mf.title?.simpleText || '').trim());
     const shortDescription = decodeBasicEntities(String(vd.shortDescription || mf.description?.simpleText || '').trim());
     const author = decodeBasicEntities(String(vd.author || mf.ownerChannelName || '').trim());
+    const lengthSeconds = Math.max(0, Number(vd.lengthSeconds ?? mf.lengthSeconds) || 0);
     const keywords = Array.isArray(vd.keywords)
       ? vd.keywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 15)
       : [];
@@ -7210,7 +7720,7 @@ ${clipped}
         vd.isAiGenerated === true ||
         mf.isAiGenerated === true
     );
-    return { title, shortDescription, author, keywords, isAiGenerated };
+    return { title, shortDescription, author, lengthSeconds, keywords, isAiGenerated };
   }
 
   function extractWatchMetadataFromHtml(html) {
@@ -7219,6 +7729,7 @@ ${clipped}
       title: '',
       shortDescription: '',
       author: '',
+      lengthSeconds: 0,
       keywords: [],
       visitorData: '',
       innertubeApiKey: '',
@@ -7235,6 +7746,7 @@ ${clipped}
     let title = '';
     let shortDescription = '';
     let author = '';
+    let lengthSeconds = 0;
     let keywords = [];
 
     const vdMarker = /"videoDetails"\s*:\s*\{/g;
@@ -7270,6 +7782,7 @@ ${clipped}
             title = decodeBasicEntities(String(parsed.title || '').trim());
             shortDescription = decodeBasicEntities(String(parsed.shortDescription || '').trim());
             author = decodeBasicEntities(String(parsed.author || '').trim());
+            lengthSeconds = Math.max(0, Number(parsed.lengthSeconds) || 0);
             keywords = Array.isArray(parsed.keywords)
               ? parsed.keywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 15)
               : [];
@@ -7304,6 +7817,7 @@ ${clipped}
       title,
       shortDescription,
       author,
+      lengthSeconds,
       keywords,
       visitorData,
       innertubeApiKey,
@@ -7661,6 +8175,7 @@ ${clipped}
       title: nextMeta.title || prev.title || '',
       shortDescription: nextMeta.shortDescription || prev.shortDescription || '',
       author: nextMeta.author || prev.author || '',
+      lengthSeconds: Math.max(0, Number(nextMeta.lengthSeconds || prev.lengthSeconds) || 0),
       keywords: (Array.isArray(nextMeta.keywords) && nextMeta.keywords.length > 0 ? nextMeta.keywords : prev.keywords) || [],
       visitorData: nextMeta.visitorData || prev.visitorData || '',
       innertubeApiKey: nextMeta.innertubeApiKey || prev.innertubeApiKey || '',
@@ -8745,38 +9260,227 @@ ${clipped}
     });
   }
 
-  // --- STORYBOARD & COMMONS & TRANSCRIPT HELPERS ---
-  async function fetchStoryboardSpec(videoId) {
-    if (storyboardCache.has(videoId)) return storyboardCache.get(videoId);
+  function extractStoryboardConfigFromHtml(html) {
+    const match = /"playerStoryboardSpecRenderer"\s*:\s*\{[^}]*"spec"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(String(html || ''));
+    if (!match) return null;
+    let specStr = match[1];
     try {
-      // 1. Check active watch page player response if inspecting the same video
-      if (typeof window !== 'undefined' && window.location?.search?.includes(videoId)) {
-        const inlineSpec = window.ytInitialPlayerResponse?.storyboards?.playerStoryboardSpecRenderer?.spec;
+      specStr = JSON.parse(`"${match[1]}"`);
+    } catch (_) {}
+    return parseStoryboardSpecString(specStr);
+  }
+
+  function cacheStoryboardAndHeatmapFromWatchHtml(videoId, html) {
+    if (!videoId || !html) return;
+    const watchMeta = extractWatchMetadataFromHtml(html);
+    mergeWatchMetadata(videoId, watchMeta);
+    if (!storyboardCache.has(videoId)) {
+      const cfg = extractStoryboardConfigFromHtml(html);
+      if (cfg) storyboardCache.set(videoId, cfg);
+    }
+    if (!heatmapCache.has(videoId)) {
+      const markers = parseYouTubeHeatmapFromHtmlOrData(html);
+      if (markers.length > 0) heatmapCache.set(videoId, markers);
+    }
+  }
+
+  async function fetchVideoStoryboardAndHeatmap(videoId) {
+    if (!videoId) return { storyboardConfig: null, heatmapMarkers: [] };
+
+    let sbCfg = storyboardCache.get(videoId) || null;
+    if (!sbCfg && typeof window !== 'undefined' && window.__yt_mock_storyboards?.[videoId]) {
+      const mockSpec = window.__yt_mock_storyboards[videoId];
+      sbCfg = typeof mockSpec === 'string' ? parseStoryboardSpecString(mockSpec) : mockSpec;
+      if (sbCfg) storyboardCache.set(videoId, sbCfg);
+    }
+
+    let markers = heatmapCache.get(videoId) || null;
+    if (!markers && typeof window !== 'undefined' && window.__yt_mock_heatmaps?.[videoId]) {
+      const parsedMock = parseYouTubeHeatmapFromHtmlOrData(window.__yt_mock_heatmaps[videoId]);
+      if (parsedMock.length > 0) {
+        markers = parsedMock;
+        heatmapCache.set(videoId, parsedMock);
+      }
+    }
+
+    if (typeof window !== 'undefined' && window.location?.search?.includes(videoId)) {
+      if (!sbCfg) {
+        const inlineSpec = window.ytInitialPlayerResponse?.storyboards?.playerStoryboardSpecRenderer?.spec ||
+          window.ytInitialPlayerResponse?.playerStoryboardSpecRenderer?.spec;
         if (typeof inlineSpec === 'string' && inlineSpec.includes('|')) {
-          const cfg = parseStoryboardSpecString(inlineSpec);
-          if (cfg) {
-            storyboardCache.set(videoId, cfg);
-            return cfg;
-          }
+          sbCfg = parseStoryboardSpecString(inlineSpec);
+          if (sbCfg) storyboardCache.set(videoId, sbCfg);
         }
       }
+      if (!markers) {
+        const inlineMarkers = parseYouTubeHeatmapFromHtmlOrData(window.ytInitialData || window.ytInitialPlayerResponse);
+        if (inlineMarkers.length > 0) {
+          markers = inlineMarkers;
+          heatmapCache.set(videoId, inlineMarkers);
+        }
+      }
+    }
 
+    if (sbCfg && markers) {
+      return { storyboardConfig: sbCfg, heatmapMarkers: markers };
+    }
+
+    try {
       const res = await fetchWithTimeout(`/watch?v=${encodeURIComponent(videoId)}`, { credentials: 'same-origin' });
       const html = await res.text();
-      const match = /"playerStoryboardSpecRenderer"\s*:\s*\{[^}]*"spec"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(html);
-      if (!match) return null;
-      let specStr = match[1];
-      try {
-        specStr = JSON.parse(`"${match[1]}"`);
-      } catch (_) {}
-      const cfg = parseStoryboardSpecString(specStr);
-      if (!cfg) return null;
-      storyboardCache.set(videoId, cfg);
-      return cfg;
+      cacheStoryboardAndHeatmapFromWatchHtml(videoId, html);
+      return {
+        storyboardConfig: storyboardCache.get(videoId) || sbCfg || null,
+        heatmapMarkers: heatmapCache.get(videoId) || markers || []
+      };
     } catch (e) {
-      if (CONFIG.debug) console.warn('[YTAIS] fetchStoryboardSpec failed:', e);
-      return null;
+      if (CONFIG.debug) console.warn('[YTAIS] fetchVideoStoryboardAndHeatmap failed:', e);
+      return { storyboardConfig: sbCfg || null, heatmapMarkers: markers || [] };
     }
+  }
+
+  async function fetchStoryboardSpec(videoId) {
+    if (storyboardCache.has(videoId)) return storyboardCache.get(videoId);
+    const res = await fetchVideoStoryboardAndHeatmap(videoId);
+    return res.storyboardConfig || null;
+  }
+
+  async function fetchVideoHeatmapMarkers(videoId) {
+    if (!videoId) return [];
+    if (heatmapCache.has(videoId)) return heatmapCache.get(videoId);
+    const res = await fetchVideoStoryboardAndHeatmap(videoId);
+    return res.heatmapMarkers || [];
+  }
+
+  function parseCardDurationSeconds(cardEl) {
+    if (!cardEl) return 0;
+    const durEl = getCardDurationBadgeElement(getCardThumbnailContainer(cardEl), cardEl);
+    const raw = String(durEl?.textContent || '').trim();
+    if (!raw) return 0;
+    const match = /(\d{1,2}:)?(\d{1,2}):(\d{2})/.exec(raw);
+    if (!match) return 0;
+    const hrs = match[1] ? parseInt(match[1].replace(':', ''), 10) : 0;
+    const mins = parseInt(match[2], 10);
+    const secs = parseInt(match[3], 10);
+    if (!Number.isFinite(mins) || !Number.isFinite(secs)) return 0;
+    return hrs * 3600 + mins * 60 + secs;
+  }
+
+  async function selectBestThumbnailFrame(videoId, origTitle = '', aiTitle = '', options = {}) {
+    if (!videoId) return null;
+    const bypassCache = Boolean(options?.bypassCache);
+    const variantIndex = Math.max(0, Math.floor(Number(options?.variantIndex) || 0));
+    const cacheKey = variantIndex > 0 ? `${videoId}:v${variantIndex}` : videoId;
+
+    if (!bypassCache && frameSelectionCache.has(cacheKey)) {
+      return frameSelectionCache.get(cacheKey);
+    }
+    if (!bypassCache && frameSelectionInflight.has(cacheKey)) {
+      return frameSelectionInflight.get(cacheKey);
+    }
+
+    const pending = (async () => {
+      try {
+        const fetchedAssets =
+          options.storyboardConfig && options.heatmapMarkers
+            ? { storyboardConfig: options.storyboardConfig, heatmapMarkers: options.heatmapMarkers }
+            : await fetchVideoStoryboardAndHeatmap(videoId);
+
+        const storyboardConfig = options.storyboardConfig || fetchedAssets.storyboardConfig || null;
+        const heatmapMarkers = Array.isArray(options.heatmapMarkers)
+          ? options.heatmapMarkers
+          : (fetchedAssets.heatmapMarkers || []);
+
+        const watchMeta = watchMetadataCache.get(videoId) || null;
+        const transcript =
+          options.transcript ||
+          transcriptCache.get(videoId) ||
+          (typeof window !== 'undefined' && window.__yt_mock_transcripts?.[videoId]) ||
+          '';
+        const summary = options.summary || getCachedSummaryTextForAltTitle(videoId) || '';
+
+        let durationSeconds = Math.max(
+          0,
+          Number(options.durationSeconds) ||
+            Number(watchMeta?.lengthSeconds) ||
+            parseCardDurationSeconds(options.cardEl) ||
+            0
+        );
+        if (durationSeconds <= 0 && heatmapMarkers.length > 0) {
+          const lastHm = heatmapMarkers[heatmapMarkers.length - 1];
+          durationSeconds = Math.max(0, Math.round(((lastHm.startMs || 0) + (lastHm.durationMs || 0)) / 1000));
+        }
+        if (durationSeconds <= 0 && transcript) {
+          const parsedTx = parseTranscriptCues(transcript, { skipSilence: false });
+          const cues = parsedTx?.cues || [];
+          if (cues.length > 0) {
+            durationSeconds = Math.max(30, cues[cues.length - 1].startSec + 15);
+          }
+        }
+        if (durationSeconds <= 0) durationSeconds = 180;
+
+        const chapters = watchMeta?.shortDescription
+          ? parseVideoChaptersFromDescription(watchMeta.shortDescription, durationSeconds)
+          : [];
+
+        const candidates = extractCandidateVideoFrames({
+          transcript,
+          summary,
+          chapters,
+          durationSeconds,
+          maxCandidates: 6
+        });
+
+        const heatmapPeak = findMostReplayedHeatmapTimestamp(heatmapMarkers, durationSeconds);
+        let decisionResult = null;
+        const activeKey = pickBestActiveKey();
+
+        if (isDecisionCoordinatorAvailable() && activeKey?.key && candidates.length > 0) {
+          try {
+            const body = buildBestFrameDecisionBody({
+              videoTitle: origTitle || watchMeta?.title || '',
+              aiTitle,
+              candidates,
+              heatmapPeak,
+              durationSeconds,
+              hasStoryboard: Boolean(storyboardConfig),
+              extraCriteria: variantIndex > 0 ? { variant_index: variantIndex } : {}
+            });
+            decisionResult = await callDecisionsRaw(activeKey.key, body, 8000);
+          } catch (err) {
+            decisionCoordinatorSessionUnavailable = true;
+            decisionCoordinatorSessionReason = err?.message || 'Decisions API unavailable';
+            if (CONFIG.debug) {
+              console.warn(
+                '[YTAIS] gemini-decision-1 frame selection unavailable for session, falling back to most replayed heatmap peak:',
+                decisionCoordinatorSessionReason
+              );
+            }
+            decisionResult = null;
+          }
+        }
+
+        const resolved = resolveRepresentativeVideoFrame({
+          videoId,
+          videoTitle: origTitle || watchMeta?.title || '',
+          aiTitle,
+          decisionResult,
+          candidates,
+          heatmapMarkers,
+          durationSeconds,
+          storyboardConfig
+        });
+
+        frameSelectionCache.set(cacheKey, resolved);
+        frameSelectionCache.set(videoId, resolved);
+        return resolved;
+      } finally {
+        frameSelectionInflight.delete(cacheKey);
+      }
+    })();
+
+    frameSelectionInflight.set(cacheKey, pending);
+    return pending;
   }
 
   function getFrameUrlAndOffset(config, seconds) {
@@ -8867,8 +9571,8 @@ ${clipped}
   async function fetchTranscriptRouteA(videoId) {
     const watchRes = await fetchWithTimeout(`/watch?v=${encodeURIComponent(videoId)}`, { credentials: 'same-origin' });
     const html = await watchRes.text();
-    const watchMeta = extractWatchMetadataFromHtml(html);
-    mergeWatchMetadata(videoId, watchMeta);
+    cacheStoryboardAndHeatmapFromWatchHtml(videoId, html);
+    const watchMeta = watchMetadataCache.get(videoId) || extractWatchMetadataFromHtml(html);
 
     const endpointMatch = /"getTranscriptEndpoint"\s*:\s*\{\s*"params"\s*:\s*"([^"]+)"/.exec(html);
     const keyMatch = /"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/.exec(html);
@@ -22178,6 +22882,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
           (!card._userChoseAi && currentTitleText && currentTitleText !== card._aiTitle && card._currentTitleMode === 'ai')
         ) {
           card._currentTitleMode = 'dearrow';
+          restoreOriginalThumbnailOnCard(card);
           updateSwitchButtonUI(switchBtn, 'dearrow', true);
         } else {
           updateSwitchButtonUI(switchBtn, card._currentTitleMode || 'dearrow', true);
@@ -22212,8 +22917,120 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       card.querySelector('.yt-lockup-view-model__content-image') ||
       card.querySelector('a#thumbnail') ||
       card.querySelector('#thumbnail') ||
+      card.querySelector('.thumb') ||
       null
     );
+  }
+
+  function renderFrameOverlayInContainer(mountTarget, videoId, frameResult) {
+    if (!mountTarget || !frameResult || typeof document === 'undefined') return null;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' && mountTarget.isConnected) {
+      try {
+        const pos = window.getComputedStyle(mountTarget).position;
+        if (!pos || pos === 'static') {
+          mountTarget.style.position = 'relative';
+        }
+      } catch (_) {}
+    }
+
+    let overlayEl = mountTarget.querySelector(':scope > .yt-ai-frame-thumb-overlay');
+    if (!overlayEl) {
+      overlayEl = h('div', { className: 'yt-ai-frame-thumb-overlay' });
+      mountTarget.appendChild(overlayEl);
+    } else {
+      clearEl(overlayEl);
+    }
+
+    overlayEl.setAttribute('data-video-id', videoId || '');
+    overlayEl.setAttribute('data-frame-seconds', String(frameResult.seconds));
+    overlayEl.setAttribute('data-frame-ts', frameResult.tsStr || '');
+    overlayEl.setAttribute('data-frame-source', frameResult.source || '');
+    overlayEl.setAttribute('title', frameResult.reason || '');
+
+    if (frameResult.storyboardFrame && frameResult.storyboardFrame.url) {
+      const sb = frameResult.storyboardFrame;
+      overlayEl.setAttribute('data-frame-type', 'storyboard');
+      overlayEl.style.backgroundImage = `url("${sb.url}")`;
+      overlayEl.style.backgroundRepeat = 'no-repeat';
+      overlayEl.style.backgroundSize = `${sb.cols * 100}% ${sb.rows * 100}%`;
+      const posX = sb.cols > 1 ? (sb.col / (sb.cols - 1)) * 100 : 0;
+      const posY = sb.rows > 1 ? (sb.row / (sb.rows - 1)) * 100 : 0;
+      overlayEl.style.backgroundPosition = `${posX}% ${posY}%`;
+    } else if (frameResult.fallbackUrl) {
+      overlayEl.setAttribute('data-frame-type', 'fallback_img');
+      overlayEl.style.backgroundImage = '';
+      const img = h('img', {
+        className: 'yt-ai-frame-thumb-img',
+        src: frameResult.fallbackUrl,
+        alt: frameResult.label || `Video frame at ${frameResult.tsStr || ''}`,
+        loading: 'lazy'
+      });
+      overlayEl.appendChild(img);
+    }
+
+    let badgeEl = mountTarget.querySelector(':scope > .yt-ai-frame-thumb-badge');
+    if (!badgeEl) {
+      badgeEl = h('div', { className: 'yt-ai-frame-thumb-badge' });
+      mountTarget.appendChild(badgeEl);
+    }
+    const isMostReplayed = frameResult.source === 'most_replayed';
+    badgeEl.classList.toggle('is-most-replayed', isMostReplayed);
+    badgeEl.setAttribute('data-frame-source', frameResult.source || '');
+    badgeEl.setAttribute('data-frame-ts', frameResult.tsStr || '');
+    badgeEl.setAttribute('title', frameResult.reason || '');
+    badgeEl.textContent = isMostReplayed
+      ? `Most replayed · ${frameResult.tsStr}`
+      : `Frame · ${frameResult.tsStr}`;
+
+    return overlayEl;
+  }
+
+  function applyAiThumbnailToCard(card, frameResult) {
+    if (!card || !frameResult) return null;
+    const videoId = card.dataset.ytaisVideoId || getCardVideoId(card) || '';
+    const thumbContainer = getCardThumbnailContainer(card);
+    card._aiFrameSelection = frameResult;
+    card.dataset.ytaisThumbMode = 'video_frame';
+    card.dataset.ytaisThumbSource = frameResult.source || 'decision_model';
+    card.dataset.ytaisThumbTs = frameResult.tsStr || '';
+    if (!thumbContainer) return null;
+    card._ytaisSelfMutatedTs = Date.now();
+    return renderFrameOverlayInContainer(thumbContainer, videoId, frameResult);
+  }
+
+  function restoreOriginalThumbnailOnCard(card) {
+    if (!card) return;
+    card._ytaisSelfMutatedTs = Date.now();
+    card
+      .querySelectorAll('.yt-ai-frame-thumb-overlay, .yt-ai-frame-thumb-badge')
+      .forEach((n) => n.remove());
+    delete card.dataset.ytaisThumbMode;
+    delete card.dataset.ytaisThumbSource;
+    delete card.dataset.ytaisThumbTs;
+  }
+
+  async function applyPairedAiThumbnailForCard(card, videoId, origTitle, aiTitle, regenOptions = null) {
+    if (!card || !videoId) return null;
+    const bypassCache = Boolean(regenOptions && regenOptions.bypassCache);
+    const variantIndex = Math.max(0, Math.floor(Number(regenOptions && regenOptions.variantIndex) || 0));
+    if (!bypassCache && card._aiFrameSelection && card.dataset.ytaisVideoId === videoId) {
+      if (card._currentTitleMode === 'ai') {
+        applyAiThumbnailToCard(card, card._aiFrameSelection);
+      }
+      return card._aiFrameSelection;
+    }
+    const frameResult = await selectBestThumbnailFrame(videoId, origTitle, aiTitle, {
+      cardEl: card,
+      bypassCache,
+      variantIndex
+    });
+    if (!card.isConnected || card.dataset.ytaisVideoId !== videoId || card._currentTitleMode !== 'ai') {
+      return frameResult;
+    }
+    if (frameResult) {
+      applyAiThumbnailToCard(card, frameResult);
+    }
+    return frameResult;
   }
 
   function getCardDurationBadgeElement(thumbContainer, card) {
@@ -22331,6 +23148,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
     delete card._originalTitle;
     delete card._aiTitle;
+    delete card._aiFrameSelection;
     delete card._dearrowTitle;
     delete card._dearrowSameAsOriginal;
     delete card._hasComparableDearrowPair;
@@ -22348,8 +23166,11 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     delete card.dataset.ytaisChannelName;
     delete card.dataset.ytaisProcessed;
     delete card.dataset.ytaisVideoId;
+    delete card.dataset.ytaisThumbMode;
+    delete card.dataset.ytaisThumbSource;
+    delete card.dataset.ytaisThumbTs;
     card
-      .querySelectorAll('.yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-channel-rule-menu, .yt-music-exempt-icon, .yt-ai-synthetic-thumb-label')
+      .querySelectorAll('.yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-channel-rule-menu, .yt-music-exempt-icon, .yt-ai-synthetic-thumb-label, .yt-ai-frame-thumb-overlay, .yt-ai-frame-thumb-badge')
       .forEach((n) => n.remove());
   }
 
@@ -22665,11 +23486,11 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     const nextTitle =
       mode === 'ai'
         ? (isDeArrow
-            ? 'Showing AI summary title (Click to switch to DeArrow title)'
-            : 'Showing AI summary title (Click to switch to original title)')
+            ? 'Showing AI summary title & video frame (Click to switch to DeArrow title & thumbnail)'
+            : 'Showing AI summary title & video frame (Click to switch to original title & thumbnail)')
         : mode === 'dearrow'
-          ? 'Showing DeArrow title (Click to switch to AI summary title)'
-          : 'Showing original title (Click to switch to AI summary title)';
+          ? 'Showing DeArrow title & thumbnail (Click to switch to AI summary title & video frame)'
+          : 'Showing original title & thumbnail (Click to switch to AI summary title & video frame)';
     if (switchBtn.dataset?.ytaisBtnMode === mode && switchBtn.title === nextTitle && switchBtn.firstChild) {
       return;
     }
@@ -22810,6 +23631,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
     card._userChoseAi = false;
     card._currentTitleMode = isDeArrow ? 'dearrow' : 'original';
+    restoreOriginalThumbnailOnCard(card);
     if (switchBtn) {
       updateSwitchButtonUI(switchBtn, card._currentTitleMode, isDeArrow);
     }
@@ -22979,10 +23801,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         musicIcon.classList.add('active');
         musicIcon.title = 'Music video (exempt from title replacement) — Showing AI summary title (Click to revert)';
       }
+
+      applyPairedAiThumbnailForCard(
+        card,
+        videoId,
+        card._originalTitle || baseTitle,
+        aiTitle,
+        regenOptions
+      );
     } else {
       const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
       const fallbackMode = isDeArrow ? 'dearrow' : 'original';
       card._currentTitleMode = fallbackMode;
+      restoreOriginalThumbnailOnCard(card);
       const switchBtn = card.querySelector('.yt-alt-title-btn');
       if (switchBtn) {
         updateSwitchButtonUI(switchBtn, fallbackMode, isDeArrow);
@@ -23026,6 +23857,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     if (!videoId) return null;
     deleteCachedAltTitle(videoId);
     delete card._aiTitle;
+    delete card._aiFrameSelection;
+    frameSelectionCache.delete(videoId);
     card._regenTitleSeq = (card._regenTitleSeq || 0) + 1;
     card._userManualOriginal = false;
     await applyAiTitleToCard(card, true, null, allowMusicManual, {
@@ -23339,7 +24172,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     const targetEl = rawTarget?.nodeType === 3 ? rawTarget.parentElement : rawTarget;
 
     if (targetEl && typeof targetEl.closest === 'function') {
-      if (targetEl.id === 'yt-ai-summary-host' || targetEl.closest('#yt-ai-summary-host, .yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-channel-rule-menu, .yt-music-exempt-icon, .yt-topbar-launcher-btn, .yt-ai-synthetic-thumb-label')) {
+      if (targetEl.id === 'yt-ai-summary-host' || targetEl.closest('#yt-ai-summary-host, .yt-alt-title-btn, .yt-regen-title-btn, .yt-channel-rule-btn, .yt-channel-rule-menu, .yt-music-exempt-icon, .yt-topbar-launcher-btn, .yt-ai-synthetic-thumb-label, .yt-ai-frame-thumb-overlay, .yt-ai-frame-thumb-badge')) {
         return false;
       }
       const ownerCard = targetEl.closest(FEED_CARD_SELECTOR);
@@ -23386,7 +24219,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         for (let i = 0; i < addedNodes.length; i++) {
           const n = addedNodes[i];
           const cl = n?.nodeType === 1 ? n.classList : null;
-          if (!cl || !(cl.contains('yt-alt-title-btn') || cl.contains('yt-regen-title-btn') || cl.contains('yt-channel-rule-btn') || cl.contains('yt-channel-rule-menu') || cl.contains('yt-music-exempt-icon') || cl.contains('yt-topbar-launcher-btn') || cl.contains('yt-ai-synthetic-thumb-label'))) {
+          if (!cl || !(cl.contains('yt-alt-title-btn') || cl.contains('yt-regen-title-btn') || cl.contains('yt-channel-rule-btn') || cl.contains('yt-channel-rule-menu') || cl.contains('yt-music-exempt-icon') || cl.contains('yt-topbar-launcher-btn') || cl.contains('yt-ai-synthetic-thumb-label') || cl.contains('yt-ai-frame-thumb-overlay') || cl.contains('yt-ai-frame-thumb-badge'))) {
             allOurs = false;
             break;
           }
@@ -23397,7 +24230,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         for (let i = 0; i < removedNodes.length; i++) {
           const n = removedNodes[i];
           const cl = n?.nodeType === 1 ? n.classList : null;
-          if (!cl || !(cl.contains('yt-alt-title-btn') || cl.contains('yt-regen-title-btn') || cl.contains('yt-channel-rule-btn') || cl.contains('yt-channel-rule-menu') || cl.contains('yt-music-exempt-icon') || cl.contains('yt-topbar-launcher-btn') || cl.contains('yt-ai-synthetic-thumb-label'))) {
+          if (!cl || !(cl.contains('yt-alt-title-btn') || cl.contains('yt-regen-title-btn') || cl.contains('yt-channel-rule-btn') || cl.contains('yt-channel-rule-menu') || cl.contains('yt-music-exempt-icon') || cl.contains('yt-topbar-launcher-btn') || cl.contains('yt-ai-synthetic-thumb-label') || cl.contains('yt-ai-frame-thumb-overlay') || cl.contains('yt-ai-frame-thumb-badge'))) {
             allOurs = false;
             break;
           }
@@ -23895,6 +24728,49 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     .cbThumbnailButtonContainer {
       pointer-events: auto !important;
       z-index: 3 !important;
+    }
+    .yt-ai-frame-thumb-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      border-radius: inherit;
+      overflow: hidden;
+      background-color: #0b0f17;
+      pointer-events: none;
+    }
+    .yt-ai-frame-thumb-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .yt-ai-frame-thumb-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      z-index: 4;
+      max-width: calc(100% - 156px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(15, 23, 42, 0.84);
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      color: #e0f2fe;
+      font-family: "Roboto", "Arial", sans-serif;
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+      pointer-events: auto;
+      user-select: none;
+      box-sizing: border-box;
+    }
+    .yt-ai-frame-thumb-badge.is-most-replayed {
+      background: rgba(24, 18, 8, 0.86);
+      border-color: rgba(251, 191, 36, 0.55);
+      color: #fef3c7;
     }
     .yt-ai-synthetic-thumb-label {
       position: absolute;
@@ -28751,6 +29627,24 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     isDeArrowTitleSameAsOriginal,
     buildDeArrowComparisonDecisionBody,
     parseDeArrowComparisonChoice,
-    compareDeArrowWithDecisionModel
+    compareDeArrowWithDecisionModel,
+    NO_BEST_FRAME_CHOICE,
+    parseYouTubeHeatmapFromHtmlOrData,
+    findMostReplayedHeatmapTimestamp,
+    extractCandidateVideoFrames,
+    buildBestFrameDecisionBody,
+    parseBestFrameDecisionChoice,
+    resolveRepresentativeVideoFrame,
+    fetchVideoStoryboardAndHeatmap,
+    fetchVideoHeatmapMarkers,
+    selectBestThumbnailFrame,
+    applyAiThumbnailToCard,
+    restoreOriginalThumbnailOnCard,
+    applyPairedAiThumbnailForCard,
+    applyAiThumbnailToWatchPage,
+    restoreOriginalThumbnailOnWatchPage,
+    applyPairedAiThumbnailForWatchPage,
+    heatmapCache,
+    frameSelectionCache
   };
 })();

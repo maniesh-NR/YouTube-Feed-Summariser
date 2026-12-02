@@ -28,9 +28,14 @@ import {
   type ChannelTitleRule,
   type EffectiveTheme,
   type HistoryTabVisibility,
+  type ResolvedVideoFrameSelection,
   type SummaryPersona
 } from '../utils/userscript-helpers';
-import type { MockVideo } from './SimulatorTypes';
+import {
+  getLocalFramePreviewDataUri,
+  getLocalOriginalThumbnailDataUri,
+  type MockVideo
+} from './SimulatorTypes';
 
 interface FeedSimulatorGridProps {
   videos: MockVideo[];
@@ -58,6 +63,7 @@ interface FeedSimulatorGridProps {
   dearrowToggledOriginal: Record<string, boolean>;
   onClickDearrowButton: (video: MockVideo) => void;
   cardTitleModes: Record<string, 'original' | 'dearrow' | 'ai'>;
+  cardFrameSelections?: Record<string, ResolvedVideoFrameSelection>;
   onToggleCardTitle: (videoId: string, video: MockVideo, allowMusicManual?: boolean) => void;
   onRegenerateCardTitle: (videoId: string, video: MockVideo) => void;
   activeMenuId: string | null;
@@ -91,6 +97,7 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
   dearrowToggledOriginal,
   onClickDearrowButton,
   cardTitleModes,
+  cardFrameSelections = {},
   onToggleCardTitle,
   onRegenerateCardTitle,
   activeMenuId,
@@ -139,12 +146,55 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
       displayTitle = video.originalTitle || video.title;
     }
 
+    const isMusicAiActive = Boolean(video.isMusic && manualOverride === 'ai');
+    const isShowingAi = decision.mode === 'ai' || isMusicAiActive;
+    const frameSelection = cardFrameSelections[video.id] || null;
+    const effectiveMode: 'ai' | 'dearrow' | 'original' = isShowingAi
+      ? 'ai'
+      : decision.mode === 'dearrow' && !dearrowToggledOriginal[video.id]
+      ? 'dearrow'
+      : 'original';
+    const thumbMode: 'video_frame' | 'dearrow' | 'original' = isShowingAi
+      ? 'video_frame'
+      : effectiveMode === 'dearrow'
+      ? 'dearrow'
+      : 'original';
+
+    const durSec = Math.max(1, Number(video.durationSeconds) || 180);
+    const thumbSrc =
+      thumbMode === 'video_frame' && frameSelection
+        ? getLocalFramePreviewDataUri(
+            frameSelection.tsStr,
+            frameSelection.label || displayTitle,
+            frameSelection.source === 'most_replayed' ? '#f59e0b' : '#38bdf8',
+            {
+              isMostReplayed: frameSelection.source === 'most_replayed',
+              progressFraction: frameSelection.seconds / durSec
+            }
+          )
+        : getLocalOriginalThumbnailDataUri(
+            thumbMode === 'dearrow'
+              ? formattedDearrowTitle || video.title
+              : video.originalTitle || video.title,
+            video.badge,
+            video.channel,
+            thumbMode === 'dearrow'
+              ? 'dearrow'
+              : (video.originalTitle || video.title).includes('!')
+              ? 'clickbait'
+              : 'creator'
+          );
+
     return {
       decision,
       displayTitle,
       hasDearrow,
       formattedDearrowTitle,
-      isMusicAiActive: Boolean(video.isMusic && manualOverride === 'ai')
+      isMusicAiActive,
+      isShowingAi,
+      frameSelection,
+      thumbMode,
+      thumbSrc
     };
   };
 
@@ -445,7 +495,45 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
               </div>
             </div>
 
-            <div className="ytd-watch-metadata" data-watch-video-id={activeWatchVideo.id}>
+            <div className="ytd-watch-metadata flex flex-col md:flex-row gap-4 items-start" data-watch-video-id={activeWatchVideo.id}>
+              {/* Paired Watch Page Poster / Frame Preview */}
+              <div
+                data-testid="sim-watch-thumbnail"
+                data-thumb-mode={wState.thumbMode}
+                data-frame-source={wState.thumbMode === 'video_frame' ? wState.frameSelection?.source || '' : ''}
+                data-frame-ts={wState.thumbMode === 'video_frame' ? wState.frameSelection?.tsStr || '' : ''}
+                className="w-full md:w-56 aspect-video rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] relative flex-shrink-0 bg-slate-900"
+              >
+                <img
+                  src={wState.thumbSrc}
+                  alt={
+                    wState.thumbMode === 'video_frame' && wState.frameSelection
+                      ? `${wState.frameSelection.reason}`
+                      : `Original thumbnail for ${activeWatchVideo.channel}`
+                  }
+                  className="w-full h-full object-cover block"
+                />
+                {wState.thumbMode === 'video_frame' && wState.frameSelection && (
+                  <span
+                    data-testid="sim-watch-frame-badge"
+                    className={`absolute bottom-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold font-mono tabular-nums border shadow-sm ${
+                      wState.frameSelection.source === 'most_replayed'
+                        ? 'bg-amber-950/90 text-amber-200 border-amber-400/50'
+                        : 'bg-slate-950/90 text-sky-200 border-sky-400/45'
+                    }`}
+                    title={wState.frameSelection.reason}
+                  >
+                    {wState.frameSelection.source === 'most_replayed'
+                      ? `Most replayed · ${wState.frameSelection.tsStr}`
+                      : `Frame · ${wState.frameSelection.tsStr}`}
+                  </span>
+                )}
+                <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[10px] font-medium font-mono tabular-nums px-1.5 py-0.5 rounded-full">
+                  {activeWatchVideo.duration}
+                </span>
+              </div>
+
+              <div className="flex-1 min-w-0">
               <div id="title" className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-display font-semibold text-[var(--md-sys-color-on-surface)] inline">
                   <span
@@ -481,9 +569,9 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                       }`}
                       title={
                         wState.decision.mode === 'ai'
-                          ? 'DeArrow: Show DeArrow title'
+                          ? 'DeArrow: Show DeArrow title & thumbnail'
                           : wState.decision.mode === 'original' || dearrowToggledOriginal[activeWatchVideo.id]
-                            ? 'DeArrow: Show DeArrow title'
+                            ? 'DeArrow: Show DeArrow title & thumbnail'
                             : 'Show Original Details'
                       }
                       aria-label="DeArrow Show Original Details (Watch Page)"
@@ -512,11 +600,11 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                       title={
                         wState.decision.mode === 'ai'
                           ? wState.hasDearrow
-                            ? 'Showing AI summary title (Click to switch to DeArrow title)'
-                            : 'Showing AI summary title (Click to switch to original title)'
+                            ? 'Showing AI summary title & video frame (Click to switch to DeArrow title & thumbnail)'
+                            : 'Showing AI summary title & video frame (Click to switch to original title & thumbnail)'
                           : wState.decision.mode === 'dearrow'
-                          ? 'Showing DeArrow title (Click to switch to AI summary title)'
-                          : 'Showing original title (Click to switch to AI summary title)'
+                          ? 'Showing DeArrow title & thumbnail (Click to switch to AI summary title & video frame)'
+                          : 'Showing original title & thumbnail (Click to switch to AI summary title & video frame)'
                       }
                       aria-label={`Switch watch title mode for ${activeWatchVideo.channel}`}
                     >
@@ -537,7 +625,7 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                         onRegenerateCardTitle(activeWatchVideo.id, activeWatchVideo);
                       }}
                       className="inline-flex items-center justify-center p-1 rounded-full transition-colors border yt-regen-title-btn flex-shrink-0 cursor-pointer bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-primary)] hover:border-[var(--md-sys-color-primary)]/40"
-                      title="Regenerate AI video title (Watch Page)"
+                      title="Regenerate AI video title & frame"
                       aria-label="Regenerate AI video title on Watch Page"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
@@ -545,8 +633,16 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                   </>
                 )}
               </div>
-              <div className="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-1">
-                {activeWatchVideo.channel} · Mode: <strong className="text-[var(--md-sys-color-on-surface)]" data-testid="sim-watch-title-mode">{wState.decision.mode}</strong>
+              <div className="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  {activeWatchVideo.channel} · Mode: <strong className="text-[var(--md-sys-color-on-surface)]" data-testid="sim-watch-title-mode">{wState.decision.mode}</strong>
+                </span>
+                {wState.thumbMode === 'video_frame' && wState.frameSelection && (
+                  <span className="text-[11px] font-mono tabular-nums text-[var(--md-sys-color-primary)]">
+                    · {wState.frameSelection.reason}
+                  </span>
+                )}
+              </div>
               </div>
             </div>
           </div>
@@ -556,7 +652,14 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
       {/* Video Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {videos.map((video) => {
-          const { decision, displayTitle, hasDearrow } = resolveCardState(video);
+          const {
+            decision,
+            displayTitle,
+            hasDearrow,
+            frameSelection,
+            thumbMode,
+            thumbSrc
+          } = resolveCardState(video);
           const ruleMenuOpen = ruleMenuOpenId === video.id;
 
           return (
@@ -567,18 +670,49 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
               className="bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-[24px] hover:border-[var(--md-sys-color-outline)] transition-colors flex flex-col group relative shadow-xs"
             >
               {/* Thumbnail */}
-              <div className="w-full aspect-video bg-gradient-to-br from-slate-800 to-slate-950 relative flex items-center justify-center rounded-t-[24px] overflow-hidden">
-                <div className="absolute inset-0 bg-black/15 group-hover:bg-transparent transition-colors"></div>
-                <div className="w-12 h-12 rounded-full bg-black/65 flex items-center justify-center text-white group-hover:scale-110 group-hover:bg-[var(--md-sys-color-primary)] group-hover:text-[var(--md-sys-color-on-primary)] transition-all shadow-lg">
+              <div
+                data-testid="card-thumbnail"
+                data-thumb-mode={thumbMode}
+                data-frame-source={thumbMode === 'video_frame' ? frameSelection?.source || '' : ''}
+                data-frame-ts={thumbMode === 'video_frame' ? frameSelection?.tsStr || '' : ''}
+                className="w-full aspect-video bg-slate-950 relative flex items-center justify-center rounded-t-[24px] overflow-hidden"
+              >
+                <img
+                  data-testid="card-thumbnail-img"
+                  src={thumbSrc}
+                  alt={
+                    thumbMode === 'video_frame' && frameSelection
+                      ? frameSelection.reason
+                      : `Original thumbnail for ${video.title}`
+                  }
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/25 group-hover:from-black/35 transition-colors pointer-events-none"></div>
+                <div className="relative z-10 w-12 h-12 rounded-full bg-black/65 flex items-center justify-center text-white group-hover:scale-110 group-hover:bg-[var(--md-sys-color-primary)] group-hover:text-[var(--md-sys-color-on-primary)] transition-all shadow-lg">
                   <Play className="w-5 h-5 fill-current ml-0.5" />
                 </div>
                 <span
                   data-testid="card-duration-label"
-                  className="yt-card-duration-label absolute bottom-2.5 right-2.5 bg-black/80 text-white text-[11px] font-medium font-mono tabular-nums px-2 py-0.5 rounded-full"
+                  className="yt-card-duration-label z-10 absolute bottom-2.5 right-2.5 bg-black/80 text-white text-[11px] font-medium font-mono tabular-nums px-2 py-0.5 rounded-full"
                 >
                   {video.duration}
                 </span>
-                <span className="absolute top-2.5 left-2.5 bg-black/75 text-white border border-white/15 text-[10px] font-medium px-2.5 py-0.5 rounded-full">
+                {thumbMode === 'video_frame' && frameSelection && (
+                  <span
+                    data-testid="card-frame-badge"
+                    title={frameSelection.reason}
+                    className={`yt-card-frame-badge absolute bottom-2.5 left-2.5 z-10 max-w-[calc(100%-92px)] truncate px-2 py-0.5 rounded-full text-[11px] font-semibold font-mono tabular-nums border shadow-sm ${
+                      frameSelection.source === 'most_replayed'
+                        ? 'bg-amber-950/90 text-amber-200 border-amber-400/55'
+                        : 'bg-slate-950/88 text-sky-200 border-sky-400/45'
+                    }`}
+                  >
+                    {frameSelection.source === 'most_replayed'
+                      ? `Most replayed · ${frameSelection.tsStr}`
+                      : `Frame · ${frameSelection.tsStr}`}
+                  </span>
+                )}
+                <span className="absolute top-2.5 left-2.5 z-10 bg-black/75 text-white border border-white/15 text-[10px] font-medium px-2.5 py-0.5 rounded-full">
                   {video.badge}
                 </span>
                 {Boolean(video.isAiGenerated) && (
@@ -694,11 +828,11 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                           title={
                             decision.mode === 'ai'
                               ? hasDearrow
-                                ? 'Showing AI summary title (Click to switch to DeArrow title)'
-                                : 'Showing AI summary title (Click to switch to original title)'
+                                ? 'Showing AI summary title & video frame (Click to switch to DeArrow title & thumbnail)'
+                                : 'Showing AI summary title & video frame (Click to switch to original title & thumbnail)'
                               : decision.mode === 'dearrow'
-                              ? 'Showing DeArrow title (Click to switch to AI summary title)'
-                              : 'Showing original title (Click to switch to AI summary title)'
+                              ? 'Showing DeArrow title & thumbnail (Click to switch to AI summary title & video frame)'
+                              : 'Showing original title & thumbnail (Click to switch to AI summary title & video frame)'
                           }
                           aria-label={`Switch title mode for ${video.channel}`}
                         >

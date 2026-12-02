@@ -274,6 +274,33 @@
             })
           });
         }
+        if (decBody?.questions?.thumbnail_frame) {
+          const crit = decBody.questions.thumbnail_frame.criteria || {};
+          const choices = Array.isArray(decBody.questions.thumbnail_frame.choices)
+            ? decBody.questions.thumbnail_frame.choices
+            : ['NO_BEST_FRAME'];
+          const origT = String(crit.original_title || '');
+          const aiT = String(crit.ai_title || '');
+          const candStr = String(crit.candidate_frames || '');
+          let picked = choices.find((c) => c !== 'NO_BEST_FRAME') || 'NO_BEST_FRAME';
+          if (
+            window.__mockFrameDecision === 'NO_BEST_FRAME' ||
+            (window.__forceNoBestFrame && window.__forceNoBestFrame[origT]) ||
+            /uniform|talking head|no_best_frame/i.test(`${origT} ${aiT} ${candStr}`)
+          ) {
+            picked = 'NO_BEST_FRAME';
+          }
+          window.__decisions_requested = window.__decisions_requested || [];
+          window.__decisions_requested.push({ body: decBody, picked });
+          return opts.onload({
+            status: 200,
+            responseText: JSON.stringify({
+              answers: {
+                thumbnail_frame: { choice: picked }
+              }
+            })
+          });
+        }
         const choices = decBody?.questions?.route?.choices || [];
         const picked = choices[0] || 'gemini-3.8-flash';
         window.__decisions_requested = window.__decisions_requested || [];

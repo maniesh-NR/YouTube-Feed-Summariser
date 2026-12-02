@@ -1461,6 +1461,11 @@ export async function runSimulatorUiTests() {
     });
     const statusBanner20 = sDlg20.locator('[data-testid="settings-transfer-status"]');
     await statusBanner20.waitFor({ state: 'visible' });
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="settings-transfer-status"]')?.textContent || '').includes('Imported'),
+      null,
+      { timeout: 4000 }
+    );
     assert.ok(((await statusBanner20.textContent()) || '').includes('Imported'), 'Sim Section 20: File import confirms success');
     assert.equal(await sDlg20.locator('[data-setting="output-language"]').inputValue(), 'Portuguese', 'Sim Section 20: File import restores outputLanguage');
     assert.equal(await removeSimKeyBtn.count(), 0, 'Sim Section 20: Key-less import leaves keys untouched');
@@ -1550,6 +1555,73 @@ export async function runSimulatorUiTests() {
 
     assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 21 tests (${pageErrors.join('; ')})`);
     passed += 9;
+
+    // 22. Paired Generated Video Title + Representative Video Frame / YouTube Heatmap "Most Replayed" Thumbnail
+    // 22a) Format-copy DeArrow card D_dearrow_format_copy starts in AI mode with noBestStandoutFrame=true -> Most replayed · 03:40 heatmap peak
+    const formatThumb22 = formatCopyCard21.locator('[data-testid="card-thumbnail"]');
+    assert.equal(await formatThumb22.getAttribute('data-thumb-mode'), 'video_frame', 'Sim Section 22: Auto-AI card pairs video_frame thumbnail on load');
+    assert.equal(await formatThumb22.getAttribute('data-frame-source'), 'most_replayed', 'Sim Section 22: No standout frame falls back to most_replayed heatmap peak');
+    assert.equal(await formatThumb22.getAttribute('data-frame-ts'), '03:40', 'Sim Section 22: Heatmap peak resolves to 03:40');
+    const formatFrameBadge22 = ((await formatCopyCard21.locator('[data-testid="card-frame-badge"]').textContent()) || '').trim();
+    assert.ok(formatFrameBadge22.includes('Most replayed · 03:40'), `Sim Section 22: Badge displays "Most replayed · 03:40" (got "${formatFrameBadge22}")`);
+
+    // Toggle pair via .yt-alt-title-btn -> switches BOTH title and thumbnail back to DeArrow, then back to AI frame
+    const imgSrcBefore22 = await formatCopyCard21.locator('[data-testid="card-thumbnail-img"]').getAttribute('src');
+    await formatCopyCard21.locator('.yt-alt-title-btn').click();
+    assert.equal(await formatThumb22.getAttribute('data-thumb-mode'), 'dearrow', 'Sim Section 22: Toggle switches thumbnail back to DeArrow alongside title');
+    assert.equal(await formatCopyCard21.locator('[data-testid="card-frame-badge"]').count(), 0, 'Sim Section 22: Frame badge disappears when showing DeArrow pair');
+    const imgSrcDearrow22 = await formatCopyCard21.locator('[data-testid="card-thumbnail-img"]').getAttribute('src');
+    assert.notEqual(imgSrcDearrow22, imgSrcBefore22, 'Sim Section 22: Thumbnail image data URI changes between AI frame and DeArrow');
+    await formatCopyCard21.locator('.yt-alt-title-btn').click();
+    assert.equal(await formatThumb22.getAttribute('data-thumb-mode'), 'video_frame', 'Sim Section 22: Toggle back restores paired video_frame thumbnail');
+
+    // 22b) Synthetic AI media card D_ai_synthetic starts in AI mode with standout frame (04:10) and keeps top-right "ⓘ AI: synthetic media" non-overlapping
+    const synCard22 = page.locator('[data-card-video-id="D_ai_synthetic"]');
+    const synThumb22 = synCard22.locator('[data-testid="card-thumbnail"]');
+    assert.equal(await synThumb22.getAttribute('data-thumb-mode'), 'video_frame', 'Sim Section 22: Synthetic card pairs standout video frame on load');
+    assert.equal(await synThumb22.getAttribute('data-frame-source'), 'decision_model', 'Sim Section 22: Standout frame selected by decision_model');
+    assert.equal(await synThumb22.getAttribute('data-frame-ts'), '04:10', 'Sim Section 22: Standout frame timestamp is 04:10');
+    const synFrameBox22 = await synCard22.locator('[data-testid="card-frame-badge"]').boundingBox();
+    const synAiBox22 = await synCard22.locator('[data-testid="ai-synthetic-thumb-label"]').boundingBox();
+    const synDurBox22 = await synCard22.locator('[data-testid="card-duration-label"]').boundingBox();
+    assert.ok(synFrameBox22 && synAiBox22 && synDurBox22, 'Sim Section 22: Frame badge, AI label, and duration badge all render with boxes');
+    const noOverlapSynDur =
+      synFrameBox22.x + synFrameBox22.width <= synDurBox22.x ||
+      synDurBox22.x + synDurBox22.width <= synFrameBox22.x ||
+      synFrameBox22.y + synFrameBox22.height <= synDurBox22.y ||
+      synDurBox22.y + synDurBox22.height <= synFrameBox22.y;
+    assert.equal(noOverlapSynDur, true, 'Sim Section 22: Bottom-left frame badge does not overlap bottom-right duration badge');
+    const noOverlapSynAi = synFrameBox22.y > synAiBox22.y + synAiBox22.height;
+    assert.equal(noOverlapSynAi, true, 'Sim Section 22: Bottom-left frame badge sits cleanly below top-right AI synthetic media label');
+
+    // 22c) Distinct DeArrow card D_long_lecture yields on load, then toggling .yt-alt-title-btn switches title to AI AND thumbnail to Most replayed · 40:30
+    const lectureCard22 = page.locator('[data-card-video-id="D_long_lecture"]');
+    const lectureThumb22 = lectureCard22.locator('[data-testid="card-thumbnail"]');
+    assert.equal(await lectureThumb22.getAttribute('data-thumb-mode'), 'dearrow', 'Sim Section 22: Distinct DeArrow card starts in dearrow thumbnail mode');
+    await lectureCard22.locator('.yt-alt-title-btn').click();
+    assert.equal(await lectureThumb22.getAttribute('data-thumb-mode'), 'video_frame', 'Sim Section 22: Toggling D_long_lecture pairs AI title with video_frame thumbnail');
+    assert.equal(await lectureThumb22.getAttribute('data-frame-ts'), '40:30', 'Sim Section 22: D_long_lecture falls back to Most replayed · 40:30');
+    await lectureCard22.locator('.yt-alt-title-btn').click();
+    assert.equal(await lectureThumb22.getAttribute('data-thumb-mode'), 'dearrow', 'Sim Section 22: Toggling back restores D_long_lecture DeArrow thumbnail');
+
+    // 22d) Watch Page synchronized thumbnail + title preview
+    await page.locator('[data-sim-page="video"]').click();
+    const watchHeader22 = page.locator('[data-testid="sim-watch-page-header"]');
+    await watchHeader22.locator('[data-sim-watch-video="D_dearrow_format_copy"]').click();
+    const watchThumb22 = watchHeader22.locator('[data-testid="sim-watch-thumbnail"]');
+    assert.equal(await watchThumb22.getAttribute('data-thumb-mode'), 'video_frame', 'Sim Section 22: Watch Page preview renders paired video_frame thumbnail');
+    assert.ok(
+      ((await watchHeader22.locator('[data-testid="sim-watch-frame-badge"]').textContent()) || '').includes('Most replayed · 03:40'),
+      'Sim Section 22: Watch Page preview badge displays Most replayed · 03:40'
+    );
+    await watchHeader22.locator('[data-testid="sim-watch-alt-title-btn"]').click();
+    assert.equal(await watchThumb22.getAttribute('data-thumb-mode'), 'dearrow', 'Sim Section 22: Watch Page toggle switches preview thumbnail to dearrow');
+    await watchHeader22.locator('[data-testid="sim-watch-alt-title-btn"]').click();
+    assert.equal(await watchThumb22.getAttribute('data-thumb-mode'), 'video_frame', 'Sim Section 22: Watch Page toggle back restores video_frame thumbnail');
+    await page.locator('[data-sim-page="home"]').click();
+
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 22 tests (${pageErrors.join('; ')})`);
+    passed += 19;
 
     console.log(`✓ Suite 5 passed: ${passed} checks verified.`);
     return { passed, total: passed };

@@ -2,6 +2,7 @@ import {
   formatMathSymbolsInText,
   parseTimestampToSeconds,
   type FollowUpTurnVersion,
+  type HeatmapMarker,
   type SummaryPersona
 } from '../utils/userscript-helpers';
 
@@ -29,6 +30,7 @@ export interface MockVideo {
   channel: string;
   views: string;
   duration: string;
+  durationSeconds?: number;
   badge: string;
   summary: string;
   transcript: string;
@@ -36,6 +38,8 @@ export interface MockVideo {
   isMusic?: boolean;
   isAiGenerated?: boolean;
   renderAiBadge?: boolean;
+  heatmapMarkers?: HeatmapMarker[];
+  noBestStandoutFrame?: boolean;
 }
 
 export interface HistoryItem {
@@ -104,7 +108,14 @@ export const MOCK_VIDEOS: MockVideo[] = [
     channel: 'Tech Frontier',
     views: '1.2M views • 1 day ago',
     duration: '16:24',
+    durationSeconds: 984,
     badge: 'Hardware',
+    heatmapMarkers: [
+      { startMs: 0, durationMs: 60000, intensityScore: 0.28 },
+      { startMs: 135000, durationMs: 60000, intensityScore: 0.94 },
+      { startMs: 360000, durationMs: 60000, intensityScore: 0.62 },
+      { startMs: 525000, durationMs: 60000, intensityScore: 0.78 }
+    ],
     summary: `## TL;DR
 A comprehensive architectural deep-dive into the newly announced 128-core RISC-V server platform [00:00]. Benchmarks demonstrate double the efficiency of current x86 servers on sparse linear algebra and neural inference tasks [02:15].
 
@@ -151,7 +162,14 @@ A comprehensive architectural deep-dive into the newly announced 128-core RISC-V
     channel: 'Astro Science',
     views: '2.4M views • 4 days ago',
     duration: '11:50',
+    durationSeconds: 710,
     badge: 'Astrophysics',
+    heatmapMarkers: [
+      { startMs: 0, durationMs: 45000, intensityScore: 0.31 },
+      { startMs: 200000, durationMs: 45000, intensityScore: 0.89 },
+      { startMs: 340000, durationMs: 45000, intensityScore: 0.91 },
+      { startMs: 550000, durationMs: 45000, intensityScore: 0.64 }
+    ],
     summary: `## TL;DR
 Transmission spectroscopy observations from the James Webb Space Telescope detect methane and carbon dioxide in the atmosphere of K2-18b [00:00], supporting models of a water-rich ocean world under a hydrogen atmosphere [03:20].
 
@@ -199,8 +217,14 @@ Transmission spectroscopy observations from the James Webb Space Telescope detec
     channel: 'Dua Lipa VEVO',
     views: '820M views • 2 years ago',
     duration: '3:48',
+    durationSeconds: 228,
     badge: 'Official Artist Channel',
     isMusic: true,
+    heatmapMarkers: [
+      { startMs: 0, durationMs: 25000, intensityScore: 0.45 },
+      { startMs: 70000, durationMs: 25000, intensityScore: 0.97 },
+      { startMs: 145000, durationMs: 25000, intensityScore: 0.71 }
+    ],
     summary: `## TL;DR
 Official music video for "Levitating" by Dua Lipa. Music videos keep their original title on load, and clicking the music icon manually generates an AI descriptive summary title.
 
@@ -231,7 +255,14 @@ Official music video for "Levitating" by Dua Lipa. Music videos keep their origi
     channel: 'Quantum Tech Insights',
     views: '452K views • 2 days ago',
     duration: '18:42',
+    durationSeconds: 1122,
     badge: 'Quantum Physics',
+    heatmapMarkers: [
+      { startMs: 0, durationMs: 60000, intensityScore: 0.34 },
+      { startMs: 260000, durationMs: 60000, intensityScore: 0.74 },
+      { startMs: 585000, durationMs: 60000, intensityScore: 0.95 },
+      { startMs: 840000, durationMs: 60000, intensityScore: 0.48 }
+    ],
     summary: `## TL;DR
 This video explains the transition from fragile superconducting transmons to non-Abelian anyon topological qubits, potentially reducing quantum error correction overhead by orders of magnitude.
 
@@ -295,7 +326,13 @@ Essential viewing for systems engineers and computer scientists looking past NIS
     channel: 'Energy Frontiers',
     views: '890K views • 1 week ago',
     duration: '14:05',
+    durationSeconds: 845,
     badge: 'Materials Science',
+    heatmapMarkers: [
+      { startMs: 0, durationMs: 45000, intensityScore: 0.3 },
+      { startMs: 195000, durationMs: 45000, intensityScore: 0.92 },
+      { startMs: 530000, durationMs: 45000, intensityScore: 0.81 }
+    ],
     summary: `## TL;DR
 A comprehensive analysis of next-generation sodium-ion solid electrolyte cells. They cut raw material costs by 60% compared to lithium-ion while matching LFP energy densities for grid storage and budget electric vehicles.
 
@@ -358,7 +395,16 @@ Highly recommended for anyone tracking clean energy transition economics and bat
     channel: 'Systems Engineering Lab',
     views: '610K views • 3 weeks ago',
     duration: '58:30',
+    durationSeconds: 3510,
     badge: 'Distributed Systems',
+    noBestStandoutFrame: true,
+    heatmapMarkers: [
+      { startMs: 0, durationMs: 180000, intensityScore: 0.32 },
+      { startMs: 860000, durationMs: 180000, intensityScore: 0.66 },
+      { startMs: 1870000, durationMs: 180000, intensityScore: 0.79 },
+      { startMs: 2430000, durationMs: 180000, intensityScore: 0.98 },
+      { startMs: 2885000, durationMs: 180000, intensityScore: 0.74 }
+    ],
     summary: `## TL;DR
 A complete 58-minute graduate lecture on crash-fault and Byzantine consensus protocols [00:00], proving Raft leader completeness and showing how read-index leases preserve linearizability with bounded election timeouts $T_{election} \\approx 150\\text{ms}$ [48:05].
 
@@ -428,8 +474,15 @@ Essential reference lecture for distributed database engineers building fault-to
     channel: 'Synthetic Media Studio',
     views: '340K views • 6 hours ago',
     duration: '12:18',
+    durationSeconds: 738,
     badge: 'Synthetic Media',
     isAiGenerated: true,
+    heatmapMarkers: [
+      { startMs: 0, durationMs: 45000, intensityScore: 0.25 },
+      { startMs: 135000, durationMs: 45000, intensityScore: 0.68 },
+      { startMs: 250000, durationMs: 45000, intensityScore: 0.95 },
+      { startMs: 585000, durationMs: 45000, intensityScore: 0.59 }
+    ],
     summary: `## TL;DR
 Demonstrates a procedural 3D urban simulation pipeline combining diffusion-generated facade textures, multi-agent traffic routing, and real-time weather shaders [00:00].
 
@@ -475,7 +528,16 @@ Demonstrates a procedural 3D urban simulation pipeline combining diffusion-gener
     channel: 'Materials Breakdown',
     views: '710K views • 3 days ago',
     duration: '10:12',
+    durationSeconds: 612,
     badge: 'Thermodynamics',
+    noBestStandoutFrame: true,
+    heatmapMarkers: [
+      { startMs: 0, durationMs: 60000, intensityScore: 0.35 },
+      { startMs: 120000, durationMs: 60000, intensityScore: 0.58 },
+      { startMs: 220000, durationMs: 60000, intensityScore: 0.97 },
+      { startMs: 360000, durationMs: 60000, intensityScore: 0.72 },
+      { startMs: 480000, durationMs: 60000, intensityScore: 0.41 }
+    ],
     summary: `## TL;DR
 Demonstrates nanoporous silica aerogel monoliths blocking sustained 1,200C propane blowtorch heat while keeping the unheated side below 38C [00:00]. Because 99% of the volume is trapped nanoscale air pores, Knudsen diffusion suppresses conductive heat transfer to 0.015 W/mK [03:40].
 
@@ -629,9 +691,60 @@ export function getLocalThumbnailDataUri(label: string, accent = '#38bdf8'): str
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export function getLocalFramePreviewDataUri(tsStr: string, caption: string, accent = '#38bdf8'): string {
+export function getLocalOriginalThumbnailDataUri(
+  title: string,
+  badge: string,
+  channel: string,
+  variant: 'clickbait' | 'dearrow' | 'creator' = 'creator'
+): string {
+  const safeBadge = (badge || 'VIDEO').slice(0, 22).replace(/[<>&"']/g, '');
+  const safeChannel = (channel || 'Channel').slice(0, 28).replace(/[<>&"']/g, '');
+  const headline = (title || 'YouTube Video').slice(0, 40).replace(/[<>&"']/g, '');
+  const palette =
+    variant === 'clickbait'
+      ? { bgA: '#2a0f18', bgB: '#4c1d24', glow: '#f43f5e', tag: '#fb7185', accent: '#f59e0b' }
+      : variant === 'dearrow'
+      ? { bgA: '#13182e', bgB: '#1e1b4b', glow: '#6366f1', tag: '#a5b4fc', accent: '#818cf8' }
+      : { bgA: '#111827', bgB: '#1f2937', glow: '#64748b', tag: '#cbd5e1', accent: '#94a3b8' };
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270" viewBox="0 0 480 270">
+    <defs>
+      <linearGradient id="obg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="${palette.bgA}"/>
+        <stop offset="100%" stop-color="${palette.bgB}"/>
+      </linearGradient>
+      <radialGradient id="oglow" cx="0.72" cy="0.32" r="0.55">
+        <stop offset="0%" stop-color="${palette.glow}" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="${palette.glow}" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="480" height="270" fill="url(#obg)"/>
+    <rect width="480" height="270" fill="url(#oglow)"/>
+    <circle cx="386" cy="94" r="56" fill="none" stroke="${palette.accent}" stroke-opacity="0.28" stroke-width="2" stroke-dasharray="6 5"/>
+    <circle cx="386" cy="94" r="32" fill="${palette.glow}" fill-opacity="0.22"/>
+    <text x="24" y="68" fill="${palette.tag}" font-family="ui-monospace,monospace" font-size="11" font-weight="700" letter-spacing="0.8">${safeBadge.toUpperCase()}</text>
+    <text x="24" y="94" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="16" font-weight="800">${headline}</text>
+    <text x="24" y="198" fill="#cbd5e1" fill-opacity="0.88" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12.5" font-weight="500">${safeChannel} · Original thumbnail</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+export function getLocalFramePreviewDataUri(
+  tsStr: string,
+  caption: string,
+  accent = '#38bdf8',
+  options?: { isMostReplayed?: boolean; progressFraction?: number }
+): string {
   const safeTs = (tsStr || '00:15').replace(/[<>&"']/g, '');
-  const safeCaption = (caption || 'Video frame snapshot').slice(0, 44).replace(/[<>&"']/g, '');
+  const safeCaption = (caption || 'Video frame snapshot').slice(0, 50).replace(/[<>&"']/g, '');
+  const isMostReplayed = Boolean(options?.isMostReplayed);
+  const progress = Math.max(0.08, Math.min(0.92, Number(options?.progressFraction ?? 0.42)));
+  const fillWidth = Math.round(448 * progress);
+  const peakX = 16 + fillWidth;
+  const tagText = isMostReplayed ? `MOST REPLAYED @ ${safeTs}` : `FRAME @ ${safeTs}`;
+  const heatmapCurve = isMostReplayed
+    ? `<path d="M 16 254 L 90 248 L 155 244 L ${peakX} 222 L ${Math.min(464, peakX + 55)} 245 L 464 252 L 464 256 L 16 256 Z" fill="${accent}" fill-opacity="0.38"/>
+       <path d="M 16 254 L 90 248 L 155 244 L ${peakX} 222 L ${Math.min(464, peakX + 55)} 245 L 464 252" fill="none" stroke="${accent}" stroke-width="2"/>`
+    : '';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270" viewBox="0 0 480 270">
     <defs>
       <linearGradient id="fbg" x1="0" y1="0" x2="1" y2="1">
@@ -649,18 +762,19 @@ export function getLocalFramePreviewDataUri(tsStr: string, caption: string, acce
       <line x1="240" y1="0" x2="240" y2="270"/>
       <line x1="360" y1="0" x2="360" y2="270"/>
     </g>
-    <rect x="0" y="0" width="480" height="36" fill="#020617" fill-opacity="0.72"/>
-    <text x="18" y="23" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12.5" font-weight="600">${safeCaption}</text>
-    <rect x="42" y="54" width="220" height="128" rx="10" fill="#0f172a" stroke="${accent}" stroke-opacity="0.55" stroke-width="1.5"/>
-    <path d="M58 152 L104 124 L148 136 L192 90 L242 104" fill="none" stroke="${accent}" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="192" cy="90" r="4.5" fill="#34d399"/>
-    <rect x="284" y="54" width="154" height="58" rx="8" fill="#172554" stroke="#60a5fa" stroke-opacity="0.55" stroke-width="1.5"/>
-    <text x="361" y="87" text-anchor="middle" fill="#dbeafe" font-family="ui-monospace,monospace" font-size="13" font-weight="700">FRAME @ ${safeTs}</text>
-    <rect x="284" y="124" width="154" height="58" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
-    <rect x="300" y="142" width="84" height="8" rx="4" fill="#38bdf8" fill-opacity="0.75"/>
-    <rect x="300" y="158" width="118" height="6" rx="3" fill="#64748b" fill-opacity="0.6"/>
+    <rect x="24" y="56" width="180" height="120" rx="10" fill="#0f172a" stroke="${accent}" stroke-opacity="0.55" stroke-width="1.5"/>
+    <path d="M38 148 L76 122 L114 134 L152 88 L190 104" fill="none" stroke="${accent}" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="152" cy="88" r="4.5" fill="#34d399"/>
+    <rect x="276" y="56" width="180" height="54" rx="8" fill="#172554" stroke="${accent}" stroke-opacity="0.55" stroke-width="1.5"/>
+    <text x="366" y="87" text-anchor="middle" fill="#dbeafe" font-family="ui-monospace,monospace" font-size="11" font-weight="700">${tagText}</text>
+    <rect x="276" y="120" width="180" height="56" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+    <rect x="292" y="138" width="96" height="8" rx="4" fill="${accent}" fill-opacity="0.75"/>
+    <rect x="292" y="154" width="136" height="6" rx="3" fill="#64748b" fill-opacity="0.6"/>
+    <rect x="24" y="186" width="432" height="28" rx="6" fill="#020617" fill-opacity="0.76" stroke="#1e293b" stroke-width="1"/>
+    <text x="240" y="204" text-anchor="middle" fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">${safeCaption}</text>
+    ${heatmapCurve}
     <rect x="16" y="256" width="448" height="3" rx="1.5" fill="#334155"/>
-    <rect x="16" y="256" width="178" height="3" rx="1.5" fill="#ef4444"/>
+    <rect x="16" y="256" width="${fillWidth}" height="3" rx="1.5" fill="${isMostReplayed ? accent : '#ef4444'}"/>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

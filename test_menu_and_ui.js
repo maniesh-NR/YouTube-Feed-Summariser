@@ -6825,6 +6825,337 @@ export async function runMenuAndUiTests() {
     assert.equal(check65.coordUnavailableAfterErr, true, 'Check 65: Coordinator marks session unavailable cleanly');
     passed += 17;
 
+    // Check 66: Paired AI title + representative video frame thumbnail (gemini-decision-1 + YouTube "most replayed" heatmap fallback)
+    const check66 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      const savedKeys66 = window.GM_getValue('keys', []);
+      const origGmxhr = window.GM_xmlhttpRequest;
+      window.GM_setValue('keys', [
+        { id: 'k_dec66', name: 'Frame Pair Test Key', key: 'AIzaTestFramePair66Key' }
+      ]);
+      api.resetDecisionCoordinatorSession();
+      api.setDecisionCoordinatorEnabled(true);
+      api.setAltTitleMode('on');
+      api.heatmapCache?.clear?.();
+      api.frameSelectionCache?.clear?.();
+
+      const frameDecisionCalls = [];
+      let simulateCoordErr66 = false;
+
+      window.__yt_mock_transcripts = Object.assign(window.__yt_mock_transcripts || {}, {
+        vid66Standout:
+          '[00:05] Welcome back everyone to the engineering lab.\n' +
+          '[01:15] Here we fire up the 1200C propane blowtorch onto the 4mm silica aerogel monolith.\n' +
+          '[02:10] Comparing rear-surface infrared camera readings at 36 degrees Celsius.',
+        vid66NoBest:
+          '[00:10] Today I want to talk through five ideas from my desk setup.\n' +
+          '[01:20] Uniform studio commentary discussing architecture tradeoffs without charts.\n' +
+          '[02:30] The most nuanced design lesson from distributed consensus logs.',
+        vid66FormatCopyDa:
+          '[00:05] Measuring sub-50nm pores blocking conductive heat transfer inside silica aerogel.'
+      });
+
+      window.GM_xmlhttpRequest = function (opts) {
+        const url = String(opts?.url || '');
+        if (url.includes('generativelanguage.googleapis.com/v1beta/models?')) {
+          setTimeout(
+            () =>
+              opts.onload &&
+              opts.onload({
+                status: 200,
+                responseText: JSON.stringify({
+                  models: [
+                    { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+                    { name: 'models/gemini-decision-1', supportedGenerationMethods: ['decisions'] }
+                  ]
+                })
+              }),
+            4
+          );
+          return { abort: () => {} };
+        }
+        if (url.includes(':generateContent')) {
+          const rawData = String(opts.data || '');
+          const titleOut = rawData.includes('Uniform studio commentary')
+            ? 'Five architectural tradeoffs for distributed consensus'
+            : rawData.includes('sub-50nm pores')
+              ? 'Nanoporous silica aerogel blocks conductive heat transfer'
+              : 'Silica aerogel monolith blocks 1,200C blowtorch flame';
+          setTimeout(
+            () =>
+              opts.onload &&
+              opts.onload({
+                status: 200,
+                responseText: JSON.stringify({
+                  candidates: [{ content: { parts: [{ text: titleOut }] } }]
+                })
+              }),
+            6
+          );
+          return { abort: () => {} };
+        }
+        if (url.includes('/decisions')) {
+          const payload = JSON.parse(opts.data || '{}');
+          if (simulateCoordErr66) {
+            setTimeout(() => opts.onload && opts.onload({ status: 503, responseText: 'Unavailable' }), 4);
+            return { abort: () => {} };
+          }
+          if (payload?.questions?.dearrow_comparison) {
+            const origT = payload.questions.dearrow_comparison.criteria?.original_title || '';
+            const daT = payload.questions.dearrow_comparison.criteria?.dearrow_title || '';
+            const verdict =
+              origT.toLowerCase().replace(/[^\w\s]/g, '').trim() ===
+              daT.toLowerCase().replace(/[^\w\s]/g, '').trim()
+                ? 'SAME_FORMATTED_COPY'
+                : 'DISTINCT_DEARROW_TITLE';
+            setTimeout(
+              () =>
+                opts.onload &&
+                opts.onload({
+                  status: 200,
+                  responseText: JSON.stringify({
+                    answers: { dearrow_comparison: { choice: verdict } }
+                  })
+                }),
+              4
+            );
+            return { abort: () => {} };
+          }
+          if (payload?.questions?.thumbnail_frame) {
+            frameDecisionCalls.push(payload);
+            const crit = payload.questions.thumbnail_frame.criteria || {};
+            const choices = payload.questions.thumbnail_frame.choices || ['NO_BEST_FRAME'];
+            const allText = `${crit.original_title || ''} ${crit.ai_title || ''} ${crit.candidate_frames || ''}`;
+            const picked = /uniform|no best|desk setup/i.test(allText)
+              ? 'NO_BEST_FRAME'
+              : choices.find((c) => c !== 'NO_BEST_FRAME') || 'NO_BEST_FRAME';
+            setTimeout(
+              () =>
+                opts.onload &&
+                opts.onload({
+                  status: 200,
+                  responseText: JSON.stringify({
+                    answers: { thumbnail_frame: { choice: picked } }
+                  })
+                }),
+              4
+            );
+            return { abort: () => {} };
+          }
+        }
+        return typeof origGmxhr === 'function'
+          ? origGmxhr(opts)
+          : opts.onerror && opts.onerror({ error: 'unexpected url' });
+      };
+
+      const makeThumbCard = (vidId, origTitle, durationStr, chName, extraDaTitle = '', isAiTagged = false) => {
+        const card = document.createElement('ytd-rich-item-renderer');
+        card.style.position = 'relative';
+        card.style.width = '360px';
+        const daMarkup = extraDaTitle
+          ? `<yt-formatted-string id="video-title" class="cbCustomTitle">${extraDaTitle}</yt-formatted-string>
+             <yt-formatted-string id="video-title" style="display: none;">${origTitle}</yt-formatted-string>`
+          : `<yt-formatted-string id="video-title">${origTitle}</yt-formatted-string>`;
+        const daBtn = extraDaTitle
+          ? `<span class="cbTitleButtonContainer"><button class="cbShowOriginal cbButton" type="button" title="Show Original Details"><img class="cbShowOriginalImage" alt="DeArrow" /></button></span>`
+          : '';
+        card.innerHTML = `
+          <ytd-thumbnail style="display:block; position:relative; width:360px; height:202px;">
+            <a id="thumbnail" href="/watch?v=${vidId}" style="display:block; position:relative; width:360px; height:202px;">
+              <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:100%;height:100%;" />
+              <ytd-thumbnail-overlay-time-status-renderer><span id="text">${durationStr}</span></ytd-thumbnail-overlay-time-status-renderer>
+            </a>
+          </ytd-thumbnail>
+          <div id="details">
+            <div id="meta">
+              <h3 title="${origTitle}">
+                <a id="video-title-link" href="/watch?v=${vidId}" title="${origTitle}">${daMarkup}</a>
+              </h3>
+              ${daBtn}
+              <ytd-channel-name><a href="/@ch">${chName}</a></ytd-channel-name>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(card);
+        if (isAiTagged) {
+          api.setVideoAiMadeTag(vidId, true);
+          api.syncCardAiSyntheticThumbLabel(card, true);
+        }
+        return card;
+      };
+
+      // 66a) Standout frame picked by gemini-decision-1
+      const cardStandout = makeThumbCard(
+        'vid66Standout',
+        'YOU WON\'T BELIEVE THIS INSULATION!!',
+        '04:00',
+        'Thermodynamics Lab',
+        '',
+        true
+      );
+      api.processFeedCard(cardStandout, { altTitlesEnabled: true, altTitleMode: 'on', fromBackgroundScan: false });
+      await new Promise((r) => setTimeout(r, 220));
+
+      const standoutThumbModeOnLoad = cardStandout.dataset.ytaisThumbMode || '';
+      const standoutThumbSourceOnLoad = cardStandout.dataset.ytaisThumbSource || '';
+      const standoutHasOverlay = Boolean(cardStandout.querySelector('.yt-ai-frame-thumb-overlay'));
+      const standoutBadgeText = cardStandout.querySelector('.yt-ai-frame-thumb-badge')?.textContent?.trim() || '';
+      const standoutSynLabel = cardStandout.querySelector('.yt-ai-synthetic-thumb-label');
+      const standoutFrameBadge = cardStandout.querySelector('.yt-ai-frame-thumb-badge');
+      const synBox = standoutSynLabel?.getBoundingClientRect();
+      const frameBox = standoutFrameBadge?.getBoundingClientRect();
+      const synAndFrameDoNotOverlap = Boolean(
+        synBox &&
+          frameBox &&
+          (frameBox.right <= synBox.left || synBox.right <= frameBox.left || frameBox.bottom <= synBox.top || synBox.bottom <= frameBox.top)
+      );
+
+      // Toggle pair off -> restores original title AND original thumbnail
+      cardStandout.querySelector('.yt-alt-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 60));
+      const standoutModeOff = cardStandout._currentTitleMode;
+      const standoutThumbModeOff = cardStandout.dataset.ytaisThumbMode || '';
+      const standoutOverlayRemoved = !cardStandout.querySelector('.yt-ai-frame-thumb-overlay');
+
+      // Toggle pair back on -> restores AI title AND representative video frame
+      cardStandout.querySelector('.yt-alt-title-btn')?.click();
+      await new Promise((r) => setTimeout(r, 90));
+      const standoutModeBack = cardStandout._currentTitleMode;
+      const standoutThumbModeBack = cardStandout.dataset.ytaisThumbMode || '';
+      const standoutOverlayRestored = Boolean(cardStandout.querySelector('.yt-ai-frame-thumb-overlay'));
+
+      // 66b) Uniform talking-head video -> gemini-decision-1 returns NO_BEST_FRAME -> falls back to YouTube "Most replayed" heatmap peak (02:30 from watch.js)
+      const cardNoBest = makeThumbCard(
+        'vid66NoBest',
+        'FIVE IDEAS DESK SETUP UNIFORM TALKING HEAD!!',
+        '04:00',
+        'Studio Thoughts'
+      );
+      api.processFeedCard(cardNoBest, { altTitlesEnabled: true, altTitleMode: 'on', fromBackgroundScan: false });
+      await new Promise((r) => setTimeout(r, 220));
+
+      const noBestThumbSource = cardNoBest.dataset.ytaisThumbSource || '';
+      const noBestThumbTs = cardNoBest.dataset.ytaisThumbTs || '';
+      const noBestBadgeText = cardNoBest.querySelector('.yt-ai-frame-thumb-badge')?.textContent?.trim() || '';
+      const noBestHasClass = Boolean(cardNoBest.querySelector('.yt-ai-frame-thumb-badge.is-most-replayed'));
+
+      // 66c) Format-copy DeArrow card pairs AI frame on load, and clicking .cbShowOriginal restores DeArrow title + original thumbnail together
+      const cardDaPair = makeThumbCard(
+        'vid66FormatCopyDa',
+        'AEROGEL PORE INSULATION!!',
+        '04:00',
+        'MatSci Notes',
+        'Aerogel pore insulation'
+      );
+      api.processFeedCard(cardDaPair, { altTitlesEnabled: true, altTitleMode: 'on', fromBackgroundScan: false });
+      await new Promise((r) => setTimeout(r, 240));
+      const daPairThumbOnLoad = cardDaPair.dataset.ytaisThumbMode || '';
+      cardDaPair.querySelector('.cbShowOriginal')?.click();
+      await new Promise((r) => setTimeout(r, 60));
+      const daPairModeAfterCb = cardDaPair._currentTitleMode;
+      const daPairThumbAfterCb = cardDaPair.dataset.ytaisThumbMode || '';
+
+      // 66d) Coordinator unavailable (503) still resolves smoothly to Most replayed heatmap peak (02:30)
+      api.frameSelectionCache?.clear?.();
+      simulateCoordErr66 = true;
+      const errFallbackRes = await api.selectBestThumbnailFrame(
+        'vid66NoBest',
+        'Fallback Test',
+        'Fallback AI Title',
+        { bypassCache: true }
+      );
+
+      // 66e) Watch Page paired thumbnail helper test
+      const watchMeta = document.createElement('ytd-watch-metadata');
+      watchMeta.dataset.ytaisWatchVideoId = 'vid66WatchPair';
+      watchMeta._currentTitleMode = 'ai';
+      const playerHost = document.createElement('div');
+      playerHost.id = 'movie_player';
+      playerHost.style.position = 'relative';
+      playerHost.style.width = '640px';
+      playerHost.style.height = '360px';
+      const cuedOv = document.createElement('div');
+      cuedOv.className = 'ytp-cued-thumbnail-overlay';
+      cuedOv.style.position = 'relative';
+      cuedOv.style.width = '640px';
+      cuedOv.style.height = '360px';
+      playerHost.appendChild(cuedOv);
+      document.body.appendChild(playerHost);
+      document.body.appendChild(watchMeta);
+
+      api.applyAiThumbnailToWatchPage(watchMeta, errFallbackRes);
+      const watchThumbApplied = watchMeta.dataset.ytaisThumbMode || '';
+      const watchOverlayPresent = Boolean(cuedOv.querySelector('.yt-ai-frame-thumb-overlay'));
+      api.restoreOriginalThumbnailOnWatchPage(watchMeta);
+      const watchThumbRestored = watchMeta.dataset.ytaisThumbMode || '';
+      const watchOverlayRemoved = !cuedOv.querySelector('.yt-ai-frame-thumb-overlay');
+
+      // Cleanup
+      cardStandout.remove();
+      cardNoBest.remove();
+      cardDaPair.remove();
+      playerHost.remove();
+      watchMeta.remove();
+      window.GM_xmlhttpRequest = origGmxhr;
+      api.resetDecisionCoordinatorSession();
+      window.GM_setValue('keys', savedKeys66);
+
+      return {
+        frameDecisionCallCount: frameDecisionCalls.length,
+        standoutThumbModeOnLoad,
+        standoutThumbSourceOnLoad,
+        standoutHasOverlay,
+        standoutBadgeText,
+        synAndFrameDoNotOverlap,
+        standoutModeOff,
+        standoutThumbModeOff,
+        standoutOverlayRemoved,
+        standoutModeBack,
+        standoutThumbModeBack,
+        standoutOverlayRestored,
+        noBestThumbSource,
+        noBestThumbTs,
+        noBestBadgeText,
+        noBestHasClass,
+        daPairThumbOnLoad,
+        daPairModeAfterCb,
+        daPairThumbAfterCb,
+        errFallbackSource: errFallbackRes?.source || '',
+        errFallbackTs: errFallbackRes?.tsStr || '',
+        watchThumbApplied,
+        watchOverlayPresent,
+        watchThumbRestored,
+        watchOverlayRemoved
+      };
+    });
+
+    assert.ok(check66.frameDecisionCallCount >= 2, `Check 66: gemini-decision-1 thumbnail_frame queried (${check66.frameDecisionCallCount})`);
+    assert.equal(check66.standoutThumbModeOnLoad, 'video_frame', 'Check 66: AI-titled feed card pairs video_frame thumbnail automatically');
+    assert.equal(check66.standoutThumbSourceOnLoad, 'decision_model', 'Check 66: gemini-decision-1 selects representative frame for standout video');
+    assert.equal(check66.standoutHasOverlay, true, 'Check 66: Storyboard frame overlay renders inside card thumbnail container');
+    assert.ok(check66.standoutBadgeText.startsWith('Frame · '), `Check 66: Frame badge displays timestamp (got "${check66.standoutBadgeText}")`);
+    assert.equal(check66.synAndFrameDoNotOverlap, true, 'Check 66: Frame badge does not overlap top-right AI synthetic media label');
+    assert.equal(check66.standoutModeOff, 'original', 'Check 66: Toggle switch reverts title to original');
+    assert.equal(check66.standoutThumbModeOff, '', 'Check 66: Toggle switch reverts thumbnail back to original');
+    assert.equal(check66.standoutOverlayRemoved, true, 'Check 66: Video frame overlay removed on revert');
+    assert.equal(check66.standoutModeBack, 'ai', 'Check 66: Second toggle restores AI title');
+    assert.equal(check66.standoutThumbModeBack, 'video_frame', 'Check 66: Second toggle restores paired video frame thumbnail');
+    assert.equal(check66.standoutOverlayRestored, true, 'Check 66: Video frame overlay re-renders on toggle back');
+    assert.equal(check66.noBestThumbSource, 'most_replayed', 'Check 66: NO_BEST_FRAME falls back to YouTube most_replayed heatmap peak');
+    assert.equal(check66.noBestThumbTs, '02:30', 'Check 66: Heatmap fallback picks peak segment timestamp (02:30)');
+    assert.ok(check66.noBestBadgeText.includes('Most replayed · 02:30'), `Check 66: Badge shows Most replayed timestamp (got "${check66.noBestBadgeText}")`);
+    assert.equal(check66.noBestHasClass, true, 'Check 66: Most replayed badge applies .is-most-replayed styling class');
+    assert.equal(check66.daPairThumbOnLoad, 'video_frame', 'Check 66: Format-copy DeArrow card pairs AI frame on load');
+    assert.equal(check66.daPairModeAfterCb, 'dearrow', 'Check 66: DeArrow button switches back to DeArrow title');
+    assert.equal(check66.daPairThumbAfterCb, '', 'Check 66: DeArrow switch clears AI frame overlay cleanly');
+    assert.equal(check66.errFallbackSource, 'most_replayed', 'Check 66: Coordinator 503 outage falls back gracefully to YouTube heatmap');
+    assert.equal(check66.errFallbackTs, '02:30', 'Check 66: Coordinator outage fallback preserves heatmap timestamp');
+    assert.equal(check66.watchThumbApplied, 'video_frame', 'Check 66: Watch Page applies paired video frame state');
+    assert.equal(check66.watchOverlayPresent, true, 'Check 66: Watch Page cued overlay receives video frame overlay');
+    assert.equal(check66.watchThumbRestored, '', 'Check 66: Watch Page restore clears video frame state');
+    assert.equal(check66.watchOverlayRemoved, true, 'Check 66: Watch Page restore removes overlay element');
+    passed += 25;
+
     console.log(`✓ Suite 1 passed: ${passed} checks verified.`);
     return { passed, total: passed };
   } finally {
