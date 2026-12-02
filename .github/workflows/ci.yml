@@ -44,14 +44,8 @@ jobs:
       - name: Install Playwright Chromium browser & system dependencies
         run: npx --no-install playwright install --with-deps chromium
 
-      - name: TypeScript Lint
-        run: npm run lint
+      - name: Check Harness Status & Required Files
+        run: npm run harness:status
 
-      - name: Production Build
-        run: npm run build
-
-      - name: Full Test Suite (Syntax, Unit & Parity, Playwright E2E)
-        run: npm run test:all
-
-      - name: Adversarial Consensus & Stage Gate
+      - name: Run Mandatory Verification & Adversarial Stage Gate (Syntax, Unit, Lint, Build, Playwright E2E)
         run: npm run harness:gate

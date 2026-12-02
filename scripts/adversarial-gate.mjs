@@ -260,12 +260,17 @@ function main() {
           ok: Boolean(v.ok && !v.skipped),
           skipped: Boolean(v.skipped),
           durationMs: v.durationMs,
+          ...(k === 'unit' ? { summary: parseUnitSummary(v) } : {}),
+          ...(k === 'e2e' ? { summary: parseE2eSummary(v) } : {}),
           ...(v.reason ? { reason: v.reason } : {})
         }
       ])
     )
   };
   writeJson(LEDGER_PATH, ledger);
+
+  const prevLastVerification = { ...(state.lastVerification || {}) };
+  delete prevLastVerification.unsupportedRequiredChecks;
 
   const nextState = {
     ...state,
@@ -275,7 +280,7 @@ function main() {
         ? 'partial_verification_only'
         : 'blocked_by_adversarial_gate',
     lastVerification: {
-      ...(state.lastVerification || {}),
+      ...prevLastVerification,
       verificationMode,
       fullyVerified,
       syntaxCheck: checks.syntax.ok ? 'passed' : 'failed',

@@ -175,7 +175,7 @@ Run all verification commands from the repository root:
    Executes all mandatory automated checks (`syntax`, `unit`, `lint`, `build`, `e2e`) by default, validates `sandbox-storage/memory/roadmap.json` `requiredChecks` for the target stage, and blocks if any mandatory or roadmap-required check fails, is skipped, or is unsupported. Passing `--skip-e2e` enters reduced-check mode (`verificationMode: "reduced"`), marks `fullyVerified: false`, and never passes the gate.
 
 4. **GitHub Actions CI (`.github/workflows/ci.yml`):**
-   Runs on pushes and pull requests to `main` / `master`: installs dependencies reproducibly with `bun install --frozen-lockfile`, installs Playwright Chromium, and executes `npm run lint`, `npm run build`, `npm run test:all`, and `npm run harness:gate`.
+   Runs on pushes and pull requests to `main` / `master`: installs dependencies reproducibly with `bun install --frozen-lockfile`, installs Playwright Chromium, checks harness status (`npm run harness:status`), and runs `npm run harness:gate` (executing userscript syntax check, unit & parity tests, `npm run lint`, `npm run build`, and Playwright E2E once without duplicate E2E runs).
 
 ---
 
