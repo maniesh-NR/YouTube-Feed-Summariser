@@ -117,10 +117,14 @@ Automated end-to-end verification in this repository targets headless **Chromium
 ## Development Setup & Commands
 
 ### Prerequisites
-- **Node.js** `22+` and **npm**
+- **Node.js** `22+` and **npm** (or **Bun** `1.x` for reproducible lockfile installs via `bun.lock`)
 - **Python 3** (optional; only needed if running `update_memory.py` with an initialized Git repository)
 
 ### Install Dependencies
+```bash
+bun install --frozen-lockfile
+```
+For local development without Bun:
 ```bash
 npm install
 ```
@@ -132,11 +136,13 @@ npm install
 | `npm run build` | `vite build` | Build production assets into `dist/` |
 | `npm run preview` | `vite preview` | Preview the built production app |
 | `npm run lint` | `tsc --noEmit` | Run TypeScript type checking |
+| `npm run test:unit` | `tsx --test src/utils/clipboard.test.ts src/utils/userscript-helpers.test.ts` | Run clipboard and userscript helper unit & VM parity tests |
+| `npm run test:all` | `node --check youtube-feed-summariser.user.js && npm run test:unit && node run_all_tests.js` | Run userscript syntax check, unit tests, and full 5-suite Playwright E2E suite |
 | `npm run clean` | `rm -rf dist server.js` | Remove `dist/` build artifacts |
 | `npm run backup` | `node scripts/sandbox-backup.mjs` | Create a prompt-end verified `.tar.gz` workspace snapshot |
 | `npm run backup:verify` | `node scripts/sandbox-backup.mjs --verify latest` | Verify SHA-256 and archive integrity of the latest snapshot |
 | `npm run harness:status` | `node scripts/harness-memory.mjs status` | Print current sandbox stage, consensus status, and backup ledger |
-| `npm run harness:gate` | `node scripts/adversarial-gate.mjs` | Verify adversarial consensus and run unit, lint, and build checks |
+| `npm run harness:gate` | `node scripts/adversarial-gate.mjs` | Verify adversarial consensus and run mandatory syntax, unit, lint, build, and E2E checks |
 
 ### Additional Repository Utilities
 - **Snapshot diff & selective restore (`scripts/sandbox-backup.mjs`):**
@@ -151,32 +157,25 @@ npm install
 
 Run all verification commands from the repository root:
 
-1. **Userscript Syntax Check:**
+1. **Full Automated Verification (`test:all`):**
    ```bash
-   node --check youtube-feed-summariser.user.js
+   npm run test:all
    ```
+   Executes userscript syntax validation (`node --check youtube-feed-summariser.user.js`), unit & VM parity tests (`68` tests across `clipboard.test.ts` and `userscript-helpers.test.ts`), and all 5 Playwright Chromium E2E suites (`node run_all_tests.js`, `1088` checks across `test_menu_and_ui.js`, `test_cache_and_tabs.js`, `test_pipeline_and_api.js`, `test_ask_and_images.js`, and `test_simulator_ui.js`), failing immediately on any error.
 
-2. **Unit & Zero-Drift Parity Tests (`68` tests: `5` in `clipboard.test.ts` + `63` in `userscript-helpers.test.ts`):**
-   ```bash
-   npx --yes tsx --test src/utils/clipboard.test.ts src/utils/userscript-helpers.test.ts
-   ```
-   Verifies pure helpers in `src/utils/userscript-helpers.ts` and runs Node VM parity checks directly against `youtube-feed-summariser.user.js`.
+2. **Individual Checks:**
+   - Syntax check: `node --check youtube-feed-summariser.user.js`
+   - Unit & parity tests: `npm run test:unit`
+   - TypeScript lint & production build: `npm run lint && npm run build`
 
-3. **Full Playwright E2E Acceptance Suite (`5` suites, `1088` checks):**
-   ```bash
-   node run_all_tests.js
-   ```
-   Runs `test_menu_and_ui.js`, `test_cache_and_tabs.js`, `test_pipeline_and_api.js`, `test_ask_and_images.js` (against mock YouTube DOM + `shim.js` + `watch.js`), and `test_simulator_ui.js` (against the Vite React Simulator in Chromium). Requires local Playwright headless Chromium binaries and Vite / Simulator availability as orchestrated by `harness.js` and `test_simulator_ui.js`.
-
-4. **TypeScript Lint & Production Build:**
-   ```bash
-   npm run lint && npm run build
-   ```
-
-5. **Harness Consensus & Automated Gate:**
+3. **Harness Consensus & Adversarial Gate:**
    ```bash
    npm run harness:gate -- --stage=stage-5-offline-export-bundle
    ```
+   Executes all mandatory automated checks (`syntax`, `unit`, `lint`, `build`, `e2e`) by default, validates `sandbox-storage/memory/roadmap.json` `requiredChecks` for the target stage, and blocks if any mandatory or roadmap-required check fails, is skipped, or is unsupported. Passing `--skip-e2e` enters reduced-check mode (`verificationMode: "reduced"`), marks `fullyVerified: false`, and never passes the gate.
+
+4. **GitHub Actions CI (`.github/workflows/ci.yml`):**
+   Runs on pushes and pull requests to `main` / `master`: installs dependencies reproducibly with `bun install --frozen-lockfile`, installs Playwright Chromium, and executes `npm run lint`, `npm run build`, `npm run test:all`, and `npm run harness:gate`.
 
 ---
 

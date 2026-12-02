@@ -96,16 +96,16 @@
     2. Updated `resolveAutoTitleDecision` (`dearrowSameAsOriginal`), `compareDeArrowWithDecisionModel`, `hasComparableDeArrowOriginal` (preventing false positives on single-node legacy fixtures), `scheduleDeArrowDecisionCheckForCard`/`Watch`, and React Simulator `D_dearrow_format_copy` so format-only DeArrow copies automatically generate and display AI titles while distinct factual DeArrow titles continue showing DeArrow and switch/DeArrow/Regenerate controls stay available (`Check 65`, `Suite 5 Section 21`, `67/67` + `1044/1044` passing).
   - [x] Paired Generated AI Video Titles with Representative Video Frame / YouTube `"Most Replayed"` Heatmap Thumbnails across `/youtube-feed-summariser.user.js`, `/src/utils/userscript-helpers.ts`, `/src/components/SimulatorTypes.ts`, `/src/components/FeedSimulatorGrid.tsx`, `/src/App.tsx`, `/watch.js`, `/test_menu_and_ui.js`, `/test_simulator_ui.js`, and `/src/utils/userscript-helpers.test.ts` (`Test 68`, `1088/1088` E2E passing).
   - [x] Completed Documentation & Release Metadata Audit (v2.12.0 authoritative): wrote `/README.md` covering userscript managers, Gemini API setup, features, exports, dev/test commands, and limitations; aligned `youtube-feed-summariser.user.js` (`CONFIG.version`), `package.json`, `metadata.json`, `index.html`, `SettingsDocsTabs.tsx`, and simulated test runner text (`src/App.tsx`).
+  - [x] Completed Verification Infrastructure Hardening: added `npm run test:unit` & `npm run test:all` (`package.json`), updated `scripts/adversarial-gate.mjs` to run syntax, unit (`clipboard.test.ts` + `userscript-helpers.test.ts`), lint, build, and Playwright E2E by default while strictly checking `roadmap.json` `requiredChecks` and blocking reduced-check mode (`--skip-e2e`), and added `.github/workflows/ci.yml`.
 
 ## 3. Verification Contracts
 Before closing any implementation task, all applicable checks below MUST pass **after the final code edit**:
-1. **Userscript Syntax**: `node --check youtube-feed-summariser.user.js`
-2. **Unit & Zero-Drift Parity (68 tests: 63 in userscript-helpers + 5 in clipboard)**: `npx --yes tsx --test src/utils/clipboard.test.ts src/utils/userscript-helpers.test.ts`
-3. **Full E2E Playwright Suite (1088 checks across 5 suites)**: `node run_all_tests.js`
-4. **TypeScript Lint & Production Build**: `npm run lint && npm run build` (or `lint_applet` + `compile_applet`)
-5. **Live Browser Check (`playwright-cli` on `http://localhost:3000`)**: Restart dev server when React/UI code changed, verify desktop (`1440x900`) views with 0 console/runtime errors, and close browser (`playwright-cli close`).
-6. **Pre-Session / Post-Commit Memory Sync**: Run `python3 update_memory.py` when `.git` commits are present; update `PROJECT_MEMORY.md` tightly at major milestones.
-7. **Prompt-End Backup Integrity**: `npm run backup -- --label="prompt-end" --stage="<stageId>" && npm run backup:verify`
+1. **Full Automated Verification (`test:all`)**: `npm run test:all` (`node --check youtube-feed-summariser.user.js` + `npm run test:unit` [`68/68`] + `node run_all_tests.js` [`1088/1088`])
+2. **TypeScript Lint & Production Build**: `npm run lint && npm run build` (or `lint_applet` + `compile_applet`)
+3. **Adversarial Consensus & Stage Gate**: `npm run harness:gate` (runs syntax, unit, lint, build, and E2E by default and enforces `roadmap.json` `requiredChecks`)
+4. **Live Browser Check (`playwright-cli` on `http://localhost:3000`)**: Restart dev server when React/UI code changed, verify desktop (`1440x900`) views with 0 console/runtime errors, and close browser (`playwright-cli close`).
+5. **Pre-Session / Post-Commit Memory Sync**: Run `python3 update_memory.py` when `.git` commits are present; update `PROJECT_MEMORY.md` tightly at major milestones.
+6. **Prompt-End Backup Integrity**: `npm run backup -- --label="prompt-end" --stage="<stageId>" && npm run backup:verify`
 
 ## 4. Key Decisions & Snapshot Baseline
 - **Latest Verified Baseline**: `68/68` unit & AUD-08 VM parity tests (`5` in `clipboard.test.ts` + `63` in `userscript-helpers.test.ts`), `1088/1088` Playwright E2E acceptance checks across 5 suites (`node run_all_tests.js`: Suite 1 `744`, Suite 2 `17`, Suite 3 `21`, Suite 4 `41`, Suite 5 `265`), `node --check youtube-feed-summariser.user.js` clean, `npm run lint` (`tsc --noEmit`) & `npm run build` (`vite build`) clean.

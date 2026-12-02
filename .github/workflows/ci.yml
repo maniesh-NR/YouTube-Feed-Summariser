@@ -1,0 +1,57 @@
+name: CI Verification
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, Build, Unit & Playwright E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies (reproducible frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright Chromium browser & system dependencies
+        run: npx --no-install playwright install --with-deps chromium
+
+      - name: TypeScript Lint
+        run: npm run lint
+
+      - name: Production Build
+        run: npm run build
+
+      - name: Full Test Suite (Syntax, Unit & Parity, Playwright E2E)
+        run: npm run test:all
+
+      - name: Adversarial Consensus & Stage Gate
+        run: npm run harness:gate

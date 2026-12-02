@@ -3431,7 +3431,7 @@ export default function App() {
       setTestOutput((prev) => prev + 'Suite 4: YouTube Ask Provider & Image Pipeline\n');
       await new Promise((r) => setTimeout(r, 400));
       setTestOutput((prev) => prev + 'Suite 5 + Node Unit Tests: React Simulator Parity, Zero-Drift Userscript Check & Mobile 375px\n\n');
-      setTestOutput((prev) => prev + 'Run `npx --yes tsx --test src/utils/clipboard.test.ts src/utils/userscript-helpers.test.ts` and `node run_all_tests.js` in terminal for live assertions.');
+      setTestOutput((prev) => prev + 'Run `npm run test:all` in terminal for live syntax, unit, and Playwright Chromium assertions.');
     } finally {
       setTestRunning(false);
     }

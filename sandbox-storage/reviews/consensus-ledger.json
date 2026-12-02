@@ -317,7 +317,9 @@
     },
     "stage-5-offline-export-bundle": {
       "stageId": "stage-5-offline-export-bundle",
-      "evaluatedAt": "2026-11-26T11:02:11.696Z",
+      "evaluatedAt": "2026-12-02T12:17:22.916Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
       "consensusReached": true,
       "missingRoles": [],
       "nonApproved": [],
@@ -342,18 +344,48 @@
           "resolvedCount": 2
         }
       ],
+      "requiredChecks": {
+        "declared": [
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": []
+      },
       "automatedChecks": {
+        "syntax": {
+          "ok": true,
+          "skipped": false,
+          "durationMs": 83
+        },
         "unit": {
           "ok": true,
-          "durationMs": 2907
+          "skipped": false,
+          "durationMs": 1935
         },
         "lint": {
           "ok": true,
-          "durationMs": 2301
+          "skipped": false,
+          "durationMs": 2370
         },
         "build": {
           "ok": true,
-          "durationMs": 1821
+          "skipped": false,
+          "durationMs": 1750
+        },
+        "e2e": {
+          "ok": true,
+          "skipped": false,
+          "durationMs": 154135
         }
       }
     }

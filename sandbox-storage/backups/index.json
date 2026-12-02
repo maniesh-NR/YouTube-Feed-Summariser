@@ -1,6 +1,34 @@
 {
-  "updatedAt": "2026-12-02T11:50:30.515Z",
+  "updatedAt": "2026-12-02T12:29:01.186Z",
   "backups": [
+    {
+      "id": "snap-20261202-122859-prompt-end",
+      "createdAt": "2026-12-02T12:29:01.186Z",
+      "trigger": "prompt-end",
+      "label": "prompt-end",
+      "stageId": "stage-5-offline-export-bundle",
+      "fileCount": 172,
+      "archivedEntryCount": 172,
+      "bytes": 12667598,
+      "workspaceDigest": "9837176dd72e227548d1fd9b1d804b3013a8122dff9cbf28853f7029c3ce6154",
+      "archiveSha256": "10cac1d2970a5f3d0d06d0adcba6e87fea8f39ba481bb0784450f315fa3f65bb",
+      "archivePath": "sandbox-storage/backups/snap-20261202-122859-prompt-end.tar.gz",
+      "verified": true
+    },
+    {
+      "id": "snap-20261202-121729-prompt-end",
+      "createdAt": "2026-12-02T12:17:30.640Z",
+      "trigger": "prompt-end",
+      "label": "prompt-end",
+      "stageId": "stage-5-offline-export-bundle",
+      "fileCount": 172,
+      "archivedEntryCount": 172,
+      "bytes": 12667572,
+      "workspaceDigest": "984c8524f0a0b4dbe84c1c7b7992c4a4d9264f86bcb585a7f81aa0f526ae0e70",
+      "archiveSha256": "71be3239431db41b7a82502e7ee52b911306654c33365220cd95f33da612ffe4",
+      "archivePath": "sandbox-storage/backups/snap-20261202-121729-prompt-end.tar.gz",
+      "verified": true
+    },
     {
       "id": "snap-20261202-115029-prompt-end",
       "createdAt": "2026-12-02T11:50:30.515Z",
@@ -391,34 +419,6 @@
       "workspaceDigest": "ab2e728eef49778a73b466b4a7489115d9c04abca094a2d4cbd561f7bcf9dded",
       "archiveSha256": "f717a3c2428d1ca76f2a77c301aa855f9ed2dfa51749b7d12d18ed116978f726",
       "archivePath": "sandbox-storage/backups/snap-20261116-140141-prompt-end-stage2-completed.tar.gz",
-      "verified": true
-    },
-    {
-      "id": "snap-20261116-130600-prompt-end-stage1-completed",
-      "createdAt": "2026-11-16T13:06:01.575Z",
-      "trigger": "prompt-end",
-      "label": "prompt-end-stage1-completed",
-      "stageId": "stage-2-dom-spa-storage-hardening",
-      "fileCount": 64,
-      "archivedEntryCount": 64,
-      "bytes": 3677689,
-      "workspaceDigest": "aeb7d010b610e872dcc1edb8d911af9b173a6d7d481900ce0392279cc5a16524",
-      "archiveSha256": "f6779861023e71e9c096d55ee01b43c3720b3804704332f2e3af927f863dd56c",
-      "archivePath": "sandbox-storage/backups/snap-20261116-130600-prompt-end-stage1-completed.tar.gz",
-      "verified": true
-    },
-    {
-      "id": "snap-20261116-125019-prompt-end-multi-team-audit-roadmap",
-      "createdAt": "2026-11-16T12:50:20.057Z",
-      "trigger": "prompt-end",
-      "label": "prompt-end-multi-team-audit-roadmap",
-      "stageId": "stage-1b-multi-team-audit-and-roadmap",
-      "fileCount": 60,
-      "archivedEntryCount": 60,
-      "bytes": 3344575,
-      "workspaceDigest": "e12e45a55c41cca172a982b7bea2898ccdd9a4b6ab0ddb22333b8ec000d380a4",
-      "archiveSha256": "b71b7c4fd336be1c38e4c47e3bf5e5d67a1e07277bd65f9cce48dac55661eed8",
-      "archivePath": "sandbox-storage/backups/snap-20261116-125019-prompt-end-multi-team-audit-roadmap.tar.gz",
       "verified": true
     }
   ]
