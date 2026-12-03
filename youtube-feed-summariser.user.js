@@ -5163,13 +5163,16 @@ ${clipped}
       }
       if (switchBtn) switchBtn.classList.add('loading');
       if (regenBtn) regenBtn.classList.add('loading');
-      aiTitle = await generateAlternativeTitle(videoId, titleScope._originalTitle || '', {
-        isAiGenerated: isAiTagged,
-        bypassCache,
-        variantIndex
-      });
-      if (switchBtn) switchBtn.classList.remove('loading');
-      if (regenBtn) regenBtn.classList.remove('loading');
+      try {
+        aiTitle = await generateAlternativeTitle(videoId, titleScope._originalTitle || '', {
+          isAiGenerated: isAiTagged,
+          bypassCache,
+          variantIndex
+        });
+      } finally {
+        if (switchBtn) switchBtn.classList.remove('loading');
+        if (regenBtn) regenBtn.classList.remove('loading');
+      }
     }
 
     if (!forceManual) {
@@ -5248,13 +5251,15 @@ ${clipped}
       setWatchPageTitleText(titleScope, writeTarget, aiTitle);
     }
     if (switchBtn) updateSwitchButtonUI(switchBtn, 'ai', isDeArrow);
-    applyPairedAiThumbnailForWatchPage(
-      titleScope,
-      videoId,
-      titleScope._originalTitle || '',
-      aiTitle,
-      regenOptions
-    );
+    Promise.resolve(
+      applyPairedAiThumbnailForWatchPage(
+        titleScope,
+        videoId,
+        titleScope._originalTitle || '',
+        aiTitle,
+        regenOptions
+      )
+    ).catch((err) => logAsyncUiError('applyPairedAiThumbnailForWatchPage', err));
     return aiTitle;
   }
 
@@ -5392,7 +5397,11 @@ ${clipped}
           e.preventDefault();
           e.stopPropagation();
           if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-          await toggleWatchPageTitle(titleScope);
+          try {
+            await toggleWatchPageTitle(titleScope);
+          } catch (err) {
+            logAsyncUiError('toggleWatchPageTitle', err);
+          }
         }
       });
       const mountTarget =
@@ -5425,7 +5434,11 @@ ${clipped}
             e.preventDefault();
             e.stopPropagation();
             if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-            await regenerateWatchPageTitle(titleScope);
+            try {
+              await regenerateWatchPageTitle(titleScope);
+            } catch (err) {
+              logAsyncUiError('regenerateWatchPageTitle', err);
+            }
           }
         },
         iconRefresh(12)
@@ -5450,7 +5463,9 @@ ${clipped}
 
     if (decision.shouldAutoFetchAi && !titleScope._ytaisWatchAutoFetchStarted && !titleScope._userManualOriginal && titleScope._currentTitleMode !== 'ai') {
       titleScope._ytaisWatchAutoFetchStarted = true;
-      applyAiTitleToWatchPage(titleScope, false);
+      Promise.resolve(applyAiTitleToWatchPage(titleScope, false)).catch((err) =>
+        logAsyncUiError('applyAiTitleToWatchPage(syncWatch)', err)
+      );
     }
     return true;
   }
@@ -8713,11 +8728,104 @@ ${clipped}
     };
   }
 
+  // --- ASYNC RELIABILITY & CANCELLATION HELPERS ---
+  function createAbortError(message = 'Operation aborted') {
+    const err = new Error(message);
+    err.name = 'AbortError';
+    err.code = 'ABORTED';
+    return err;
+  }
+
+  function isAbortError(err) {
+    if (!err) return false;
+    return (
+      err.name === 'AbortError' ||
+      err.code === 'ABORTED' ||
+      err.code === 'ERR_CANCELED' ||
+      /^(Aborted|Ask job was cancelled|Operation aborted)$/i.test(String(err.message || '').trim())
+    );
+  }
+
+  function logAsyncUiError(context, err) {
+    if (isAbortError(err)) return;
+    try {
+      console.warn(`[YTAIS] Async error in ${context}:`, err);
+    } catch (_) {}
+  }
+
+  function delayWithAbort(ms, signal = null, message = 'Operation aborted') {
+    if (signal?.aborted) {
+      return Promise.reject(createAbortError(message));
+    }
+    const waitMs = Math.max(0, Number(ms) || 0);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let timer = null;
+      const cleanup = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(createAbortError(message));
+      };
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      }, waitMs);
+    });
+  }
+
+  function raceWithAbort(promise, signal = null, message = 'Operation aborted') {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(createAbortError(message));
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        reject(createAbortError(message));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      Promise.resolve(promise).then(
+        (val) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          resolve(val);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
   // --- MODEL AVAILABILITY CHECK ---
   let modelsCache = GM_getValue('models_cache', {});
   const modelsCheckInFlight = new Map();
 
-  async function checkModelsForKey(keyObj, force = false) {
+  async function checkModelsForKey(keyObj, force = false, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      throw createAbortError('Model check cancelled');
+    }
     if (!keyObj || !keyObj.key) return null;
     const keyId = keyObj.id;
     const now = Date.now();
@@ -8725,8 +8833,17 @@ ${clipped}
       return modelsCache[keyId].ids;
     }
     if (!force && modelsCheckInFlight.has(keyId)) {
-      return modelsCheckInFlight.get(keyId);
+      const existing = modelsCheckInFlight.get(keyId);
+      existing.waiters += 1;
+      try {
+        return await raceWithAbort(existing.promise, signal, 'Model check cancelled');
+      } finally {
+        existing.waiters = Math.max(0, existing.waiters - 1);
+      }
     }
+
+    const activeReqs = new Set();
+    const entry = { waiters: 1, promise: null };
 
     const reqPromise = (async () => {
       try {
@@ -8734,9 +8851,47 @@ ${clipped}
         let pageToken = '';
         let url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000';
         do {
+          if (signal?.aborted) {
+            throw createAbortError('Model check cancelled');
+          }
           const reqUrl = pageToken ? `${url}&pageToken=${encodeURIComponent(pageToken)}` : url;
           const res = await new Promise((resolve, reject) => {
-            GM_xmlhttpRequest({
+            if (signal?.aborted) {
+              reject(createAbortError('Model check cancelled'));
+              return;
+            }
+            let settled = false;
+            let req = null;
+            const cleanup = () => {
+              if (req) activeReqs.delete(req);
+              if (signal && onAbort) {
+                signal.removeEventListener('abort', onAbort);
+              }
+            };
+            const finishResolve = (val) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              resolve(val);
+            };
+            const finishReject = (err) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              reject(err);
+            };
+            const onAbort = () => {
+              if (settled) return;
+              if (entry.waiters > 1) return;
+              settled = true;
+              const targetReq = req;
+              cleanup();
+              try {
+                targetReq?.abort?.();
+              } catch (_) {}
+              reject(createAbortError('Model check cancelled'));
+            };
+            req = GM_xmlhttpRequest({
               method: 'GET',
               url: reqUrl,
               headers: { 'x-goog-api-key': keyObj.key },
@@ -8744,17 +8899,28 @@ ${clipped}
               onload: (r) => {
                 if (r.status >= 200 && r.status < 300) {
                   try {
-                    resolve(JSON.parse(r.responseText));
+                    finishResolve(JSON.parse(r.responseText));
                   } catch (e) {
-                    reject(new Error('Invalid JSON from models endpoint'));
+                    finishReject(new Error('Invalid JSON from models endpoint'));
                   }
                 } else {
-                  reject(new Error(`HTTP ${r.status}: ${r.responseText}`));
+                  finishReject(new Error(`HTTP ${r.status}: ${r.responseText}`));
                 }
               },
-              ontimeout: () => reject(new Error('Models request timed out')),
-              onerror: (e) => reject(new Error('Models request error: ' + (e.error || 'network error')))
+              ontimeout: () => finishReject(new Error('Models request timed out')),
+              onerror: (e) => finishReject(new Error('Models request error: ' + (e.error || 'network error'))),
+              onabort: () => finishReject(createAbortError('Model check cancelled'))
             });
+            if (req && !settled) {
+              activeReqs.add(req);
+            }
+            if (signal && !settled) {
+              if (signal.aborted) {
+                onAbort();
+              } else {
+                signal.addEventListener('abort', onAbort, { once: true });
+              }
+            }
           });
 
           if (res.models && Array.isArray(res.models)) {
@@ -8777,15 +8943,26 @@ ${clipped}
         GM_setValue('models_cache', modelsCache);
         return ids;
       } catch (err) {
+        if (isAbortError(err) || signal?.aborted) {
+          throw isAbortError(err) ? err : createAbortError('Model check cancelled');
+        }
         if (CONFIG.debug) console.warn('[YTAIS] checkModelsForKey failed:', err);
         return null;
       } finally {
-        modelsCheckInFlight.delete(keyId);
+        activeReqs.clear();
+        if (modelsCheckInFlight.get(keyId) === entry) {
+          modelsCheckInFlight.delete(keyId);
+        }
       }
     })();
 
-    modelsCheckInFlight.set(keyId, reqPromise);
-    return reqPromise;
+    entry.promise = reqPromise;
+    modelsCheckInFlight.set(keyId, entry);
+    try {
+      return await raceWithAbort(reqPromise, signal, 'Model check cancelled');
+    } finally {
+      entry.waiters = Math.max(0, entry.waiters - 1);
+    }
   }
 
   // --- GEMINI API CALLS, COORDINATOR & ERROR FORMATTING ---
@@ -8814,10 +8991,42 @@ ${clipped}
     };
   }
 
-  function callDecisionsRaw(key, body, timeoutMs = 8000) {
+  function callDecisionsRaw(key, body, timeoutMs = 8000, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      return Promise.reject(createAbortError('Decisions request aborted'));
+    }
     return new Promise((resolve, reject) => {
       const url = 'https://generativelanguage.googleapis.com/v1beta/decisions';
-      GM_xmlhttpRequest({
+      let settled = false;
+      let req = null;
+      const cleanup = () => {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+      const finishResolve = (val) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(val);
+      };
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          req?.abort?.();
+        } catch (_) {}
+        reject(createAbortError('Decisions request aborted'));
+      };
+      req = GM_xmlhttpRequest({
         method: 'POST',
         url,
         headers: {
@@ -8829,21 +9038,33 @@ ${clipped}
         onload: (res) => {
           if (res.status >= 200 && res.status < 300) {
             try {
-              resolve(JSON.parse(res.responseText));
+              finishResolve(JSON.parse(res.responseText));
             } catch (_) {
-              reject(new Error('Invalid JSON from Decisions API'));
+              finishReject(new Error('Invalid JSON from Decisions API'));
             }
           } else {
-            reject(apiError(res.status, res.responseText));
+            finishReject(apiError(res.status, res.responseText));
           }
         },
-        ontimeout: () => reject(new Error('gemini-decision-1 timed out')),
-        onerror: (err) => reject(new Error('gemini-decision-1 network error: ' + (err.error || 'failed')))
+        ontimeout: () => finishReject(new Error('gemini-decision-1 timed out')),
+        onerror: (err) => finishReject(new Error('gemini-decision-1 network error: ' + (err.error || 'failed'))),
+        onabort: () => finishReject(createAbortError('Decisions request aborted'))
       });
+      if (signal && !settled) {
+        if (signal.aborted) {
+          onAbort();
+        } else {
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }
     });
   }
 
-  async function coordinateWithDecisionModel(task, candidates, keyObj, criteria = {}) {
+  async function coordinateWithDecisionModel(task, candidates, keyObj, criteria = {}, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      throw createAbortError('Decision coordinator aborted');
+    }
     const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
     if (list.length <= 1 || !isDecisionCoordinatorAvailable() || !keyObj?.key) {
       return {
@@ -8857,7 +9078,7 @@ ${clipped}
 
     try {
       const body = buildDecisionRequestBody(task, list, criteria);
-      const res = await callDecisionsRaw(keyObj.key, body, 8000);
+      const res = await callDecisionsRaw(keyObj.key, body, 8000, { signal });
       const chosen = parseDecisionChoice(res, list) || list[0];
       const ordered = [chosen, ...list.filter((c) => c !== chosen)];
       return {
@@ -8868,6 +9089,9 @@ ${clipped}
         revertedReason: ''
       };
     } catch (err) {
+      if (signal?.aborted || isAbortError(err)) {
+        throw isAbortError(err) ? err : createAbortError('Decision coordinator aborted');
+      }
       decisionCoordinatorSessionUnavailable = true;
       decisionCoordinatorSessionReason = err?.message || 'Decisions API unavailable';
       if (CONFIG.debug) {
@@ -9035,39 +9259,43 @@ ${clipped}
     if (card._ytaisDearrowCheckKey === compKey && dearrowDecisionCache.has(compKey)) return;
     card._ytaisDearrowCheckKey = compKey;
 
-    compareDeArrowWithDecisionModel(orig, da, activeKey).then((res) => {
-      if (!card || !card.isConnected || card.dataset.ytaisMusicExempt === 'true') return;
-      if (makeDeArrowComparisonKey(card._originalTitle, card._dearrowTitle) !== compKey) return;
-      card._dearrowSameAsOriginal = Boolean(res?.sameAsOriginal);
-      card.dataset.ytaisDearrowSameAsOrig = card._dearrowSameAsOriginal ? 'true' : 'false';
+    Promise.resolve(compareDeArrowWithDecisionModel(orig, da, activeKey))
+      .then((res) => {
+        if (!card || !card.isConnected || card.dataset.ytaisMusicExempt === 'true') return;
+        if (makeDeArrowComparisonKey(card._originalTitle, card._dearrowTitle) !== compKey) return;
+        card._dearrowSameAsOriginal = Boolean(res?.sameAsOriginal);
+        card.dataset.ytaisDearrowSameAsOrig = card._dearrowSameAsOriginal ? 'true' : 'false';
 
-      const altMode = (scanContext && scanContext.altTitleMode) || getAltTitleMode();
-      const altEnabled =
-        scanContext && typeof scanContext.altTitlesEnabled === 'boolean'
-          ? scanContext.altTitlesEnabled
-          : altMode === 'on';
-      const channelName = card.dataset.ytaisChannelName || getCardChannelName(card);
-      const channelRules = (scanContext && scanContext.channelRules) || getChannelTitleRules();
-      const postDecision = resolveAutoTitleDecision({
-        altTitlesEnabled: altEnabled,
-        altTitleMode: altMode,
-        isMusic: false,
-        hasDeArrowTitle: card.dataset.ytaisDearrow === 'true',
-        dearrowSameAsOriginal: card._dearrowSameAsOriginal,
-        channelName,
-        channelRules,
-        manualOverride: null
-      });
+        const altMode = (scanContext && scanContext.altTitleMode) || getAltTitleMode();
+        const altEnabled =
+          scanContext && typeof scanContext.altTitlesEnabled === 'boolean'
+            ? scanContext.altTitlesEnabled
+            : altMode === 'on';
+        const channelName = card.dataset.ytaisChannelName || getCardChannelName(card);
+        const channelRules = (scanContext && scanContext.channelRules) || getChannelTitleRules();
+        const postDecision = resolveAutoTitleDecision({
+          altTitlesEnabled: altEnabled,
+          altTitleMode: altMode,
+          isMusic: false,
+          hasDeArrowTitle: card.dataset.ytaisDearrow === 'true',
+          dearrowSameAsOriginal: card._dearrowSameAsOriginal,
+          channelName,
+          channelRules,
+          manualOverride: null
+        });
 
-      if (postDecision.shouldAutoFetchAi) {
-        if (!card._userManualOriginal && card._currentTitleMode !== 'ai') {
-          card._ytaisAutoFetchStarted = true;
-          applyAiTitleToCard(card, false, scanContext);
+        if (postDecision.shouldAutoFetchAi) {
+          if (!card._userManualOriginal && card._currentTitleMode !== 'ai') {
+            card._ytaisAutoFetchStarted = true;
+            Promise.resolve(applyAiTitleToCard(card, false, scanContext)).catch((err) =>
+              logAsyncUiError('applyAiTitleToCard(dearrowCheck)', err)
+            );
+          }
+        } else if (!card._userChoseAi && card._currentTitleMode === 'ai') {
+          revertCardToNonAiTitle(card);
         }
-      } else if (!card._userChoseAi && card._currentTitleMode === 'ai') {
-        revertCardToNonAiTitle(card);
-      }
-    });
+      })
+      .catch((err) => logAsyncUiError('compareDeArrowWithDecisionModel(card)', err));
   }
 
   function scheduleDeArrowDecisionCheckForWatch(titleScope) {
@@ -9080,32 +9308,36 @@ ${clipped}
     if (titleScope._ytaisDearrowCheckKey === compKey && dearrowDecisionCache.has(compKey)) return;
     titleScope._ytaisDearrowCheckKey = compKey;
 
-    compareDeArrowWithDecisionModel(orig, da, activeKey).then((res) => {
-      if (!titleScope || !titleScope.isConnected) return;
-      if (makeDeArrowComparisonKey(titleScope._originalTitle, titleScope._dearrowTitle) !== compKey) return;
-      titleScope._dearrowSameAsOriginal = Boolean(res?.sameAsOriginal);
-      titleScope.dataset.ytaisDearrowSameAsOrig = titleScope._dearrowSameAsOriginal ? 'true' : 'false';
+    Promise.resolve(compareDeArrowWithDecisionModel(orig, da, activeKey))
+      .then((res) => {
+        if (!titleScope || !titleScope.isConnected) return;
+        if (makeDeArrowComparisonKey(titleScope._originalTitle, titleScope._dearrowTitle) !== compKey) return;
+        titleScope._dearrowSameAsOriginal = Boolean(res?.sameAsOriginal);
+        titleScope.dataset.ytaisDearrowSameAsOrig = titleScope._dearrowSameAsOriginal ? 'true' : 'false';
 
-      const postDecision = resolveAutoTitleDecision({
-        altTitlesEnabled: getAltTitlesEnabled(),
-        altTitleMode: getAltTitleMode(),
-        isMusic: false,
-        hasDeArrowTitle: titleScope.dataset?.ytaisDearrow === 'true',
-        dearrowSameAsOriginal: titleScope._dearrowSameAsOriginal,
-        channelName: '',
-        channelRules: getChannelTitleRules(),
-        manualOverride: null
-      });
+        const postDecision = resolveAutoTitleDecision({
+          altTitlesEnabled: getAltTitlesEnabled(),
+          altTitleMode: getAltTitleMode(),
+          isMusic: false,
+          hasDeArrowTitle: titleScope.dataset?.ytaisDearrow === 'true',
+          dearrowSameAsOriginal: titleScope._dearrowSameAsOriginal,
+          channelName: '',
+          channelRules: getChannelTitleRules(),
+          manualOverride: null
+        });
 
-      if (postDecision.shouldAutoFetchAi) {
-        if (!titleScope._userManualOriginal && titleScope._currentTitleMode !== 'ai') {
-          titleScope._ytaisWatchAutoFetchStarted = true;
-          applyAiTitleToWatchPage(titleScope, false);
+        if (postDecision.shouldAutoFetchAi) {
+          if (!titleScope._userManualOriginal && titleScope._currentTitleMode !== 'ai') {
+            titleScope._ytaisWatchAutoFetchStarted = true;
+            Promise.resolve(applyAiTitleToWatchPage(titleScope, false)).catch((err) =>
+              logAsyncUiError('applyAiTitleToWatchPage(dearrowCheck)', err)
+            );
+          }
+        } else if (!titleScope._userChoseAi && titleScope._currentTitleMode === 'ai') {
+          revertWatchPageToNonAiTitle(titleScope);
         }
-      } else if (!titleScope._userChoseAi && titleScope._currentTitleMode === 'ai') {
-        revertWatchPageToNonAiTitle(titleScope);
-      }
-    });
+      })
+      .catch((err) => logAsyncUiError('compareDeArrowWithDecisionModel(watch)', err));
   }
 
   function apiError(status, text) {
@@ -9150,10 +9382,42 @@ ${clipped}
     return err;
   }
 
-  function callGeminiRaw(model, key, body, timeoutMs = CONFIG.requestTimeoutMs) {
+  function callGeminiRaw(model, key, body, timeoutMs = CONFIG.requestTimeoutMs, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      return Promise.reject(createAbortError('Gemini request aborted'));
+    }
     return new Promise((resolve, reject) => {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-      GM_xmlhttpRequest({
+      let settled = false;
+      let req = null;
+      const cleanup = () => {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+      const finishResolve = (val) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(val);
+      };
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          req?.abort?.();
+        } catch (_) {}
+        reject(createAbortError('Gemini request aborted'));
+      };
+      req = GM_xmlhttpRequest({
         method: 'POST',
         url: url,
         headers: {
@@ -9165,32 +9429,51 @@ ${clipped}
         onload: (res) => {
           if (res.status >= 200 && res.status < 300) {
             try {
-              resolve(JSON.parse(res.responseText));
+              finishResolve(JSON.parse(res.responseText));
             } catch (e) {
-              reject(new Error('Invalid JSON from Gemini'));
+              finishReject(new Error('Invalid JSON from Gemini'));
             }
           } else {
-            reject(apiError(res.status, res.responseText));
+            finishReject(apiError(res.status, res.responseText));
           }
         },
-        ontimeout: () => reject(new Error('Gemini request timed out')),
-        onerror: (err) => reject(new Error('Gemini network error: ' + (err.error || 'failed')))
+        ontimeout: () => finishReject(new Error('Gemini request timed out')),
+        onerror: (err) => finishReject(new Error('Gemini network error: ' + (err.error || 'failed'))),
+        onabort: () => finishReject(createAbortError('Gemini request aborted'))
       });
+      if (signal && !settled) {
+        if (signal.aborted) {
+          onAbort();
+        } else {
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }
     });
   }
 
-  async function callGeminiWithDrops(model, key, makeBody, { requireTools = false, requireFileData = false, onDrop = null } = {}) {
+  async function callGeminiWithDrops(
+    model,
+    key,
+    makeBody,
+    { requireTools = false, requireFileData = false, onDrop = null, signal = null } = {}
+  ) {
     let dropMediaRes = false;
     let dropThink = false;
     let dropTools = false;
     let dropFileData = false;
 
     for (let attempt = 0; attempt < 5; attempt++) {
+      if (signal?.aborted) {
+        throw createAbortError('Gemini request aborted');
+      }
       const body = makeBody({ dropMediaRes, dropThink, dropTools, dropFileData });
       try {
-        const res = await callGeminiRaw(model, key, body);
+        const res = await callGeminiRaw(model, key, body, CONFIG.requestTimeoutMs, { signal });
         return { res, dropMediaRes, dropThink, dropTools, dropFileData };
       } catch (err) {
+        if (signal?.aborted || isAbortError(err)) {
+          throw isAbortError(err) ? err : createAbortError('Gemini request aborted');
+        }
         const msg = String(err.message || '').toLowerCase();
         const raw = String(err.raw || '').toLowerCase();
         const combined = msg + ' ' + raw;
@@ -9230,11 +9513,43 @@ ${clipped}
   }
 
   // Interactions API for images
-  function callInteractionsRaw(model, key, body, timeoutMs = CONFIG.requestTimeoutMs) {
+  function callInteractionsRaw(model, key, body, timeoutMs = CONFIG.requestTimeoutMs, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      return Promise.reject(createAbortError('Interactions request aborted'));
+    }
     return new Promise((resolve, reject) => {
       const url = `https://generativelanguage.googleapis.com/v1beta/interactions`;
       const fullBody = Object.assign({ model }, body);
-      GM_xmlhttpRequest({
+      let settled = false;
+      let req = null;
+      const cleanup = () => {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+      const finishResolve = (val) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(val);
+      };
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          req?.abort?.();
+        } catch (_) {}
+        reject(createAbortError('Interactions request aborted'));
+      };
+      req = GM_xmlhttpRequest({
         method: 'POST',
         url: url,
         headers: {
@@ -9246,17 +9561,25 @@ ${clipped}
         onload: (res) => {
           if (res.status >= 200 && res.status < 300) {
             try {
-              resolve(JSON.parse(res.responseText));
+              finishResolve(JSON.parse(res.responseText));
             } catch (e) {
-              reject(new Error('Invalid JSON from Interactions API'));
+              finishReject(new Error('Invalid JSON from Interactions API'));
             }
           } else {
-            reject(apiError(res.status, res.responseText));
+            finishReject(apiError(res.status, res.responseText));
           }
         },
-        ontimeout: () => reject(new Error('Interactions request timed out')),
-        onerror: (err) => reject(new Error('Interactions network error: ' + (err.error || 'failed')))
+        ontimeout: () => finishReject(new Error('Interactions request timed out')),
+        onerror: (err) => finishReject(new Error('Interactions network error: ' + (err.error || 'failed'))),
+        onabort: () => finishReject(createAbortError('Interactions request aborted'))
       });
+      if (signal && !settled) {
+        if (signal.aborted) {
+          onAbort();
+        } else {
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }
     });
   }
 
@@ -9556,21 +9879,55 @@ ${clipped}
 
   // YouTube transcript route A & route B
   async function fetchWithTimeout(url, opts = {}, timeoutMs = 8000) {
+    const externalSignal = opts?.signal || null;
+    if (externalSignal?.aborted) {
+      throw createAbortError('Fetch aborted');
+    }
     if (typeof AbortController === 'undefined') {
       return fetch(url, opts);
     }
     const ctrl = new AbortController();
+    const onExternalAbort = () => {
+      try {
+        ctrl.abort(externalSignal.reason || createAbortError('Fetch aborted'));
+      } catch (_) {
+        ctrl.abort();
+      }
+    };
+    if (externalSignal) {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       return await fetch(url, Object.assign({}, opts, { signal: ctrl.signal }));
+    } catch (err) {
+      if (externalSignal?.aborted) {
+        throw isAbortError(err) ? err : createAbortError('Fetch aborted');
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
     }
   }
 
-  async function fetchTranscriptRouteA(videoId) {
-    const watchRes = await fetchWithTimeout(`/watch?v=${encodeURIComponent(videoId)}`, { credentials: 'same-origin' });
+  async function fetchTranscriptRouteA(videoId, signal = null) {
+    if (signal?.aborted) {
+      throw createAbortError('Transcript fetch aborted');
+    }
+    const watchRes = await fetchWithTimeout(`/watch?v=${encodeURIComponent(videoId)}`, {
+      credentials: 'same-origin',
+      signal
+    });
+    if (signal?.aborted) {
+      throw createAbortError('Transcript fetch aborted');
+    }
     const html = await watchRes.text();
+    if (signal?.aborted) {
+      throw createAbortError('Transcript fetch aborted');
+    }
     cacheStoryboardAndHeatmapFromWatchHtml(videoId, html);
     const watchMeta = watchMetadataCache.get(videoId) || extractWatchMetadataFromHtml(html);
 
@@ -9598,7 +9955,8 @@ ${clipped}
           body: JSON.stringify({
             context: { client: clientCtx },
             params: params
-          })
+          }),
+          signal
         });
 
         if (postRes.ok) {
@@ -9640,19 +9998,25 @@ ${clipped}
           walk(data);
           if (segments.length > 0) return segments;
         }
-      } catch (_) {
+      } catch (err) {
+        if (signal?.aborted || isAbortError(err)) {
+          throw isAbortError(err) ? err : createAbortError('Transcript fetch aborted');
+        }
         // Fall through to zero-iframe captionTracks timedtext fallback
       }
     }
 
     async function fetchCaptionTracksSegments(tracks) {
       for (const track of (tracks || []).slice(0, 3)) {
+        if (signal?.aborted) {
+          throw createAbortError('Transcript fetch aborted');
+        }
         const rawUrl = decodeBasicEntities(String(track.baseUrl || '').replace(/\\u0026/g, '&').replace(/\\\//g, '/'));
         if (!rawUrl) continue;
         const sep = rawUrl.includes('?') ? '&' : '?';
         try {
           const jsonUrl = rawUrl.includes('fmt=') ? rawUrl : `${rawUrl}${sep}fmt=json3`;
-          const capRes = await fetchWithTimeout(jsonUrl, { credentials: 'same-origin' });
+          const capRes = await fetchWithTimeout(jsonUrl, { credentials: 'same-origin', signal });
           if (capRes.ok) {
             const rawBody = await capRes.text();
             if (rawBody.trim().startsWith('{')) {
@@ -9664,16 +10028,24 @@ ${clipped}
               if (xmlSegs.length > 0) return xmlSegs;
             }
           }
-        } catch (_) {}
+        } catch (err) {
+          if (signal?.aborted || isAbortError(err)) {
+            throw isAbortError(err) ? err : createAbortError('Transcript fetch aborted');
+          }
+        }
 
         try {
-          const xmlRes = await fetchWithTimeout(rawUrl, { credentials: 'same-origin' });
+          const xmlRes = await fetchWithTimeout(rawUrl, { credentials: 'same-origin', signal });
           if (xmlRes.ok) {
             const xmlText = await xmlRes.text();
             const xmlSegs = parseXmlTranscriptEvents(xmlText);
             if (xmlSegs.length > 0) return xmlSegs;
           }
-        } catch (_) {}
+        } catch (err) {
+          if (signal?.aborted || isAbortError(err)) {
+            throw isAbortError(err) ? err : createAbortError('Transcript fetch aborted');
+          }
+        }
       }
       return null;
     }
@@ -9719,6 +10091,9 @@ ${clipped}
       ];
 
       for (const spec of playerClients) {
+        if (signal?.aborted) {
+          throw createAbortError('Transcript fetch aborted');
+        }
         try {
           const clientPayload = Object.assign({}, spec.client);
           if (pageVisitorData) clientPayload.visitorData = pageVisitorData;
@@ -9728,7 +10103,8 @@ ${clipped}
             body: JSON.stringify({
               context: { client: clientPayload },
               videoId
-            })
+            }),
+            signal
           });
           if (!playerRes.ok) continue;
           const playerData = await playerRes.json();
@@ -9754,7 +10130,11 @@ ${clipped}
             const playerSegs = await fetchCaptionTracksSegments(sortedTracks);
             if (playerSegs && playerSegs.length > 0) return playerSegs;
           }
-        } catch (_) {}
+        } catch (err) {
+          if (signal?.aborted || isAbortError(err)) {
+            throw isAbortError(err) ? err : createAbortError('Transcript fetch aborted');
+          }
+        }
       }
     }
 
@@ -9840,7 +10220,13 @@ ${clipped}
     };
   }
 
-  async function fetchTranscriptRouteB(videoId, signal) {
+  async function fetchTranscriptRouteB(videoId, signal = null, options = {}) {
+    if (signal?.aborted) {
+      throw createAbortError('Aborted');
+    }
+    const overallTimeoutMs = Math.max(50, Number(options?.overallTimeoutMs) || 15000);
+    const pollIntervalMs = Math.max(10, Number(options?.pollIntervalMs) || 60);
+
     return new Promise((resolve, reject) => {
       const iframe = h('iframe', {
         src: `/watch?v=${encodeURIComponent(videoId)}`,
@@ -9850,31 +10236,73 @@ ${clipped}
       });
 
       let timer = null;
+      let overallTimer = null;
+      let settled = false;
       let cleaned = false;
       let stopSilencer = null;
+
+      function onAbort() {
+        fail(createAbortError('Aborted'));
+      }
 
       function cleanup() {
         if (cleaned) return;
         cleaned = true;
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+        if (overallTimer !== null) {
+          clearTimeout(overallTimer);
+          overallTimer = null;
+        }
+        if (timer !== null) {
+          clearInterval(timer);
+          timer = null;
+        }
         if (stopSilencer) {
-          stopSilencer();
+          try {
+            stopSilencer();
+          } catch (_) {}
           stopSilencer = null;
         }
-        if (timer) clearInterval(timer);
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        iframe.onload = null;
+        iframe.onerror = null;
+        if (iframe.parentNode) {
+          iframe.parentNode.removeChild(iframe);
+        }
+      }
+
+      function succeed(segs) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(segs);
+      }
+
+      function fail(err) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
       }
 
       if (signal) {
-        signal.addEventListener('abort', () => {
-          cleanup();
-          reject(new Error('Aborted'));
-        });
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
       }
+
+      overallTimer = setTimeout(() => {
+        fail(new Error('Transcript panel timed out (Route B)'));
+      }, overallTimeoutMs);
 
       document.documentElement.appendChild(iframe);
       stopSilencer = attachIframeMediaSilencer(iframe);
 
       iframe.onload = () => {
+        if (settled) return;
         try {
           const initDoc = iframe.contentDocument || iframe.contentWindow?.document;
           silenceWatchDocumentMedia(iframe.contentWindow, initDoc);
@@ -9882,10 +10310,18 @@ ${clipped}
         let attempts = 0;
         let clicked = false;
         timer = setInterval(() => {
+          if (settled) {
+            cleanup();
+            return;
+          }
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
           attempts++;
           if (attempts > 40) {
-            cleanup();
-            return reject(new Error('Transcript panel timed out (Route B)'));
+            fail(new Error('Transcript panel timed out (Route B)'));
+            return;
           }
           try {
             const doc = iframe.contentDocument || iframe.contentWindow?.document;
@@ -9900,8 +10336,8 @@ ${clipped}
                 btn.click();
                 clicked = true;
               } else if (attempts > 20) {
-                cleanup();
-                return reject(new Error('No transcript button on video page'));
+                fail(new Error('No transcript button on video page'));
+                return;
               }
             }
 
@@ -9942,19 +10378,18 @@ ${clipped}
                 }
               }
               if (segs.length >= 2) {
-                cleanup();
-                return resolve(segs);
+                succeed(segs);
+                return;
               }
             }
           } catch (e) {
             // ignore cross-origin or transient
           }
-        }, 60);
+        }, pollIntervalMs);
       };
 
       iframe.onerror = () => {
-        cleanup();
-        reject(new Error('Iframe load error in Route B'));
+        fail(new Error('Iframe load error in Route B'));
       };
     });
   }
@@ -9972,13 +10407,19 @@ ${clipped}
   }
 
   async function getTranscriptText(videoId, retries = 0, signal = null, options = {}) {
+    if (signal?.aborted) {
+      throw createAbortError('Transcript fetch cancelled');
+    }
     if (transcriptCache.has(videoId)) return transcriptCache.get(videoId);
-    const { allowIframeFallback = true } = options || {};
+    const { allowIframeFallback = true, routeBOptions = undefined } = options || {};
 
     let lastErr = null;
     for (let att = 0; att <= retries; att++) {
+      if (signal?.aborted) {
+        throw createAbortError('Transcript fetch cancelled');
+      }
       try {
-        const segs = await fetchTranscriptRouteA(videoId);
+        const segs = await fetchTranscriptRouteA(videoId, signal);
         const lines = segs.map((s) => `[${formatTime(s.startMs / 1000)}] ${s.text}`);
         let full = lines.join('\n');
         if (full.length > CONFIG.maxTranscriptChars) {
@@ -9987,12 +10428,15 @@ ${clipped}
         transcriptCache.set(videoId, full);
         return full;
       } catch (errA) {
+        if (signal?.aborted || isAbortError(errA)) {
+          throw isAbortError(errA) ? errA : createAbortError('Transcript fetch cancelled');
+        }
         lastErr = errA;
         if (!allowIframeFallback) {
           break;
         } else {
           try {
-            const segs = await fetchTranscriptRouteB(videoId, signal);
+            const segs = await fetchTranscriptRouteB(videoId, signal, routeBOptions);
             const lines = segs.map((s) => `[${formatTime(s.startMs / 1000)}] ${s.text}`);
             let full = lines.join('\n');
             if (full.length > CONFIG.maxTranscriptChars) {
@@ -10001,12 +10445,15 @@ ${clipped}
             transcriptCache.set(videoId, full);
             return full;
           } catch (errB) {
+            if (signal?.aborted || isAbortError(errB)) {
+              throw isAbortError(errB) ? errB : createAbortError('Transcript fetch cancelled');
+            }
             lastErr = errB;
           }
         }
       }
       if (att < retries) {
-        await new Promise((r) => setTimeout(r, 1500 * (att + 1)));
+        await delayWithAbort(1500 * (att + 1), signal, 'Transcript retry cancelled');
       }
     }
     const err = new Error(
@@ -10103,13 +10550,19 @@ ${clipped}
   }
 
   async function runYouTubeAsk(videoId, prompt, { isSummary = true, signal = null, onPhase = null } = {}) {
+    if (signal?.aborted) {
+      throw createAbortError('Ask job was cancelled');
+    }
     await askLimiter.acquire();
     const prevActive = document.activeElement;
     let iframe = null;
     let stopSilencer = null;
 
     try {
-      if (onPhase) onPhase('Connecting to YouTube Ask…');
+      if (signal?.aborted) {
+        throw createAbortError('Ask job was cancelled');
+      }
+      if (onPhase && !signal?.aborted) onPhase('Connecting to YouTube Ask…');
       iframe = h('iframe', {
         src: `/watch?v=${encodeURIComponent(videoId)}`,
         title: 'YouTube Ask helper (hidden)',
@@ -10120,10 +10573,30 @@ ${clipped}
       stopSilencer = attachIframeMediaSilencer(iframe);
 
       const res = await new Promise((resolve, reject) => {
-        let abortHandler = () => {
-          reject(new Error('Ask job was cancelled'));
+        let settled = false;
+        let interval = null;
+        const finish = (cb) => {
+          if (settled) return;
+          settled = true;
+          if (interval !== null) {
+            clearInterval(interval);
+            interval = null;
+          }
+          if (signal && abortHandler) {
+            signal.removeEventListener('abort', abortHandler);
+          }
+          cb();
         };
-        if (signal) signal.addEventListener('abort', abortHandler);
+        const abortHandler = () => {
+          finish(() => reject(createAbortError('Ask job was cancelled')));
+        };
+        if (signal) {
+          if (signal.aborted) {
+            abortHandler();
+            return;
+          }
+          signal.addEventListener('abort', abortHandler, { once: true });
+        }
 
         const startTime = Date.now();
         let step = 'find_button';
@@ -10136,10 +10609,17 @@ ${clipped}
         let lastChangeTime = 0;
         let formSubmitted = false;
 
-        const interval = setInterval(() => {
+        interval = setInterval(() => {
+          if (settled) {
+            if (interval !== null) {
+              clearInterval(interval);
+              interval = null;
+            }
+            return;
+          }
           if (signal?.aborted) {
-            clearInterval(interval);
-            return reject(new Error('Ask job was cancelled'));
+            abortHandler();
+            return;
           }
 
           const doc = iframe.contentDocument || iframe.contentWindow?.document;
@@ -10153,12 +10633,12 @@ ${clipped}
           // STEP 1: Find visible Ask button (not the player fullscreen decoy) or detect if panel is already open
           if (step === 'find_button') {
             if (elapsed > CONFIG.askLoadMs) {
-              clearInterval(interval);
               const err = new Error(
                 "YouTube's Ask button didn't appear in this video. Ask requires being signed in to a Google account with YouTube experiment access. Try selecting a Gemini model with an API key."
               );
               err.code = 'ASK';
-              return reject(err);
+              finish(() => reject(err));
+              return;
             }
 
             // Check if engagement panel is already open and visible in the page
@@ -10345,7 +10825,6 @@ ${clipped}
 
             // Timeout send ladder
             if (Date.now() - (baselineTime + 1200) > 16000) {
-              clearInterval(interval);
               console.warn('Ask: could not send the prompt', {
                 tried: sentMethod,
                 textareaChars: ta.value.length,
@@ -10357,15 +10836,16 @@ ${clipped}
                 `Ask's Send button never became available (tried: ${sentMethod}). Details were written to the browser console. Try selecting a Gemini model.`
               );
               err.code = 'ASK';
-              return reject(err);
+              finish(() => reject(err));
+              return;
             }
           }
 
           // STEP 5: Wait for answer
           else if (step === 'wait_answer') {
             if (Date.now() - questionSentTime > CONFIG.askAnswerMs) {
-              clearInterval(interval);
-              return reject(new Error('Ask answer generation timed out'));
+              finish(() => reject(new Error('Ask answer generation timed out')));
+              return;
             }
 
             const items = Array.from(doc.querySelectorAll('you-chat-item-view-model, .chat-item'));
@@ -10397,12 +10877,14 @@ ${clipped}
                 lastAnswerText = currentText;
                 lastChangeTime = Date.now();
               } else if (currentText.length > 30 && !isBusy && Date.now() - lastChangeTime >= CONFIG.askStableMs) {
-                clearInterval(interval);
                 const markdown = domToMarkdown(ansNode);
-                resolve({
-                  text: markdown.trim(),
-                  note: isSummary && sentMethod === 'chips' ? 'ℹ Used YouTube Ask summary chip (sponsor filter not applied).' : null
-                });
+                finish(() =>
+                  resolve({
+                    text: markdown.trim(),
+                    note: isSummary && sentMethod === 'chips' ? 'ℹ Used YouTube Ask summary chip (sponsor filter not applied).' : null
+                  })
+                );
+                return;
               }
             }
           }
@@ -10803,11 +11285,13 @@ ${clipped}
   }
 
   // --- FACT-CHECK PASS (§10) ---
-  async function runFactCheckPass(win, summaryText, { keyObj, modelId = '' } = {}) {
+  async function runFactCheckPass(win, summaryText, { keyObj, modelId = '', signal = null } = {}) {
+    if (signal?.aborted) throw createAbortError('Fact check cancelled');
     const key = keyObj?.key;
     if (!key) throw new Error('No API key provided for fact check');
 
-    const available = (await checkModelsForKey(keyObj)) || [];
+    const available = (await checkModelsForKey(keyObj, false, { signal })) || [];
+    if (signal?.aborted) throw createAbortError('Fact check cancelled');
     const requestedPrimary = String(
       modelId || win.opts.factModel || (CONFIG.factPreferred && CONFIG.factPreferred[0]) || win.modelId || CONFIG.defaultModel
     ).trim();
@@ -10824,10 +11308,16 @@ ${clipped}
 
     const orderedCandidates = await (async () => {
       if (modelId || win.opts.factModel || !win.opts.fallback) return candidateModels;
-      const coord = await coordinateWithDecisionModel('fact_check', candidateModels, keyObj, {
-        hasGrounding: Boolean(win.opts.fc || win.opts.src),
-        summaryLength: String(summaryText || '').length
-      });
+      const coord = await coordinateWithDecisionModel(
+        'fact_check',
+        candidateModels,
+        keyObj,
+        {
+          hasGrounding: Boolean(win.opts.fc || win.opts.src),
+          summaryLength: String(summaryText || '').length
+        },
+        { signal }
+      );
       return coord.orderedCandidates && coord.orderedCandidates.length ? coord.orderedCandidates : candidateModels;
     })();
 
@@ -10863,15 +11353,19 @@ ${clippedSummary}
     const hasNonCooldownCandidate = orderedCandidates.some((m) => !isModelInCooldown(m));
 
     for (const model of orderedCandidates) {
+      if (signal?.aborted) throw createAbortError('Fact check cancelled');
       if (hasNonCooldownCandidate && isModelInCooldown(model)) {
         if (!firstErr) firstErr = new Error(`Model ${model} in cooldown`);
         continue;
       }
       try {
-        res = await callGeminiRaw(model, key, buildBody(true, model), 120000);
+        res = await callGeminiRaw(model, key, buildBody(true, model), 120000, { signal });
         targetModel = model;
         break;
       } catch (err) {
+        if (signal?.aborted || isAbortError(err)) {
+          throw isAbortError(err) ? err : createAbortError('Fact check cancelled');
+        }
         if (!firstErr) firstErr = err;
         lastErr = err;
         if (err?.shouldCooldownModel !== false && (err?.status === 404 || err?.status === 503 || err?.kind === 'QUOTA_EXHAUSTED')) {
@@ -10887,11 +11381,15 @@ ${clippedSummary}
     if (!res && orderedCandidates.length > 0) {
       usedSearch = false;
       for (const model of orderedCandidates.slice(0, 4)) {
+        if (signal?.aborted) throw createAbortError('Fact check cancelled');
         try {
-          res = await callGeminiRaw(model, key, buildBody(false, model), 90000);
+          res = await callGeminiRaw(model, key, buildBody(false, model), 90000, { signal });
           targetModel = model;
           break;
         } catch (err) {
+          if (signal?.aborted || isAbortError(err)) {
+            throw isAbortError(err) ? err : createAbortError('Fact check cancelled');
+          }
           if (!firstErr) firstErr = err;
           lastErr = err;
           if (err?.shouldCooldownModel !== false && (err?.status === 404 || err?.status === 503 || err?.kind === 'QUOTA_EXHAUSTED')) {
@@ -10953,10 +11451,17 @@ ${clippedSummary}
   // Coordinates video frame screenshots, Wikimedia Commons diagrams, and AI illustration prompts
   // to illustrate summaries (both YouTube Ask and Gemini summaries without visual markers).
   async function coordinateVisualsForSummary(win, summaryText, keyObj, job) {
+    const signal = job?.abortController?.signal || null;
+    if (job?.cancelled || signal?.aborted) {
+      throw createAbortError('Visual coordination cancelled');
+    }
     if (!summaryText || !keyObj?.key) return { text: summaryText };
     const key = keyObj.key;
 
-    const available = (await checkModelsForKey(keyObj)) || [];
+    const available = (await checkModelsForKey(keyObj, false, { signal })) || [];
+    if (job?.cancelled || signal?.aborted) {
+      throw createAbortError('Visual coordination cancelled');
+    }
     const candidateModels = buildFactCheckModelCandidates({
       primaryModel: win.modelId,
       defaultModel: CONFIG.defaultModel,
@@ -11004,11 +11509,17 @@ INSTRUCTIONS:
     let modelToUse = candidateModels[0] || CONFIG.defaultModel;
     let lastErr = null;
     for (const model of candidateModels.slice(0, 4)) {
+      if (job?.cancelled || signal?.aborted) {
+        throw createAbortError('Visual coordination cancelled');
+      }
       try {
-        res = await callGeminiRaw(model, key, body, 120000);
+        res = await callGeminiRaw(model, key, body, 120000, { signal });
         modelToUse = model;
         break;
       } catch (err) {
+        if (job?.cancelled || signal?.aborted || isAbortError(err)) {
+          throw isAbortError(err) ? err : createAbortError('Visual coordination cancelled');
+        }
         lastErr = err;
       }
     }
@@ -11121,7 +11632,12 @@ INSTRUCTIONS:
     throw lastErr || new Error('All AI Studio TTS models failed');
   }
 
-  async function translateTextWithGemini(rawText, targetLang, { keyObj = null, isTranscript = false, explicitModel = '' } = {}) {
+  async function translateTextWithGemini(
+    rawText,
+    targetLang,
+    { keyObj = null, isTranscript = false, explicitModel = '', signal = null } = {}
+  ) {
+    if (signal?.aborted) throw createAbortError('Translation cancelled');
     const cleanSource = String(rawText || '').trim();
     if (!cleanSource) throw new Error('Nothing to translate');
     const resolvedLang = String(targetLang || getTranslateTargetLang() || 'Spanish').trim() || 'Spanish';
@@ -11135,11 +11651,17 @@ INSTRUCTIONS:
       ...(CONFIG.textModels || FREE_TEXT_MODELS)
     ].filter((m, idx, arr) => m && !m.includes('Ask') && arr.indexOf(m) === idx);
 
-    const coord = await coordinateWithDecisionModel('translate', basePool, keyItem, {
-      targetLang: resolvedLang,
-      isTranscript: Boolean(isTranscript),
-      sourceLength: cleanSource.length
-    });
+    const coord = await coordinateWithDecisionModel(
+      'translate',
+      basePool,
+      keyItem,
+      {
+        targetLang: resolvedLang,
+        isTranscript: Boolean(isTranscript),
+        sourceLength: cleanSource.length
+      },
+      { signal }
+    );
     const orderedModels = coord.orderedCandidates?.length ? coord.orderedCandidates : basePool;
 
     const prompt = isTranscript
@@ -11148,12 +11670,14 @@ INSTRUCTIONS:
 
     let lastErr = null;
     for (const model of orderedModels) {
+      if (signal?.aborted) throw createAbortError('Translation cancelled');
       try {
         const res = await callGeminiRaw(
           model,
           keyItem.key,
           { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
-          90000
+          90000,
+          { signal }
         );
         const parts = res.candidates?.[0]?.content?.parts || [];
         const translatedOut = (extractGeminiNonThoughtText(parts) || parts.map((p) => p?.text || '').join('')).trim();
@@ -11162,6 +11686,9 @@ INSTRUCTIONS:
         }
         lastErr = new Error(`Translation model ${model} returned empty text`);
       } catch (err) {
+        if (signal?.aborted || isAbortError(err)) {
+          throw isAbortError(err) ? err : createAbortError('Translation cancelled');
+        }
         lastErr = err;
         if (err?.shouldCooldownModel !== false && (err?.status === 404 || err?.status === 503 || err?.kind === 'QUOTA_EXHAUSTED')) {
           recordModelCooldown(model, err);
@@ -11214,7 +11741,9 @@ INSTRUCTIONS:
   }
 
   // --- AI IMAGES GENERATION PIPELINE (§10) ---
-  async function generateAiImages(win, summaryText, keyObj) {
+  async function generateAiImages(win, summaryText, keyObj, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) throw createAbortError('Image generation cancelled');
     const key = keyObj?.key;
     if (!key) return { summaryText, images: {} };
 
@@ -11238,7 +11767,8 @@ INSTRUCTIONS:
       chosenModel = CONFIG.imageModels[0] || 'gemini-3.1-flash-lite-image';
     }
 
-    const available = (await checkModelsForKey(keyObj)) || [];
+    const available = (await checkModelsForKey(keyObj, false, { signal })) || [];
+    if (signal?.aborted) throw createAbortError('Image generation cancelled');
     const modelsToTry = [chosenModel];
     if (win.opts.fallback) {
       const idx = CONFIG.imageModels.indexOf(chosenModel);
@@ -11258,6 +11788,7 @@ INSTRUCTIONS:
     const placedImages = [];
 
     for (let i = 0; i < prompts.length; i++) {
+      if (signal?.aborted) throw createAbortError('Image generation cancelled');
       const p = prompts[i];
       const imgKey = 'i' + (i + 1);
       const enhancedPrompt = `Create a clean, clear, accurate illustration. ${p.prompt}`;
@@ -11265,6 +11796,7 @@ INSTRUCTIONS:
       let usedModel = '';
 
       for (const model of validModels) {
+        if (signal?.aborted) throw createAbortError('Image generation cancelled');
         try {
           const body = {
             contents: [{ role: 'user', parts: [{ text: enhancedPrompt }] }],
@@ -11279,7 +11811,8 @@ INSTRUCTIONS:
             body.tools = [{ google_search: { searchTypes: { webSearch: {}, imageSearch: {} } } }];
           }
 
-          const res = await callGeminiRaw(model, key, body, 60000);
+          const res = await callGeminiRaw(model, key, body, 60000, { signal });
+          if (signal?.aborted) throw createAbortError('Image generation cancelled');
           const parts = res.candidates?.[0]?.content?.parts || [];
           for (const part of parts) {
             if (part.inlineData || part.inline_data) {
@@ -11291,13 +11824,17 @@ INSTRUCTIONS:
           }
           if (imageData) break;
         } catch (genErr) {
+          if (signal?.aborted || isAbortError(genErr)) {
+            throw isAbortError(genErr) ? genErr : createAbortError('Image generation cancelled');
+          }
           // Fallback to Interactions API
           try {
             const intBody = {
               input: [{ type: 'text', text: enhancedPrompt }],
               response_format: { type: 'image', mime_type: 'image/jpeg' }
             };
-            const intRes = await callInteractionsRaw(model, key, intBody, 60000);
+            const intRes = await callInteractionsRaw(model, key, intBody, 60000, { signal });
+            if (signal?.aborted) throw createAbortError('Image generation cancelled');
             if (intRes?.output) {
               for (const out of intRes.output) {
                 if (out.type === 'image' && out.data) {
@@ -11308,7 +11845,11 @@ INSTRUCTIONS:
               }
             }
             if (imageData) break;
-          } catch (_) {}
+          } catch (intErr) {
+            if (signal?.aborted || isAbortError(intErr)) {
+              throw isAbortError(intErr) ? intErr : createAbortError('Image generation cancelled');
+            }
+          }
         }
       }
 
@@ -11323,6 +11864,8 @@ INSTRUCTIONS:
       const cleaned = summaryText.replace(genRegex, '');
       return { summaryText: cleaned, images: {} };
     }
+
+    if (signal?.aborted) throw createAbortError('Image generation cancelled');
 
     // Call Gemini to get placements
     let newSummary = summaryText;
@@ -11346,8 +11889,10 @@ Return JSON with exact placement instructions:
           contents: [{ role: 'user', parts: [{ text: placementPrompt }] }],
           generationConfig: { responseMimeType: 'application/json' }
         },
-        30000
+        30000,
+        { signal }
       );
+      if (signal?.aborted) throw createAbortError('Image generation cancelled');
 
       const placeJsonText = placeRes.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
       const parsed = JSON.parse(placeJsonText);
@@ -11366,7 +11911,10 @@ Return JSON with exact placement instructions:
         }
         newSummary = workSummary;
       }
-    } catch (_) {
+    } catch (placeErr) {
+      if (signal?.aborted || isAbortError(placeErr)) {
+        throw isAbortError(placeErr) ? placeErr : createAbortError('Image generation cancelled');
+      }
       // Fallback: append at end
       let cleaned = summaryText.replace(genRegex, '');
       for (const img of placedImages) {
@@ -11406,6 +11954,11 @@ Return JSON with exact placement instructions:
   }
 
   async function runPolicy(win, job, makeSpec, { retries = 0, fallback = false, startModel = '' } = {}) {
+    const signal = job?.abortController?.signal || null;
+    if (job?.cancelled || signal?.aborted) {
+      throw createAbortError('Summary job cancelled');
+    }
+
     const keyObj = getStoredKeys().find((k) => k.id === win.keyId) || getStoredKeys()[0];
     if (!keyObj) {
       const err = new Error('No API key configured');
@@ -11413,22 +11966,28 @@ Return JSON with exact placement instructions:
       throw err;
     }
 
-    const available = (await checkModelsForKey(keyObj)) || [];
+    const available = (await checkModelsForKey(keyObj, false, { signal })) || [];
+    if (job?.cancelled || signal?.aborted) {
+      throw createAbortError('Summary job cancelled');
+    }
     let curModel = startModel || win.modelId || CONFIG.defaultModel;
     const triedModels = new Set();
     const notes = [];
 
-    while (curModel && !job.cancelled) {
+    while (curModel && !job.cancelled && !signal?.aborted) {
       triedModels.add(curModel);
       let modelSucceeded = false;
       let lastErr = null;
 
-      for (let attempt = 0; attempt <= retries && !job.cancelled; attempt++) {
+      for (let attempt = 0; attempt <= retries && !job.cancelled && !signal?.aborted; attempt++) {
         if (attempt > 0) {
           win.phase = `Retrying (${attempt}/${retries})`;
           win.renderStatus();
           const delay = Math.min(60000, lastErr?.retryMs || 2500 * attempt);
-          await new Promise((r) => setTimeout(r, delay));
+          await delayWithAbort(delay, signal, 'Summary retry cancelled');
+          if (job?.cancelled || signal?.aborted) {
+            throw createAbortError('Summary job cancelled');
+          }
         }
 
         try {
@@ -11438,6 +11997,7 @@ Return JSON with exact placement instructions:
           const result = await callGeminiWithDrops(curModel, keyObj.key, spec.makeBody, {
             requireTools: spec.requireTools,
             requireFileData: spec.requireFileData,
+            signal,
             onDrop: (item, reason) => {
               notes.push(`ℹ ${curModel} skipped: ${item}${reason ? ` (${reason})` : ''}`);
             }
@@ -11445,6 +12005,9 @@ Return JSON with exact placement instructions:
           modelSucceeded = true;
           return { res: result.res, model: curModel, notes };
         } catch (err) {
+          if (job?.cancelled || signal?.aborted || isAbortError(err)) {
+            throw isAbortError(err) ? err : createAbortError('Summary job cancelled');
+          }
           lastErr = err;
           if (err.code === 'NO_KEY' || (err.message && err.message.toLowerCase().includes('api key'))) {
             throw err;
@@ -11457,6 +12020,10 @@ Return JSON with exact placement instructions:
             break; // not retryable on this model
           }
         }
+      }
+
+      if (job?.cancelled || signal?.aborted) {
+        throw createAbortError('Summary job cancelled');
       }
 
       if (lastErr) {
@@ -11479,11 +12046,19 @@ Return JSON with exact placement instructions:
       break;
     }
 
+    if (job?.cancelled || signal?.aborted) {
+      throw createAbortError('Summary job cancelled');
+    }
+
     throw new Error('All models exhausted');
   }
 
   // --- CORE PRODUCER FUNCTION (§7) ---
   async function produce(win, job) {
+    const signal = job?.abortController?.signal || null;
+    const isJobStale = () => Boolean(job?.cancelled || signal?.aborted || win.closed || win.currentJob !== job);
+    if (isJobStale()) return;
+
     win.status = 'loading';
     win.busy = true;
     win.errMsg = '';
@@ -11505,13 +12080,14 @@ Return JSON with exact placement instructions:
         try {
           const res = await runYouTubeAsk(win.videoId, win.buildSummaryPrompt(), {
             isSummary: true,
-            signal: job.abortController.signal,
+            signal,
             onPhase: (p) => {
+              if (isJobStale()) return;
               win.phase = p;
               win.renderStatus();
             }
           });
-          if (job.cancelled) return;
+          if (isJobStale()) return;
 
           win.text = res.text;
           if (res.note) win.notes.push(res.note);
@@ -11524,11 +12100,13 @@ Return JSON with exact placement instructions:
               win.phase = 'Coordinating video frames & diagrams…';
               win.renderStatus();
               const coordRes = await coordinateVisualsForSummary(win, win.text, keyObj, job);
+              if (isJobStale()) return;
               if (coordRes?.text) {
                 win.text = coordRes.text;
                 if (coordRes.note) win.notes.push(coordRes.note);
               }
             } catch (coordErr) {
+              if (isJobStale() || isAbortError(coordErr)) return;
               if (CONFIG.debug) console.warn('[YTAIS] Visual coordination failed:', coordErr);
               win.notes.push(`ℹ Visual coordination skipped: ${coordErr.message || 'model unavailable'}`);
             }
@@ -11536,34 +12114,41 @@ Return JSON with exact placement instructions:
             // If AI images are enabled and GEN markers were placed, generate illustrations
             if (win.opts.gen && /\[\[GEN\s+/i.test(win.text)) {
               try {
+                if (isJobStale()) return;
                 win.phase = 'Generating illustrations (Nano Banana)…';
                 win.renderStatus();
-                const aiRes = await generateAiImages(win, win.text, keyObj);
+                const aiRes = await generateAiImages(win, win.text, keyObj, { signal });
+                if (isJobStale()) return;
                 win.text = aiRes.summaryText;
                 win.images = aiRes.images;
               } catch (imgErr) {
+                if (isJobStale() || isAbortError(imgErr)) return;
                 if (CONFIG.debug) console.warn('[YTAIS] Image generation failed:', imgErr);
+                win.notes.push(`ℹ AI image generation skipped: ${imgErr?.message || 'image pipeline unavailable'}`);
               }
             }
           } else if ((win.opts.img || win.opts.gen) && !keyObj?.key) {
             win.notes.push('ℹ Visuals & diagrams for YouTube Ask are coordinated by an independent Gemini model. Add an API key (⚙ in toolbar) to enable video frames and illustrations.');
           }
 
+          if (isJobStale()) return;
           if (win.opts.img && win.mode === 'summary') {
             win.text = ensureFallbackVisualMarkers(win.text, 3);
           }
 
-          win.onDone();
+          if (isJobStale()) return;
+          win.onDone(job);
           return;
         } catch (askErr) {
-          if (job.cancelled || job.abortController.signal.aborted) return;
+          if (isJobStale() || isAbortError(askErr)) return;
 
           const keyObj = getStoredKeys().find((k) => k.id === win.keyId) || getStoredKeys()[0];
           if (!keyObj || !keyObj.key) {
             throw askErr;
           }
 
-          const available = (await checkModelsForKey(keyObj)) || [];
+          const available = (await checkModelsForKey(keyObj, false, { signal })) || [];
+          if (isJobStale()) return;
           const nextModel = getNextModelDown(win.modelId, available);
           if (!nextModel) {
             throw askErr;
@@ -11581,6 +12166,8 @@ Return JSON with exact placement instructions:
         }
       }
 
+      if (isJobStale()) return;
+
       // Transcript source & FEAT-04 Chapter-Aware Long-Video Chunking (>45 min)
       let transcriptText = '';
       let chunkPlan = null;
@@ -11594,8 +12181,8 @@ Return JSON with exact placement instructions:
         try {
           win.phase = 'Fetching YouTube transcript…';
           win.renderStatus();
-          transcriptText = await getTranscriptText(win.videoId, win.opts.retries, job.abortController.signal);
-          if (job.cancelled) return;
+          transcriptText = await getTranscriptText(win.videoId, win.opts.retries, signal);
+          if (isJobStale()) return;
 
           const descChapters = extractChaptersForVideo(win.videoId);
           chunkPlan = buildLongVideoTranscriptChunks(transcriptText, { chapters: descChapters });
@@ -11610,8 +12197,10 @@ Return JSON with exact placement instructions:
               win.renderStatus();
               const translatedOut = await translateTextWithGemini(transcriptText, targetLang, {
                 keyObj: getStoredKeys().find((k) => k.id === win.keyId) || getStoredKeys()[0],
-                isTranscript: true
+                isTranscript: true,
+                signal
               });
+              if (isJobStale()) return;
               win.text = `## Translated Transcript (${targetLang})\n\n` + translatedOut.text;
               win.translatedLang = targetLang;
               win.notes.push(`Translated transcript into ${targetLang} (${translatedOut.model}).`);
@@ -11620,13 +12209,17 @@ Return JSON with exact placement instructions:
               win.text = `## Transcript (YouTube captions)\n\n` + transcriptText;
               win.notes.push("Taken straight from YouTube's captions… No AI was involved.");
             }
-            win.onDone();
+            if (isJobStale()) return;
+            win.onDone(job);
             return;
           }
         } catch (txPreErr) {
+          if (isJobStale() || isAbortError(txPreErr)) return;
           if (win.source === 'text') throw txPreErr;
         }
       }
+
+      if (isJobStale()) return;
 
       // Coordinator negotiation (gemini-decision-1 -> automatic revert to ladder if unavailable)
       const primaryKeyObj = getStoredKeys().find((k) => k.id === win.keyId) || getStoredKeys()[0];
@@ -11637,11 +12230,18 @@ Return JSON with exact placement instructions:
             ? [win.modelId, ...CONFIG.transcribeModels, ...CONFIG.fallbackLadder]
             : [win.modelId, ...CONFIG.fallbackLadder];
         const dedupedPool = coordPool.filter((m, idx, arr) => m && !m.includes('Ask') && arr.indexOf(m) === idx);
-        const coordRes = await coordinateWithDecisionModel(taskType, dedupedPool, primaryKeyObj, {
-          mode: win.mode,
-          source: win.source,
-          transcriptMode: win.getTranscriptMode()
-        });
+        const coordRes = await coordinateWithDecisionModel(
+          taskType,
+          dedupedPool,
+          primaryKeyObj,
+          {
+            mode: win.mode,
+            source: win.source,
+            transcriptMode: win.getTranscriptMode()
+          },
+          { signal }
+        );
+        if (isJobStale()) return;
         if (coordRes.revertedToLadder) {
           const revertMsg = 'ℹ gemini-decision-1 unavailable for this session — using deterministic model ladder.';
           if (!win.notes.includes(revertMsg)) win.notes.push(revertMsg);
@@ -11660,7 +12260,7 @@ Return JSON with exact placement instructions:
         const chunkSummaries = [];
         win.notes.push(`Long video detected (>45 min): chapter-aware synthesis across ${chunkPlan.chunks.length} segments.`);
 
-        for (let ci = 0; ci < chunkPlan.chunks.length && !job.cancelled; ci++) {
+        for (let ci = 0; ci < chunkPlan.chunks.length && !isJobStale(); ci++) {
           const ch = chunkPlan.chunks[ci];
           win.phase = `Summarizing chapter ${ci + 1}/${chunkPlan.chunks.length}: ${ch.title}…`;
           win.renderStatus();
@@ -11691,14 +12291,14 @@ Return JSON with exact placement instructions:
               startModel: usedModel
             }
           );
-          if (job.cancelled) return;
+          if (isJobStale()) return;
           if (mapRes.notes) combinedNotes.push(...mapRes.notes);
           usedModel = mapRes.model;
           const mapText = mapRes.res.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
           chunkSummaries.push({ title: ch.title, tsStr: ch.tsStr, summary: mapText.trim() });
         }
 
-        if (job.cancelled) return;
+        if (isJobStale()) return;
         win.phase = 'Synthesizing final chapter-aware summary…';
         win.renderStatus();
         const reducePrompt = buildChunkReducePrompt(win.title, chunkSummaries, persona, txMode, win.opts.img);
@@ -11731,7 +12331,7 @@ Return JSON with exact placement instructions:
             startModel: usedModel
           }
         );
-        if (job.cancelled) return;
+        if (isJobStale()) return;
         groundingCandidate = reduceRes.res.candidates?.[0];
         answerText = groundingCandidate?.content?.parts?.map((p) => p.text || '').join('') || '';
         if (reduceRes.notes) combinedNotes.push(...reduceRes.notes);
@@ -11807,6 +12407,7 @@ Return JSON with exact placement instructions:
             startModel: effectiveStartModel
           });
         } catch (err) {
+          if (isJobStale() || isAbortError(err)) return;
           // Video limit quota fallback
           if (
             win.source === 'video' &&
@@ -11816,18 +12417,21 @@ Return JSON with exact placement instructions:
           ) {
             win.source = 'text';
             win.notes.push('The video-input limit was reached, so the transcript was used instead.');
+            if (isJobStale()) return;
             return produce(win, job);
           }
           throw err;
         }
 
-        if (job.cancelled) return;
+        if (isJobStale()) return;
 
         groundingCandidate = policyRes.res.candidates?.[0];
         answerText = groundingCandidate?.content?.parts?.map((p) => p.text || '').join('') || '';
         if (policyRes.notes) combinedNotes.push(...policyRes.notes);
         usedModel = policyRes.model;
       }
+
+      if (isJobStale()) return;
 
       if (!answerText.trim()) {
         throw new Error('Returned no answer — video may be private, age-restricted, live, or too long');
@@ -11842,12 +12446,18 @@ Return JSON with exact placement instructions:
         try {
           const translatedTx = await translateTextWithGemini(win.text, targetLang, {
             keyObj: primaryKeyObj,
-            isTranscript: true
+            isTranscript: true,
+            signal
           });
+          if (isJobStale()) return;
           win.text = translatedTx.text;
           win.translatedLang = targetLang;
           win.notes.push(`Translated transcript into ${targetLang} (${translatedTx.model}).`);
-        } catch (_) {}
+        } catch (txErr) {
+          if (isJobStale() || isAbortError(txErr)) return;
+          if (CONFIG.debug) console.warn('[YTAIS] Transcript translation skipped:', txErr);
+          win.notes.push(`ℹ Transcript translation skipped: ${txErr?.message || 'translation failed'}`);
+        }
       }
       win.modelId = usedModel;
       const candidate = groundingCandidate;
@@ -11870,27 +12480,41 @@ Return JSON with exact placement instructions:
             win.phase = 'Adding video frames & diagrams…';
             win.renderStatus();
             const coordRes = await coordinateVisualsForSummary(win, win.text, keyObj, job);
+            if (isJobStale()) return;
             if (coordRes?.text) {
               win.text = coordRes.text;
             }
-          } catch (_) {}
+          } catch (coordErr) {
+            if (isJobStale() || isAbortError(coordErr)) return;
+            if (CONFIG.debug) console.warn('[YTAIS] Visual coordinator skipped:', coordErr);
+            win.notes.push(`ℹ Visual coordination skipped: ${coordErr?.message || 'model unavailable'}`);
+          }
         }
         win.text = ensureFallbackVisualMarkers(win.text, 3);
       }
 
-      // Handle AI Images
+      // Handle AI Images (optional enhancement — must NEVER discard an already-generated summary)
       if (win.opts.gen && win.mode === 'summary') {
+        if (isJobStale()) return;
         win.phase = 'Generating illustrations (Nano Banana)…';
         win.renderStatus();
         const keyObj = getStoredKeys().find((k) => k.id === win.keyId) || getStoredKeys()[0];
-        const aiRes = await generateAiImages(win, win.text, keyObj);
-        win.text = aiRes.summaryText;
-        win.images = aiRes.images;
+        try {
+          const aiRes = await generateAiImages(win, win.text, keyObj, { signal });
+          if (isJobStale()) return;
+          win.text = aiRes.summaryText;
+          win.images = aiRes.images;
+        } catch (imgErr) {
+          if (isJobStale() || isAbortError(imgErr)) return;
+          if (CONFIG.debug) console.warn('[YTAIS] Optional AI image generation failed:', imgErr);
+          win.notes.push(`ℹ AI image generation skipped: ${imgErr?.message || 'image pipeline unavailable'}`);
+        }
       }
 
-      win.onDone();
+      if (isJobStale()) return;
+      win.onDone(job);
     } catch (err) {
-      if (job.cancelled) return;
+      if (isJobStale() || isAbortError(err)) return;
       win.status = 'error';
       win.busy = false;
       win.errMsg = err.message || 'Unknown error occurred';
@@ -12036,6 +12660,11 @@ Return JSON with exact placement instructions:
       this.liveMicStream = null;
       this.liveAudioCtx = null;
       this.liveResponseBuffer = '';
+      this._followUpOpSeq = 0;
+      this._liveSessionSeq = 0;
+      this._suppressLateWsTurnForSession = 0;
+      this._liveTurnWaiter = null;
+      this._followUpAbortCtrl = null;
 
       // DOM Elements
       this.dockTab = null;
@@ -12264,7 +12893,11 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       return `Watch this YouTube video (titled "${this.title}") and produce a complete, accurate transcript of everything spoken, in the original language(s). Markdown; new paragraph per speaker/topic change starting with [MM:SS] ([H:MM:SS] after an hour); label speakers only if >1 voice; do not summarize/paraphrase/skip; mention significant non-speech audio in italics in brackets only when it matters; never invent words or timestamps.`;
     }
 
-    onDone() {
+    onDone(expectedJob = null) {
+      if (this.closed) return;
+      if (expectedJob && (expectedJob.cancelled || expectedJob.abortController?.signal?.aborted || this.currentJob !== expectedJob)) {
+        return;
+      }
       this.status = 'done';
       this.busy = false;
       this.errMsg = '';
@@ -12294,26 +12927,29 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       // Trigger automatic fact check if requested and autoFactCheck setting is enabled
       if (
+        !this.closed &&
         normalizeAutoFactCheckSetting(this.opts?.autoFactCheck) &&
         (this.opts.fc || this.opts.src) &&
         this.mode === 'summary' &&
         !this.fact
       ) {
-        this.runFactCheck();
+        Promise.resolve(this.runFactCheck()).catch((err) => logAsyncUiError('runFactCheck(onDone)', err));
       }
 
       // If user initiated "Summarize & Generate Podcast", auto-build podcast once summary arrives
-      if (this.podcastAutoGeneratePending && this.text) {
+      if (!this.closed && this.podcastAutoGeneratePending && this.text) {
         this.podcastAutoGeneratePending = false;
         this.podcastSummaryText = this.text;
         this.mode = 'podcast';
         this.renderAll();
-        this.generatePodcastFromSummary();
+        Promise.resolve(this.generatePodcastFromSummary()).catch((err) =>
+          logAsyncUiError('generatePodcastFromSummary(onDone)', err)
+        );
       }
     }
 
     async runFactCheck() {
-      if (!this.text || this.mode !== 'summary') return;
+      if (this.closed || !this.text || this.mode !== 'summary') return;
       if (this.factStatus === 'loading') return;
 
       const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
@@ -12330,6 +12966,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       try {
         const factRes = await runFactCheckPass(this, this.text, { keyObj });
+        if (this.closed) return;
         this.fact = factRes;
         this.factStatus = 'done';
         this.factError = '';
@@ -12355,6 +12992,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this.renderBody();
         updateDockHistoryTab();
       } catch (err) {
+        if (this.closed) return;
         this.factStatus = 'error';
         this.factError = err?.message || 'Fact-check request failed across available models.';
         if (CONFIG.debug) console.warn('[YTAIS] Fact check failed:', err);
@@ -12364,6 +13002,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     startJob() {
       this.stopTts();
+      this.cancelInFlightFollowUps('Job restarted');
       if (this.currentJob) {
         this.currentJob.abort();
       }
@@ -12377,7 +13016,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         }
       };
       this.currentJob = job;
-      produce(this, job);
+      Promise.resolve(produce(this, job)).catch((err) => logAsyncUiError('produce', err));
     }
 
     createDockTab() {
@@ -12634,6 +13273,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     close(fromSync = false) {
       this.closed = true;
+      this.cancelInFlightFollowUps('Window closed');
+      this.stopLiveFollowUpSession();
       if (this.ytThemeObserver) {
         this.ytThemeObserver.disconnect();
         this.ytThemeObserver = null;
@@ -15297,7 +15938,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             disabled: this.status !== 'done',
             onclick: () => {
               if (isConnected) this.stopLiveFollowUpSession();
-              else this.startLiveFollowUpSession();
+              else Promise.resolve(this.startLiveFollowUpSession()).catch((err) => logAsyncUiError('startLiveFollowUpSession', err));
             }
           },
           isConnected ? 'End Live Session' : 'Start Live Voice'
@@ -15419,7 +16060,101 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       return wrap;
     }
 
+    cancelPendingLiveTurn(reason = 'Live turn cancelled') {
+      const waiter = this._liveTurnWaiter;
+      if (!waiter) return;
+      this._liveTurnWaiter = null;
+      if (!waiter.settled) {
+        if (typeof waiter.reject === 'function') {
+          try {
+            waiter.reject(new Error(reason));
+          } catch (_) {}
+        } else {
+          waiter.settled = true;
+          if (waiter.timer !== null) {
+            clearTimeout(waiter.timer);
+            waiter.timer = null;
+          }
+        }
+      }
+    }
+
+    cancelInFlightFollowUps(reason = 'Follow-up cancelled') {
+      this._followUpOpSeq = (this._followUpOpSeq || 0) + 1;
+      if (this._followUpAbortCtrl) {
+        try {
+          this._followUpAbortCtrl.abort();
+        } catch (_) {}
+        this._followUpAbortCtrl = null;
+      }
+      this.cancelPendingLiveTurn(reason);
+    }
+
+    dispatchLiveWsTurn(qText, { liveModel, opSeq, jobRef, sessionSeq, timeoutMs = 45000 } = {}) {
+      if (this.closed || !this.liveWs || this.liveWs.readyState !== 1) {
+        return Promise.reject(new Error('Live WebSocket is not connected'));
+      }
+      const ws = this.liveWs;
+      this.cancelPendingLiveTurn('Replaced by newer Live turn');
+      this._suppressLateWsTurnForSession = 0;
+      this.liveResponseBuffer = '';
+
+      return new Promise((resolve, reject) => {
+        const waiter = {
+          opSeq,
+          jobRef,
+          sessionSeq,
+          model: liveModel,
+          buffer: '',
+          settled: false,
+          timer: null,
+          resolve: (text) => {
+            if (waiter.settled) return;
+            waiter.settled = true;
+            if (waiter.timer !== null) {
+              clearTimeout(waiter.timer);
+              waiter.timer = null;
+            }
+            if (this._liveTurnWaiter === waiter) this._liveTurnWaiter = null;
+            resolve(text);
+          },
+          reject: (err) => {
+            if (waiter.settled) return;
+            waiter.settled = true;
+            if (waiter.timer !== null) {
+              clearTimeout(waiter.timer);
+              waiter.timer = null;
+            }
+            if (this._liveTurnWaiter === waiter) this._liveTurnWaiter = null;
+            reject(err);
+          }
+        };
+
+        const waitMs = Math.max(50, Number(timeoutMs) || 45000);
+        waiter.timer = setTimeout(() => {
+          this._suppressLateWsTurnForSession = sessionSeq;
+          waiter.reject(new Error('Live WebSocket turn timed out'));
+        }, waitMs);
+
+        this._liveTurnWaiter = waiter;
+        try {
+          ws.send(
+            JSON.stringify({
+              clientContent: {
+                turns: [{ role: 'user', parts: [{ text: qText }] }],
+                turnComplete: true
+              }
+            })
+          );
+        } catch (sendErr) {
+          this._suppressLateWsTurnForSession = sessionSeq;
+          waiter.reject(sendErr instanceof Error ? sendErr : new Error('Live WebSocket send failed'));
+        }
+      });
+    }
+
     async startLiveFollowUpSession() {
+      if (this.closed) return;
       const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
       if (!keyObj?.key) {
         this.liveSessionState = 'error';
@@ -15428,6 +16163,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         return;
       }
       this.stopLiveFollowUpSession();
+      const sessionSeq = (this._liveSessionSeq = (this._liveSessionSeq || 0) + 1);
       this.liveSessionState = 'connecting';
       this.liveSessionError = '';
       this.renderAll();
@@ -15440,6 +16176,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         summaryContext: summaryCtx
       });
 
+      // Browser WebSocket constructors cannot attach custom HTTP auth headers (such as x-goog-api-key),
+      // so Gemini Multimodal Live API authenticates via the ?key= query parameter on wsUrl.
+      // Never log wsUrl or leak credentials into error strings or diagnostics.
       const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(keyObj.key)}`;
       try {
         if (typeof WebSocket !== 'function') {
@@ -15448,6 +16187,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         const ws = new WebSocket(wsUrl);
         this.liveWs = ws;
         ws.onopen = () => {
+          if (this.closed || this.liveWs !== ws || this._liveSessionSeq !== sessionSeq) return;
           this.liveSessionState = 'connected';
           this.liveSessionError = '';
           try {
@@ -15457,13 +16197,36 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         };
         ws.onmessage = async (evt) => {
           try {
+            if (this.closed || this.liveWs !== ws || this._liveSessionSeq !== sessionSeq) return;
             const raw = typeof evt.data === 'string' ? evt.data : await evt.data?.text?.();
-            if (!raw) return;
+            if (!raw || this.closed || this.liveWs !== ws || this._liveSessionSeq !== sessionSeq) return;
             const parsed = JSON.parse(raw);
             const parts = parsed?.serverContent?.modelTurn?.parts || [];
+            const turnComplete = Boolean(parsed?.serverContent?.turnComplete);
+            const activeWaiter = this._liveTurnWaiter;
+            const waiterIsCurrent =
+              Boolean(activeWaiter) &&
+              !activeWaiter.settled &&
+              activeWaiter.sessionSeq === sessionSeq &&
+              activeWaiter.opSeq === this._followUpOpSeq &&
+              activeWaiter.jobRef === this.currentJob;
+
+            if (!waiterIsCurrent && activeWaiter) {
+              this._liveTurnWaiter = null;
+            }
+
+            if (!waiterIsCurrent && this._suppressLateWsTurnForSession === sessionSeq) {
+              if (turnComplete) {
+                this._suppressLateWsTurnForSession = 0;
+                this.liveResponseBuffer = '';
+              }
+              return;
+            }
+
+            let textChunk = '';
             for (const p of parts) {
               if (p.text) {
-                this.liveResponseBuffer += p.text;
+                textChunk += p.text;
               }
               if (p.inlineData?.data && String(p.inlineData?.mimeType || '').includes('audio')) {
                 const playable = ensurePlayableWavBase64(p.inlineData.data, p.inlineData.mimeType || 'audio/pcm;rate=24000');
@@ -15473,50 +16236,84 @@ Only report what is actually said or shown. Never invent details, quotes, timest
                 audio.play().catch(() => {});
               }
             }
-            if (parsed?.serverContent?.turnComplete && this.liveResponseBuffer.trim()) {
+
+            if (waiterIsCurrent) {
+              if (textChunk) activeWaiter.buffer += textChunk;
+              if (turnComplete) {
+                const replyText = activeWaiter.buffer.trim();
+                this.liveResponseBuffer = '';
+                if (replyText) {
+                  activeWaiter.resolve(replyText);
+                } else {
+                  this._suppressLateWsTurnForSession = sessionSeq;
+                  activeWaiter.reject(new Error('Live WebSocket returned empty response'));
+                }
+              }
+              return;
+            }
+
+            if (textChunk) {
+              this.liveResponseBuffer += textChunk;
+            }
+            if (turnComplete && this.liveResponseBuffer.trim()) {
+              if (this.closed || this.liveWs !== ws || this._liveSessionSeq !== sessionSeq) return;
               const replyText = this.liveResponseBuffer.trim();
               this.liveResponseBuffer = '';
-              const lastTurn = this.turns[this.turns.length - 1];
-              if (lastTurn && !lastTurn.a) {
-                this.turns[this.turns.length - 1] = normalizeFollowUpTurn({
-                  q: lastTurn.q,
-                  a: replyText,
-                  model: liveModel
-                });
-              } else {
-                this.turns.push(normalizeFollowUpTurn({ q: '[Live Voice]', a: replyText, model: liveModel }));
-              }
+              this.turns.push(normalizeFollowUpTurn({ q: '[Live Voice]', a: replyText, model: liveModel }));
               saveFollowUpChatHistory(this.videoId, this.turns);
+              writeCache(this.videoId, this.mode, this.source, {
+                videoId: this.videoId,
+                title: this.title,
+                gen: this.opts.gen,
+                text: this.text,
+                sources: this.sources,
+                notes: this.notes,
+                model: this.modelId,
+                usedOpts: this.opts,
+                turns: this.turns,
+                images: this.images,
+                fact: this.fact
+              }, this.getSummaryPersona());
               this.commit(true);
               this.renderBody();
             }
           } catch (_) {}
         };
         ws.onerror = () => {
+          if (this.liveWs !== ws || this._liveSessionSeq !== sessionSeq) return;
+          this._suppressLateWsTurnForSession = sessionSeq;
+          this.cancelPendingLiveTurn('Live WebSocket error before turn completion');
           this.liveSessionState = 'error';
           this.liveSessionError = 'Live WebSocket unavailable — typed Live mode ready';
-          this.renderAll();
+          if (!this.closed) this.renderAll();
         };
         ws.onclose = () => {
-          if (this.liveWs === ws) {
-            this.liveWs = null;
-            if (this.liveSessionState === 'connected') {
-              this.liveSessionState = 'idle';
-              this.renderAll();
-            }
+          if (this.liveWs !== ws) return;
+          this.liveWs = null;
+          if (this._liveSessionSeq === sessionSeq) {
+            this._suppressLateWsTurnForSession = sessionSeq;
+            this.cancelPendingLiveTurn('Live WebSocket closed before turn completion');
+          }
+          if (this.liveSessionState === 'connected') {
+            this.liveSessionState = 'idle';
+            if (!this.closed) this.renderAll();
           }
         };
       } catch (err) {
         this.liveSessionState = 'error';
         this.liveSessionError = err?.message || 'Live fallback active';
-        this.renderAll();
+        if (!this.closed) this.renderAll();
       }
     }
 
     stopLiveFollowUpSession() {
+      this._liveSessionSeq = (this._liveSessionSeq || 0) + 1;
+      this._suppressLateWsTurnForSession = 0;
+      this.cancelPendingLiveTurn('Live session stopped');
       if (this.liveWs) {
-        try { this.liveWs.close(); } catch (_) {}
+        const ws = this.liveWs;
         this.liveWs = null;
+        try { ws.close(); } catch (_) {}
       }
       if (this.liveMicStream) {
         try {
@@ -15614,7 +16411,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
     }
 
-    async executeFollowUpQuery(qText, historyTurnsOverride = null) {
+    async executeFollowUpQuery(qText, historyTurnsOverride = null, { signal = null } = {}) {
+      if (signal?.aborted) throw createAbortError('Follow-up query aborted');
       let answerText = '';
       let answerSources = [];
       let modelFellBack = false;
@@ -15637,6 +16435,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         : normalizeFollowUpTurnsList(this.turns);
 
       const runGeminiFollowUp = async (modelToTry) => {
+        if (signal?.aborted) throw createAbortError('Follow-up query aborted');
         const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
         if (!keyObj) throw new Error('No API key configured for follow-up');
 
@@ -15684,6 +16483,7 @@ ${qText}`;
             return body;
           },
           {
+            signal,
             onDrop: (item, reason) => {
               this.notes.push(`ℹ Follow-up on ${modelToTry} skipped ${item}${reason ? ` (${reason})` : ''} cleanly.`);
             }
@@ -15714,27 +16514,37 @@ ${historyTurns.slice(-3).map((t) => `Q: ${t.q}\nA: ${t.a}`).join('\n')}
 Now answer this follow-up question about the video, accurately and concisely: ${qText}`;
 
         try {
-          const res = await runYouTubeAsk(this.videoId, askFollowPrompt, { isSummary: false });
+          const res = await runYouTubeAsk(this.videoId, askFollowPrompt, { isSummary: false, signal });
           answerText = res.text;
         } catch (askErr) {
+          if (signal?.aborted || isAbortError(askErr)) {
+            throw isAbortError(askErr) ? askErr : createAbortError('Follow-up query aborted');
+          }
           const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
           if (!keyObj || !keyObj.key) throw askErr;
 
-          const available = (await checkModelsForKey(keyObj)) || [];
+          const available = (await checkModelsForKey(keyObj, false, { signal })) || [];
           const rawCandidates = buildFollowUpModelCandidates({
             selectedModel: getNextModelDown(selectedFollowModel, available),
             fallbackLadder: CONFIG.fallbackLadder,
             availableModels: available
           });
-          const coord = await coordinateWithDecisionModel('followup', rawCandidates, keyObj, {
-            fromAskFallback: true,
-            turnsCount: historyTurns.length
-          });
+          const coord = await coordinateWithDecisionModel(
+            'followup',
+            rawCandidates,
+            keyObj,
+            {
+              fromAskFallback: true,
+              turnsCount: historyTurns.length
+            },
+            { signal }
+          );
           const candidates = coord.orderedCandidates?.length ? coord.orderedCandidates : rawCandidates;
           let lastErr = askErr;
           let succeeded = false;
 
           for (const curModel of candidates) {
+            if (signal?.aborted) throw createAbortError('Follow-up query aborted');
             try {
               const gemRes = await runGeminiFollowUp(curModel);
               answerText = gemRes.textOut;
@@ -15752,6 +16562,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               succeeded = true;
               break;
             } catch (gemErr) {
+              if (signal?.aborted || isAbortError(gemErr)) {
+                throw isAbortError(gemErr) ? gemErr : createAbortError('Follow-up query aborted');
+              }
               lastErr = gemErr;
               if (gemErr?.shouldCooldownModel !== false && (gemErr?.status === 404 || gemErr?.status === 503 || gemErr?.kind === 'QUOTA_EXHAUSTED')) {
                 recordModelCooldown(curModel, gemErr);
@@ -15763,7 +16576,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         }
       } else {
         const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
-        const available = keyObj?.key ? (await checkModelsForKey(keyObj)) || [] : [];
+        const available = keyObj?.key ? (await checkModelsForKey(keyObj, false, { signal })) || [] : [];
         let baseCandidates = buildFollowUpModelCandidates({
           selectedModel: selectedFollowModel,
           fallbackLadder: CONFIG.fallbackLadder,
@@ -15774,10 +16587,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         }
         // Keep user-chosen model first, ask gemini-decision-1 to rank backup ladder
         const backupCoord = baseCandidates.length > 1
-          ? await coordinateWithDecisionModel('followup', baseCandidates.slice(1), keyObj, {
-              selectedModel: selectedFollowModel,
-              turnsCount: historyTurns.length
-            })
+          ? await coordinateWithDecisionModel(
+              'followup',
+              baseCandidates.slice(1),
+              keyObj,
+              {
+                selectedModel: selectedFollowModel,
+                turnsCount: historyTurns.length
+              },
+              { signal }
+            )
           : { orderedCandidates: [] };
         const candidates = [selectedFollowModel, ...(backupCoord.orderedCandidates?.length ? backupCoord.orderedCandidates : baseCandidates.slice(1))];
 
@@ -15786,6 +16605,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         let succeeded = false;
 
         for (const candidateModel of candidates) {
+          if (signal?.aborted) throw createAbortError('Follow-up query aborted');
           if (isModelInCooldown(candidateModel) && candidates.some((m) => m !== candidateModel && !isModelInCooldown(m))) {
             if (!firstErr) firstErr = new Error(`Model ${candidateModel} in cooldown`);
             continue;
@@ -15809,6 +16629,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             succeeded = true;
             break;
           } catch (gemErr) {
+            if (signal?.aborted || isAbortError(gemErr)) {
+              throw isAbortError(gemErr) ? gemErr : createAbortError('Follow-up query aborted');
+            }
             if (!firstErr) firstErr = gemErr;
             lastErr = gemErr;
             if (gemErr?.code === 'NO_KEY' || gemErr?.status === 401 || /api key not valid/i.test(String(gemErr?.message || ''))) {
@@ -15836,9 +16659,18 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     async sendFollowUp() {
-      if (!this.composerTa || this.busy || this.status === 'busy') return;
+      if (this.closed || !this.composerTa || this.busy || this.status === 'busy') return;
       const q = this.composerTa.value.trim();
       if (!q) return;
+
+      const opSeq = (this._followUpOpSeq = (this._followUpOpSeq || 0) + 1);
+      const jobAtStart = this.currentJob;
+      const followUpCtrl = new AbortController();
+      this._followUpAbortCtrl = followUpCtrl;
+      const isOpCurrent = () =>
+        !this.closed &&
+        this.currentJob === jobAtStart &&
+        this._followUpOpSeq === opSeq;
 
       clearDraftFollowUp(this.videoId);
       if (this.composerDraftBadge) {
@@ -15853,19 +16685,56 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       let shouldRenderAll = false;
       try {
-        if (this.followUpMode === 'live' && this.liveWs && this.liveWs.readyState === 1) {
+        let res = null;
+        let wsAttempted = false;
+        let wsFailedNote = '';
+        const liveReady = this.followUpMode === 'live' && this.liveWs && this.liveWs.readyState === 1;
+
+        if (liveReady) {
+          wsAttempted = true;
+          const liveModel = this.liveFollowUpModel || getLiveFollowUpModel() || FREE_LIVE_MODELS[0];
+          const wsRef = this.liveWs;
+          const sessionSeq = this._liveSessionSeq || 0;
           try {
-            this.liveWs.send(
-              JSON.stringify({
-                clientContent: {
-                  turns: [{ role: 'user', parts: [{ text: q }] }],
-                  turnComplete: true
-                }
-              })
-            );
-          } catch (_) {}
+            const replyText = await this.dispatchLiveWsTurn(q, {
+              liveModel,
+              opSeq,
+              jobRef: jobAtStart,
+              sessionSeq,
+              timeoutMs: Number(this.opts?.liveTurnTimeoutMs) || 45000
+            });
+            if (!isOpCurrent()) return;
+            res = {
+              answerText: replyText,
+              answerSources: [],
+              modelFellBack: false,
+              resolvedModel: liveModel,
+              fellBackFrom: ''
+            };
+          } catch (wsErr) {
+            if (!isOpCurrent() || isAbortError(wsErr)) return;
+            this._suppressLateWsTurnForSession = sessionSeq;
+            if (this.liveWs === wsRef) {
+              try { wsRef.close(); } catch (_) {}
+              this.liveWs = null;
+            }
+            if (this.liveSessionState === 'connected') {
+              this.liveSessionState = 'idle';
+            }
+            wsFailedNote = wsErr?.message || 'Live WebSocket unavailable';
+          }
         }
-        const res = await this.executeFollowUpQuery(q);
+
+        if (!res) {
+          if (!isOpCurrent()) return;
+          res = await this.executeFollowUpQuery(q, null, { signal: followUpCtrl.signal });
+          if (!isOpCurrent()) return;
+          if (wsAttempted && wsFailedNote) {
+            this.notes.push(`ℹ Live WebSocket fell back cleanly to REST (${wsFailedNote}).`);
+          }
+        }
+
+        if (!isOpCurrent()) return;
         const turnObj = normalizeFollowUpTurn({
           q,
           a: res.answerText,
@@ -15892,6 +16761,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this.commit(true);
         shouldRenderAll = Boolean(res.modelFellBack);
       } catch (err) {
+        if (!isOpCurrent() || isAbortError(err)) return;
         const selectedM = (this.composerModelSelect && this.composerModelSelect.value) || this.followUpModel || CONFIG.defaultModel;
         const msg = err?.friendlyMessage || err?.message || 'Unknown error';
         this.lastFollowUpError = { message: msg, kind: err?.kind || 'UNKNOWN', failedModel: selectedM };
@@ -15906,10 +16776,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         }
         shouldRenderAll = true;
       } finally {
-        this.busy = false;
-        this.status = 'done';
+        if (this._followUpAbortCtrl === followUpCtrl) {
+          this._followUpAbortCtrl = null;
+        }
+        if (isOpCurrent()) {
+          this.busy = false;
+          this.status = 'done';
+        }
       }
 
+      if (!isOpCurrent()) return;
       if (shouldRenderAll) {
         this.renderAll();
       } else {
@@ -15918,11 +16794,20 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     async regenerateFollowUpTurn(turnIdx, overrideQuestion = null) {
-      if (this.busy || this.status === 'busy') return;
+      if (this.closed || this.busy || this.status === 'busy') return;
       if (!Array.isArray(this.turns) || turnIdx < 0 || turnIdx >= this.turns.length) return;
       const existing = normalizeFollowUpTurn(this.turns[turnIdx]);
       const targetQ = String(overrideQuestion !== null ? overrideQuestion : existing.q).trim();
       if (!targetQ) return;
+
+      const opSeq = (this._followUpOpSeq = (this._followUpOpSeq || 0) + 1);
+      const jobAtStart = this.currentJob;
+      const followUpCtrl = new AbortController();
+      this._followUpAbortCtrl = followUpCtrl;
+      const isOpCurrent = () =>
+        !this.closed &&
+        this.currentJob === jobAtStart &&
+        this._followUpOpSeq === opSeq;
 
       this.editingTurnIdx = -1;
       this.lastFollowUpError = null;
@@ -15933,7 +16818,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       let shouldRenderAll = false;
       try {
         const priorTurns = normalizeFollowUpTurnsList(this.turns.slice(0, turnIdx));
-        const res = await this.executeFollowUpQuery(targetQ, priorTurns);
+        const res = await this.executeFollowUpQuery(targetQ, priorTurns, { signal: followUpCtrl.signal });
+        if (!isOpCurrent()) return;
         const updated = appendFollowUpTurnVersion(existing, {
           question: targetQ,
           answer: res.answerText,
@@ -15961,6 +16847,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this.commit(true);
         shouldRenderAll = Boolean(res.modelFellBack);
       } catch (err) {
+        if (!isOpCurrent() || isAbortError(err)) return;
         const selectedM = (this.composerModelSelect && this.composerModelSelect.value) || this.followUpModel || CONFIG.defaultModel;
         const msg = err?.friendlyMessage || err?.message || 'Unknown error';
         this.lastFollowUpError = { message: msg, kind: err?.kind || 'UNKNOWN', failedModel: selectedM };
@@ -15973,10 +16860,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         saveFollowUpChatHistory(this.videoId, this.turns);
         shouldRenderAll = true;
       } finally {
-        this.busy = false;
-        this.status = 'done';
+        if (this._followUpAbortCtrl === followUpCtrl) {
+          this._followUpAbortCtrl = null;
+        }
+        if (isOpCurrent()) {
+          this.busy = false;
+          this.status = 'done';
+        }
       }
 
+      if (!isOpCurrent()) return;
       if (shouldRenderAll) {
         this.renderAll();
       } else {
@@ -16030,7 +16923,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     async translateCurrentContent(targetLang = null) {
-      if (!this.text || this.translating) return;
+      if (this.closed || !this.text || this.translating) return;
       const lang = String(targetLang || this.translateTargetLang || getTranslateTargetLang() || 'Spanish').trim();
       this.translateTargetLang = setTranslateTargetLang(lang);
       this.translating = true;
@@ -16043,6 +16936,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           keyObj,
           isTranscript: this.mode === 'transcript'
         });
+        if (this.closed) return;
         this.translatedText = res.text;
         this.translatedLang = lang;
         this.translationActive = true;
@@ -16050,11 +16944,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         const noteMsg = `Translated ${this.mode === 'transcript' ? 'transcript' : 'summary'} to ${lang} (${res.model}).`;
         if (!this.notes.includes(noteMsg)) this.notes.push(noteMsg);
       } catch (err) {
+        if (this.closed) return;
         this.translateError = err?.friendlyMessage || err?.message || 'Translation failed';
       } finally {
         this.translating = false;
       }
-      this.renderBody();
+      if (!this.closed) this.renderBody();
     }
 
     stepTurnVersion(turnIdx, delta) {
@@ -17314,7 +18209,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       announceLive(`Podcast Part 1 ready (${hosts.length} hosts)`);
 
       if (totalParts > 1) {
-        this.continuePodcastGeneration(sections, hosts, genToken);
+        Promise.resolve(this.continuePodcastGeneration(sections, hosts, genToken)).catch((err) =>
+          logAsyncUiError('continuePodcastGeneration', err)
+        );
       }
     }
 
@@ -21511,7 +22408,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         win.mode === 'summary' &&
         !win.fact
       ) {
-        win.runFactCheck();
+        Promise.resolve(win.runFactCheck()).catch((err) => logAsyncUiError('win.runFactCheck(openForVideo)', err));
       }
       return win;
     }
@@ -22874,7 +23771,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             });
             if (lateDecision.shouldAutoFetchAi) {
               card._ytaisAutoFetchStarted = true;
-              applyAiTitleToCard(card, false);
+              Promise.resolve(applyAiTitleToCard(card, false)).catch((err) =>
+                logAsyncUiError('applyAiTitleToCard(syncDeArrow)', err)
+              );
             }
           }
         } else if (
@@ -23304,7 +24203,11 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
               e.preventDefault();
               e.stopPropagation();
               if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-              await toggleCardTitle(card, true);
+              try {
+                await toggleCardTitle(card, true);
+              } catch (err) {
+                logAsyncUiError('toggleCardTitle(music)', err);
+              }
             }
           },
           iconMusic(14)
@@ -23387,7 +24290,11 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             e.preventDefault();
             e.stopPropagation();
             if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-            toggleCardTitle(card);
+            try {
+              await toggleCardTitle(card);
+            } catch (err) {
+              logAsyncUiError('toggleCardTitle', err);
+            }
           }
         }
       );
@@ -23428,7 +24335,11 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             e.preventDefault();
             e.stopPropagation();
             if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-            await regenerateCardTitle(card);
+            try {
+              await regenerateCardTitle(card);
+            } catch (err) {
+              logAsyncUiError('regenerateCardTitle', err);
+            }
           }
         },
         iconRefresh(12)
@@ -23471,7 +24382,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
       if (fetchGate.action === 'fetch_now') {
         card._ytaisAutoFetchStarted = true;
-        applyAiTitleToCard(card, false, scanContext);
+        Promise.resolve(applyAiTitleToCard(card, false, scanContext)).catch((err) =>
+          logAsyncUiError('applyAiTitleToCard(processFeedCard)', err)
+        );
       } else if (fetchGate.action === 'defer_until_load') {
         deferredLoadCards.add(card);
         schedulePageLoadSettle();
@@ -23721,15 +24634,18 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       if (switchBtn) switchBtn.classList.add('loading');
       if (regenBtn) regenBtn.classList.add('loading');
       if (musicIcon) musicIcon.classList.add('loading');
-      aiTitle = await generateAlternativeTitle(videoId, card._originalTitle || getTitleCleanText(titleEl), {
-        cardEl: card,
-        isAiGenerated: isAiTagged,
-        bypassCache,
-        variantIndex
-      });
-      if (switchBtn) switchBtn.classList.remove('loading');
-      if (regenBtn) regenBtn.classList.remove('loading');
-      if (musicIcon) musicIcon.classList.remove('loading');
+      try {
+        aiTitle = await generateAlternativeTitle(videoId, card._originalTitle || getTitleCleanText(titleEl), {
+          cardEl: card,
+          isAiGenerated: isAiTagged,
+          bypassCache,
+          variantIndex
+        });
+      } finally {
+        if (switchBtn) switchBtn.classList.remove('loading');
+        if (regenBtn) regenBtn.classList.remove('loading');
+        if (musicIcon) musicIcon.classList.remove('loading');
+      }
     }
 
     if (!forceManual) {
@@ -23802,13 +24718,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         musicIcon.title = 'Music video (exempt from title replacement) — Showing AI summary title (Click to revert)';
       }
 
-      applyPairedAiThumbnailForCard(
-        card,
-        videoId,
-        card._originalTitle || baseTitle,
-        aiTitle,
-        regenOptions
-      );
+      Promise.resolve(
+        applyPairedAiThumbnailForCard(
+          card,
+          videoId,
+          card._originalTitle || baseTitle,
+          aiTitle,
+          regenOptions
+        )
+      ).catch((err) => logAsyncUiError('applyPairedAiThumbnailForCard', err));
     } else {
       const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
       const fallbackMode = isDeArrow ? 'dearrow' : 'original';
@@ -23916,7 +24834,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       card._userManualOriginal = false;
       if (decision.shouldAutoFetchAi) {
         if (card._currentTitleMode !== 'ai') {
-          applyAiTitleToCard(card, false, scanContext);
+          Promise.resolve(applyAiTitleToCard(card, false, scanContext)).catch((err) =>
+            logAsyncUiError('applyAiTitleToCard(refreshAll)', err)
+          );
         }
       } else {
         if (card._currentTitleMode === 'ai') {
@@ -23949,7 +24869,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         watchTitleScope._userManualOriginal = false;
         if (wDecision.shouldAutoFetchAi) {
           if (watchTitleScope._currentTitleMode !== 'ai') {
-            applyAiTitleToWatchPage(watchTitleScope, false);
+            Promise.resolve(applyAiTitleToWatchPage(watchTitleScope, false)).catch((err) =>
+              logAsyncUiError('applyAiTitleToWatchPage(refreshAll)', err)
+            );
           }
         } else if (watchTitleScope._currentTitleMode === 'ai') {
           revertWatchPageToNonAiTitle(watchTitleScope);
@@ -24037,7 +24959,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       };
       if (inView) {
         card._ytaisAutoFetchStarted = true;
-        applyAiTitleToCard(card, false, scanCtx);
+        Promise.resolve(applyAiTitleToCard(card, false, scanCtx)).catch((err) =>
+          logAsyncUiError('applyAiTitleToCard(flushDeferred)', err)
+        );
       } else {
         observeCardVisibility(card, scanCtx);
       }
@@ -24070,13 +24994,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       if (c._currentTitleMode === 'ai' || c._aiTitle) continue;
       if (!isCardNearViewport(c, 250)) continue;
       c._ytaisAutoFetchStarted = true;
-      applyAiTitleToCard(c, false, {
-        altTitlesEnabled: altEnabled,
-        altTitleMode,
-        channelRules,
-        fromBackgroundScan: true,
-        isIntersectingViewport: true
-      });
+      Promise.resolve(
+        applyAiTitleToCard(c, false, {
+          altTitlesEnabled: altEnabled,
+          altTitleMode,
+          channelRules,
+          fromBackgroundScan: true,
+          isIntersectingViewport: true
+        })
+      ).catch((err) => logAsyncUiError('applyAiTitleToCard(visibleSweep)', err));
     }
   }
 
@@ -24126,7 +25052,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
           }
           if (scanCtx.altTitlesEnabled) {
             card._ytaisAutoFetchStarted = true;
-            applyAiTitleToCard(card, false, scanCtx);
+            Promise.resolve(applyAiTitleToCard(card, false, scanCtx)).catch((err) =>
+              logAsyncUiError('applyAiTitleToCard(intersectionObserver)', err)
+            );
           }
         }
       },
@@ -24154,7 +25082,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       };
       if (ctx.altTitlesEnabled) {
         card._ytaisAutoFetchStarted = true;
-        applyAiTitleToCard(card, false, ctx);
+        Promise.resolve(applyAiTitleToCard(card, false, ctx)).catch((err) =>
+          logAsyncUiError('applyAiTitleToCard(noIntersectionObserver)', err)
+        );
       }
       return;
     }
@@ -29645,6 +30575,26 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     restoreOriginalThumbnailOnWatchPage,
     applyPairedAiThumbnailForWatchPage,
     heatmapCache,
-    frameSelectionCache
+    frameSelectionCache,
+    produce,
+    runPolicy,
+    generateAiImages,
+    callGeminiRaw,
+    callGeminiWithDrops,
+    callDecisionsRaw,
+    callInteractionsRaw,
+    checkModelsForKey,
+    fetchWithTimeout,
+    fetchTranscriptRouteA,
+    fetchTranscriptRouteB,
+    getTranscriptText,
+    delayWithAbort,
+    runYouTubeAsk,
+    coordinateVisualsForSummary,
+    SummaryWindow,
+    applyAiTitleToWatchPage,
+    applyAiTitleToCard,
+    isAbortError,
+    createAbortError
   };
 })();

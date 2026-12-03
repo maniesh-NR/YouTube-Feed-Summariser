@@ -206,8 +206,10 @@
       data: opts.data ? (typeof opts.data === 'string' ? opts.data : JSON.stringify(opts.data)) : null
     });
 
+    let aborted = false;
     const delay = url.includes(':generateContent') ? 120 : 15;
-    setTimeout(() => {
+    const timerId = setTimeout(() => {
+      if (aborted) return;
       // 1. Models List
       if (url.includes('/models?')) {
         if (window.__failModels) {
@@ -766,6 +768,20 @@ Yes, highly informative for engineers and investors looking past hype into real 
       // Default fallback
       opts.onload({ status: 200, responseText: '{}' });
     }, delay);
+    return {
+      abort: function () {
+        if (aborted) return;
+        aborted = true;
+        clearTimeout(timerId);
+        window.__recorded_gm_aborts = window.__recorded_gm_aborts || [];
+        window.__recorded_gm_aborts.push({ url, method, abortedAt: Date.now() });
+        if (typeof opts.onabort === 'function') {
+          try {
+            opts.onabort();
+          } catch (_) {}
+        }
+      }
+    };
   };
 
   // --- REAL AJAYYY/DEARROW DOM SIMULATOR FOR E2E TESTS ---

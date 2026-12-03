@@ -317,7 +317,7 @@
     },
     "stage-5-offline-export-bundle": {
       "stageId": "stage-5-offline-export-bundle",
-      "evaluatedAt": "2026-12-02T13:33:48.898Z",
+      "evaluatedAt": "2026-12-03T10:51:47.271Z",
       "verificationMode": "full",
       "fullyVerified": true,
       "consensusReached": true,
@@ -365,28 +365,28 @@
         "syntax": {
           "ok": true,
           "skipped": false,
-          "durationMs": 109
+          "durationMs": 166
         },
         "unit": {
           "ok": true,
           "skipped": false,
-          "durationMs": 2540,
-          "summary": "passed (68/68)"
+          "durationMs": 4970,
+          "summary": "passed (83/83)"
         },
         "lint": {
           "ok": true,
           "skipped": false,
-          "durationMs": 2630
+          "durationMs": 2377
         },
         "build": {
           "ok": true,
           "skipped": false,
-          "durationMs": 1981
+          "durationMs": 1676
         },
         "e2e": {
           "ok": true,
           "skipped": false,
-          "durationMs": 174564,
+          "durationMs": 155615,
           "summary": "passed (1088/1088 across 5 suites)"
         }
       }
