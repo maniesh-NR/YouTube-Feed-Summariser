@@ -4167,8 +4167,41 @@ function loadUserscriptVmHarness(overrides: {
       className: '',
       href: '',
       title: '',
-      textContent: '',
-      innerText: '',
+      get textContent(): string {
+        return this.childNodes.map((c: any) => String(c?.nodeValue ?? c?.textContent ?? '')).join('');
+      },
+      set textContent(v: any) {
+        const str = v === null || v === undefined ? '' : String(v);
+        this.children = [];
+        if (!str) {
+          this.childNodes = [];
+          return;
+        }
+        let val = str;
+        const textNode = {
+          nodeType: 3,
+          parentNode: this,
+          get nodeValue() {
+            return val;
+          },
+          set nodeValue(next: any) {
+            val = next === null || next === undefined ? '' : String(next);
+          },
+          get textContent() {
+            return val;
+          },
+          set textContent(next: any) {
+            val = next === null || next === undefined ? '' : String(next);
+          }
+        };
+        this.childNodes = [textNode];
+      },
+      get innerText(): string {
+        return this.textContent;
+      },
+      set innerText(v: any) {
+        this.textContent = v;
+      },
       value: '',
       checked: false,
       disabled: false,
@@ -4451,29 +4484,37 @@ function loadUserscriptVmHarness(overrides: {
         const node = makeStub(t);
         if (String(t).toLowerCase() === 'iframe') {
           const innerDoc = createDocumentStub();
-          const winListeners = new Map<string, Set<(ev: any) => void>>();
+          const winListeners = new Map<string, Set<{ fn: (ev: any) => void; once: boolean }>>();
           const innerWin: any = {
             document: innerDoc,
             focus: () => {},
             print: () => {},
-            addEventListener: (type: string, fn: (ev: any) => void) => {
+            addEventListener: (type: string, fn: (ev: any) => void, opts?: any) => {
+              if (!type || typeof fn !== 'function') return;
               let set = winListeners.get(type);
               if (!set) {
                 set = new Set();
                 winListeners.set(type, set);
               }
-              set.add(fn);
+              set.add({ fn, once: Boolean(opts && typeof opts === 'object' ? opts.once : opts) });
             },
             removeEventListener: (type: string, fn: (ev: any) => void) => {
-              winListeners.get(type)?.delete(fn);
+              const set = winListeners.get(type);
+              if (!set) return;
+              for (const entry of Array.from(set)) {
+                if (entry.fn === fn) set.delete(entry);
+              }
             },
             dispatchEvent: (ev: any) => {
               const type = typeof ev === 'string' ? ev : ev?.type;
-              for (const fn of Array.from(winListeners.get(type) || [])) {
-                fn.call(innerWin, typeof ev === 'string' ? { type: ev } : ev);
+              const set = winListeners.get(type);
+              for (const entry of Array.from(set || [])) {
+                if (entry.once) set?.delete(entry);
+                entry.fn.call(innerWin, typeof ev === 'string' ? { type: ev } : ev);
               }
               return true;
-            }
+            },
+            _getListenerCount: (type: string) => winListeners.get(type)?.size || 0
           };
           node.contentDocument = innerDoc;
           node.contentWindow = innerWin;
@@ -4481,7 +4522,24 @@ function loadUserscriptVmHarness(overrides: {
         return node;
       },
       createElementNS: (_: string, t: string) => makeStub(t),
-      createTextNode: (t: string) => ({ nodeType: 3, textContent: String(t), nodeValue: String(t) }),
+      createTextNode: (t: string) => {
+        let val = String(t);
+        return {
+          nodeType: 3,
+          get nodeValue() {
+            return val;
+          },
+          set nodeValue(next: any) {
+            val = next === null || next === undefined ? '' : String(next);
+          },
+          get textContent() {
+            return val;
+          },
+          set textContent(next: any) {
+            val = next === null || next === undefined ? '' : String(next);
+          }
+        };
+      },
       getElementById: (id: string) => findFirst(subDocEl, `#${id}`),
       querySelector: (s: string) => findFirst(subDocEl, s),
       querySelectorAll: (s: string) => findAll(subDocEl, s),
@@ -4541,6 +4599,11 @@ function loadUserscriptVmHarness(overrides: {
     }
   };
 
+  const pendingTimeouts = new Map<
+    any,
+    { handle: any; ms: number; fn: (...a: any[]) => void; args: any[]; trigger: () => void }
+  >();
+
   const ctx: any = {
     window: win,
     self: win,
@@ -4551,11 +4614,32 @@ function loadUserscriptVmHarness(overrides: {
     localStorage: win.localStorage,
     console: ctxConsole,
     setTimeout: (fn: (...a: any[]) => void, ms?: number, ...args: any[]) => {
-      const h = setTimeout(fn, ms, ...args);
-      if (Number(ms) >= 5000) h?.unref?.();
-      return h;
+      const delayMs = Number(ms) || 0;
+      let handle: any = null;
+      const run = () => {
+        pendingTimeouts.delete(handle);
+        fn(...args);
+      };
+      handle = setTimeout(run, ms);
+      if (delayMs >= 5000) handle?.unref?.();
+      pendingTimeouts.set(handle, {
+        handle,
+        ms: delayMs,
+        fn,
+        args,
+        trigger: () => {
+          if (!pendingTimeouts.has(handle)) return;
+          clearTimeout(handle);
+          pendingTimeouts.delete(handle);
+          fn(...args);
+        }
+      });
+      return handle;
     },
-    clearTimeout,
+    clearTimeout: (handle: any) => {
+      pendingTimeouts.delete(handle);
+      clearTimeout(handle);
+    },
     setInterval: (fn: (...a: any[]) => void, ms?: number, ...args: any[]) => {
       const h = setInterval(fn, ms, ...args);
       h?.unref?.();
@@ -4638,7 +4722,8 @@ function loadUserscriptVmHarness(overrides: {
     gmStore,
     gmSetCalls,
     consoleWarns,
-    makeStub
+    makeStub,
+    getPendingTimeouts: () => Array.from(pendingTimeouts.values())
   };
 }
 
@@ -5811,9 +5896,9 @@ test('83. F-04: close() and startJob() mid-follow-up cancel WS/REST turns and bl
   winB.close();
 });
 
-test('84. F-05: exportAsPdf builds printable document via safe DOM nodes without HTML string sinks and cleans up iframe on afterprint or print failure', async () => {
+test('84. F-05: exportAsPdf builds printable document via safe DOM nodes without HTML string sinks and handles afterprint, late afterprint, bounded fallback, print() error, and idempotent cleanup', async () => {
   const vmEnv = loadUserscriptVmHarness();
-  const { u, doc } = vmEnv;
+  const { u, doc, getPendingTimeouts } = vmEnv;
 
   const createdIframes: any[] = [];
   const sinkCalls: string[] = [];
@@ -5857,36 +5942,76 @@ test('84. F-05: exportAsPdf builds printable document via safe DOM nodes without
     mode: 'summary',
     source: 'video',
     text: '## Heading <script>bad()</script>\n- Item <img src=x>\nBody <svg onload=alert(1)> text.',
+    fact: { text: 'Verified claim <script>factXss()</script> <img src=x onerror=1>' },
     turns: [{ q: 'Question <script>q()</script>', a: 'Answer <img src=x>' }],
     showTtsFeedback: () => {}
   };
 
+  const getNewTimersSince = (baselineHandles: Set<any>) =>
+    getPendingTimeouts().filter(
+      (t) => !baselineHandles.has(t.handle) && (t.ms === 250 || t.ms >= 4000 || t.fn?.name === 'cleanupPrintIframe')
+    );
+
+  // 1) Print succeeds -> afterprint arrives late -> idempotent cleanup, 0 timers/listeners/iframes
+  const baseline1 = new Set(getPendingTimeouts().map((t) => t.handle));
   u.exportAsPdf(winStub);
   assert.equal(createdIframes.length, 1);
   const iframe1 = createdIframes[0];
   const innerDoc1 = iframe1.contentDocument;
 
   assert.equal(sinkCalls.length, 0, 'exportAsPdf must not call doc.open/write/writeln/close');
-  assert.equal(innerDoc1.querySelectorAll('script').length, 0, 'Malicious title/body must not spawn script tags');
-  assert.equal(innerDoc1.querySelectorAll('img').length, 0, 'Malicious title/body must not spawn img tags');
+  assert.equal(innerDoc1.querySelectorAll('script').length, 0, 'Malicious title/body/fact/QA must not spawn script tags');
+  assert.equal(innerDoc1.querySelectorAll('img').length, 0, 'Malicious title/body/fact/QA must not spawn img tags');
+  assert.equal(innerDoc1.querySelectorAll('svg').length, 0, 'Malicious body must not spawn svg tags');
   const titleNode = innerDoc1.head.querySelector('title');
   assert.equal(titleNode?.textContent, payload, 'Title text must be preserved literally via textContent');
   const h1Node = innerDoc1.body.querySelector('h1');
   assert.equal(h1Node?.textContent, payload, 'H1 heading must be preserved literally via textContent');
   const linkNode = innerDoc1.body.querySelector('a');
   assert.ok(linkNode?.textContent.includes('watch?v=vid%26xss%3D1'), 'videoId query component must be URI-encoded');
+  assert.ok(innerDoc1.body.querySelector('.fact-section')?.textContent?.includes('<script>factXss()</script>'));
+  assert.ok(innerDoc1.body.querySelector('.qa-item')?.textContent?.includes('<script>q()</script>'));
 
-  // Wait for 250ms print timeout
+  // Wait past 250ms print timer; returning from print() does NOT remove iframe immediately
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(printCalls.length, 1, 'print() must be invoked once ready');
-  assert.equal(iframe1.isConnected, true, 'Iframe waits for afterprint/fallback before removal after print starts');
+  assert.equal(iframe1.isConnected, true, 'Returning from print() must keep iframe connected until afterprint or fallback');
+  assert.equal(iframe1.contentWindow._getListenerCount('afterprint'), 1);
+  const fallbackTimers1 = getNewTimersSince(baseline1).filter((t) => t.ms >= 30000);
+  assert.equal(fallbackTimers1.length, 1, 'Bounded fallback cleanup timer (>=30s) must be scheduled without premature 4s teardown');
+  assert.equal(fallbackTimers1[0].ms, 60000);
 
-  // Firing afterprint removes iframe and detaches listener immediately
+  // Late afterprint (e.g. after user finishes OS print dialog) cleans up cleanly & cancels fallback timer
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(iframe1.isConnected, true, 'Iframe must survive well past initial print return while awaiting late afterprint');
   iframe1.contentWindow.dispatchEvent('afterprint');
-  assert.equal(iframe1.isConnected, false, 'afterprint event must immediately remove print iframe');
-  assert.ok(removedListeners.includes('afterprint'), 'cleanup must remove afterprint listener');
+  assert.equal(iframe1.isConnected, false, 'Late afterprint event must immediately remove print iframe');
+  assert.equal(doc.body.querySelectorAll('iframe').length, 0);
+  assert.equal(iframe1.contentWindow._getListenerCount('afterprint'), 0, 'All afterprint listeners must be cleared');
+  assert.equal(getNewTimersSince(baseline1).length, 0, 'All PDF timers must be cleared after afterprint');
+  assert.ok(removedListeners.includes('afterprint'));
 
-  // Verify print() throwing cleans up iframe cleanly
+  // Idempotent repeat cleanup / duplicate afterprint must not throw or leave artifacts
+  iframe1.contentWindow.dispatchEvent('afterprint');
+  assert.equal(doc.body.querySelectorAll('iframe').length, 0);
+  assert.equal(getNewTimersSince(baseline1).length, 0);
+
+  // 2) afterprint never arrives -> bounded 60,000ms fallback removes iframe and detaches afterprint listener
+  const baseline2 = new Set(getPendingTimeouts().map((t) => t.handle));
+  u.exportAsPdf(winStub);
+  const iframeNoAfter = createdIframes[1];
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(iframeNoAfter.isConnected, true);
+  assert.equal(iframeNoAfter.contentWindow._getListenerCount('afterprint'), 1);
+  const fallbackTimerNoAfter = getNewTimersSince(baseline2).find((t) => t.ms === 60000);
+  assert.ok(fallbackTimerNoAfter, 'Fallback timer must exist when afterprint never fires');
+  fallbackTimerNoAfter!.trigger();
+  assert.equal(iframeNoAfter.isConnected, false, 'Bounded fallback timer must remove iframe when afterprint never arrives');
+  assert.equal(iframeNoAfter.contentWindow._getListenerCount('afterprint'), 0, 'Fallback cleanup must detach afterprint listener');
+  assert.equal(doc.body.querySelectorAll('iframe').length, 0);
+  assert.equal(getNewTimersSince(baseline2).length, 0, 'No pending PDF timers should remain after fallback cleanup');
+
+  // 3) print() throwing immediately cleans up iframe, clears timers, and detaches listeners
   const origPrintDoc = doc.createElement;
   let printAttempted = false;
   doc.createElement = (tag: string) => {
@@ -5899,15 +6024,37 @@ test('84. F-05: exportAsPdf builds printable document via safe DOM nodes without
     }
     return el;
   };
+  const baseline3 = new Set(getPendingTimeouts().map((t) => t.handle));
   u.exportAsPdf(winStub);
-  const iframe2 = createdIframes[1];
+  const iframeErr = createdIframes[2];
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(printAttempted, true);
-  assert.equal(iframe2.isConnected, false, 'Iframe must be removed immediately when print() throws');
+  assert.equal(iframeErr.isConnected, false, 'Iframe must be removed immediately when print() throws');
+  assert.equal(iframeErr.contentWindow._getListenerCount('afterprint'), 0);
+  assert.equal(doc.body.querySelectorAll('iframe').length, 0);
+  assert.equal(getNewTimersSince(baseline3).length, 0);
+
+  // 4) Simulator src/App.tsx handleExportPdf parity check
+  const appPath = path.resolve(process.cwd(), 'src/App.tsx');
+  const appSrc = fs.readFileSync(appPath, 'utf8');
+  assert.match(appSrc, /const handleExportPdf =/);
+  assert.match(appSrc, /contentWin\.addEventListener\('afterprint', cleanupIframe, \{ once: true \}\)/);
+  assert.match(appSrc, /setTimeout\(cleanupIframe, 60000\)/);
+  assert.equal(/\bdoc\.(?:open|write|writeln|close)\s*\(/.test(appSrc), false);
 });
 
-test('85. F-01: Decision coordinator classifies transient vs permanent failures and recovers without session latch', async () => {
-  let behavior: '503' | '429' | 'network' | 'timeout' | 'bad_json' | '401' | '403' | '404' | 'ok' = '503';
+test('85. F-01: Decision coordinator classifies model-specific vs unrelated 404, auth/403/429/5xx/network/timeout/malformed JSON, and recovers cleanly', async () => {
+  let behavior:
+    | '503'
+    | '429'
+    | 'network'
+    | 'timeout'
+    | 'bad_json'
+    | 'endpoint_404'
+    | '401'
+    | '403'
+    | 'model_404'
+    | 'ok' = '503';
   let decisionHits = 0;
 
   const vmEnv = loadUserscriptVmHarness({
@@ -5930,12 +6077,22 @@ test('85. F-01: Decision coordinator classifies transient vs permanent failures 
             opts.ontimeout?.();
           } else if (behavior === 'bad_json') {
             opts.onload?.({ status: 200, responseText: 'not-valid-json' });
+          } else if (behavior === 'endpoint_404') {
+            opts.onload?.({
+              status: 404,
+              responseText: JSON.stringify({ error: { message: 'The requested URL /v1beta/decisions was not found on this server.' } })
+            });
           } else if (behavior === '401') {
-            opts.onload?.({ status: 401, responseText: JSON.stringify({ error: { message: 'API key not valid' } }) });
+            opts.onload?.({ status: 401, responseText: JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.' } }) });
           } else if (behavior === '403') {
             opts.onload?.({ status: 403, responseText: JSON.stringify({ error: { message: 'Permission denied' } }) });
-          } else if (behavior === '404') {
-            opts.onload?.({ status: 404, responseText: JSON.stringify({ error: { message: 'Model not found' } }) });
+          } else if (behavior === 'model_404') {
+            opts.onload?.({
+              status: 404,
+              responseText: JSON.stringify({
+                error: { message: 'models/gemini-decision-1 is not found for API version v1beta, or is not supported for decisions' }
+              })
+            });
           } else {
             opts.onload?.({
               status: 200,
@@ -5952,19 +6109,43 @@ test('85. F-01: Decision coordinator classifies transient vs permanent failures 
 
   const { u } = vmEnv;
 
-  // Verify direct failure classifier
+  // Direct failure classifier checks across realistic formats
+  assert.deepEqual(
+    {
+      p: u.classifyDecisionCoordinatorError({ status: 404, message: 'models/gemini-decision-1 is not found for API version v1beta, or is not supported for decisions' }).permanent,
+      k: u.classifyDecisionCoordinatorError({ status: 404, message: 'models/gemini-decision-1 is not found for API version v1beta, or is not supported for decisions' }).kind
+    },
+    { p: true, k: 'UNSUPPORTED_MODEL' }
+  );
+  assert.deepEqual(
+    {
+      p: u.classifyDecisionCoordinatorError({ status: 404, message: 'Model not found' }).permanent,
+      k: u.classifyDecisionCoordinatorError({ status: 404, message: 'Model not found' }).kind
+    },
+    { p: true, k: 'UNSUPPORTED_MODEL' }
+  );
+  assert.deepEqual(
+    {
+      p: u.classifyDecisionCoordinatorError({ status: 404, message: 'The requested URL /v1beta/decisions was not found on this server.' }).permanent,
+      k: u.classifyDecisionCoordinatorError({ status: 404, message: 'The requested URL /v1beta/decisions was not found on this server.' }).kind
+    },
+    { p: false, k: 'HTTP_404_TRANSIENT' }
+  );
+  assert.equal(u.classifyDecisionCoordinatorError({ status: 404, message: 'Not found' }).permanent, false);
+  assert.equal(u.classifyDecisionCoordinatorError({ status: 404, message: '' }).permanent, false);
   assert.equal(u.classifyDecisionCoordinatorError({ status: 401, message: 'Unauthorized' }).permanent, true);
+  assert.equal(u.classifyDecisionCoordinatorError({ message: 'API key not valid' }).permanent, true);
   assert.equal(u.classifyDecisionCoordinatorError({ status: 403, message: 'Permission denied' }).permanent, true);
-  assert.equal(u.classifyDecisionCoordinatorError({ status: 404, message: 'Not found' }).permanent, true);
   assert.equal(u.classifyDecisionCoordinatorError({ code: 'NO_KEY', message: 'Missing key' }).permanent, true);
   assert.equal(u.classifyDecisionCoordinatorError({ status: 429, message: 'Rate limited' }).permanent, false);
   assert.equal(u.classifyDecisionCoordinatorError({ status: 503, message: 'Unavailable' }).permanent, false);
   assert.equal(u.classifyDecisionCoordinatorError(new Error('Gemini network error: reset')).permanent, false);
   assert.equal(u.classifyDecisionCoordinatorError(new Error('Gemini request timed out')).permanent, false);
   assert.equal(u.classifyDecisionCoordinatorError(new Error('Invalid JSON from Decisions API')).permanent, false);
+  assert.equal(u.classifyDecisionCoordinatorError(new Error('Unexpected unclassified error')).permanent, false);
 
-  // Transient errors recover automatically on next call
-  for (const transientCase of ['503', '429', 'network', 'timeout', 'bad_json'] as const) {
+  // Transient errors (including unrelated endpoint 404) recover automatically on next call
+  for (const transientCase of ['503', '429', 'network', 'timeout', 'bad_json', 'endpoint_404'] as const) {
     behavior = transientCase;
     const resFail = await u.coordinateWithDecisionModel(
       'route_test',
@@ -5972,6 +6153,7 @@ test('85. F-01: Decision coordinator classifies transient vs permanent failures 
       { key: 'AIzaTestKey' }
     );
     assert.equal(resFail.revertedToLadder, true);
+    assert.equal(resFail.transientFailure, true);
     assert.equal(u.getDecisionCoordinatorSessionStatus().unavailableForSession, false, `${transientCase} must not permanently latch session`);
   }
 
@@ -5985,9 +6167,10 @@ test('85. F-01: Decision coordinator classifies transient vs permanent failures 
   assert.equal(decisionHits, hitsBeforeRecover + 1, 'Coordinator must re-attempt call after transient failures');
   assert.equal(resRecover.usedCoordinator, true);
   assert.equal(resRecover.chosenModel, 'gemini-3.5-flash-lite');
+  assert.equal(u.getDecisionCoordinatorSessionStatus().consecutiveTransientFailures, 0);
 
   // Permanent failures disable session until resetDecisionCoordinatorSession()
-  for (const permCase of ['401', '403', '404'] as const) {
+  for (const permCase of ['401', '403', 'model_404'] as const) {
     u.resetDecisionCoordinatorSession();
     behavior = permCase;
     const resPerm = await u.coordinateWithDecisionModel(
@@ -5996,6 +6179,7 @@ test('85. F-01: Decision coordinator classifies transient vs permanent failures 
       { key: 'AIzaTestKey' }
     );
     assert.equal(resPerm.revertedToLadder, true);
+    assert.equal(resPerm.transientFailure, false);
     assert.equal(u.getDecisionCoordinatorSessionStatus().unavailableForSession, true, `${permCase} must disable coordinator for session`);
 
     const skippedHits = decisionHits;
@@ -6143,7 +6327,7 @@ test('87. F-01: resetDecisionCoordinatorSession invalidates fallback caches whil
               })
             });
           } else {
-            opts.onload?.({ status: decisionStatus, responseText: JSON.stringify({ error: { message: 'Err' } }) });
+            opts.onload?.({ status: decisionStatus, responseText: JSON.stringify({ error: { message: 'Model models/gemini-decision-1 not found for decisions' } }) });
           }
         }, 5);
         return { abort: () => clearTimeout(t) };
@@ -6174,7 +6358,7 @@ test('87. F-01: resetDecisionCoordinatorSession invalidates fallback caches whil
   assert.equal(daGood.usedCoordinator, true);
   assert.equal(thumbGood.usedCoordinator, true);
 
-  // Trigger permanent 404 and cache fallback entries
+  // Trigger permanent model-specific 404 and cache fallback entries
   decisionStatus = 404;
   await u.compareDeArrowWithDecisionModel('Orig Drop', 'DA Drop', { key: 'AIzaTestKey' });
   await u.selectBestThumbnailFrame('vid_drop', 'Orig', 'AI', { durationSeconds: 120 });
@@ -6195,7 +6379,7 @@ test('87. F-01: resetDecisionCoordinatorSession invalidates fallback caches whil
   }
   assert.ok(pendingDecisionResolve);
   u.resetDecisionCoordinatorSession();
-  pendingDecisionResolve!({ status: 404, responseText: JSON.stringify({ error: { message: 'Stale 404' } }) });
+  pendingDecisionResolve!({ status: 404, responseText: JSON.stringify({ error: { message: 'Model models/gemini-decision-1 not found' } }) });
   await stalePromise;
   assert.equal(u.dearrowDecisionCache.size, 1, 'Stale-epoch resolution must not poison dearrowDecisionCache');
 
@@ -6708,6 +6892,556 @@ test('92. F-07: SummaryWindow header regenerateHeaderTitle supersedes cleanly an
   assert.equal(commitsAfterClose, commitsBeforeClose, 'Closed window must not commit post-close header regeneration');
   assert.equal(sumWin.aiTitle, '');
 });
+
+test('93. F-01: Coordinator HTTP 200 responses validate answers and reject malformed JSON, missing fields, and invalid choices before marking success or caching', async () => {
+  let payloadText = '{}';
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      const t = setTimeout(() => {
+        if (url.includes('/decisions')) {
+          opts.onload?.({ status: 200, responseText: payloadText });
+          return;
+        }
+        opts.onload?.({ status: 200, responseText: '{}' });
+      }, 4);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win } = vmEnv;
+  win.__yt_mock_storyboards = {
+    vid_val: 'https://i.ytimg.com/sb/vid_val/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2'
+  };
+  win.__yt_mock_heatmaps = {
+    vid_val: [{ startMillis: '60000', durationMillis: '5000', intensityScoreNormalized: 0.9 }]
+  };
+  win.__yt_mock_transcripts = {
+    vid_val: '[00:15] Thermal test\n[01:00] Results chart'
+  };
+
+  // Invalid HTTP 200 variants for coordinateWithDecisionModel()
+  const invalidRoutePayloads = [
+    'not-valid-json{{{',
+    '{}',
+    JSON.stringify({ answers: {} }),
+    JSON.stringify({ answers: { route: { choice: '' } } }),
+    JSON.stringify({ answers: { route: { choice: 'nonexistent-model' } } })
+  ];
+  for (let idx = 0; idx < invalidRoutePayloads.length; idx++) {
+    payloadText = invalidRoutePayloads[idx];
+    const r = await u.coordinateWithDecisionModel(
+      'route_val',
+      ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+      { key: 'AIzaTestKey' }
+    );
+    assert.equal(r.usedCoordinator, false, `Invalid route payload #${idx} must fall back`);
+    assert.equal(r.revertedToLadder, true);
+    assert.equal(r.transientFailure, true);
+    assert.equal(u.getDecisionCoordinatorSessionStatus().unavailableForSession, false);
+    assert.equal(u.getDecisionCoordinatorSessionStatus().consecutiveTransientFailures, idx + 1);
+  }
+
+  // Invalid HTTP 200 variants for compareDeArrowWithDecisionModel()
+  const invalidDaPayloads = [
+    'bad-json',
+    '{}',
+    JSON.stringify({ answers: { dearrow_comparison: { choice: '' } } }),
+    JSON.stringify({ answers: { dearrow_comparison: { choice: 'MAYBE_DIFFERENT' } } })
+  ];
+  let expectedFailures = invalidRoutePayloads.length;
+  for (const rawP of invalidDaPayloads) {
+    payloadText = rawP;
+    const prevCount = u.getDecisionCoordinatorSessionStatus().consecutiveTransientFailures;
+    const da = await u.compareDeArrowWithDecisionModel('Orig', 'DeArrow Distinct', { key: 'AIzaTestKey' });
+    expectedFailures += 1;
+    assert.equal(da.usedCoordinator, false);
+    assert.equal(da.transientFailure, true);
+    assert.equal(u.dearrowDecisionCache.size, 0, 'Invalid 200 payload must not cache DeArrow fallback');
+    assert.equal(u.getDecisionCoordinatorSessionStatus().consecutiveTransientFailures, prevCount + 1);
+  }
+
+  // Invalid HTTP 200 variants for selectBestThumbnailFrame()
+  const invalidFramePayloads = [
+    'bad-json',
+    '{}',
+    JSON.stringify({ answers: { thumbnail_frame: { choice: '' } } }),
+    JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_999' } } })
+  ];
+  for (const rawP of invalidFramePayloads) {
+    payloadText = rawP;
+    const prevCount = u.getDecisionCoordinatorSessionStatus().consecutiveTransientFailures;
+    const th = await u.selectBestThumbnailFrame('vid_val', 'Orig', 'AI Title', { durationSeconds: 150 });
+    expectedFailures += 1;
+    assert.equal(th.usedCoordinator, false);
+    assert.equal(th.source, 'most_replayed');
+    assert.equal(u.frameSelectionCache.has('vid_val'), false, 'Invalid 200 payload must not cache frame fallback');
+    assert.equal(u.getDecisionCoordinatorSessionStatus().consecutiveTransientFailures, prevCount + 1);
+  }
+  assert.ok(expectedFailures > 5);
+
+  // Explicit NO_BEST_FRAME IS a valid decision choice and resets failure count
+  payloadText = JSON.stringify({ answers: { thumbnail_frame: { choice: 'NO_BEST_FRAME' } } });
+  const thNoBest = await u.selectBestThumbnailFrame('vid_val', 'Orig', 'AI Title', { durationSeconds: 150 });
+  assert.equal(thNoBest.usedCoordinator, true);
+  assert.equal(thNoBest.source, 'most_replayed');
+  assert.equal(u.getDecisionCoordinatorSessionStatus().consecutiveTransientFailures, 0);
+
+  // Valid choices recover cleanly across route + DeArrow + frame
+  payloadText = JSON.stringify({ answers: { route: { choice: 'gemini-3.5-flash-lite' } } });
+  const routeOk = await u.coordinateWithDecisionModel(
+    'route_val',
+    ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    { key: 'AIzaTestKey' }
+  );
+  assert.equal(routeOk.usedCoordinator, true);
+  assert.equal(routeOk.chosenModel, 'gemini-3.5-flash-lite');
+
+  payloadText = JSON.stringify({ answers: { dearrow_comparison: { choice: 'DISTINCT_DEARROW_TITLE' } } });
+  const daOk = await u.compareDeArrowWithDecisionModel('Orig', 'DeArrow Distinct', { key: 'AIzaTestKey' });
+  assert.equal(daOk.usedCoordinator, true);
+  assert.equal(u.dearrowDecisionCache.size, 1);
+
+  u.invalidateFrameSelectionCacheForVideo('vid_val');
+  payloadText = JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_0' } } });
+  const thOk = await u.selectBestThumbnailFrame('vid_val', 'Orig', 'AI Title', { durationSeconds: 150 });
+  assert.equal(thOk.usedCoordinator, true);
+  assert.equal(thOk.source, 'decision_model');
+  assert.equal(u.frameSelectionCache.get('vid_val')?.usedCoordinator, true);
+});
+
+test('94. F-01: Recovery invalidates stale fallback caches while keeping valid coordinator entries, and blocks old-epoch & superseded inflight writes', async () => {
+  const decisionQueue: Array<(payload: any) => void> = [];
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/decisions')) {
+        decisionQueue.push((payload: any) => opts.onload?.(payload));
+        return { abort: () => {} };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 4);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win } = vmEnv;
+  win.__yt_mock_storyboards = {
+    vid_e1: 'https://i.ytimg.com/sb/vid_e1/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2',
+    vid_e2: 'https://i.ytimg.com/sb/vid_e2/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2'
+  };
+  win.__yt_mock_heatmaps = {
+    vid_e1: [{ startMillis: '30000', durationMillis: '5000', intensityScoreNormalized: 0.9 }],
+    vid_e2: [{ startMillis: '45000', durationMillis: '5000', intensityScoreNormalized: 0.9 }]
+  };
+  win.__yt_mock_transcripts = {
+    vid_e1: '[00:10] Intro\n[00:50] Middle',
+    vid_e2: '[00:10] Segment B'
+  };
+
+  // Seed one valid coordinator entry and one stale fallback entry, then trigger coordinator recovery
+  const pGood = u.compareDeArrowWithDecisionModel('Keep A', 'Keep B', { key: 'AIzaTestKey' });
+  for (let i = 0; i < 30 && decisionQueue.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+  decisionQueue[0]({ status: 200, responseText: JSON.stringify({ answers: { dearrow_comparison: { choice: 'DISTINCT_DEARROW_TITLE' } } }) });
+  await pGood;
+
+  u.dearrowDecisionCache.set('Stale A|||Stale B', { verdict: 'SAME_FORMATTED_COPY', sameAsOriginal: true, usedCoordinator: false });
+  u.frameSelectionCache.set('vid_stale_fb', { tsStr: '00:10', usedCoordinator: false });
+  u.frameSelectionCache.set('vid_stale_fb:v1', { tsStr: '00:20', usedCoordinator: false });
+  u.frameSelectionCache.set('vid_e2', { tsStr: '00:45', usedCoordinator: true });
+
+  // Transient error followed by valid coordinator recovery invalidates all fallback entries without losing usedCoordinator entries
+  const pTrans = u.coordinateWithDecisionModel('route_rec', ['gemini-3.8-flash', 'gemini-3.5-flash-lite'], { key: 'AIzaTestKey' });
+  for (let i = 0; i < 30 && decisionQueue.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  decisionQueue[1]({ status: 503, responseText: JSON.stringify({ error: { message: 'Temporary 503' } }) });
+  await pTrans;
+
+  const pRec = u.coordinateWithDecisionModel('route_rec', ['gemini-3.8-flash', 'gemini-3.5-flash-lite'], { key: 'AIzaTestKey' });
+  for (let i = 0; i < 30 && decisionQueue.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+  decisionQueue[2]({ status: 200, responseText: JSON.stringify({ answers: { route: { choice: 'gemini-3.5-flash-lite' } } }) });
+  await pRec;
+
+  assert.equal(u.dearrowDecisionCache.has('Stale A|||Stale B'), false, 'Recovery must evict stale DeArrow fallback entry');
+  assert.equal(u.dearrowDecisionCache.has('Keep A|||Keep B'), true, 'Recovery must preserve valid coordinator DeArrow entry');
+  assert.equal(u.frameSelectionCache.has('vid_stale_fb'), false, 'Recovery must evict stale frame fallback entry');
+  assert.equal(u.frameSelectionCache.has('vid_stale_fb:v1'), false, 'Recovery must evict stale variant frame fallback entry');
+  assert.equal(u.frameSelectionCache.has('vid_e2'), true, 'Recovery must preserve valid coordinator frame entry');
+
+  // Epoch race: start under epoch N, reset session -> epoch N+1, start new request for SAME key before old completes
+  const pOldEpoch = u.selectBestThumbnailFrame('vid_e1', 'Orig E1', 'AI E1', { durationSeconds: 180 });
+  for (let i = 0; i < 30 && decisionQueue.length < 4; i++) await new Promise((r) => setTimeout(r, 10));
+  const epochBefore = u.getDecisionCoordinatorSessionStatus().epoch;
+  u.resetDecisionCoordinatorSession();
+  assert.equal(u.getDecisionCoordinatorSessionStatus().epoch, epochBefore + 1);
+
+  const pNewEpoch = u.selectBestThumbnailFrame('vid_e1', 'Orig E1', 'AI E1', { durationSeconds: 180 });
+  for (let i = 0; i < 30 && decisionQueue.length < 5; i++) await new Promise((r) => setTimeout(r, 10));
+  const newEpochInflight = u.frameSelectionInflight.get('vid_e1');
+  assert.ok(newEpochInflight);
+
+  // Resolve old-epoch request FIRST -> must NOT write cache or delete new-epoch inflight
+  decisionQueue[3]({ status: 200, responseText: JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_0' } } }) });
+  const resOldEpoch = await pOldEpoch;
+  assert.equal(u.frameSelectionCache.has('vid_e1'), false, 'Old-epoch completion must not write frameSelectionCache after reset');
+  assert.equal(u.frameSelectionInflight.get('vid_e1'), newEpochInflight, 'Old-epoch finally must not delete new-epoch inflight');
+
+  decisionQueue[4]({ status: 200, responseText: JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_1' } } }) });
+  const resNewEpoch = await pNewEpoch;
+  assert.ok(resNewEpoch.tsStr && resNewEpoch.tsStr !== resOldEpoch.tsStr);
+  assert.equal(u.frameSelectionCache.get('vid_e1')?.tsStr, resNewEpoch.tsStr);
+  assert.equal(u.frameSelectionInflight.has('vid_e1'), false);
+
+  // Same-epoch bypassCache race in compareDeArrowWithDecisionModel: slow call cannot overwrite faster bypassCache call
+  const pDaSlow = u.compareDeArrowWithDecisionModel('Same Orig', 'Same DA', { key: 'AIzaTestKey' });
+  for (let i = 0; i < 30 && decisionQueue.length < 6; i++) await new Promise((r) => setTimeout(r, 10));
+  const pDaFast = u.compareDeArrowWithDecisionModel('Same Orig', 'Same DA', { key: 'AIzaTestKey' }, { bypassCache: true });
+  for (let i = 0; i < 30 && decisionQueue.length < 7; i++) await new Promise((r) => setTimeout(r, 10));
+
+  decisionQueue[6]({ status: 200, responseText: JSON.stringify({ answers: { dearrow_comparison: { choice: 'DISTINCT_DEARROW_TITLE' } } }) });
+  await pDaFast;
+  decisionQueue[5]({ status: 200, responseText: JSON.stringify({ answers: { dearrow_comparison: { choice: 'SAME_FORMATTED_COPY' } } }) });
+  await pDaSlow;
+  assert.equal(u.dearrowDecisionCache.get('Same Orig|||Same DA')?.verdict, 'DISTINCT_DEARROW_TITLE');
+});
+
+test('95. F-07: Shared in-flight cancellation aborts underlying request only when all waiters abort for both generateAlternativeTitle and selectBestThumbnailFrame', async () => {
+  const genCalls: Array<{ abortCount: number; resolve: (p: any) => void }> = [];
+  const decCalls: Array<{ abortCount: number; resolve: (p: any) => void }> = [];
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/models?')) {
+        const t = setTimeout(
+          () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [
+                  { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+                  { name: 'models/gemini-decision-1', supportedGenerationMethods: ['decisions'] }
+                ]
+              })
+            }),
+          4
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      if (url.includes(':generateContent')) {
+        const item = { abortCount: 0, resolve: (p: any) => opts.onload?.(p) };
+        genCalls.push(item);
+        return {
+          abort: () => {
+            item.abortCount += 1;
+            opts.onabort?.();
+          }
+        };
+      }
+      if (url.includes('/decisions')) {
+        const item = { abortCount: 0, resolve: (p: any) => opts.onload?.(p) };
+        decCalls.push(item);
+        return {
+          abort: () => {
+            item.abortCount += 1;
+            opts.onabort?.();
+          }
+        };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 4);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win } = vmEnv;
+  win.__yt_mock_transcripts = {
+    vid_share_title: '[00:05] Shared title transcript content for cancellation test',
+    vid_share_thumb: '[00:10] Frame zero\n[00:40] Frame one'
+  };
+  win.__yt_mock_storyboards = {
+    vid_share_thumb: 'https://i.ytimg.com/sb/vid_share_thumb/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2'
+  };
+  win.__yt_mock_heatmaps = {
+    vid_share_thumb: [{ startMillis: '30000', durationMillis: '5000', intensityScoreNormalized: 0.9 }]
+  };
+
+  // A) generateAlternativeTitle shared callers
+  const acT1 = new AbortController();
+  const acT2 = new AbortController();
+  const pT1 = u.generateAlternativeTitle('vid_share_title', 'Orig T', { signal: acT1.signal });
+  const pT2 = u.generateAlternativeTitle('vid_share_title', 'Orig T', { signal: acT2.signal });
+  for (let i = 0; i < 40 && genCalls.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(genCalls.length, 1, 'Shared callers must coalesce into one generateContent call');
+
+  acT1.abort();
+  await assert.rejects(() => pT1, (err: any) => u.isAbortError(err));
+  assert.equal(genCalls[0].abortCount, 0, 'Aborting first waiter must NOT abort underlying request needed by second waiter');
+  assert.equal(u.altTitleInFlight.has('vid_share_title'), true);
+
+  genCalls[0].resolve({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Shared Survivor Title' }] } }] })
+  });
+  assert.equal(await pT2, 'Shared Survivor Title');
+  assert.equal(u.altTitleInFlight.has('vid_share_title'), false);
+
+  // Both waiters abort -> underlying generateContent request is aborted & inflight removed
+  u.deleteCachedAltTitle('vid_share_title');
+  const acT3 = new AbortController();
+  const acT4 = new AbortController();
+  const pT3 = u.generateAlternativeTitle('vid_share_title', 'Orig T', { signal: acT3.signal });
+  const pT4 = u.generateAlternativeTitle('vid_share_title', 'Orig T', { signal: acT4.signal });
+  for (let i = 0; i < 40 && genCalls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  acT3.abort();
+  await assert.rejects(() => pT3, (err: any) => u.isAbortError(err));
+  assert.equal(genCalls[1].abortCount, 0);
+  acT4.abort();
+  await assert.rejects(() => pT4, (err: any) => u.isAbortError(err));
+  assert.equal(genCalls[1].abortCount, 1, 'Aborting final waiter must abort underlying generateContent XHR');
+  assert.equal(u.altTitleInFlight.has('vid_share_title'), false);
+
+  // B) selectBestThumbnailFrame shared callers
+  const acF1 = new AbortController();
+  const acF2 = new AbortController();
+  const pF1 = u.selectBestThumbnailFrame('vid_share_thumb', 'Orig F', 'AI F', { durationSeconds: 180, signal: acF1.signal });
+  const pF2 = u.selectBestThumbnailFrame('vid_share_thumb', 'Orig F', 'AI F', { durationSeconds: 180, signal: acF2.signal });
+  for (let i = 0; i < 40 && decCalls.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(decCalls.length, 1);
+
+  acF1.abort();
+  await assert.rejects(() => pF1, (err: any) => u.isAbortError(err));
+  assert.equal(decCalls[0].abortCount, 0, 'Aborting first thumbnail waiter must NOT abort active XHR');
+
+  decCalls[0].resolve({ status: 200, responseText: JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_0' } } }) });
+  const thumbSurvivor = await pF2;
+  assert.equal(thumbSurvivor.usedCoordinator, true);
+  assert.equal(u.frameSelectionInflight.has('vid_share_thumb'), false);
+
+  // Both thumbnail waiters abort
+  u.invalidateFrameSelectionCacheForVideo('vid_share_thumb');
+  const acF3 = new AbortController();
+  const acF4 = new AbortController();
+  const pF3 = u.selectBestThumbnailFrame('vid_share_thumb', 'Orig F', 'AI F', { durationSeconds: 180, signal: acF3.signal });
+  const pF4 = u.selectBestThumbnailFrame('vid_share_thumb', 'Orig F', 'AI F', { durationSeconds: 180, signal: acF4.signal });
+  for (let i = 0; i < 40 && decCalls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  acF3.abort();
+  await assert.rejects(() => pF3, (err: any) => u.isAbortError(err));
+  assert.equal(decCalls[1].abortCount, 0);
+  acF4.abort();
+  await assert.rejects(() => pF4, (err: any) => u.isAbortError(err));
+  assert.equal(decCalls[1].abortCount, 1, 'Aborting final thumbnail waiter must abort underlying decision XHR');
+  assert.equal(u.frameSelectionInflight.has('vid_share_thumb'), false);
+});
+
+test('96. F-07: Bypass-cache failure/success race blocks failure-reason clobber, and recycled feed card drops stale thumbnail mutations', async () => {
+  const genResolvers: Array<(p: any) => void> = [];
+  const decResolvers: Array<(p: any) => void> = [];
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1',
+      alt_title_mode: 'on'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/models?')) {
+        const t = setTimeout(
+          () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }]
+              })
+            }),
+          4
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      if (url.includes(':generateContent')) {
+        genResolvers.push((p: any) => opts.onload?.(p));
+        return { abort: () => {} };
+      }
+      if (url.includes('/decisions')) {
+        decResolvers.push((p: any) => opts.onload?.(p));
+        return { abort: () => {} };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 4);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, doc, win, makeStub } = vmEnv;
+  win.__yt_mock_transcripts = {
+    vid_race_fail: '[00:05] Short text',
+    vid_thumb_A: '[00:10] Frame zero A\n[00:45] Frame one A',
+    vid_thumb_B: '[00:10] Frame zero B'
+  };
+  win.__yt_mock_storyboards = {
+    vid_thumb_A: 'https://i.ytimg.com/sb/vid_thumb_A/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2',
+    vid_thumb_B: 'https://i.ytimg.com/sb/vid_thumb_B/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2'
+  };
+  win.__yt_mock_heatmaps = {
+    vid_thumb_A: [{ startMillis: '30000', durationMillis: '5000', intensityScoreNormalized: 0.9 }],
+    vid_thumb_B: [{ startMillis: '30000', durationMillis: '5000', intensityScoreNormalized: 0.9 }]
+  };
+
+  // B) Bypass-cache wins while ordinary call fails afterwards (when no transcript offline fallback exists, remove transcript to ensure null + api_error if unguarded)
+  delete win.__yt_mock_transcripts.vid_race_fail;
+  const pOrd = u.generateAlternativeTitle('vid_race_fail', 'Orig Race', { bypassCache: false });
+  for (let i = 0; i < 30 && genResolvers.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+
+  const pRegen = u.generateAlternativeTitle('vid_race_fail', 'Orig Race', { bypassCache: true, variantIndex: 1 });
+  for (let i = 0; i < 30 && genResolvers.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  const newerInflightRef = u.altTitleInFlight.get('vid_race_fail');
+  assert.ok(newerInflightRef);
+
+  // Fail ordinary FIRST -> must NOT delete newer inflight and must NOT record api_error over newer op
+  genResolvers[0]({ status: 500, responseText: JSON.stringify({ error: { message: 'Old 500' } }) });
+  const ordRes = await pOrd;
+  assert.equal(ordRes, null);
+  assert.equal(u.altTitleInFlight.get('vid_race_fail'), newerInflightRef);
+  assert.equal(u.altTitleFailureReasons.get('vid_race_fail'), undefined, 'Superseded failing call must not poison failure reasons');
+
+  // Succeed newer regeneration -> writes cache cleanly
+  genResolvers[1]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Valid Newer Title' }] } }] })
+  });
+  const regenRes = await pRegen;
+  assert.equal(regenRes, 'Valid Newer Title');
+  assert.equal(u.getCachedAltTitle('vid_race_fail'), 'Valid Newer Title');
+  assert.equal(u.altTitleFailureReasons.has('vid_race_fail'), false);
+
+  // C) Feed card recycled while thumbnail selection for old video A is pending -> stale thumbnail cannot attach
+  const card = makeStub('ytd-rich-item-renderer');
+  card.dataset.ytaisVideoId = 'vid_thumb_A';
+  card._originalTitle = 'Orig A';
+  card._currentTitleMode = 'ai';
+  const thumbAnchor = makeStub('a');
+  thumbAnchor.id = 'thumbnail';
+  thumbAnchor.href = '/watch?v=vid_thumb_A';
+  card.appendChild(thumbAnchor);
+  doc.body.appendChild(card);
+
+  const pThumbA = u.applyPairedAiThumbnailForCard(card, 'vid_thumb_A', 'Orig A', 'AI A');
+  for (let i = 0; i < 30 && decResolvers.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+
+  u.resetRecycledFeedCardState(card);
+  card.dataset.ytaisVideoId = 'vid_thumb_B';
+  card._originalTitle = 'Orig B';
+  card._currentTitleMode = 'original';
+  thumbAnchor.href = '/watch?v=vid_thumb_B';
+
+  decResolvers[0]({ status: 200, responseText: JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_0' } } }) });
+  await pThumbA;
+  assert.equal(card.dataset.ytaisVideoId, 'vid_thumb_B');
+  assert.equal(card.dataset.ytaisThumbMode, undefined, 'Recycled card must ignore stale video A thumbnail mutation');
+  assert.equal(card.querySelectorAll('.yt-ai-frame-thumb-overlay').length, 0);
+});
+
+test('97. F-07: AskSemaphore and altTitleLimiter support cancellation-aware queue removal while keeping slot accounting and fairness intact', async () => {
+  const genResolvers: Array<(p: any) => void> = [];
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1',
+      alt_title_mode: 'on'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/models?')) {
+        const t = setTimeout(
+          () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }]
+              })
+            }),
+          4
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      if (url.includes(':generateContent')) {
+        genResolvers.push((p: any) => opts.onload?.(p));
+        return { abort: () => {} };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 4);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win } = vmEnv;
+  win.__yt_mock_transcripts = {
+    vid_lim_1: '[00:05] Video 1 transcript',
+    vid_lim_2: '[00:05] Video 2 transcript',
+    vid_lim_3: '[00:05] Video 3 transcript',
+    vid_lim_4: '[00:05] Video 4 transcript'
+  };
+
+  // Fill altTitleLimiter (max = 2) with 2 active jobs
+  assert.equal(u.altTitleLimiter.max, 2);
+  assert.equal(u.altTitleLimiter.current, 0);
+  const p1 = u.generateAlternativeTitle('vid_lim_1', 'Orig 1');
+  const p2 = u.generateAlternativeTitle('vid_lim_2', 'Orig 2');
+  for (let i = 0; i < 40 && genResolvers.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(u.altTitleLimiter.current, 2);
+  assert.equal(u.altTitleLimiter.queue.length, 0);
+
+  // Queue 2 additional jobs behind the saturated limiter
+  const ac3 = new AbortController();
+  const ac4 = new AbortController();
+  const p3 = u.generateAlternativeTitle('vid_lim_3', 'Orig 3', { signal: ac3.signal });
+  const p4 = u.generateAlternativeTitle('vid_lim_4', 'Orig 4', { signal: ac4.signal });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(u.altTitleLimiter.queue.length, 2, 'Both vid_lim_3 and vid_lim_4 must be queued');
+  assert.equal(genResolvers.length, 2, 'Queued jobs must not dispatch XHR before acquiring slot');
+
+  // Abort vid_lim_3 while queued -> immediate queue removal + immediate rejection without corrupting counts
+  ac3.abort();
+  await assert.rejects(() => p3, (err: any) => u.isAbortError(err));
+  assert.equal(u.altTitleLimiter.queue.length, 1, 'Aborted queued job must be removed from limiter queue immediately');
+  assert.equal(u.altTitleLimiter.current, 2, 'Active count must stay 2 while slots 1 & 2 remain held');
+  assert.equal(u.altTitleInFlight.has('vid_lim_3'), false, 'Inflight entry for aborted queued job must be cleaned up');
+  assert.equal(genResolvers.length, 2);
+
+  // Release slot 1 -> vid_lim_4 acquires slot immediately in FIFO order and dispatches XHR
+  genResolvers[0]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Title Lim 1' }] } }] })
+  });
+  assert.equal(await p1, 'Title Lim 1');
+  for (let i = 0; i < 40 && genResolvers.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(genResolvers.length, 3, 'Queued vid_lim_4 must proceed normally after cancelled vid_lim_3 removal');
+  assert.equal(u.altTitleLimiter.queue.length, 0);
+  assert.equal(u.altTitleLimiter.current, 2);
+
+  // Finish remaining jobs cleanly -> active and pending counts drop back to zero
+  genResolvers[1]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Title Lim 2' }] } }] })
+  });
+  genResolvers[2]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Title Lim 4' }] } }] })
+  });
+  assert.equal(await p2, 'Title Lim 2');
+  assert.equal(await p4, 'Title Lim 4');
+  assert.equal(u.altTitleLimiter.current, 0);
+  assert.equal(u.altTitleLimiter.queue.length, 0);
+});
+
 
 
 

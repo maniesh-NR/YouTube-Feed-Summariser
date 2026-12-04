@@ -2329,7 +2329,7 @@ export default function App() {
           return;
         }
         if (printSucceeded && !cleanedUp) {
-          fallbackCleanupTimer = setTimeout(cleanupIframe, 4000);
+          fallbackCleanupTimer = setTimeout(cleanupIframe, 60000);
         }
       }, 250);
     } catch {

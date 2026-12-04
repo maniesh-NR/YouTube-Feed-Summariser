@@ -1776,7 +1776,7 @@
           return;
         }
         if (printSucceeded && !cleanedUp) {
-          fallbackCleanupTimer = setTimeout(cleanupPrintIframe, 4000);
+          fallbackCleanupTimer = setTimeout(cleanupPrintIframe, 60000);
         }
       }, 250);
     } catch (err) {
@@ -9084,6 +9084,13 @@ ${clipped}
   let decisionCoordinatorLastTransientReason = '';
   let decisionCoordinatorConsecutiveTransientFailures = 0;
 
+  function createInvalidDecisionResponseError(reason = 'Invalid or incomplete Decisions API response') {
+    const err = new Error(reason);
+    err.code = 'INVALID_DECISION_RESPONSE';
+    err.kind = 'INVALID_RESPONSE';
+    return err;
+  }
+
   function classifyDecisionCoordinatorError(err) {
     if (!err) {
       return { permanent: false, kind: 'TRANSIENT_UNKNOWN', reason: 'Decisions API unavailable' };
@@ -9113,12 +9120,6 @@ ${clipped}
       return { permanent: true, kind: 'PERMISSION_DENIED', reason: msg || 'Decisions API access denied' };
     }
     if (
-      status === 404 ||
-      /model.*not found|not found.*model|not supported for decisions|decisions.*not supported|unsupported model|does not exist/.test(combined)
-    ) {
-      return { permanent: true, kind: 'UNSUPPORTED_MODEL', reason: msg || 'gemini-decision-1 model unavailable' };
-    }
-    if (
       status === 429 ||
       code === 'RATE_LIMIT' ||
       code === 'QUOTA' ||
@@ -9130,7 +9131,34 @@ ${clipped}
     if (status >= 500 && status < 600) {
       return { permanent: false, kind: 'SERVER_ERROR', reason: msg || `Decisions API HTTP ${status}` };
     }
-    if (/timed out|timeout|network error|failed to fetch|offline|invalid json/.test(combined)) {
+    const isModelSpecificUnsupported =
+      code === 'UNSUPPORTED_MODEL' ||
+      kindHint === 'UNSUPPORTED_MODEL' ||
+      /(?:models\/)?gemini-decision-1[^.\n]*(?:not found|not supported|unsupported|does not exist|unavailable)|(?:model|decision model)[^.\n]*(?:not found|not supported|unsupported|does not exist)|not found[^.\n]*(?:model|gemini-decision-1)|not supported for (?:decisions|this method|generate)|decisions[^.\n]*not supported|unsupported model/.test(
+        combined
+      );
+    if (isModelSpecificUnsupported) {
+      return { permanent: true, kind: 'UNSUPPORTED_MODEL', reason: msg || 'gemini-decision-1 model unavailable' };
+    }
+    if (status === 404) {
+      return {
+        permanent: false,
+        kind: 'HTTP_404_TRANSIENT',
+        reason: msg || 'Decisions API HTTP 404 (not confirmed model-specific)'
+      };
+    }
+    if (
+      code === 'INVALID_DECISION_RESPONSE' ||
+      kindHint === 'INVALID_RESPONSE' ||
+      /invalid json|invalid.*decision|missing.*answer|empty.*choice|invalid.*choice|malformed/.test(combined)
+    ) {
+      return {
+        permanent: false,
+        kind: 'INVALID_RESPONSE',
+        reason: msg || 'Decisions API returned invalid or incomplete response'
+      };
+    }
+    if (/timed out|timeout|network error|failed to fetch|offline|connection reset/.test(combined)) {
       return { permanent: false, kind: 'NETWORK_OR_TIMEOUT', reason: msg || 'Decisions API transient failure' };
     }
     return { permanent: false, kind: 'TRANSIENT_OTHER', reason: msg || 'Decisions API unavailable' };
@@ -9169,8 +9197,8 @@ ${clipped}
     if (decisionCoordinatorConsecutiveTransientFailures > 0 || decisionCoordinatorLastTransientReason) {
       decisionCoordinatorConsecutiveTransientFailures = 0;
       decisionCoordinatorLastTransientReason = '';
-      invalidateFallbackDecisionCaches();
     }
+    invalidateFallbackDecisionCaches();
   }
 
   function isDecisionCoordinatorAvailable() {
@@ -9287,8 +9315,29 @@ ${clipped}
     try {
       const body = buildDecisionRequestBody(task, list, criteria);
       const res = await callDecisionsRaw(keyObj.key, body, 8000, { signal });
+      if (!res || typeof res !== 'object' || Array.isArray(res)) {
+        throw createInvalidDecisionResponseError('Invalid decision response payload from Decisions API');
+      }
+      const rawChoice =
+        res?.answers?.route?.choice ??
+        res?.answers?.route?.value ??
+        res?.decisions?.[0]?.answer ??
+        res?.choice ??
+        res?.selected ??
+        '';
+      const picked = typeof rawChoice === 'string' || typeof rawChoice === 'number'
+        ? String(rawChoice).replace(/^models\//, '').trim()
+        : '';
+      const validRouteMap = new Map(
+        list.map((c) => [String(c || '').replace(/^models\//, '').trim(), c]).filter(([k]) => Boolean(k))
+      );
+      if (!picked || (validRouteMap.size > 0 && !validRouteMap.has(picked))) {
+        throw createInvalidDecisionResponseError(
+          picked ? `Decisions API returned invalid model choice "${picked}"` : 'Decisions API response missing route answer choice'
+        );
+      }
+      const chosen = validRouteMap.get(picked) || picked;
       markDecisionCoordinatorSuccess();
-      const chosen = parseDecisionChoice(res, list) || list[0];
       const ordered = [chosen, ...list.filter((c) => c !== chosen)];
       return {
         chosenModel: chosen,
@@ -9324,6 +9373,7 @@ ${clipped}
   const MAX_DEARROW_DECISION_CACHE = 400;
   const dearrowDecisionCache = new Map();
   const dearrowDecisionInflight = new Map();
+  const dearrowDecisionGenSeq = new Map();
 
   function pickBestActiveKey() {
     const keys = getStoredKeys().filter((k) => k && k.key);
@@ -9433,8 +9483,11 @@ ${clipped}
     }
 
     const requestEpoch = decisionCoordinatorEpoch;
+    const dearrowSeq = (dearrowDecisionGenSeq.get(key) || 0) + 1;
+    dearrowDecisionGenSeq.set(key, dearrowSeq);
     const internalController = typeof AbortController === 'function' ? new AbortController() : null;
     const entry = {
+      seq: dearrowSeq,
       epoch: requestEpoch,
       waiters: 1,
       controller: internalController,
@@ -9449,8 +9502,25 @@ ${clipped}
         const apiRes = await callDecisionsRaw(activeKey.key, body, 8000, {
           signal: internalController?.signal || null
         });
+        if (!apiRes || typeof apiRes !== 'object' || Array.isArray(apiRes)) {
+          throw createInvalidDecisionResponseError('Invalid DeArrow decision response payload');
+        }
+        const rawVerdict =
+          apiRes?.answers?.dearrow_comparison?.choice ??
+          apiRes?.answers?.dearrow_comparison?.value ??
+          apiRes?.answers?.route?.choice ??
+          apiRes?.answers?.route?.value ??
+          apiRes?.decisions?.[0]?.answer ??
+          apiRes?.choice ??
+          apiRes?.selected ??
+          '';
+        const verdict = typeof rawVerdict === 'string' ? rawVerdict.trim().toUpperCase() : '';
+        if (verdict !== 'SAME_FORMATTED_COPY' && verdict !== 'DISTINCT_DEARROW_TITLE') {
+          throw createInvalidDecisionResponseError(
+            verdict ? `Decisions API returned invalid DeArrow choice "${verdict}"` : 'Decisions API response missing dearrow_comparison answer choice'
+          );
+        }
         markDecisionCoordinatorSuccess();
-        const verdict = parseDeArrowComparisonChoice(apiRes, rawOrig, rawDa);
         const result = {
           verdict,
           sameAsOriginal: verdict === 'SAME_FORMATTED_COPY',
@@ -9458,7 +9528,7 @@ ${clipped}
           revertedToLadder: false,
           revertedReason: ''
         };
-        if (requestEpoch === decisionCoordinatorEpoch) {
+        if (requestEpoch === decisionCoordinatorEpoch && (dearrowDecisionGenSeq.get(key) || 0) === dearrowSeq) {
           if (dearrowDecisionCache.size >= MAX_DEARROW_DECISION_CACHE) {
             const oldest = dearrowDecisionCache.keys().next().value;
             if (oldest) dearrowDecisionCache.delete(oldest);
@@ -9487,7 +9557,11 @@ ${clipped}
           revertedReason: failure.reason,
           transientFailure: !failure.permanent
         };
-        if (failure.permanent && requestEpoch === decisionCoordinatorEpoch) {
+        if (
+          failure.permanent &&
+          requestEpoch === decisionCoordinatorEpoch &&
+          (dearrowDecisionGenSeq.get(key) || 0) === dearrowSeq
+        ) {
           if (dearrowDecisionCache.size >= MAX_DEARROW_DECISION_CACHE) {
             const oldest = dearrowDecisionCache.keys().next().value;
             if (oldest) dearrowDecisionCache.delete(oldest);
@@ -10103,6 +10177,33 @@ ${clipped}
             decisionResult = await callDecisionsRaw(activeKey.key, body, 8000, {
               signal: internalController?.signal || null
             });
+            if (!decisionResult || typeof decisionResult !== 'object' || Array.isArray(decisionResult)) {
+              throw createInvalidDecisionResponseError('Invalid thumbnail frame decision response payload');
+            }
+            const rawFrameChoice =
+              decisionResult?.answers?.thumbnail_frame?.choice ??
+              decisionResult?.answers?.thumbnail_frame?.value ??
+              decisionResult?.answers?.route?.choice ??
+              decisionResult?.answers?.route?.value ??
+              decisionResult?.decisions?.[0]?.answer ??
+              decisionResult?.choice ??
+              decisionResult?.selected ??
+              '';
+            const cleanedFrameChoice =
+              typeof rawFrameChoice === 'string' || typeof rawFrameChoice === 'number'
+                ? String(rawFrameChoice).trim()
+                : '';
+            const isExplicitNoBest = cleanedFrameChoice.toUpperCase() === NO_BEST_FRAME_CHOICE;
+            const parsedFrameChoice = cleanedFrameChoice
+              ? parseBestFrameDecisionChoice(decisionResult, candidates)
+              : null;
+            if (!cleanedFrameChoice || (!isExplicitNoBest && !parsedFrameChoice?.candidate)) {
+              throw createInvalidDecisionResponseError(
+                cleanedFrameChoice
+                  ? `Decisions API returned invalid thumbnail_frame choice "${cleanedFrameChoice}"`
+                  : 'Decisions API response missing thumbnail_frame answer choice'
+              );
+            }
             coordinatorSucceeded = true;
             markDecisionCoordinatorSuccess();
           } catch (err) {
@@ -10851,20 +10952,59 @@ ${clipped}
       this.queue = [];
     }
 
-    async acquire() {
+    acquire(signal = null) {
+      if (signal?.aborted) {
+        return Promise.reject(createAbortError('Semaphore acquire aborted'));
+      }
       if (this.current < this.max) {
         this.current++;
-        return;
+        return Promise.resolve();
       }
-      await new Promise((resolve) => this.queue.push(resolve));
-      this.current++;
+      return new Promise((resolve, reject) => {
+        const entry = {
+          settled: false,
+          cleanup: null,
+          resolve: () => {
+            if (entry.settled) return;
+            entry.settled = true;
+            entry.cleanup?.();
+            resolve();
+          },
+          reject: (err) => {
+            if (entry.settled) return;
+            entry.settled = true;
+            entry.cleanup?.();
+            reject(err);
+          }
+        };
+        if (signal && typeof signal.addEventListener === 'function') {
+          const onAbort = () => {
+            const idx = this.queue.indexOf(entry);
+            if (idx !== -1) this.queue.splice(idx, 1);
+            entry.reject(createAbortError('Semaphore acquire aborted'));
+          };
+          entry.cleanup = () => {
+            try {
+              signal.removeEventListener('abort', onAbort);
+            } catch (_) {}
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+        }
+        this.queue.push(entry);
+      });
     }
 
     release() {
-      this.current--;
-      if (this.queue.length > 0) {
+      this.current = Math.max(0, this.current - 1);
+      while (this.queue.length > 0 && this.current < this.max) {
         const next = this.queue.shift();
-        next();
+        if (!next || next.settled) continue;
+        this.current++;
+        next.resolve();
       }
     }
   }
@@ -23286,8 +23426,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     };
 
     const task = (async () => {
-      await altTitleLimiter.acquire();
+      let acquiredLimiterSlot = false;
       try {
+        await altTitleLimiter.acquire(internalController?.signal || null);
+        acquiredLimiterSlot = true;
         if (internalController?.signal?.aborted) {
           throw createAbortError('Alternative title generation aborted');
         }
@@ -23577,7 +23719,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         }
         if (CONFIG.debug) console.warn('[YTAIS] Failed to generate alternative title for', videoId, err);
       } finally {
-        altTitleLimiter.release();
+        if (acquiredLimiterSlot) {
+          altTitleLimiter.release();
+        }
         if (altTitleInFlight.get(videoId) === entry) {
           altTitleInFlight.delete(videoId);
         }
@@ -31094,6 +31238,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     setDecisionCoordinatorEnabled,
     isDecisionCoordinatorAvailable,
     classifyDecisionCoordinatorError,
+    invalidateFallbackDecisionCaches,
     resetDecisionCoordinatorSession,
     getDecisionCoordinatorSessionStatus,
     coordinateWithDecisionModel,
@@ -31116,6 +31261,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     parseDeArrowComparisonChoice,
     compareDeArrowWithDecisionModel,
     dearrowDecisionCache,
+    dearrowDecisionInflight,
     NO_BEST_FRAME_CHOICE,
     parseYouTubeHeatmapFromHtmlOrData,
     findMostReplayedHeatmapTimestamp,
@@ -31138,6 +31284,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     frameSelectionInflight,
     altTitleInFlight,
     altTitleFailureReasons,
+    AskSemaphore,
+    altTitleLimiter,
     produce,
     runPolicy,
     generateAiImages,
