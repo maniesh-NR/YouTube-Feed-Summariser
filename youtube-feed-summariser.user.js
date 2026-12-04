@@ -1542,7 +1542,7 @@
   }
 
   function exportAsPdf(win) {
-    const isTranscript = win.mode === 'transcript';
+    const isTranscript = win?.mode === 'transcript';
     const printIframe = document.createElement('iframe');
     printIframe.style.position = 'fixed';
     printIframe.style.right = '0';
@@ -1554,13 +1554,75 @@
     printIframe.style.pointerEvents = 'none';
     document.body.appendChild(printIframe);
 
-    const doc = printIframe.contentDocument || printIframe.contentWindow.document;
-    doc.open();
-    doc.write('<!DOCTYPE html><html><head><title>' + (win.title || 'Export') + '</title></head><body></body></html>');
-    doc.close();
+    let printTimer = null;
+    let fallbackCleanupTimer = null;
+    let cleanedUp = false;
+    let contentWin = null;
 
-    const style = doc.createElement('style');
-    style.textContent = `
+    const cleanupPrintIframe = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (printTimer !== null) {
+        clearTimeout(printTimer);
+        printTimer = null;
+      }
+      if (fallbackCleanupTimer !== null) {
+        clearTimeout(fallbackCleanupTimer);
+        fallbackCleanupTimer = null;
+      }
+      try {
+        contentWin?.removeEventListener?.('afterprint', cleanupPrintIframe);
+      } catch (_) {}
+      try {
+        printIframe.remove();
+      } catch (_) {
+        if (printIframe.parentNode) {
+          printIframe.parentNode.removeChild(printIframe);
+        }
+      }
+    };
+
+    try {
+      let doc = null;
+      try {
+        contentWin = printIframe.contentWindow || null;
+        doc = printIframe.contentDocument || contentWin?.document || null;
+      } catch (_) {
+        doc = null;
+      }
+      if (!doc || !contentWin || typeof contentWin.print !== 'function') {
+        cleanupPrintIframe();
+        return;
+      }
+
+      let head = doc.head || doc.querySelector?.('head') || null;
+      if (!head && doc.documentElement && typeof doc.createElement === 'function') {
+        head = doc.createElement('head');
+        doc.documentElement.appendChild(head);
+      }
+      let body = doc.body || doc.querySelector?.('body') || null;
+      if (!body && doc.documentElement && typeof doc.createElement === 'function') {
+        body = doc.createElement('body');
+        doc.documentElement.appendChild(body);
+      }
+      if (!head || !body) {
+        cleanupPrintIframe();
+        return;
+      }
+
+      clearEl(head);
+      clearEl(body);
+
+      const safeTitle = String(win?.title || 'Export');
+      const titleEl = doc.createElement('title');
+      titleEl.textContent = safeTitle;
+      head.appendChild(titleEl);
+      try {
+        doc.title = safeTitle;
+      } catch (_) {}
+
+      const style = doc.createElement('style');
+      style.textContent = `
       @page { margin: 16mm 14mm; size: auto; }
       body {
         font-family: Georgia, Charter, Cambria, serif;
@@ -1587,122 +1649,140 @@
       .q-text { font-weight: 600; margin-bottom: 4px; }
       .footer { margin-top: 30px; border-top: 1px solid #eee; padding-top: 10px; font-size: 8pt; color: #888; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; text-align: center; }
     `;
-    doc.head.appendChild(style);
+      head.appendChild(style);
 
-    const headerDiv = doc.createElement('div');
-    headerDiv.className = 'header';
-    const badge = doc.createElement('div');
-    badge.className = 'badge';
-    badge.textContent = isTranscript ? 'YouTube Transcript' : 'YouTube Video Summary';
-    headerDiv.appendChild(badge);
+      const headerDiv = doc.createElement('div');
+      headerDiv.className = 'header';
+      const badge = doc.createElement('div');
+      badge.className = 'badge';
+      badge.textContent = isTranscript ? 'YouTube Transcript' : 'YouTube Video Summary';
+      headerDiv.appendChild(badge);
 
-    const h1 = doc.createElement('h1');
-    h1.textContent = win.title;
-    headerDiv.appendChild(h1);
+      const h1 = doc.createElement('h1');
+      h1.textContent = safeTitle;
+      headerDiv.appendChild(h1);
 
-    const meta = doc.createElement('div');
-    meta.className = 'meta';
-    meta.textContent = `Video ID: ${win.videoId} · Source: ${win.source} · Model: ${win.modelId || 'Default'} · Exported: ${new Date().toLocaleDateString()}`;
-    headerDiv.appendChild(meta);
+      const meta = doc.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = `Video ID: ${win?.videoId || ''} · Source: ${win?.source || ''} · Model: ${win?.modelId || 'Default'} · Exported: ${new Date().toLocaleDateString()}`;
+      headerDiv.appendChild(meta);
 
-    const link = doc.createElement('div');
-    link.className = 'meta';
-    const a = doc.createElement('a');
-    a.href = `https://www.youtube.com/watch?v=${win.videoId}`;
-    a.textContent = `https://www.youtube.com/watch?v=${win.videoId}`;
-    link.appendChild(a);
-    headerDiv.appendChild(link);
+      const safeVideoUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(String(win?.videoId || ''))}`;
+      const link = doc.createElement('div');
+      link.className = 'meta';
+      const a = doc.createElement('a');
+      a.href = safeVideoUrl;
+      a.textContent = safeVideoUrl;
+      link.appendChild(a);
+      headerDiv.appendChild(link);
 
-    doc.body.appendChild(headerDiv);
+      body.appendChild(headerDiv);
 
-    const blocks = parseCleanEditorialBlocks(win.text || '');
-    let curList = null;
+      const blocks = parseCleanEditorialBlocks(win?.text || '');
+      let curList = null;
 
-    for (const block of blocks) {
-      if (block.type === 'heading') {
-        if (curList) { doc.body.appendChild(curList); curList = null; }
-        const h2 = doc.createElement('h2');
-        h2.textContent = block.text;
-        doc.body.appendChild(h2);
-      } else if (block.type === 'subheading') {
-        if (curList) { doc.body.appendChild(curList); curList = null; }
-        const h3 = doc.createElement('h3');
-        h3.textContent = block.text;
-        doc.body.appendChild(h3);
-      } else if (block.type === 'bullet') {
-        if (!curList || curList.tagName !== 'UL') {
-          if (curList) doc.body.appendChild(curList);
-          curList = doc.createElement('ul');
+      for (const block of blocks) {
+        if (block.type === 'heading') {
+          if (curList) { body.appendChild(curList); curList = null; }
+          const h2 = doc.createElement('h2');
+          h2.textContent = block.text;
+          body.appendChild(h2);
+        } else if (block.type === 'subheading') {
+          if (curList) { body.appendChild(curList); curList = null; }
+          const h3 = doc.createElement('h3');
+          h3.textContent = block.text;
+          body.appendChild(h3);
+        } else if (block.type === 'bullet') {
+          if (!curList || curList.tagName !== 'UL') {
+            if (curList) body.appendChild(curList);
+            curList = doc.createElement('ul');
+          }
+          const li = doc.createElement('li');
+          li.textContent = block.text;
+          curList.appendChild(li);
+        } else if (block.type === 'numbered') {
+          if (!curList || curList.tagName !== 'OL') {
+            if (curList) body.appendChild(curList);
+            curList = doc.createElement('ol');
+          }
+          const li = doc.createElement('li');
+          li.textContent = block.text;
+          curList.appendChild(li);
+        } else {
+          if (curList) { body.appendChild(curList); curList = null; }
+          const p = doc.createElement('p');
+          p.textContent = block.text;
+          body.appendChild(p);
         }
-        const li = doc.createElement('li');
-        li.textContent = block.text;
-        curList.appendChild(li);
-      } else if (block.type === 'numbered') {
-        if (!curList || curList.tagName !== 'OL') {
-          if (curList) doc.body.appendChild(curList);
-          curList = doc.createElement('ol');
+      }
+      if (curList) body.appendChild(curList);
+
+      if (win?.fact && win.fact.text) {
+        const factBox = doc.createElement('div');
+        factBox.className = 'fact-section';
+        const factH = doc.createElement('h2');
+        factH.textContent = 'Fact-Check & Verification';
+        factBox.appendChild(factH);
+        const factBlocks = parseCleanEditorialBlocks(win.fact.text);
+        for (const fb of factBlocks) {
+          const p = doc.createElement('p');
+          p.textContent = fb.text;
+          factBox.appendChild(p);
         }
-        const li = doc.createElement('li');
-        li.textContent = block.text;
-        curList.appendChild(li);
-      } else {
-        if (curList) { doc.body.appendChild(curList); curList = null; }
-        const p = doc.createElement('p');
-        p.textContent = block.text;
-        doc.body.appendChild(p);
+        body.appendChild(factBox);
       }
-    }
-    if (curList) doc.body.appendChild(curList);
 
-    if (win.fact && win.fact.text) {
-      const factBox = doc.createElement('div');
-      factBox.className = 'fact-section';
-      const factH = doc.createElement('h2');
-      factH.textContent = 'Fact-Check & Verification';
-      factBox.appendChild(factH);
-      const factBlocks = parseCleanEditorialBlocks(win.fact.text);
-      for (const fb of factBlocks) {
-        const p = doc.createElement('p');
-        p.textContent = fb.text;
-        factBox.appendChild(p);
+      if (win?.turns && win.turns.length) {
+        const qaH = doc.createElement('h2');
+        qaH.textContent = 'Follow-up Questions & Answers';
+        body.appendChild(qaH);
+        for (const t of win.turns) {
+          const qDiv = doc.createElement('div');
+          qDiv.className = 'qa-item';
+          const qP = doc.createElement('p');
+          qP.className = 'q-text';
+          qP.textContent = `Q: ${t.q}`;
+          qDiv.appendChild(qP);
+          const aP = doc.createElement('p');
+          aP.textContent = `A: ${t.a}`;
+          qDiv.appendChild(aP);
+          body.appendChild(qDiv);
+        }
       }
-      doc.body.appendChild(factBox);
-    }
 
-    if (win.turns && win.turns.length) {
-      const qaH = doc.createElement('h2');
-      qaH.textContent = 'Follow-up Questions & Answers';
-      doc.body.appendChild(qaH);
-      for (const t of win.turns) {
-        const qDiv = doc.createElement('div');
-        qDiv.className = 'qa-item';
-        const qP = doc.createElement('p');
-        qP.className = 'q-text';
-        qP.textContent = `Q: ${t.q}`;
-        qDiv.appendChild(qP);
-        const aP = doc.createElement('p');
-        aP.textContent = `A: ${t.a}`;
-        qDiv.appendChild(aP);
-        doc.body.appendChild(qDiv);
-      }
-    }
+      const footer = doc.createElement('div');
+      footer.className = 'footer';
+      footer.textContent = 'Exported from YouTube Feed Summariser (Gemini)';
+      body.appendChild(footer);
 
-    const footer = doc.createElement('div');
-    footer.className = 'footer';
-    footer.textContent = 'Exported from YouTube Feed Summariser (Gemini)';
-    doc.body.appendChild(footer);
-
-    printIframe.contentWindow.focus();
-    setTimeout(() => {
       try {
-        printIframe.contentWindow.print();
-      } catch (e) {
-        console.warn('[YTAIS] Print error:', e);
-      }
-      setTimeout(() => {
-        printIframe.remove();
-      }, 4000);
-    }, 250);
+        contentWin.addEventListener?.('afterprint', cleanupPrintIframe, { once: true });
+      } catch (_) {}
+      try {
+        contentWin.focus?.();
+      } catch (_) {}
+
+      printTimer = setTimeout(() => {
+        printTimer = null;
+        if (cleanedUp) return;
+        let printSucceeded = false;
+        try {
+          const activeWin = printIframe.contentWindow || contentWin;
+          activeWin.print();
+          printSucceeded = true;
+        } catch (e) {
+          console.warn('[YTAIS] Print error:', e);
+          cleanupPrintIframe();
+          return;
+        }
+        if (printSucceeded && !cleanedUp) {
+          fallbackCleanupTimer = setTimeout(cleanupPrintIframe, 4000);
+        }
+      }, 250);
+    } catch (err) {
+      console.warn('[YTAIS] PDF export error:', err);
+      cleanupPrintIframe();
+    }
   }
 
   function cleanTextForSpeech(text, opts = {}) {
@@ -4989,10 +5069,16 @@ ${clipped}
 
   function revertWatchPageToNonAiTitle(titleScope) {
     if (!titleScope) return;
+    titleScope._ytaisTitleOpSeq = (titleScope._ytaisTitleOpSeq || 0) + 1;
+    titleScope._ytaisThumbOpSeq = (titleScope._ytaisThumbOpSeq || 0) + 1;
+    const switchBtn = titleScope.querySelector('.yt-alt-title-btn');
+    const regenBtn = titleScope.querySelector('.yt-regen-title-btn');
+    if (switchBtn) switchBtn.classList.remove('loading');
+    if (regenBtn) regenBtn.classList.remove('loading');
+
     const domInfo = getDeArrowDomElements(titleScope, true);
     const classification = inspectScopeDeArrowDom(titleScope, domInfo.originalTitleEl || titleScope, true);
     const isDeArrow = Boolean(titleScope.dataset?.ytaisDearrow === 'true' || classification.hasDeArrowTitle);
-    const switchBtn = titleScope.querySelector('.yt-alt-title-btn');
 
     if (isDeArrow) {
       titleScope.dataset.ytaisDearrow = 'true';
@@ -5084,17 +5170,24 @@ ${clipped}
     if (!titleScope || !videoId) return null;
     const bypassCache = Boolean(regenOptions && regenOptions.bypassCache);
     const variantIndex = Math.max(0, Math.floor(Number(regenOptions && regenOptions.variantIndex) || 0));
+    const thumbSeq = (titleScope._ytaisThumbOpSeq = (titleScope._ytaisThumbOpSeq || 0) + 1);
     if (!bypassCache && titleScope._aiFrameSelection && titleScope.dataset?.ytaisWatchVideoId === videoId) {
-      if (titleScope._currentTitleMode === 'ai') {
+      if (titleScope._currentTitleMode === 'ai' && titleScope.isConnected) {
         applyAiThumbnailToWatchPage(titleScope, titleScope._aiFrameSelection);
       }
       return titleScope._aiFrameSelection;
     }
     const frameResult = await selectBestThumbnailFrame(videoId, origTitle, aiTitle, {
       bypassCache,
-      variantIndex
+      variantIndex,
+      signal: regenOptions?.signal || null
     });
-    if (!titleScope.isConnected || titleScope.dataset?.ytaisWatchVideoId !== videoId || titleScope._currentTitleMode !== 'ai') {
+    if (
+      !titleScope.isConnected ||
+      titleScope.dataset?.ytaisWatchVideoId !== videoId ||
+      titleScope._currentTitleMode !== 'ai' ||
+      titleScope._ytaisThumbOpSeq !== thumbSeq
+    ) {
       return frameResult;
     }
     if (frameResult) {
@@ -5107,6 +5200,15 @@ ${clipped}
     if (!titleScope) return null;
     const videoId = titleScope.dataset?.ytaisWatchVideoId || getCurrentWatchVideoId();
     if (!videoId) return null;
+    const targetVideoId = videoId;
+    const opSeq = (titleScope._ytaisTitleOpSeq = (titleScope._ytaisTitleOpSeq || 0) + 1);
+    const isWatchOpCurrent = () =>
+      Boolean(
+        titleScope &&
+          titleScope.isConnected &&
+          titleScope.dataset?.ytaisWatchVideoId === targetVideoId &&
+          titleScope._ytaisTitleOpSeq === opSeq
+      );
 
     const domInfo = getDeArrowDomElements(titleScope, true);
     const classification = inspectScopeDeArrowDom(titleScope, domInfo.originalTitleEl || titleScope, true);
@@ -5167,13 +5269,18 @@ ${clipped}
         aiTitle = await generateAlternativeTitle(videoId, titleScope._originalTitle || '', {
           isAiGenerated: isAiTagged,
           bypassCache,
-          variantIndex
+          variantIndex,
+          signal: regenOptions?.signal || null
         });
       } finally {
-        if (switchBtn) switchBtn.classList.remove('loading');
-        if (regenBtn) regenBtn.classList.remove('loading');
+        if (titleScope._ytaisTitleOpSeq === opSeq) {
+          if (switchBtn) switchBtn.classList.remove('loading');
+          if (regenBtn) regenBtn.classList.remove('loading');
+        }
       }
     }
+
+    if (!isWatchOpCurrent()) return null;
 
     if (!forceManual) {
       const postDom = getDeArrowDomElements(titleScope, true);
@@ -5205,6 +5312,8 @@ ${clipped}
         return null;
       }
     }
+
+    if (!isWatchOpCurrent()) return null;
 
     if (!aiTitle) {
       const curDom = getDeArrowDomElements(titleScope, true);
@@ -5281,16 +5390,16 @@ ${clipped}
     deleteCachedAltTitle(videoId);
     delete titleScope._aiTitle;
     delete titleScope._aiFrameSelection;
-    frameSelectionCache.delete(videoId);
+    invalidateFrameSelectionCacheForVideo(videoId);
     titleScope._regenTitleSeq = (titleScope._regenTitleSeq || 0) + 1;
     titleScope._userManualOriginal = false;
     const res = await applyAiTitleToWatchPage(titleScope, true, {
       bypassCache: true,
       variantIndex: titleScope._regenTitleSeq
     });
-    if (res) {
+    if (res && titleScope.isConnected && titleScope.dataset?.ytaisWatchVideoId === videoId && titleScope._aiTitle === res) {
       const openWin = activeWindows.get(videoId);
-      if (openWin) {
+      if (openWin && !openWin.closed && openWin.videoId === videoId) {
         openWin.aiTitle = res;
         openWin.titleDisplayMode = 'ai';
         openWin.syncHeaderTitleDom();
@@ -5310,8 +5419,11 @@ ${clipped}
 
     ensureFeedStylesInjected();
     if (titleScope.dataset.ytaisWatchVideoId && titleScope.dataset.ytaisWatchVideoId !== watchId) {
+      titleScope._ytaisTitleOpSeq = (titleScope._ytaisTitleOpSeq || 0) + 1;
+      titleScope._ytaisThumbOpSeq = (titleScope._ytaisThumbOpSeq || 0) + 1;
       delete titleScope._originalTitle;
       delete titleScope._aiTitle;
+      delete titleScope._aiFrameSelection;
       delete titleScope._dearrowTitle;
       delete titleScope._dearrowSameAsOriginal;
       delete titleScope._hasComparableDearrowPair;
@@ -8968,6 +9080,98 @@ ${clipped}
   // --- GEMINI API CALLS, COORDINATOR & ERROR FORMATTING ---
   let decisionCoordinatorSessionUnavailable = false;
   let decisionCoordinatorSessionReason = '';
+  let decisionCoordinatorEpoch = 0;
+  let decisionCoordinatorLastTransientReason = '';
+  let decisionCoordinatorConsecutiveTransientFailures = 0;
+
+  function classifyDecisionCoordinatorError(err) {
+    if (!err) {
+      return { permanent: false, kind: 'TRANSIENT_UNKNOWN', reason: 'Decisions API unavailable' };
+    }
+    if (isAbortError(err)) {
+      return { permanent: false, kind: 'ABORTED', reason: err?.message || 'Decisions request aborted' };
+    }
+    const status = Number(err?.status || 0);
+    const code = String(err?.code || '').toUpperCase();
+    const kindHint = String(err?.kind || '').toUpperCase();
+    const msg = String(err?.message || '');
+    const raw = String(err?.raw || '');
+    const combined = `${msg} ${raw}`.toLowerCase();
+
+    if (
+      code === 'NO_KEY' ||
+      status === 401 ||
+      kindHint === 'AUTH' ||
+      /api key not valid|invalid api key|unauthenticated|missing.*api key/.test(combined)
+    ) {
+      return { permanent: true, kind: 'AUTH', reason: msg || 'Invalid or missing Gemini API key' };
+    }
+    if (
+      status === 403 ||
+      /permission_denied|permission denied|api.*disabled|not enabled|billing/.test(combined)
+    ) {
+      return { permanent: true, kind: 'PERMISSION_DENIED', reason: msg || 'Decisions API access denied' };
+    }
+    if (
+      status === 404 ||
+      /model.*not found|not found.*model|not supported for decisions|decisions.*not supported|unsupported model|does not exist/.test(combined)
+    ) {
+      return { permanent: true, kind: 'UNSUPPORTED_MODEL', reason: msg || 'gemini-decision-1 model unavailable' };
+    }
+    if (
+      status === 429 ||
+      code === 'RATE_LIMIT' ||
+      code === 'QUOTA' ||
+      kindHint === 'RATE_LIMIT' ||
+      kindHint === 'QUOTA_EXHAUSTED'
+    ) {
+      return { permanent: false, kind: 'RATE_LIMIT', reason: msg || 'Decisions API rate limited' };
+    }
+    if (status >= 500 && status < 600) {
+      return { permanent: false, kind: 'SERVER_ERROR', reason: msg || `Decisions API HTTP ${status}` };
+    }
+    if (/timed out|timeout|network error|failed to fetch|offline|invalid json/.test(combined)) {
+      return { permanent: false, kind: 'NETWORK_OR_TIMEOUT', reason: msg || 'Decisions API transient failure' };
+    }
+    return { permanent: false, kind: 'TRANSIENT_OTHER', reason: msg || 'Decisions API unavailable' };
+  }
+
+  function invalidateFallbackDecisionCaches() {
+    if (typeof dearrowDecisionCache !== 'undefined' && dearrowDecisionCache?.entries) {
+      for (const [k, v] of Array.from(dearrowDecisionCache.entries())) {
+        if (!v || !v.usedCoordinator) {
+          dearrowDecisionCache.delete(k);
+        }
+      }
+    }
+    if (typeof frameSelectionCache !== 'undefined' && frameSelectionCache?.entries) {
+      for (const [k, v] of Array.from(frameSelectionCache.entries())) {
+        if (!v || !v.usedCoordinator) {
+          frameSelectionCache.delete(k);
+        }
+      }
+    }
+  }
+
+  function handleDecisionCoordinatorFailure(err) {
+    const cls = classifyDecisionCoordinatorError(err);
+    if (cls.permanent) {
+      decisionCoordinatorSessionUnavailable = true;
+      decisionCoordinatorSessionReason = cls.reason;
+    } else {
+      decisionCoordinatorLastTransientReason = cls.reason;
+      decisionCoordinatorConsecutiveTransientFailures += 1;
+    }
+    return cls;
+  }
+
+  function markDecisionCoordinatorSuccess() {
+    if (decisionCoordinatorConsecutiveTransientFailures > 0 || decisionCoordinatorLastTransientReason) {
+      decisionCoordinatorConsecutiveTransientFailures = 0;
+      decisionCoordinatorLastTransientReason = '';
+      invalidateFallbackDecisionCaches();
+    }
+  }
 
   function isDecisionCoordinatorAvailable() {
     return getDecisionCoordinatorEnabled() && !decisionCoordinatorSessionUnavailable;
@@ -8976,9 +9180,10 @@ ${clipped}
   function resetDecisionCoordinatorSession() {
     decisionCoordinatorSessionUnavailable = false;
     decisionCoordinatorSessionReason = '';
-    if (typeof dearrowDecisionCache !== 'undefined' && dearrowDecisionCache?.clear) {
-      dearrowDecisionCache.clear();
-    }
+    decisionCoordinatorLastTransientReason = '';
+    decisionCoordinatorConsecutiveTransientFailures = 0;
+    decisionCoordinatorEpoch += 1;
+    invalidateFallbackDecisionCaches();
   }
 
   function getDecisionCoordinatorSessionStatus() {
@@ -8987,7 +9192,10 @@ ${clipped}
       enabled,
       available: enabled && !decisionCoordinatorSessionUnavailable,
       unavailableForSession: decisionCoordinatorSessionUnavailable,
-      reason: decisionCoordinatorSessionReason
+      reason: decisionCoordinatorSessionReason,
+      lastTransientReason: decisionCoordinatorLastTransientReason,
+      consecutiveTransientFailures: decisionCoordinatorConsecutiveTransientFailures,
+      epoch: decisionCoordinatorEpoch
     };
   }
 
@@ -9079,6 +9287,7 @@ ${clipped}
     try {
       const body = buildDecisionRequestBody(task, list, criteria);
       const res = await callDecisionsRaw(keyObj.key, body, 8000, { signal });
+      markDecisionCoordinatorSuccess();
       const chosen = parseDecisionChoice(res, list) || list[0];
       const ordered = [chosen, ...list.filter((c) => c !== chosen)];
       return {
@@ -9092,17 +9301,22 @@ ${clipped}
       if (signal?.aborted || isAbortError(err)) {
         throw isAbortError(err) ? err : createAbortError('Decision coordinator aborted');
       }
-      decisionCoordinatorSessionUnavailable = true;
-      decisionCoordinatorSessionReason = err?.message || 'Decisions API unavailable';
+      const failure = handleDecisionCoordinatorFailure(err);
       if (CONFIG.debug) {
-        console.warn('[YTAIS] gemini-decision-1 unavailable for this session, reverting to model ladder:', decisionCoordinatorSessionReason);
+        console.warn(
+          failure.permanent
+            ? '[YTAIS] gemini-decision-1 unavailable for this session, reverting to model ladder:'
+            : '[YTAIS] gemini-decision-1 transient error, falling back to model ladder for this request:',
+          failure.reason
+        );
       }
       return {
         chosenModel: list[0],
         orderedCandidates: list,
         usedCoordinator: false,
         revertedToLadder: true,
-        revertedReason: decisionCoordinatorSessionReason
+        revertedReason: failure.reason,
+        transientFailure: !failure.permanent
       };
     }
   }
@@ -9166,7 +9380,12 @@ ${clipped}
     return dearrowDecisionCache.has(key) ? dearrowDecisionCache.get(key) : null;
   }
 
-  async function compareDeArrowWithDecisionModel(originalTitle, dearrowTitle, keyObj = null) {
+  async function compareDeArrowWithDecisionModel(originalTitle, dearrowTitle, keyObj = null, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      throw createAbortError('DeArrow comparison aborted');
+    }
+    const bypassCache = Boolean(options?.bypassCache);
     const rawOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
     const rawDa = String(dearrowTitle || '').replace(/\s+/g, ' ').trim();
     if (!rawOrig || !rawDa) {
@@ -9178,8 +9397,12 @@ ${clipped}
       };
     }
     const key = makeDeArrowComparisonKey(rawOrig, rawDa);
-    if (dearrowDecisionCache.has(key)) {
-      return dearrowDecisionCache.get(key);
+    if (!bypassCache && dearrowDecisionCache.has(key)) {
+      const cached = dearrowDecisionCache.get(key);
+      if (cached?.usedCoordinator || !isDecisionCoordinatorAvailable()) {
+        return cached;
+      }
+      dearrowDecisionCache.delete(key);
     }
 
     const detSame = isDeArrowTitleSameAsOriginal(rawOrig, rawDa);
@@ -9194,16 +9417,39 @@ ${clipped}
       };
     }
 
-    if (dearrowDecisionInflight.has(key)) {
-      return dearrowDecisionInflight.get(key);
+    const existingInflight = dearrowDecisionInflight.get(key);
+    if (!bypassCache && existingInflight && existingInflight.epoch === decisionCoordinatorEpoch) {
+      existingInflight.waiters += 1;
+      try {
+        return await raceWithAbort(existingInflight.promise, signal, 'DeArrow comparison aborted');
+      } finally {
+        existingInflight.waiters = Math.max(0, existingInflight.waiters - 1);
+        if (signal?.aborted && existingInflight.waiters === 0) {
+          try {
+            existingInflight.controller?.abort?.();
+          } catch (_) {}
+        }
+      }
     }
+
+    const requestEpoch = decisionCoordinatorEpoch;
+    const internalController = typeof AbortController === 'function' ? new AbortController() : null;
+    const entry = {
+      epoch: requestEpoch,
+      waiters: 1,
+      controller: internalController,
+      promise: null
+    };
 
     const pending = (async () => {
       try {
         const body = buildDeArrowComparisonDecisionBody(rawOrig, rawDa, {
           coordinator_model: DECISION_COORDINATOR_MODEL
         });
-        const apiRes = await callDecisionsRaw(activeKey.key, body, 8000);
+        const apiRes = await callDecisionsRaw(activeKey.key, body, 8000, {
+          signal: internalController?.signal || null
+        });
+        markDecisionCoordinatorSuccess();
         const verdict = parseDeArrowComparisonChoice(apiRes, rawOrig, rawDa);
         const result = {
           verdict,
@@ -9212,41 +9458,62 @@ ${clipped}
           revertedToLadder: false,
           revertedReason: ''
         };
-        if (dearrowDecisionCache.size >= MAX_DEARROW_DECISION_CACHE) {
-          const oldest = dearrowDecisionCache.keys().next().value;
-          if (oldest) dearrowDecisionCache.delete(oldest);
+        if (requestEpoch === decisionCoordinatorEpoch) {
+          if (dearrowDecisionCache.size >= MAX_DEARROW_DECISION_CACHE) {
+            const oldest = dearrowDecisionCache.keys().next().value;
+            if (oldest) dearrowDecisionCache.delete(oldest);
+          }
+          dearrowDecisionCache.set(key, result);
         }
-        dearrowDecisionCache.set(key, result);
         return result;
       } catch (err) {
-        decisionCoordinatorSessionUnavailable = true;
-        decisionCoordinatorSessionReason = err?.message || 'Decisions API unavailable';
+        if (isAbortError(err) || internalController?.signal?.aborted) {
+          throw isAbortError(err) ? err : createAbortError('DeArrow comparison aborted');
+        }
+        const failure = handleDecisionCoordinatorFailure(err);
         if (CONFIG.debug) {
           console.warn(
-            '[YTAIS] gemini-decision-1 DeArrow comparison unavailable for this session, reverting to deterministic comparison:',
-            decisionCoordinatorSessionReason
+            failure.permanent
+              ? '[YTAIS] gemini-decision-1 DeArrow comparison unavailable for this session, reverting to deterministic comparison:'
+              : '[YTAIS] gemini-decision-1 DeArrow comparison transient error, using deterministic comparison without caching fallback:',
+            failure.reason
           );
         }
-        const result = {
+        const fallbackResult = {
           verdict: detSame ? 'SAME_FORMATTED_COPY' : 'DISTINCT_DEARROW_TITLE',
           sameAsOriginal: detSame,
           usedCoordinator: false,
           revertedToLadder: true,
-          revertedReason: decisionCoordinatorSessionReason
+          revertedReason: failure.reason,
+          transientFailure: !failure.permanent
         };
-        if (dearrowDecisionCache.size >= MAX_DEARROW_DECISION_CACHE) {
-          const oldest = dearrowDecisionCache.keys().next().value;
-          if (oldest) dearrowDecisionCache.delete(oldest);
+        if (failure.permanent && requestEpoch === decisionCoordinatorEpoch) {
+          if (dearrowDecisionCache.size >= MAX_DEARROW_DECISION_CACHE) {
+            const oldest = dearrowDecisionCache.keys().next().value;
+            if (oldest) dearrowDecisionCache.delete(oldest);
+          }
+          dearrowDecisionCache.set(key, fallbackResult);
         }
-        dearrowDecisionCache.set(key, result);
-        return result;
+        return fallbackResult;
       } finally {
-        dearrowDecisionInflight.delete(key);
+        if (dearrowDecisionInflight.get(key) === entry) {
+          dearrowDecisionInflight.delete(key);
+        }
       }
     })();
 
-    dearrowDecisionInflight.set(key, pending);
-    return pending;
+    entry.promise = pending;
+    dearrowDecisionInflight.set(key, entry);
+    try {
+      return await raceWithAbort(pending, signal, 'DeArrow comparison aborted');
+    } finally {
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (signal?.aborted && entry.waiters === 0) {
+        try {
+          internalController?.abort?.();
+        } catch (_) {}
+      }
+    }
   }
 
   function scheduleDeArrowDecisionCheckForCard(card, scanContext = null) {
@@ -9607,8 +9874,12 @@ ${clipped}
     }
   }
 
-  async function fetchVideoStoryboardAndHeatmap(videoId) {
+  async function fetchVideoStoryboardAndHeatmap(videoId, options = {}) {
     if (!videoId) return { storyboardConfig: null, heatmapMarkers: [] };
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      throw createAbortError('Storyboard fetch aborted');
+    }
 
     let sbCfg = storyboardCache.get(videoId) || null;
     if (!sbCfg && typeof window !== 'undefined' && window.__yt_mock_storyboards?.[videoId]) {
@@ -9649,7 +9920,10 @@ ${clipped}
     }
 
     try {
-      const res = await fetchWithTimeout(`/watch?v=${encodeURIComponent(videoId)}`, { credentials: 'same-origin' });
+      const res = await fetchWithTimeout(`/watch?v=${encodeURIComponent(videoId)}`, {
+        credentials: 'same-origin',
+        signal
+      });
       const html = await res.text();
       cacheStoryboardAndHeatmapFromWatchHtml(videoId, html);
       return {
@@ -9657,6 +9931,9 @@ ${clipped}
         heatmapMarkers: heatmapCache.get(videoId) || markers || []
       };
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) {
+        throw isAbortError(e) ? e : createAbortError('Storyboard fetch aborted');
+      }
       if (CONFIG.debug) console.warn('[YTAIS] fetchVideoStoryboardAndHeatmap failed:', e);
       return { storyboardConfig: sbCfg || null, heatmapMarkers: markers || [] };
     }
@@ -9689,25 +9966,75 @@ ${clipped}
     return hrs * 3600 + mins * 60 + secs;
   }
 
+  const frameSelectionGenSeq = new Map();
+
+  function invalidateFrameSelectionCacheForVideo(videoId) {
+    if (!videoId || typeof frameSelectionCache === 'undefined' || !frameSelectionCache) return;
+    frameSelectionCache.delete(videoId);
+    const prefix = `${videoId}:v`;
+    if (typeof frameSelectionCache.keys === 'function') {
+      for (const k of Array.from(frameSelectionCache.keys())) {
+        if (typeof k === 'string' && k.startsWith(prefix)) {
+          frameSelectionCache.delete(k);
+        }
+      }
+    }
+  }
+
   async function selectBestThumbnailFrame(videoId, origTitle = '', aiTitle = '', options = {}) {
     if (!videoId) return null;
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      throw createAbortError('Frame selection aborted');
+    }
     const bypassCache = Boolean(options?.bypassCache);
     const variantIndex = Math.max(0, Math.floor(Number(options?.variantIndex) || 0));
     const cacheKey = variantIndex > 0 ? `${videoId}:v${variantIndex}` : videoId;
 
     if (!bypassCache && frameSelectionCache.has(cacheKey)) {
-      return frameSelectionCache.get(cacheKey);
+      const cachedFrame = frameSelectionCache.get(cacheKey);
+      if (cachedFrame?.usedCoordinator || !isDecisionCoordinatorAvailable()) {
+        return cachedFrame;
+      }
+      frameSelectionCache.delete(cacheKey);
     }
-    if (!bypassCache && frameSelectionInflight.has(cacheKey)) {
-      return frameSelectionInflight.get(cacheKey);
+    const existingInflight = frameSelectionInflight.get(cacheKey);
+    if (!bypassCache && existingInflight && existingInflight.epoch === decisionCoordinatorEpoch) {
+      existingInflight.waiters += 1;
+      try {
+        return await raceWithAbort(existingInflight.promise, signal, 'Frame selection aborted');
+      } finally {
+        existingInflight.waiters = Math.max(0, existingInflight.waiters - 1);
+        if (signal?.aborted && existingInflight.waiters === 0) {
+          try {
+            existingInflight.controller?.abort?.();
+          } catch (_) {}
+        }
+      }
     }
+
+    const requestEpoch = decisionCoordinatorEpoch;
+    const videoSeq = (frameSelectionGenSeq.get(videoId) || 0) + 1;
+    frameSelectionGenSeq.set(videoId, videoSeq);
+    const internalController = typeof AbortController === 'function' ? new AbortController() : null;
+    const entry = {
+      seq: videoSeq,
+      epoch: requestEpoch,
+      waiters: 1,
+      controller: internalController,
+      promise: null
+    };
 
     const pending = (async () => {
       try {
         const fetchedAssets =
           options.storyboardConfig && options.heatmapMarkers
             ? { storyboardConfig: options.storyboardConfig, heatmapMarkers: options.heatmapMarkers }
-            : await fetchVideoStoryboardAndHeatmap(videoId);
+            : await fetchVideoStoryboardAndHeatmap(videoId, { signal: internalController?.signal || null });
+
+        if (internalController?.signal?.aborted) {
+          throw createAbortError('Frame selection aborted');
+        }
 
         const storyboardConfig = options.storyboardConfig || fetchedAssets.storyboardConfig || null;
         const heatmapMarkers = Array.isArray(options.heatmapMarkers)
@@ -9756,6 +10083,10 @@ ${clipped}
 
         const heatmapPeak = findMostReplayedHeatmapTimestamp(heatmapMarkers, durationSeconds);
         let decisionResult = null;
+        let coordinatorSucceeded = false;
+        let coordinatorTransientFailed = false;
+        let coordinatorPermanentFailed = false;
+        let coordinatorFailReason = '';
         const activeKey = pickBestActiveKey();
 
         if (isDecisionCoordinatorAvailable() && activeKey?.key && candidates.length > 0) {
@@ -9769,14 +10100,28 @@ ${clipped}
               hasStoryboard: Boolean(storyboardConfig),
               extraCriteria: variantIndex > 0 ? { variant_index: variantIndex } : {}
             });
-            decisionResult = await callDecisionsRaw(activeKey.key, body, 8000);
+            decisionResult = await callDecisionsRaw(activeKey.key, body, 8000, {
+              signal: internalController?.signal || null
+            });
+            coordinatorSucceeded = true;
+            markDecisionCoordinatorSuccess();
           } catch (err) {
-            decisionCoordinatorSessionUnavailable = true;
-            decisionCoordinatorSessionReason = err?.message || 'Decisions API unavailable';
+            if (isAbortError(err) || internalController?.signal?.aborted) {
+              throw isAbortError(err) ? err : createAbortError('Frame selection aborted');
+            }
+            const failure = handleDecisionCoordinatorFailure(err);
+            coordinatorFailReason = failure.reason;
+            if (failure.permanent) {
+              coordinatorPermanentFailed = true;
+            } else {
+              coordinatorTransientFailed = true;
+            }
             if (CONFIG.debug) {
               console.warn(
-                '[YTAIS] gemini-decision-1 frame selection unavailable for session, falling back to most replayed heatmap peak:',
-                decisionCoordinatorSessionReason
+                failure.permanent
+                  ? '[YTAIS] gemini-decision-1 frame selection unavailable for session, falling back to most replayed heatmap peak:'
+                  : '[YTAIS] gemini-decision-1 frame selection transient error, using fallback without poisoning cache:',
+                failure.reason
               );
             }
             decisionResult = null;
@@ -9794,16 +10139,51 @@ ${clipped}
           storyboardConfig
         });
 
-        frameSelectionCache.set(cacheKey, resolved);
-        frameSelectionCache.set(videoId, resolved);
-        return resolved;
+        const resultWithMeta = Object.assign(
+          {},
+          resolved,
+          {
+            usedCoordinator: coordinatorSucceeded,
+            revertedToLadder:
+              coordinatorTransientFailed ||
+              coordinatorPermanentFailed ||
+              (!coordinatorSucceeded && decisionCoordinatorSessionUnavailable)
+          },
+          coordinatorFailReason ? { revertedReason: coordinatorFailReason } : {}
+        );
+
+        const isLatestVideoSeq = (frameSelectionGenSeq.get(videoId) || 0) === videoSeq;
+        const isCurrentEpoch = requestEpoch === decisionCoordinatorEpoch;
+        const shouldCacheResult =
+          isLatestVideoSeq &&
+          isCurrentEpoch &&
+          !coordinatorTransientFailed &&
+          (coordinatorSucceeded || !isDecisionCoordinatorAvailable() || !activeKey?.key || candidates.length === 0);
+
+        if (shouldCacheResult) {
+          frameSelectionCache.set(cacheKey, resultWithMeta);
+          frameSelectionCache.set(videoId, resultWithMeta);
+        }
+        return resultWithMeta;
       } finally {
-        frameSelectionInflight.delete(cacheKey);
+        if (frameSelectionInflight.get(cacheKey) === entry) {
+          frameSelectionInflight.delete(cacheKey);
+        }
       }
     })();
 
-    frameSelectionInflight.set(cacheKey, pending);
-    return pending;
+    entry.promise = pending;
+    frameSelectionInflight.set(cacheKey, entry);
+    try {
+      return await raceWithAbort(pending, signal, 'Frame selection aborted');
+    } finally {
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (signal?.aborted && entry.waiters === 0) {
+        try {
+          internalController?.abort?.();
+        } catch (_) {}
+      }
+    }
   }
 
   function getFrameUrlAndOffset(config, seconds) {
@@ -13273,6 +13653,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     close(fromSync = false) {
       this.closed = true;
+      this._headerTitleOpSeq = (this._headerTitleOpSeq || 0) + 1;
+      this.titleSwitching = false;
       this.cancelInFlightFollowUps('Window closed');
       this.stopLiveFollowUpSession();
       if (this.ytThemeObserver) {
@@ -13650,23 +14032,31 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     async regenerateHeaderTitle() {
-      if (this.titleSwitching) return;
-      deleteCachedAltTitle(this.videoId);
+      if (this.closed || !this.videoId) return null;
+      const targetVideoId = this.videoId;
+      const opSeq = (this._headerTitleOpSeq = (this._headerTitleOpSeq || 0) + 1);
+      const isHeaderOpCurrent = () =>
+        Boolean(!this.closed && this.videoId === targetVideoId && this._headerTitleOpSeq === opSeq);
+
+      deleteCachedAltTitle(targetVideoId);
+      invalidateFrameSelectionCacheForVideo(targetVideoId);
       this._regenTitleSeq = (this._regenTitleSeq || 0) + 1;
       this.aiTitle = '';
       this.titleSwitching = true;
       this.syncHeaderTitleDom();
       try {
-        const gen = await generateAlternativeTitle(this.videoId, this.originalTitle, {
+        const gen = await generateAlternativeTitle(targetVideoId, this.originalTitle, {
           bypassCache: true,
           variantIndex: this._regenTitleSeq
         });
+        if (!isHeaderOpCurrent()) return null;
         if (gen) {
           this.aiTitle = gen;
           this.titleDisplayMode = 'ai';
           this.commit(true);
           if (typeof document !== 'undefined') {
-            document.querySelectorAll(`[data-ytais-video-id="${this.videoId}"]`).forEach((card) => {
+            document.querySelectorAll(`[data-ytais-video-id="${targetVideoId}"]`).forEach((card) => {
+              if (card.dataset?.ytaisVideoId !== targetVideoId) return;
               card._aiTitle = gen;
               const titleEl = typeof getCardTitleElement === 'function' ? getCardTitleElement(card) : null;
               if (titleEl && card._currentTitleMode === 'ai' && typeof setCardTitleText === 'function') {
@@ -13675,20 +14065,28 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             });
           }
           announceLive('Regenerated AI video title');
+          return gen;
         } else {
           showGlobalToast('AI title unavailable — summarize video or add an API key first');
         }
-      } catch (_) {
-        showGlobalToast('Could not regenerate AI title right now');
+      } catch (err) {
+        if (!isHeaderOpCurrent()) return null;
+        if (!isAbortError(err)) {
+          showGlobalToast('Could not regenerate AI title right now');
+        }
       } finally {
-        this.titleSwitching = false;
-        this.syncHeaderTitleDom();
+        if (this._headerTitleOpSeq === opSeq) {
+          this.titleSwitching = false;
+          if (!this.closed) this.syncHeaderTitleDom();
+        }
       }
+      return null;
     }
 
     async toggleHeaderTitleMode() {
-      if (this.titleSwitching) return;
-      const cachedAi = this.aiTitle || getCachedAltTitle(this.videoId) || '';
+      if (this.closed || !this.videoId) return;
+      const targetVideoId = this.videoId;
+      const cachedAi = this.aiTitle || getCachedAltTitle(targetVideoId) || '';
       if (cachedAi && !this.aiTitle) this.aiTitle = cachedAi;
 
       const cur = resolveSummaryWindowDisplayTitle({
@@ -13699,6 +14097,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       });
 
       if (cur.mode === 'ai') {
+        this._headerTitleOpSeq = (this._headerTitleOpSeq || 0) + 1;
+        this.titleSwitching = false;
         this.titleDisplayMode = 'original';
         this.syncHeaderTitleDom();
         this.commit(true);
@@ -13706,16 +14106,23 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
 
       if (this.aiTitle) {
+        this._headerTitleOpSeq = (this._headerTitleOpSeq || 0) + 1;
+        this.titleSwitching = false;
         this.titleDisplayMode = 'ai';
         this.syncHeaderTitleDom();
         this.commit(true);
         return;
       }
 
+      const opSeq = (this._headerTitleOpSeq = (this._headerTitleOpSeq || 0) + 1);
+      const isHeaderOpCurrent = () =>
+        Boolean(!this.closed && this.videoId === targetVideoId && this._headerTitleOpSeq === opSeq);
+
       this.titleSwitching = true;
       this.syncHeaderTitleDom();
       try {
-        const gen = await generateAlternativeTitle(this.videoId, this.originalTitle);
+        const gen = await generateAlternativeTitle(targetVideoId, this.originalTitle);
+        if (!isHeaderOpCurrent()) return;
         if (gen) {
           this.aiTitle = gen;
           this.titleDisplayMode = 'ai';
@@ -13723,11 +14130,16 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         } else {
           showGlobalToast('AI title unavailable — summarize video or add an API key first');
         }
-      } catch (_) {
-        showGlobalToast('Could not generate AI title right now');
+      } catch (err) {
+        if (!isHeaderOpCurrent()) return;
+        if (!isAbortError(err)) {
+          showGlobalToast('Could not generate AI title right now');
+        }
       } finally {
-        this.titleSwitching = false;
-        this.syncHeaderTitleDom();
+        if (this._headerTitleOpSeq === opSeq) {
+          this.titleSwitching = false;
+          if (!this.closed) this.syncHeaderTitleDom();
+        }
       }
     }
 
@@ -22731,6 +23143,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
   }
 
   const altTitleInFlight = new Map();
+  const altTitleGenSeq = new Map();
   const modelCooldowns = new Map();
 
   function computeDecorrelatedJitterDelay(prevDelayMs, baseMs = 2000, maxMs = 60000, retryAfterMs = 0) {
@@ -22792,6 +23205,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
   async function generateAlternativeTitle(videoId, originalTitle = '', options = {}) {
     if (!videoId) return null;
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      throw createAbortError('Alternative title generation aborted');
+    }
     const cardHint = options && options.cardEl ? options.cardEl : null;
     const bypassCache = Boolean(options && options.bypassCache);
     const variantIndex = Math.max(0, Math.floor(Number(options && options.variantIndex) || 0));
@@ -22805,8 +23222,31 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       if (cached) {
         return isAiGenerated ? applyAiMadePrefix(cached, true) : cached;
       }
-      if (altTitleInFlight.has(videoId)) return altTitleInFlight.get(videoId);
+      const existingEntry = altTitleInFlight.get(videoId);
+      if (existingEntry && existingEntry.promise) {
+        existingEntry.waiters += 1;
+        try {
+          return await raceWithAbort(
+            existingEntry.promise,
+            signal,
+            'Alternative title generation aborted'
+          );
+        } finally {
+          existingEntry.waiters = Math.max(0, existingEntry.waiters - 1);
+          if (signal?.aborted && existingEntry.waiters === 0) {
+            try {
+              existingEntry.controller?.abort?.();
+            } catch (_) {}
+            if (altTitleInFlight.get(videoId) === existingEntry) {
+              altTitleInFlight.delete(videoId);
+            }
+          }
+        }
+      }
     }
+
+    const genSeq = (altTitleGenSeq.get(videoId) || 0) + 1;
+    altTitleGenSeq.set(videoId, genSeq);
 
     const preTx =
       transcriptCache.get(videoId) ||
@@ -22837,9 +23277,23 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       return null;
     }
 
+    const internalController = typeof AbortController === 'function' ? new AbortController() : null;
+    const entry = {
+      seq: genSeq,
+      waiters: 1,
+      controller: internalController,
+      promise: null
+    };
+
     const task = (async () => {
       await altTitleLimiter.acquire();
       try {
+        if (internalController?.signal?.aborted) {
+          throw createAbortError('Alternative title generation aborted');
+        }
+        if ((altTitleGenSeq.get(videoId) || 0) !== genSeq) {
+          return null;
+        }
         altTitleFailureReasons.delete(videoId);
         let tx = transcriptCache.get(videoId) || '';
         if (!tx && typeof window !== 'undefined' && window.__yt_mock_transcripts?.[videoId]) {
@@ -22854,10 +23308,20 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         if ((!tx || tx.trim().length < 15) && !cachedSummaryText) {
           try {
             // Never spawn hidden /watch iframes for background feed cards (prevents multi-video autoplay audio)
-            tx = (await getTranscriptText(videoId, 0, null, { allowIframeFallback: false })) || '';
-          } catch (_) {
+            tx =
+              (await getTranscriptText(videoId, 0, internalController?.signal || null, {
+                allowIframeFallback: false
+              })) || '';
+          } catch (txErr) {
+            if (isAbortError(txErr) || internalController?.signal?.aborted) {
+              throw isAbortError(txErr) ? txErr : createAbortError('Alternative title generation aborted');
+            }
             tx = '';
           }
+        }
+
+        if ((altTitleGenSeq.get(videoId) || 0) !== genSeq) {
+          return null;
         }
 
         isAiGenerated = Boolean(isAiGenerated || isVideoTaggedAiGenerated(videoId, cardHint));
@@ -22951,7 +23415,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             }
           ];
         } else {
-          altTitleFailureReasons.set(videoId, orderedKeys.length === 0 ? 'no_key' : 'no_captions');
+          if ((altTitleGenSeq.get(videoId) || 0) === genSeq) {
+            altTitleFailureReasons.set(videoId, orderedKeys.length === 0 ? 'no_key' : 'no_captions');
+          }
           return null;
         }
 
@@ -22960,7 +23426,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         let sawApiError = false;
 
         for (const keyObj of orderedKeys) {
-          const availableModels = await checkModelsForKey(keyObj);
+          if (internalController?.signal?.aborted) {
+            throw createAbortError('Alternative title generation aborted');
+          }
+          if ((altTitleGenSeq.get(videoId) || 0) !== genSeq) {
+            return null;
+          }
+          const availableModels = await checkModelsForKey(keyObj, false, {
+            signal: internalController?.signal || null
+          });
           const candidateModels = buildAltTitleModelCandidates({
             factPreferred: CONFIG.factPreferred,
             fallbackLadder: CONFIG.fallbackLadder,
@@ -22970,6 +23444,12 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
           let keyRejected = false;
           for (const candidateModel of candidateModels) {
+            if (internalController?.signal?.aborted) {
+              throw createAbortError('Alternative title generation aborted');
+            }
+            if ((altTitleGenSeq.get(videoId) || 0) !== genSeq) {
+              return null;
+            }
             if (isModelInCooldown(candidateModel)) continue;
 
             let dropThinkConfig = false;
@@ -23000,7 +23480,13 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
               };
 
               try {
-                const data = await callGeminiRaw(candidateModel, keyObj.key, body, useVideoFileData ? 25000 : 15000);
+                const data = await callGeminiRaw(
+                  candidateModel,
+                  keyObj.key,
+                  body,
+                  useVideoFileData ? 25000 : 15000,
+                  { signal: internalController?.signal || null }
+                );
                 const parts = data.candidates?.[0]?.content?.parts || [];
                 const candidate = extractGeminiNonThoughtText(parts);
                 generated = candidate.replace(/^["'“”`]+|["'“”`]+$/g, '').trim();
@@ -23012,6 +23498,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
                 }
                 break;
               } catch (apiErr) {
+                if (isAbortError(apiErr) || internalController?.signal?.aborted) {
+                  throw isAbortError(apiErr) ? apiErr : createAbortError('Alternative title generation aborted');
+                }
                 const errMsg = String(apiErr?.message || '');
                 const combinedErr = (errMsg + ' ' + String(apiErr?.raw || '')).toLowerCase();
                 if (apiErr?.code === 'NO_KEY' || apiErr?.status === 401 || /api key not valid/i.test(errMsg)) {
@@ -23043,6 +23532,10 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
           if (generatedFromContent) break;
         }
 
+        if ((altTitleGenSeq.get(videoId) || 0) !== genSeq) {
+          return null;
+        }
+
         const usedOfflineNoKeyFallback = !primaryKeyObj?.key;
         if (!generatedFromContent && (hasTranscript || cachedSummaryText)) {
           const extracted = extractDescriptiveTitleFromTranscript(cachedSummaryText || tx, { variantIndex });
@@ -23054,6 +23547,10 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
         isAiGenerated = Boolean(isAiGenerated || isVideoTaggedAiGenerated(videoId, cardHint));
         generated = sanitizeGeneratedAltTitle(generated, '', { isAiGenerated });
+
+        if ((altTitleGenSeq.get(videoId) || 0) !== genSeq) {
+          return null;
+        }
 
         const cleanOrig = String(originalTitle || '').replace(/\s+/g, ' ').trim();
         if (generatedFromContent && generated && generated.length >= 5 && (!cleanOrig || generated.toLowerCase() !== cleanOrig.toLowerCase())) {
@@ -23072,19 +23569,36 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
           altTitleFailureReasons.set(videoId, primaryKeyObj?.key ? 'no_captions' : 'no_key');
         }
       } catch (err) {
-        altTitleFailureReasons.set(videoId, 'api_error');
+        if (isAbortError(err) || internalController?.signal?.aborted) {
+          throw isAbortError(err) ? err : createAbortError('Alternative title generation aborted');
+        }
+        if ((altTitleGenSeq.get(videoId) || 0) === genSeq) {
+          altTitleFailureReasons.set(videoId, 'api_error');
+        }
         if (CONFIG.debug) console.warn('[YTAIS] Failed to generate alternative title for', videoId, err);
       } finally {
         altTitleLimiter.release();
+        if (altTitleInFlight.get(videoId) === entry) {
+          altTitleInFlight.delete(videoId);
+        }
       }
       return null;
     })();
 
-    altTitleInFlight.set(videoId, task);
+    entry.promise = task;
+    altTitleInFlight.set(videoId, entry);
     try {
-      return await task;
+      return await raceWithAbort(task, signal, 'Alternative title generation aborted');
     } finally {
-      altTitleInFlight.delete(videoId);
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (signal?.aborted && entry.waiters === 0) {
+        try {
+          entry.controller?.abort?.();
+        } catch (_) {}
+        if (altTitleInFlight.get(videoId) === entry) {
+          altTitleInFlight.delete(videoId);
+        }
+      }
     }
   }
 
@@ -23912,8 +24426,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     if (!card || !videoId) return null;
     const bypassCache = Boolean(regenOptions && regenOptions.bypassCache);
     const variantIndex = Math.max(0, Math.floor(Number(regenOptions && regenOptions.variantIndex) || 0));
+    const thumbSeq = (card._ytaisThumbOpSeq = (card._ytaisThumbOpSeq || 0) + 1);
     if (!bypassCache && card._aiFrameSelection && card.dataset.ytaisVideoId === videoId) {
-      if (card._currentTitleMode === 'ai') {
+      if (card._currentTitleMode === 'ai' && card.isConnected) {
         applyAiThumbnailToCard(card, card._aiFrameSelection);
       }
       return card._aiFrameSelection;
@@ -23921,9 +24436,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     const frameResult = await selectBestThumbnailFrame(videoId, origTitle, aiTitle, {
       cardEl: card,
       bypassCache,
-      variantIndex
+      variantIndex,
+      signal: regenOptions?.signal || null
     });
-    if (!card.isConnected || card.dataset.ytaisVideoId !== videoId || card._currentTitleMode !== 'ai') {
+    if (
+      !card.isConnected ||
+      card.dataset.ytaisVideoId !== videoId ||
+      card._currentTitleMode !== 'ai' ||
+      card._ytaisThumbOpSeq !== thumbSeq
+    ) {
       return frameResult;
     }
     if (frameResult) {
@@ -24041,6 +24562,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
   function resetRecycledFeedCardState(card) {
     if (!card) return;
+    card._ytaisTitleOpSeq = (card._ytaisTitleOpSeq || 0) + 1;
+    card._ytaisThumbOpSeq = (card._ytaisThumbOpSeq || 0) + 1;
     const oldTitleEl = getCardTitleElement(card);
     if (oldTitleEl?.title && oldTitleEl.title.startsWith('[AI Summary Title]')) {
       oldTitleEl.removeAttribute('title');
@@ -24490,10 +25013,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
   function revertCardToNonAiTitle(card, allowMusicManual = false) {
     if (!card || (card.dataset.ytaisMusicExempt === 'true' && !allowMusicManual)) return;
+    card._ytaisTitleOpSeq = (card._ytaisTitleOpSeq || 0) + 1;
+    card._ytaisThumbOpSeq = (card._ytaisThumbOpSeq || 0) + 1;
     const titleEl = getCardTitleElement(card);
     const switchBtn = card.querySelector('.yt-alt-title-btn');
+    const regenBtn = card.querySelector('.yt-regen-title-btn');
     const musicIcon = card.querySelector('.yt-music-exempt-icon');
-    if (!titleEl) return;
+    if (switchBtn) switchBtn.classList.remove('loading');
+    if (regenBtn) regenBtn.classList.remove('loading');
+    if (musicIcon) musicIcon.classList.remove('loading');
+    if (!titleEl) {
+      restoreOriginalThumbnailOnCard(card);
+      return;
+    }
     const domInfo = getDeArrowDomElements(card, false);
     const classification = inspectCardDeArrowDom(card, titleEl);
     const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || classification.hasDeArrowTitle);
@@ -24561,12 +25093,22 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     allowMusicManual = false,
     regenOptions = null
   ) {
-    if (!card || (card.dataset.ytaisMusicExempt === 'true' && !allowMusicManual)) return;
+    if (!card || (card.dataset.ytaisMusicExempt === 'true' && !allowMusicManual)) return null;
     const videoId = card.dataset.ytaisVideoId;
-    if (!videoId) return;
+    if (!videoId) return null;
+
+    const targetVideoId = videoId;
+    const opSeq = (card._ytaisTitleOpSeq = (card._ytaisTitleOpSeq || 0) + 1);
+    const isCardOpCurrent = () =>
+      Boolean(
+        card &&
+          card.isConnected &&
+          card.dataset?.ytaisVideoId === targetVideoId &&
+          card._ytaisTitleOpSeq === opSeq
+      );
 
     const titleEl = getCardTitleElement(card);
-    if (!titleEl) return;
+    if (!titleEl) return null;
 
     const channelName = card.dataset.ytaisChannelName || getCardChannelName(card);
     const cardClassification = inspectCardDeArrowDom(card, titleEl);
@@ -24605,9 +25147,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     if (!forceManual) {
       if (!decision.shouldAutoFetchAi) {
         if (isDeArrowCheck) syncDeArrowState(card);
-        return;
+        return null;
       }
-      if (card._userManualOriginal) return;
+      if (card._userManualOriginal) return null;
     }
 
     const bypassCache = Boolean(regenOptions && regenOptions.bypassCache);
@@ -24626,7 +25168,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         !(typeof window !== 'undefined' && window.__yt_mock_transcripts?.[videoId]) &&
         !getCachedSummaryTextForAltTitle(videoId)
       ) {
-        return;
+        return null;
       }
       const switchBtn = card.querySelector('.yt-alt-title-btn');
       const regenBtn = card.querySelector('.yt-regen-title-btn');
@@ -24639,14 +25181,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
           cardEl: card,
           isAiGenerated: isAiTagged,
           bypassCache,
-          variantIndex
+          variantIndex,
+          signal: regenOptions?.signal || null
         });
       } finally {
-        if (switchBtn) switchBtn.classList.remove('loading');
-        if (regenBtn) regenBtn.classList.remove('loading');
-        if (musicIcon) musicIcon.classList.remove('loading');
+        if (card._ytaisTitleOpSeq === opSeq) {
+          if (switchBtn) switchBtn.classList.remove('loading');
+          if (regenBtn) regenBtn.classList.remove('loading');
+          if (musicIcon) musicIcon.classList.remove('loading');
+        }
       }
     }
+
+    if (!isCardOpCurrent()) return null;
 
     if (!forceManual) {
       const postClass = inspectCardDeArrowDom(card, titleEl);
@@ -24669,11 +25216,13 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         manualOverride: null
       });
       if (!postDecision.shouldAutoFetchAi) {
-        if (postDeArrow) syncDeArrowState(card);
-        return;
+        if (postDeArrow && isCardOpCurrent()) syncDeArrowState(card);
+        return null;
       }
-      if (card._userManualOriginal) return;
+      if (card._userManualOriginal) return null;
     }
+
+    if (!isCardOpCurrent()) return null;
 
     if (aiTitle) {
       const finalIsAi = isVideoTaggedAiGenerated(videoId, card);
@@ -24727,6 +25276,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
           regenOptions
         )
       ).catch((err) => logAsyncUiError('applyPairedAiThumbnailForCard', err));
+      return aiTitle;
     } else {
       const isDeArrow = Boolean(card.dataset.ytaisDearrow === 'true' || isDeArrowPresent(card, titleEl));
       const fallbackMode = isDeArrow ? 'dearrow' : 'original';
@@ -24749,6 +25299,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         showGlobalToast(msg, 3600);
         announceLive(msg);
       }
+      return null;
     }
   }
 
@@ -24776,24 +25327,29 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     deleteCachedAltTitle(videoId);
     delete card._aiTitle;
     delete card._aiFrameSelection;
-    frameSelectionCache.delete(videoId);
+    invalidateFrameSelectionCacheForVideo(videoId);
     card._regenTitleSeq = (card._regenTitleSeq || 0) + 1;
     card._userManualOriginal = false;
-    await applyAiTitleToCard(card, true, null, allowMusicManual, {
+    const appliedTitle = await applyAiTitleToCard(card, true, null, allowMusicManual, {
       bypassCache: true,
       variantIndex: card._regenTitleSeq
     });
-    if (card._aiTitle) {
+    if (
+      appliedTitle &&
+      card.isConnected &&
+      card.dataset.ytaisVideoId === videoId &&
+      card._aiTitle === appliedTitle
+    ) {
       const openWin = activeWindows.get(videoId);
-      if (openWin) {
-        openWin.aiTitle = card._aiTitle;
+      if (openWin && !openWin.closed && openWin.videoId === videoId) {
+        openWin.aiTitle = appliedTitle;
         openWin.titleDisplayMode = 'ai';
         openWin.syncHeaderTitleDom();
         openWin.commit(true);
       }
       announceLive('Regenerated AI video title');
     }
-    return card._aiTitle || null;
+    return appliedTitle || null;
   }
 
   function refreshAllFeedCardTitles() {
@@ -30537,6 +31093,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     getDecisionCoordinatorEnabled,
     setDecisionCoordinatorEnabled,
     isDecisionCoordinatorAvailable,
+    classifyDecisionCoordinatorError,
     resetDecisionCoordinatorSession,
     getDecisionCoordinatorSessionStatus,
     coordinateWithDecisionModel,
@@ -30558,6 +31115,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     buildDeArrowComparisonDecisionBody,
     parseDeArrowComparisonChoice,
     compareDeArrowWithDecisionModel,
+    dearrowDecisionCache,
     NO_BEST_FRAME_CHOICE,
     parseYouTubeHeatmapFromHtmlOrData,
     findMostReplayedHeatmapTimestamp,
@@ -30567,6 +31125,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     resolveRepresentativeVideoFrame,
     fetchVideoStoryboardAndHeatmap,
     fetchVideoHeatmapMarkers,
+    invalidateFrameSelectionCacheForVideo,
     selectBestThumbnailFrame,
     applyAiThumbnailToCard,
     restoreOriginalThumbnailOnCard,
@@ -30576,9 +31135,16 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     applyPairedAiThumbnailForWatchPage,
     heatmapCache,
     frameSelectionCache,
+    frameSelectionInflight,
+    altTitleInFlight,
+    altTitleFailureReasons,
     produce,
     runPolicy,
     generateAiImages,
+    generateAlternativeTitle,
+    setCachedAltTitle,
+    getCachedAltTitle,
+    deleteCachedAltTitle,
     callGeminiRaw,
     callGeminiWithDrops,
     callDecisionsRaw,
@@ -30593,7 +31159,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     coordinateVisualsForSummary,
     SummaryWindow,
     applyAiTitleToWatchPage,
+    revertWatchPageToNonAiTitle,
+    regenerateWatchPageTitle,
+    syncWatchPageTitle,
     applyAiTitleToCard,
+    revertCardToNonAiTitle,
+    regenerateCardTitle,
+    resetRecycledFeedCardState,
+    exportAsPdf,
+    activeWindows,
     isAbortError,
     createAbortError
   };

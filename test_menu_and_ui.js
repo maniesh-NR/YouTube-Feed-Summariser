@@ -6103,7 +6103,7 @@ export async function runMenuAndUiTests() {
       const pcmSample = helper.ensurePlayableWavBase64('AAAAAAAAAAAAAAAAAAAAAA==', 'audio/L16;codec=pcm;rate=24000');
       window.__failTtsModels = [];
 
-      // 8) gemini-decision-1 coordinator + automatic session-scoped revert on failure
+      // 8) gemini-decision-1 coordinator + transient 503 recovery + permanent 404 session revert on failure
       const coordOk = await helper.coordinateWithDecisionModel(
         'summary',
         ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
@@ -6111,6 +6111,21 @@ export async function runMenuAndUiTests() {
         { mode: 'summary' }
       );
       window.__failDecisions = true;
+      const coordTransientFail = await helper.coordinateWithDecisionModel(
+        'translation',
+        ['gemini-3.5-live-translate-preview', 'gemini-3.8-flash'],
+        keyObj62,
+        { targetLang: 'Spanish' }
+      );
+      const statusAfterTransient = helper.getDecisionCoordinatorSessionStatus();
+      window.__failDecisions = false;
+      const coordRecovered = await helper.coordinateWithDecisionModel(
+        'translation',
+        ['gemini-3.5-live-translate-preview', 'gemini-3.8-flash'],
+        keyObj62,
+        { targetLang: 'Spanish' }
+      );
+      window.__failDecisions = 'permanent';
       const coordFail = await helper.coordinateWithDecisionModel(
         'translation',
         ['gemini-3.5-live-translate-preview', 'gemini-3.8-flash'],
@@ -6150,6 +6165,9 @@ export async function runMenuAndUiTests() {
         pcmMime: pcmSample.mimeType,
         pcmPrefix: pcmSample.base64.slice(0, 5),
         coordOkUsed: coordOk.usedCoordinator,
+        coordTransientReverted: coordTransientFail.revertedToLadder,
+        statusUnavailableAfterTransient: statusAfterTransient.unavailableForSession,
+        coordRecoveredUsed: coordRecovered.usedCoordinator,
         coordFailReverted: coordFail.revertedToLadder,
         statusUnavailableAfterFail: statusAfterFail.unavailableForSession,
         statusAvailableAfterRestore: statusAfterRestore.available
@@ -6177,10 +6195,13 @@ export async function runMenuAndUiTests() {
     assert.equal(check62.pcmMime, 'audio/wav', 'Check 62: Headerless L16 PCM converts to audio/wav');
     assert.equal(check62.pcmPrefix, 'UklGR', 'Check 62: Converted PCM audio begins with RIFF header');
     assert.equal(check62.coordOkUsed, true, 'Check 62: gemini-decision-1 coordinates when Decisions API responds');
-    assert.equal(check62.coordFailReverted, true, 'Check 62: gemini-decision-1 failure reverts cleanly to deterministic model ladder');
-    assert.equal(check62.statusUnavailableAfterFail, true, 'Check 62: Session revert flag stays sticky until restored');
+    assert.equal(check62.coordTransientReverted, true, 'Check 62: Transient 503 falls back cleanly for the single request');
+    assert.equal(check62.statusUnavailableAfterTransient, false, 'Check 62: Transient 503 does not permanently disable session coordinator');
+    assert.equal(check62.coordRecoveredUsed, true, 'Check 62: Coordinator recovers automatically once transient 503 clears');
+    assert.equal(check62.coordFailReverted, true, 'Check 62: Permanent gemini-decision-1 failure reverts cleanly to deterministic model ladder');
+    assert.equal(check62.statusUnavailableAfterFail, true, 'Check 62: Permanent session revert flag stays sticky until restored');
     assert.equal(check62.statusAvailableAfterRestore, true, 'Check 62: Reset Coordinator restores session coordinator availability');
-    passed += 24;
+    passed += 26;
 
     // Check 63: Real ajayyy/DeArrow DOM branding parity (cbCustomTitle clone, 2026 yt-lockup-view-model, thumbnail-only empty .cbCustomTitle, late clone, & Watch Page)
     const check63 = await page.evaluate(async () => {
@@ -6654,6 +6675,10 @@ export async function runMenuAndUiTests() {
         if (url.includes('/decisions')) {
           const payload = JSON.parse(opts.data || '{}');
           decisionsCalls.push(payload);
+          if (simulateCoordinatorFail === 'permanent') {
+            setTimeout(() => opts.onload && opts.onload({ status: 404, responseText: 'Model not found for decisions' }), 5);
+            return;
+          }
           if (simulateCoordinatorFail) {
             setTimeout(() => opts.onload && opts.onload({ status: 503, responseText: 'Service Unavailable' }), 5);
             return;
@@ -6766,12 +6791,23 @@ export async function runMenuAndUiTests() {
       await new Promise((r) => setTimeout(r, 100));
       const distinctModeAfterToggle = cardDistinct._currentTitleMode;
 
-      // 65d) Coordinator fails -> reverts cleanly for session & deterministic fallback still catches formatting copy
+      // 65d) Transient 503 falls back cleanly without poisoning cache or latching session unavailable, while permanent 404 latches until reset
       api.resetDecisionCoordinatorSession();
       simulateCoordinatorFail = true;
       const fallbackRes = await api.compareDeArrowWithDecisionModel(
         'TOP 5 DISTROS RIGHT NOW!!',
         'Top 5 distros right now'
+      );
+      const coordStatusAfterTransientErr = api.getDecisionCoordinatorSessionStatus();
+      simulateCoordinatorFail = false;
+      const recoveredDeArrowRes = await api.compareDeArrowWithDecisionModel(
+        'TOP 5 DISTROS RIGHT NOW!!',
+        'Top 5 distros right now'
+      );
+      simulateCoordinatorFail = 'permanent';
+      const permFailRes = await api.compareDeArrowWithDecisionModel(
+        'PERMANENT MODEL FAILURE TEST!!',
+        'Permanent model failure test'
       );
       const coordStatusAfterErr = api.getDecisionCoordinatorSessionStatus();
 
@@ -6802,6 +6838,9 @@ export async function runMenuAndUiTests() {
         distinctModeAfterToggle,
         fallbackSameAsOrig: fallbackRes.sameAsOriginal,
         fallbackReverted: fallbackRes.revertedToLadder,
+        coordUnavailableAfterTransientErr: coordStatusAfterTransientErr.unavailableForSession,
+        recoveredUsedCoord: recoveredDeArrowRes.usedCoordinator,
+        permFailReverted: permFailRes.revertedToLadder,
         coordUnavailableAfterErr: coordStatusAfterErr.unavailableForSession
       };
     });
@@ -6821,9 +6860,12 @@ export async function runMenuAndUiTests() {
     assert.equal(check65.distinctTitleOnLoad, 'New RISC-V 128-Core Server Processor Announced', 'Check 65: Distinct DeArrow wording stays intact on load');
     assert.equal(check65.distinctModeAfterToggle, 'ai', 'Check 65: User can switch distinct DeArrow card to AI title via button');
     assert.equal(check65.fallbackSameAsOrig, true, 'Check 65: Deterministic comparison catches format-only copy when gemini-decision-1 fails');
-    assert.equal(check65.fallbackReverted, true, 'Check 65: Coordinator failure flags session revert');
-    assert.equal(check65.coordUnavailableAfterErr, true, 'Check 65: Coordinator marks session unavailable cleanly');
-    passed += 17;
+    assert.equal(check65.fallbackReverted, true, 'Check 65: Coordinator failure flags single-call revert');
+    assert.equal(check65.coordUnavailableAfterTransientErr, false, 'Check 65: Transient 503 does not poison session latch');
+    assert.equal(check65.recoveredUsedCoord, true, 'Check 65: Coordinator recovers on next DeArrow comparison without cached fallback poisoning');
+    assert.equal(check65.permFailReverted, true, 'Check 65: Permanent 404 reverts cleanly');
+    assert.equal(check65.coordUnavailableAfterErr, true, 'Check 65: Permanent coordinator error marks session unavailable cleanly');
+    passed += 20;
 
     // Check 66: Paired AI title + representative video frame thumbnail (gemini-decision-1 + YouTube "most replayed" heatmap fallback)
     const check66 = await page.evaluate(async () => {

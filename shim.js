@@ -251,6 +251,18 @@
       // 1b. Gemini Decisions Coordinator (/v1beta/decisions)
       if (url.includes('/decisions')) {
         if (window.__failDecisions) {
+          if (window.__failDecisions === 'permanent' || window.__failDecisions === 404) {
+            return opts.onload({
+              status: 404,
+              responseText: JSON.stringify({ error: { message: 'Model models/gemini-decision-1 not found for decisions' } })
+            });
+          }
+          if (window.__failDecisions === 401 || window.__failDecisions === 403) {
+            return opts.onload({
+              status: window.__failDecisions,
+              responseText: JSON.stringify({ error: { message: 'Permission denied for decisions API' } })
+            });
+          }
           return opts.onload({
             status: 503,
             responseText: JSON.stringify({ error: { message: 'gemini-decision-1 temporarily unavailable' } })

@@ -2180,16 +2180,71 @@ export default function App() {
     iframe.style.height = '0';
     iframe.style.border = '0';
     iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
     document.body.appendChild(iframe);
 
-    const doc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (!doc) return;
-    doc.open();
-    doc.write(`<!DOCTYPE html><html><head><title>${video.title}</title></head><body></body></html>`);
-    doc.close();
+    let printTimer: ReturnType<typeof setTimeout> | null = null;
+    let fallbackCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+    let cleanedUp = false;
+    let contentWin: Window | null = null;
 
-    const style = doc.createElement('style');
-    style.textContent = `
+    const cleanupIframe = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (printTimer !== null) {
+        clearTimeout(printTimer);
+        printTimer = null;
+      }
+      if (fallbackCleanupTimer !== null) {
+        clearTimeout(fallbackCleanupTimer);
+        fallbackCleanupTimer = null;
+      }
+      try {
+        contentWin?.removeEventListener('afterprint', cleanupIframe);
+      } catch {}
+      try {
+        iframe.remove();
+      } catch {
+        iframe.parentNode?.removeChild(iframe);
+      }
+    };
+
+    try {
+      contentWin = iframe.contentWindow || null;
+      const doc = iframe.contentDocument || contentWin?.document || null;
+      if (!doc || !contentWin || typeof contentWin.print !== 'function') {
+        cleanupIframe();
+        return;
+      }
+
+      let head = doc.head || doc.querySelector('head');
+      if (!head && doc.documentElement) {
+        head = doc.createElement('head');
+        doc.documentElement.appendChild(head);
+      }
+      let body = doc.body || doc.querySelector('body');
+      if (!body && doc.documentElement) {
+        body = doc.createElement('body');
+        doc.documentElement.appendChild(body);
+      }
+      if (!head || !body) {
+        cleanupIframe();
+        return;
+      }
+
+      while (head.firstChild) head.removeChild(head.firstChild);
+      while (body.firstChild) body.removeChild(body.firstChild);
+
+      const safeTitle = String(video.title || 'Export');
+      const titleEl = doc.createElement('title');
+      titleEl.textContent = safeTitle;
+      head.appendChild(titleEl);
+      try {
+        doc.title = safeTitle;
+      } catch {}
+
+      const style = doc.createElement('style');
+      style.textContent = `
       @page { margin: 16mm 14mm; size: auto; }
       body { font-family: Georgia, Charter, serif; font-size: 11pt; line-height: 1.65; color: #111; max-width: 780px; margin: 0 auto; padding: 10px; }
       .header { border-bottom: 2px solid #222; padding-bottom: 12px; margin-bottom: 20px; }
@@ -2203,62 +2258,83 @@ export default function App() {
       li { margin-bottom: 4px; }
       .footer { margin-top: 30px; border-top: 1px solid #eee; padding-top: 10px; font-size: 8pt; color: #888; text-align: center; font-family: sans-serif; }
     `;
-    doc.head.appendChild(style);
+      head.appendChild(style);
 
-    const headerDiv = doc.createElement('div');
-    headerDiv.className = 'header';
-    const badge = doc.createElement('div');
-    badge.className = 'badge';
-    badge.textContent = isTx ? 'YouTube Transcript' : 'YouTube Video Summary';
-    headerDiv.appendChild(badge);
+      const headerDiv = doc.createElement('div');
+      headerDiv.className = 'header';
+      const badge = doc.createElement('div');
+      badge.className = 'badge';
+      badge.textContent = isTx ? 'YouTube Transcript' : 'YouTube Video Summary';
+      headerDiv.appendChild(badge);
 
-    const h1 = doc.createElement('h1');
-    h1.textContent = video.title;
-    headerDiv.appendChild(h1);
+      const h1 = doc.createElement('h1');
+      h1.textContent = safeTitle;
+      headerDiv.appendChild(h1);
 
-    const meta = doc.createElement('div');
-    meta.className = 'meta';
-    meta.textContent = `Channel: ${video.channel} · Video ID: ${video.id} · Exported: ${new Date().toLocaleDateString()}`;
-    headerDiv.appendChild(meta);
-    doc.body.appendChild(headerDiv);
+      const meta = doc.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = `Channel: ${video.channel} · Video ID: ${video.id} · Exported: ${new Date().toLocaleDateString()}`;
+      headerDiv.appendChild(meta);
+      body.appendChild(headerDiv);
 
-    const blocks = parseEditorialBlocks(isTx ? video.transcript : video.summary);
-    let curList: HTMLUListElement | null = null;
-    for (const b of blocks) {
-      if (b.type === 'heading') {
-        if (curList) { doc.body.appendChild(curList); curList = null; }
-        const h2 = doc.createElement('h2');
-        h2.textContent = b.text;
-        doc.body.appendChild(h2);
-      } else if (b.type === 'subheading') {
-        if (curList) { doc.body.appendChild(curList); curList = null; }
-        const h3 = doc.createElement('h3');
-        h3.textContent = b.text;
-        doc.body.appendChild(h3);
-      } else if (b.type === 'bullet') {
-        if (!curList) curList = doc.createElement('ul');
-        const li = doc.createElement('li');
-        li.textContent = b.text;
-        curList.appendChild(li);
-      } else {
-        if (curList) { doc.body.appendChild(curList); curList = null; }
-        const p = doc.createElement('p');
-        p.textContent = b.text;
-        doc.body.appendChild(p);
+      const blocks = parseEditorialBlocks(isTx ? video.transcript : video.summary);
+      let curList: HTMLUListElement | null = null;
+      for (const b of blocks) {
+        if (b.type === 'heading') {
+          if (curList) { body.appendChild(curList); curList = null; }
+          const h2 = doc.createElement('h2');
+          h2.textContent = b.text;
+          body.appendChild(h2);
+        } else if (b.type === 'subheading') {
+          if (curList) { body.appendChild(curList); curList = null; }
+          const h3 = doc.createElement('h3');
+          h3.textContent = b.text;
+          body.appendChild(h3);
+        } else if (b.type === 'bullet') {
+          if (!curList) curList = doc.createElement('ul');
+          const li = doc.createElement('li');
+          li.textContent = b.text;
+          curList.appendChild(li);
+        } else {
+          if (curList) { body.appendChild(curList); curList = null; }
+          const p = doc.createElement('p');
+          p.textContent = b.text;
+          body.appendChild(p);
+        }
       }
+      if (curList) body.appendChild(curList);
+
+      const footer = doc.createElement('div');
+      footer.className = 'footer';
+      footer.textContent = 'Exported from YouTube Feed Summariser (Gemini)';
+      body.appendChild(footer);
+
+      try {
+        contentWin.addEventListener('afterprint', cleanupIframe, { once: true });
+      } catch {}
+      try {
+        contentWin.focus();
+      } catch {}
+
+      printTimer = setTimeout(() => {
+        printTimer = null;
+        if (cleanedUp) return;
+        let printSucceeded = false;
+        try {
+          const activeWin = iframe.contentWindow || contentWin;
+          activeWin?.print();
+          printSucceeded = true;
+        } catch {
+          cleanupIframe();
+          return;
+        }
+        if (printSucceeded && !cleanedUp) {
+          fallbackCleanupTimer = setTimeout(cleanupIframe, 4000);
+        }
+      }, 250);
+    } catch {
+      cleanupIframe();
     }
-    if (curList) doc.body.appendChild(curList);
-
-    const footer = doc.createElement('div');
-    footer.className = 'footer';
-    footer.textContent = 'Exported from YouTube Feed Summariser (Gemini)';
-    doc.body.appendChild(footer);
-
-    iframe.contentWindow?.focus();
-    setTimeout(() => {
-      iframe.contentWindow?.print();
-      setTimeout(() => iframe.remove(), 4000);
-    }, 250);
   };
 
   useEffect(() => {

@@ -770,11 +770,16 @@ test('isRelevantMutationSignal filters player/live-chat noise while passing card
   );
 });
 
-test('userscript contains zero Trusted-Types-unsafe innerHTML/outerHTML/insertAdjacentHTML sinks', () => {
+test('userscript contains zero Trusted-Types-unsafe innerHTML/outerHTML/insertAdjacentHTML/write sinks', () => {
   const userscriptPath = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
   const source = fs.readFileSync(userscriptPath, 'utf8');
-  const unsafeMatch = source.match(/\.(?:innerHTML|outerHTML)\s*=|insertAdjacentHTML\s*\(|document\.write\s*\(/g);
-  assert.equal(unsafeMatch, null, `Found unsafe DOM sink(s): ${unsafeMatch?.join(', ')}`);
+  const unsafeMatch = source.match(/\.(?:innerHTML|outerHTML)\s*=|insertAdjacentHTML\s*\(|\b(?:doc|document)\.(?:write|writeln|open)\s*\(|\.srcdoc\s*=/g);
+  assert.equal(unsafeMatch, null, `Found unsafe DOM sink(s) in userscript: ${unsafeMatch?.join(', ')}`);
+
+  const appPath = path.resolve(process.cwd(), 'src/App.tsx');
+  const appSource = fs.readFileSync(appPath, 'utf8');
+  const unsafeAppMatch = appSource.match(/\.(?:innerHTML|outerHTML)\s*=|insertAdjacentHTML\s*\(|\b(?:doc|document)\.(?:write|writeln|open)\s*\(|\.srcdoc\s*=/g);
+  assert.equal(unsafeAppMatch, null, `Found unsafe DOM sink(s) in App.tsx: ${unsafeAppMatch?.join(', ')}`);
 });
 
 test('applyKeyboardWindowAdjustment handles move, north/corner resize, shift boost, and mobile <400px clamping', () => {
@@ -4154,11 +4159,13 @@ function loadUserscriptVmHarness(overrides: {
   const consoleWarns: any[][] = [];
 
   const makeStub = (tag = 'div'): any => {
+    const listenerMap = new Map<string, Set<(ev: any) => void>>();
     const el: any = {
       tagName: String(tag).toUpperCase(),
       nodeType: 1,
       id: '',
       className: '',
+      href: '',
       title: '',
       textContent: '',
       innerText: '',
@@ -4175,6 +4182,9 @@ function loadUserscriptVmHarness(overrides: {
       parentNode: null as any,
       isConnected: true,
       shadowRoot: null as any,
+      get firstChild() {
+        return this.childNodes[0] || null;
+      },
       style: {
         _props: {} as Record<string, string>,
         setProperty(k: string, v: string) {
@@ -4185,23 +4195,28 @@ function loadUserscriptVmHarness(overrides: {
         }
       },
       classList: {
-        _set: new Set<string>(),
+        _sync() {
+          return new Set(String(el.className || '').split(/\s+/).filter(Boolean));
+        },
         add(...cls: string[]) {
-          for (const c of cls) this._set.add(c);
-          el.className = Array.from(this._set).join(' ');
+          const set = this._sync();
+          for (const c of cls) if (c) set.add(c);
+          el.className = Array.from(set).join(' ');
         },
         remove(...cls: string[]) {
-          for (const c of cls) this._set.delete(c);
-          el.className = Array.from(this._set).join(' ');
+          const set = this._sync();
+          for (const c of cls) set.delete(c);
+          el.className = Array.from(set).join(' ');
         },
         contains(c: string) {
-          return this._set.has(c) || String(el.className || '').split(/\s+/).includes(c);
+          return this._sync().has(c);
         },
         toggle(c: string, force?: boolean) {
-          const next = force === undefined ? !this._set.has(c) : Boolean(force);
-          if (next) this._set.add(c);
-          else this._set.delete(c);
-          el.className = Array.from(this._set).join(' ');
+          const set = this._sync();
+          const next = force === undefined ? !set.has(c) : Boolean(force);
+          if (next) set.add(c);
+          else set.delete(c);
+          el.className = Array.from(set).join(' ');
           return next;
         }
       },
@@ -4259,9 +4274,25 @@ function loadUserscriptVmHarness(overrides: {
         }
         this.isConnected = false;
       },
-      addEventListener() {},
-      removeEventListener() {},
-      dispatchEvent() {
+      addEventListener(type: string, fn: (ev: any) => void) {
+        if (!type || typeof fn !== 'function') return;
+        let set = listenerMap.get(type);
+        if (!set) {
+          set = new Set();
+          listenerMap.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: (ev: any) => void) {
+        listenerMap.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev: any) {
+        const type = typeof ev === 'string' ? ev : ev?.type;
+        if (!type) return true;
+        const handlers = Array.from(listenerMap.get(type) || []);
+        for (const fn of handlers) {
+          fn.call(el, typeof ev === 'string' ? { type: ev } : ev);
+        }
         return true;
       },
       focus() {},
@@ -4282,8 +4313,8 @@ function loadUserscriptVmHarness(overrides: {
       closest() {
         return null;
       },
-      matches() {
-        return false;
+      matches(sel: string) {
+        return matchesSimple(el, sel);
       },
       attachShadow() {
         const sr = makeStub('shadow-root');
@@ -4294,12 +4325,75 @@ function loadUserscriptVmHarness(overrides: {
     return el;
   };
 
+  function getNodeAttrValue(node: any, attr: string): string | null {
+    if (!node || !attr) return null;
+    if (node.attrs && Object.prototype.hasOwnProperty.call(node.attrs, attr)) {
+      return String(node.attrs[attr]);
+    }
+    if (attr === 'id' && node.id) return String(node.id);
+    if (attr === 'href' && node.href) return String(node.href);
+    if (attr === 'title' && node.title) return String(node.title);
+    if (attr.startsWith('data-') && node.dataset) {
+      const camel = attr.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+      if (Object.prototype.hasOwnProperty.call(node.dataset, camel)) {
+        return String(node.dataset[camel]);
+      }
+    }
+    return null;
+  }
+
   function matchesSimple(node: any, sel: string): boolean {
     if (!node || !sel) return false;
     const parts = sel.split(',').map((s) => s.trim()).filter(Boolean);
     for (const part of parts) {
-      const clean = part.replace(/^:scope\s*>\s*/, '');
-      if (clean.startsWith('.')) {
+      const clean = part.replace(/^:scope\s*>\s*/, '').trim();
+      if (!clean) continue;
+      // Support compound tag/id/class/attribute segments like `a#video-title`, `[data-ytais-video-id="v1"]`, `[href*="/watch?v="]`
+      const tokens = clean.match(/(\[[^\]]+\]|#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9_-]+)/g);
+      if (tokens && tokens.join('') === clean) {
+        let allMatched = true;
+        for (const tok of tokens) {
+          if (tok.startsWith('.')) {
+            if (!node.classList?.contains(tok.slice(1))) {
+              allMatched = false;
+              break;
+            }
+          } else if (tok.startsWith('#')) {
+            if (node.id !== tok.slice(1)) {
+              allMatched = false;
+              break;
+            }
+          } else if (tok.startsWith('[')) {
+            const inner = tok.slice(1, -1).trim();
+            const containsMatch = /^([a-zA-Z0-9_-]+)\*=["']?([^"']+)["']?$/.exec(inner);
+            const exactMatch = /^([a-zA-Z0-9_-]+)=["']?([^"']*)["']?$/.exec(inner);
+            if (containsMatch) {
+              const v = getNodeAttrValue(node, containsMatch[1]);
+              if (v === null || !v.includes(containsMatch[2])) {
+                allMatched = false;
+                break;
+              }
+            } else if (exactMatch) {
+              const v = getNodeAttrValue(node, exactMatch[1]);
+              if (v === null || v !== exactMatch[2]) {
+                allMatched = false;
+                break;
+              }
+            } else {
+              if (getNodeAttrValue(node, inner) === null) {
+                allMatched = false;
+                break;
+              }
+            }
+          } else {
+            if (String(node.tagName || '').toLowerCase() !== tok.toLowerCase()) {
+              allMatched = false;
+              break;
+            }
+          }
+        }
+        if (allMatched) return true;
+      } else if (clean.startsWith('.')) {
         const cls = clean.slice(1).split(/[.\s\[]/)[0];
         if (node.classList?.contains(cls)) return true;
       } else if (clean.startsWith('#')) {
@@ -4338,28 +4432,75 @@ function loadUserscriptVmHarness(overrides: {
     return walk(root);
   }
 
-  const docEl = makeStub('html');
-  const headEl = makeStub('head');
-  const bodyEl = makeStub('body');
-  docEl.appendChild(headEl);
-  docEl.appendChild(bodyEl);
-
-  const doc: any = {
-    readyState: 'complete',
-    hidden: false,
-    activeElement: null,
-    documentElement: docEl,
-    head: headEl,
-    body: bodyEl,
-    createElement: (t: string) => makeStub(t),
-    createElementNS: (_: string, t: string) => makeStub(t),
-    createTextNode: (t: string) => ({ nodeType: 3, textContent: String(t), nodeValue: String(t) }),
-    getElementById: (id: string) => findFirst(docEl, `#${id}`),
-    querySelector: (s: string) => findFirst(docEl, s),
-    querySelectorAll: (s: string) => findAll(docEl, s),
-    addEventListener: () => {},
-    removeEventListener: () => {}
+  const createDocumentStub = (): any => {
+    const subDocEl = makeStub('html');
+    const subHead = makeStub('head');
+    const subBody = makeStub('body');
+    subDocEl.appendChild(subHead);
+    subDocEl.appendChild(subBody);
+    const subDocListeners = new Map<string, Set<(ev: any) => void>>();
+    const subDoc: any = {
+      readyState: 'complete',
+      hidden: false,
+      activeElement: null,
+      title: '',
+      documentElement: subDocEl,
+      head: subHead,
+      body: subBody,
+      createElement: (t: string) => {
+        const node = makeStub(t);
+        if (String(t).toLowerCase() === 'iframe') {
+          const innerDoc = createDocumentStub();
+          const winListeners = new Map<string, Set<(ev: any) => void>>();
+          const innerWin: any = {
+            document: innerDoc,
+            focus: () => {},
+            print: () => {},
+            addEventListener: (type: string, fn: (ev: any) => void) => {
+              let set = winListeners.get(type);
+              if (!set) {
+                set = new Set();
+                winListeners.set(type, set);
+              }
+              set.add(fn);
+            },
+            removeEventListener: (type: string, fn: (ev: any) => void) => {
+              winListeners.get(type)?.delete(fn);
+            },
+            dispatchEvent: (ev: any) => {
+              const type = typeof ev === 'string' ? ev : ev?.type;
+              for (const fn of Array.from(winListeners.get(type) || [])) {
+                fn.call(innerWin, typeof ev === 'string' ? { type: ev } : ev);
+              }
+              return true;
+            }
+          };
+          node.contentDocument = innerDoc;
+          node.contentWindow = innerWin;
+        }
+        return node;
+      },
+      createElementNS: (_: string, t: string) => makeStub(t),
+      createTextNode: (t: string) => ({ nodeType: 3, textContent: String(t), nodeValue: String(t) }),
+      getElementById: (id: string) => findFirst(subDocEl, `#${id}`),
+      querySelector: (s: string) => findFirst(subDocEl, s),
+      querySelectorAll: (s: string) => findAll(subDocEl, s),
+      addEventListener: (type: string, fn: (ev: any) => void) => {
+        let set = subDocListeners.get(type);
+        if (!set) {
+          set = new Set();
+          subDocListeners.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener: (type: string, fn: (ev: any) => void) => {
+        subDocListeners.get(type)?.delete(fn);
+      }
+    };
+    return subDoc;
   };
+
+  const doc: any = createDocumentStub();
 
   const parsedUrl = new URL(overrides.locationHref || 'https://www.youtube.com/watch?v=testVid1');
   const win: any = {
@@ -5669,6 +5810,905 @@ test('83. F-04: close() and startJob() mid-follow-up cancel WS/REST turns and bl
 
   winB.close();
 });
+
+test('84. F-05: exportAsPdf builds printable document via safe DOM nodes without HTML string sinks and cleans up iframe on afterprint or print failure', async () => {
+  const vmEnv = loadUserscriptVmHarness();
+  const { u, doc } = vmEnv;
+
+  const createdIframes: any[] = [];
+  const sinkCalls: string[] = [];
+  const printCalls: any[] = [];
+  const removedListeners: string[] = [];
+
+  const origCreateEl = doc.createElement;
+  doc.createElement = (tag: string) => {
+    const el = origCreateEl(tag);
+    if (String(tag).toLowerCase() === 'iframe') {
+      const innerDoc = el.contentDocument;
+      innerDoc.open = () => {
+        sinkCalls.push('open');
+      };
+      innerDoc.write = () => {
+        sinkCalls.push('write');
+      };
+      innerDoc.writeln = () => {
+        sinkCalls.push('writeln');
+      };
+      innerDoc.close = () => {
+        sinkCalls.push('close');
+      };
+      const origRemoveEv = el.contentWindow.removeEventListener;
+      el.contentWindow.removeEventListener = (type: string, fn: any) => {
+        removedListeners.push(type);
+        return origRemoveEv(type, fn);
+      };
+      el.contentWindow.print = () => {
+        printCalls.push(el);
+      };
+      createdIframes.push(el);
+    }
+    return el;
+  };
+
+  const payload = '</title><img src=x onerror="window.__xss=1"><script>window.__xss=2</script>';
+  const winStub = {
+    videoId: 'vid&xss=1',
+    title: payload,
+    mode: 'summary',
+    source: 'video',
+    text: '## Heading <script>bad()</script>\n- Item <img src=x>\nBody <svg onload=alert(1)> text.',
+    turns: [{ q: 'Question <script>q()</script>', a: 'Answer <img src=x>' }],
+    showTtsFeedback: () => {}
+  };
+
+  u.exportAsPdf(winStub);
+  assert.equal(createdIframes.length, 1);
+  const iframe1 = createdIframes[0];
+  const innerDoc1 = iframe1.contentDocument;
+
+  assert.equal(sinkCalls.length, 0, 'exportAsPdf must not call doc.open/write/writeln/close');
+  assert.equal(innerDoc1.querySelectorAll('script').length, 0, 'Malicious title/body must not spawn script tags');
+  assert.equal(innerDoc1.querySelectorAll('img').length, 0, 'Malicious title/body must not spawn img tags');
+  const titleNode = innerDoc1.head.querySelector('title');
+  assert.equal(titleNode?.textContent, payload, 'Title text must be preserved literally via textContent');
+  const h1Node = innerDoc1.body.querySelector('h1');
+  assert.equal(h1Node?.textContent, payload, 'H1 heading must be preserved literally via textContent');
+  const linkNode = innerDoc1.body.querySelector('a');
+  assert.ok(linkNode?.textContent.includes('watch?v=vid%26xss%3D1'), 'videoId query component must be URI-encoded');
+
+  // Wait for 250ms print timeout
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(printCalls.length, 1, 'print() must be invoked once ready');
+  assert.equal(iframe1.isConnected, true, 'Iframe waits for afterprint/fallback before removal after print starts');
+
+  // Firing afterprint removes iframe and detaches listener immediately
+  iframe1.contentWindow.dispatchEvent('afterprint');
+  assert.equal(iframe1.isConnected, false, 'afterprint event must immediately remove print iframe');
+  assert.ok(removedListeners.includes('afterprint'), 'cleanup must remove afterprint listener');
+
+  // Verify print() throwing cleans up iframe cleanly
+  const origPrintDoc = doc.createElement;
+  let printAttempted = false;
+  doc.createElement = (tag: string) => {
+    const el = origPrintDoc(tag);
+    if (String(tag).toLowerCase() === 'iframe') {
+      el.contentWindow.print = () => {
+        printAttempted = true;
+        throw new Error('Simulated print failure');
+      };
+    }
+    return el;
+  };
+  u.exportAsPdf(winStub);
+  const iframe2 = createdIframes[1];
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(printAttempted, true);
+  assert.equal(iframe2.isConnected, false, 'Iframe must be removed immediately when print() throws');
+});
+
+test('85. F-01: Decision coordinator classifies transient vs permanent failures and recovers without session latch', async () => {
+  let behavior: '503' | '429' | 'network' | 'timeout' | 'bad_json' | '401' | '403' | '404' | 'ok' = '503';
+  let decisionHits = 0;
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      const t = setTimeout(() => {
+        if (url.includes('/decisions')) {
+          decisionHits += 1;
+          if (behavior === '503') {
+            opts.onload?.({ status: 503, responseText: JSON.stringify({ error: { message: 'Overloaded' } }) });
+          } else if (behavior === '429') {
+            opts.onload?.({ status: 429, responseText: JSON.stringify({ error: { message: 'Quota exceeded' } }) });
+          } else if (behavior === 'network') {
+            opts.onerror?.({ error: 'connection reset' });
+          } else if (behavior === 'timeout') {
+            opts.ontimeout?.();
+          } else if (behavior === 'bad_json') {
+            opts.onload?.({ status: 200, responseText: 'not-valid-json' });
+          } else if (behavior === '401') {
+            opts.onload?.({ status: 401, responseText: JSON.stringify({ error: { message: 'API key not valid' } }) });
+          } else if (behavior === '403') {
+            opts.onload?.({ status: 403, responseText: JSON.stringify({ error: { message: 'Permission denied' } }) });
+          } else if (behavior === '404') {
+            opts.onload?.({ status: 404, responseText: JSON.stringify({ error: { message: 'Model not found' } }) });
+          } else {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({ answers: { route: { choice: 'gemini-3.5-flash-lite' } } })
+            });
+          }
+          return;
+        }
+        opts.onload?.({ status: 200, responseText: '{}' });
+      }, 5);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u } = vmEnv;
+
+  // Verify direct failure classifier
+  assert.equal(u.classifyDecisionCoordinatorError({ status: 401, message: 'Unauthorized' }).permanent, true);
+  assert.equal(u.classifyDecisionCoordinatorError({ status: 403, message: 'Permission denied' }).permanent, true);
+  assert.equal(u.classifyDecisionCoordinatorError({ status: 404, message: 'Not found' }).permanent, true);
+  assert.equal(u.classifyDecisionCoordinatorError({ code: 'NO_KEY', message: 'Missing key' }).permanent, true);
+  assert.equal(u.classifyDecisionCoordinatorError({ status: 429, message: 'Rate limited' }).permanent, false);
+  assert.equal(u.classifyDecisionCoordinatorError({ status: 503, message: 'Unavailable' }).permanent, false);
+  assert.equal(u.classifyDecisionCoordinatorError(new Error('Gemini network error: reset')).permanent, false);
+  assert.equal(u.classifyDecisionCoordinatorError(new Error('Gemini request timed out')).permanent, false);
+  assert.equal(u.classifyDecisionCoordinatorError(new Error('Invalid JSON from Decisions API')).permanent, false);
+
+  // Transient errors recover automatically on next call
+  for (const transientCase of ['503', '429', 'network', 'timeout', 'bad_json'] as const) {
+    behavior = transientCase;
+    const resFail = await u.coordinateWithDecisionModel(
+      'route_test',
+      ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+      { key: 'AIzaTestKey' }
+    );
+    assert.equal(resFail.revertedToLadder, true);
+    assert.equal(u.getDecisionCoordinatorSessionStatus().unavailableForSession, false, `${transientCase} must not permanently latch session`);
+  }
+
+  behavior = 'ok';
+  const hitsBeforeRecover = decisionHits;
+  const resRecover = await u.coordinateWithDecisionModel(
+    'route_test',
+    ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    { key: 'AIzaTestKey' }
+  );
+  assert.equal(decisionHits, hitsBeforeRecover + 1, 'Coordinator must re-attempt call after transient failures');
+  assert.equal(resRecover.usedCoordinator, true);
+  assert.equal(resRecover.chosenModel, 'gemini-3.5-flash-lite');
+
+  // Permanent failures disable session until resetDecisionCoordinatorSession()
+  for (const permCase of ['401', '403', '404'] as const) {
+    u.resetDecisionCoordinatorSession();
+    behavior = permCase;
+    const resPerm = await u.coordinateWithDecisionModel(
+      'route_test',
+      ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+      { key: 'AIzaTestKey' }
+    );
+    assert.equal(resPerm.revertedToLadder, true);
+    assert.equal(u.getDecisionCoordinatorSessionStatus().unavailableForSession, true, `${permCase} must disable coordinator for session`);
+
+    const skippedHits = decisionHits;
+    const resWhileBlocked = await u.coordinateWithDecisionModel(
+      'route_test',
+      ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+      { key: 'AIzaTestKey' }
+    );
+    assert.equal(decisionHits, skippedHits, 'Blocked session must not fire further coordinator XHR calls');
+    assert.equal(resWhileBlocked.revertedToLadder, true);
+    assert.ok(String(resWhileBlocked.revertedReason || '').length > 0);
+  }
+
+  // Reset re-enables and succeeds
+  behavior = 'ok';
+  u.resetDecisionCoordinatorSession();
+  assert.equal(u.getDecisionCoordinatorSessionStatus().unavailableForSession, false);
+  const resAfterReset = await u.coordinateWithDecisionModel(
+    'route_test',
+    ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    { key: 'AIzaTestKey' }
+  );
+  assert.equal(resAfterReset.usedCoordinator, true);
+});
+
+test('86. F-01: compareDeArrowWithDecisionModel and selectBestThumbnailFrame do not poison caches on transient fallback and recover automatically', async () => {
+  let failDecisions = true;
+  let decisionCalls = 0;
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      const t = setTimeout(() => {
+        if (url.includes('/decisions')) {
+          decisionCalls += 1;
+          if (failDecisions) {
+            opts.onload?.({ status: 503, responseText: JSON.stringify({ error: { message: 'Temporary 503' } }) });
+            return;
+          }
+          const bodyStr = String(opts.data || '');
+          if (bodyStr.includes('thumbnail_frame')) {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_0' } } })
+            });
+          } else {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({ answers: { dearrow_comparison: { choice: 'SAME_FORMATTED_COPY' } } })
+            });
+          }
+          return;
+        }
+        opts.onload?.({ status: 200, responseText: '{}' });
+      }, 5);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win } = vmEnv;
+  win.__yt_mock_storyboards = {
+    vid_f01_thumb: 'https://i.ytimg.com/sb/vid_f01_thumb/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2'
+  };
+  win.__yt_mock_heatmaps = {
+    vid_f01_thumb: [{ startMillis: '120000', durationMillis: '6000', intensityScoreNormalized: 0.95 }]
+  };
+  win.__yt_mock_transcripts = {
+    vid_f01_thumb: '[00:15] Architecture walkthrough\n[01:00] Benchmark comparison charts'
+  };
+
+  // DeArrow transient fallback must NOT cache into dearrowDecisionCache
+  const daFallback = await u.compareDeArrowWithDecisionModel(
+    'Why Rust Took Over Systems',
+    'How Rust Dominates Systems Coding',
+    { key: 'AIzaTestKey' }
+  );
+  assert.equal(daFallback.usedCoordinator, false);
+  assert.equal(u.dearrowDecisionCache.size, 0, 'Transient fallback must not write into dearrowDecisionCache');
+
+  // Thumbnail transient fallback must NOT cache into frameSelectionCache
+  const thumbFallback = await u.selectBestThumbnailFrame(
+    'vid_f01_thumb',
+    'Original Title',
+    'AI Summary Title',
+    { durationSeconds: 200 }
+  );
+  assert.equal(thumbFallback.source, 'most_replayed');
+  assert.equal(thumbFallback.usedCoordinator, false);
+  assert.equal(u.frameSelectionCache.has('vid_f01_thumb'), false, 'Transient fallback must not poison frameSelectionCache');
+
+  // Recover on subsequent call
+  failDecisions = false;
+  const callsBeforeRecover = decisionCalls;
+  const daRecovered = await u.compareDeArrowWithDecisionModel(
+    'Why Rust Took Over Systems',
+    'How Rust Dominates Systems Coding',
+    { key: 'AIzaTestKey' }
+  );
+  assert.equal(daRecovered.usedCoordinator, true);
+  assert.equal(daRecovered.sameAsOriginal, true);
+  assert.equal(u.dearrowDecisionCache.size, 1);
+
+  const thumbRecovered = await u.selectBestThumbnailFrame(
+    'vid_f01_thumb',
+    'Original Title',
+    'AI Summary Title',
+    { durationSeconds: 200 }
+  );
+  assert.equal(thumbRecovered.usedCoordinator, true);
+  assert.equal(thumbRecovered.source, 'decision_model');
+  assert.equal(u.frameSelectionCache.get('vid_f01_thumb')?.usedCoordinator, true);
+  assert.ok(decisionCalls >= callsBeforeRecover + 2);
+});
+
+test('87. F-01: resetDecisionCoordinatorSession invalidates fallback caches while preserving coordinator entries, blocks stale epochs, and supports AbortSignal', async () => {
+  let decisionStatus = 404;
+  let pendingDecisionResolve: ((payload: any) => void) | null = null;
+  const gmAborts: string[] = [];
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/decisions')) {
+        if (decisionStatus === 0) {
+          pendingDecisionResolve = (payload: any) => opts.onload?.(payload);
+          return { abort: () => gmAborts.push(url) };
+        }
+        const t = setTimeout(() => {
+          if (decisionStatus === 200) {
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                answers: {
+                  dearrow_comparison: { choice: 'DISTINCT_DEARROW_TITLE' },
+                  thumbnail_frame: { choice: 'frame_0' }
+                }
+              })
+            });
+          } else {
+            opts.onload?.({ status: decisionStatus, responseText: JSON.stringify({ error: { message: 'Err' } }) });
+          }
+        }, 5);
+        return { abort: () => clearTimeout(t) };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 5);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win } = vmEnv;
+  win.__yt_mock_storyboards = {
+    vid_keep: 'https://i.ytimg.com/sb/vid_keep/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2',
+    vid_drop: 'https://i.ytimg.com/sb/vid_drop/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2'
+  };
+  win.__yt_mock_heatmaps = {
+    vid_keep: [{ startMillis: '30000', durationMillis: '5000', intensityScoreNormalized: 0.9 }],
+    vid_drop: [{ startMillis: '45000', durationMillis: '5000', intensityScoreNormalized: 0.9 }]
+  };
+  win.__yt_mock_transcripts = {
+    vid_keep: '[00:10] Kept segment',
+    vid_drop: '[00:10] Dropped segment'
+  };
+
+  // Seed one coordinator-backed entry in each cache
+  decisionStatus = 200;
+  const daGood = await u.compareDeArrowWithDecisionModel('Orig Keep', 'DA Keep', { key: 'AIzaTestKey' });
+  const thumbGood = await u.selectBestThumbnailFrame('vid_keep', 'Orig', 'AI', { durationSeconds: 120 });
+  assert.equal(daGood.usedCoordinator, true);
+  assert.equal(thumbGood.usedCoordinator, true);
+
+  // Trigger permanent 404 and cache fallback entries
+  decisionStatus = 404;
+  await u.compareDeArrowWithDecisionModel('Orig Drop', 'DA Drop', { key: 'AIzaTestKey' });
+  await u.selectBestThumbnailFrame('vid_drop', 'Orig', 'AI', { durationSeconds: 120 });
+  assert.equal(u.dearrowDecisionCache.size, 2);
+  assert.equal(u.frameSelectionCache.has('vid_drop'), true);
+
+  // Reset must drop fallback entries while preserving coordinator-backed ones
+  u.resetDecisionCoordinatorSession();
+  assert.equal(u.dearrowDecisionCache.size, 1);
+  assert.equal(u.frameSelectionCache.has('vid_keep'), true);
+  assert.equal(u.frameSelectionCache.has('vid_drop'), false);
+
+  // Stale in-flight from prior epoch must not write caches after reset
+  decisionStatus = 0;
+  const stalePromise = u.compareDeArrowWithDecisionModel('Orig Stale', 'DA Stale', { key: 'AIzaTestKey' });
+  for (let i = 0; i < 30 && !pendingDecisionResolve; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.ok(pendingDecisionResolve);
+  u.resetDecisionCoordinatorSession();
+  pendingDecisionResolve!({ status: 404, responseText: JSON.stringify({ error: { message: 'Stale 404' } }) });
+  await stalePromise;
+  assert.equal(u.dearrowDecisionCache.size, 1, 'Stale-epoch resolution must not poison dearrowDecisionCache');
+
+  // Reset cleanly and verify AbortSignal cancels DeArrow & frame selection cleanly
+  u.resetDecisionCoordinatorSession();
+  pendingDecisionResolve = null;
+  const ac1 = new AbortController();
+  const abortDeArrowP = u.compareDeArrowWithDecisionModel('Orig Abort', 'DA Abort', { key: 'AIzaTestKey' }, { signal: ac1.signal });
+  for (let i = 0; i < 30 && !pendingDecisionResolve; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  ac1.abort();
+  await assert.rejects(() => abortDeArrowP, (err: any) => u.isAbortError(err));
+  assert.equal(u.getDecisionCoordinatorSessionStatus().unavailableForSession, false, 'AbortError must not disable coordinator');
+
+  const ac2 = new AbortController();
+  pendingDecisionResolve = null;
+  const abortThumbP = u.selectBestThumbnailFrame('vid_drop', 'Orig', 'AI', { durationSeconds: 120, signal: ac2.signal });
+  for (let i = 0; i < 30 && !pendingDecisionResolve; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  ac2.abort();
+  await assert.rejects(() => abortThumbP, (err: any) => u.isAbortError(err));
+  assert.ok(gmAborts.length >= 2, 'Aborted decision requests must cancel underlying XHRs');
+});
+
+test('88. F-07: generateAlternativeTitle bypassCache keeps newer altTitleInFlight entry and blocks stale cache overwrite', async () => {
+  const genResolvers: Array<(payload: any) => void> = [];
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1',
+      alt_title_mode: 'on'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/models?')) {
+        const t = setTimeout(
+          () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }]
+              })
+            }),
+          5
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      if (url.includes(':generateContent')) {
+        genResolvers.push((payload: any) => opts.onload?.(payload));
+        return { abort: () => {} };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 5);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win } = vmEnv;
+  win.__yt_mock_transcripts = {
+    vid_f07_alt: '[00:05] Deep dive into lithium-sulfur batteries and cycle stability improvements.'
+  };
+
+  const pSlow = u.generateAlternativeTitle('vid_f07_alt', 'Crazy Battery Secret!', { bypassCache: false });
+  for (let i = 0; i < 30 && genResolvers.length < 1; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(genResolvers.length, 1);
+
+  const pNew = u.generateAlternativeTitle('vid_f07_alt', 'Crazy Battery Secret!', { bypassCache: true, variantIndex: 1 });
+  for (let i = 0; i < 30 && genResolvers.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(genResolvers.length, 2);
+  const newInFlightRef = u.altTitleInFlight.get('vid_f07_alt');
+  assert.ok(newInFlightRef, 'New bypassCache request registered in altTitleInFlight');
+
+  // Settle older request FIRST -> must NOT delete newer altTitleInFlight entry and must NOT write stale title
+  genResolvers[0]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Stale Slow Old Title' }] } }] })
+  });
+  await pSlow;
+
+  assert.equal(
+    u.altTitleInFlight.get('vid_f07_alt'),
+    newInFlightRef,
+    'Older finally must NOT delete newer bypassCache altTitleInFlight entry'
+  );
+  assert.equal(u.getCachedAltTitle('vid_f07_alt'), null, 'Superseded older request must NOT populate alt title cache');
+
+  // Settle newer request -> writes fresh title and cleans up altTitleInFlight
+  genResolvers[1]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fresh Regenerated Battery Title' }] } }] })
+  });
+  const resNew = await pNew;
+  assert.equal(resNew, 'Fresh Regenerated Battery Title');
+  assert.equal(u.getCachedAltTitle('vid_f07_alt'), 'Fresh Regenerated Battery Title');
+  assert.equal(u.altTitleInFlight.has('vid_f07_alt'), false);
+});
+
+test('89. F-07: selectBestThumbnailFrame guards inflight map ownership and invalidateFrameSelectionCacheForVideo clears variants cleanly', async () => {
+  const decisionResolvers: Array<(payload: any) => void> = [];
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/decisions')) {
+        decisionResolvers.push((payload: any) => opts.onload?.(payload));
+        return { abort: () => {} };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 5);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win } = vmEnv;
+  win.__yt_mock_storyboards = {
+    vid_f07_thumb: 'https://i.ytimg.com/sb/vid_f07_thumb/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2',
+    vid_other: 'https://i.ytimg.com/sb/vid_other/storyboard3_L$L/$N.jpg|48#27#100#10#10#0#default#rs$1|160#90#24#5#5#2000#M$M#rs$2'
+  };
+  win.__yt_mock_heatmaps = {
+    vid_f07_thumb: [{ startMillis: '30000', durationMillis: '5000', intensityScoreNormalized: 0.9 }],
+    vid_other: [{ startMillis: '45000', durationMillis: '5000', intensityScoreNormalized: 0.9 }]
+  };
+  win.__yt_mock_transcripts = {
+    vid_f07_thumb: '[00:10] Frame 0 intro\n[00:45] Frame 1 diagram\n[01:20] Frame 2 bench',
+    vid_other: '[00:15] Other video diagram'
+  };
+
+  // Start slow request on cacheKey='vid_f07_thumb', then bypassCache request on same cacheKey
+  const fSlow = u.selectBestThumbnailFrame('vid_f07_thumb', 'Orig', 'AI', { durationSeconds: 180 });
+  for (let i = 0; i < 30 && decisionResolvers.length < 1; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const fFast = u.selectBestThumbnailFrame('vid_f07_thumb', 'Orig', 'AI', { durationSeconds: 180, bypassCache: true });
+  for (let i = 0; i < 30 && decisionResolvers.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const latestInflight = u.frameSelectionInflight.get('vid_f07_thumb');
+  assert.ok(latestInflight);
+
+  // Settle older slow call first (picking frame_0) -> must NOT delete newer inflight or cache stale frame_0
+  decisionResolvers[0]({ status: 200, responseText: JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_0' } } }) });
+  const chosenSlow = await fSlow;
+  assert.equal(u.frameSelectionInflight.get('vid_f07_thumb'), latestInflight);
+  assert.equal(u.frameSelectionCache.has('vid_f07_thumb'), false, 'Stale frame selection must not write cache');
+
+  // Settle newer call (picking frame_1) -> writes cache cleanly with distinct candidate from frame_0
+  decisionResolvers[1]({ status: 200, responseText: JSON.stringify({ answers: { thumbnail_frame: { choice: 'frame_1' } } }) });
+  const chosenFast = await fFast;
+  assert.ok(chosenFast.tsStr && chosenFast.tsStr !== chosenSlow.tsStr, 'frame_1 should resolve to a distinct timestamp from frame_0');
+  assert.equal(u.frameSelectionCache.get('vid_f07_thumb')?.tsStr, chosenFast.tsStr);
+
+  // Add variant keys & unrelated video key, verify targeted invalidation
+  u.frameSelectionCache.set('vid_f07_thumb:v2', chosenFast);
+  u.frameSelectionCache.set('vid_other', { tsStr: '00:15', usedCoordinator: true });
+  u.invalidateFrameSelectionCacheForVideo('vid_f07_thumb');
+  assert.equal(u.frameSelectionCache.has('vid_f07_thumb'), false);
+  assert.equal(u.frameSelectionCache.has('vid_f07_thumb:v2'), false);
+  assert.equal(u.frameSelectionCache.has('vid_other'), true, 'Invalidation must preserve other videos');
+});
+
+test('90. F-07: Feed card regeneration, revert, detach, and recycling prevent stale AI title/thumbnail or loading clobber', async () => {
+  const genResolvers: Array<(payload: any) => void> = [];
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1',
+      alt_title_mode: 'on'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/models?')) {
+        const t = setTimeout(
+          () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }]
+              })
+            }),
+          5
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      if (url.includes(':generateContent')) {
+        genResolvers.push((payload: any) => opts.onload?.(payload));
+        return { abort: () => {} };
+      }
+      if (url.includes('/decisions')) {
+        const t = setTimeout(
+          () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({ answers: { thumbnail_frame: { choice: 'cand_0' } } })
+            }),
+          5
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 5);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, doc, win, makeStub } = vmEnv;
+  win.__yt_mock_transcripts = {
+    vid_card_A: '[00:10] Video A technical breakdown',
+    vid_card_B: '[00:10] Video B completely different topic'
+  };
+
+  const makeCard = (videoId: string, origTitle: string) => {
+    const card = makeStub('ytd-rich-item-renderer');
+    card.dataset.ytaisVideoId = videoId;
+    card._originalTitle = origTitle;
+    const link = makeStub('a');
+    link.id = 'video-title';
+    link.href = `/watch?v=${videoId}`;
+    link.textContent = origTitle;
+    const switchBtn = makeStub('button');
+    switchBtn.className = 'yt-alt-title-btn';
+    const regenBtn = makeStub('button');
+    regenBtn.className = 'yt-regen-title-btn';
+    card.appendChild(link);
+    card.appendChild(switchBtn);
+    card.appendChild(regenBtn);
+    doc.body.appendChild(card);
+    return { card, link, switchBtn, regenBtn };
+  };
+
+  // Case 1: Slow apply superseded by regenerateCardTitle -> older completion must not clear newer loading or overwrite title
+  const c1 = makeCard('vid_card_A', 'Original Card A');
+  const slowApplyP = u.applyAiTitleToCard(c1.card, true);
+  for (let i = 0; i < 30 && genResolvers.length < 1; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(c1.switchBtn.classList.contains('loading'), true);
+
+  const regenP = u.regenerateCardTitle(c1.card);
+  for (let i = 0; i < 30 && genResolvers.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(c1.switchBtn.classList.contains('loading'), true);
+
+  // Finish slow first call while second regeneration is still loading
+  genResolvers[0]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Stale Card Title A' }] } }] })
+  });
+  const slowApplyRes = await slowApplyP;
+  assert.equal(slowApplyRes, null, 'Superseded card apply must return null');
+  assert.equal(c1.switchBtn.classList.contains('loading'), true, 'Superseded card finally must NOT strip loading from newer regeneration');
+  assert.equal(c1.link.textContent, 'Original Card A');
+
+  genResolvers[1]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fresh Regenerated Card A' }] } }] })
+  });
+  const regenRes = await regenP;
+  assert.equal(regenRes, 'Fresh Regenerated Card A');
+  assert.equal(c1.link.textContent, 'Fresh Regenerated Card A');
+  assert.equal(c1.switchBtn.classList.contains('loading'), false);
+
+  // Case 2: Slow apply superseded by revertCardToNonAiTitle OR recycled to vid_card_B
+  u.deleteCachedAltTitle('vid_card_A');
+  const openWinA = new u.SummaryWindow('vid_card_A', 'Original Card A');
+  u.activeWindows.set('vid_card_A', openWinA);
+
+  const c2 = makeCard('vid_card_A', 'Original Card A');
+  const slowBeforeRecycleP = u.applyAiTitleToCard(c2.card, true);
+  for (let i = 0; i < 30 && genResolvers.length < 3; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  // Revert then recycle card to vid_card_B while genResolvers[2] is still pending
+  u.revertCardToNonAiTitle(c2.card);
+  assert.equal(c2.switchBtn.classList.contains('loading'), false);
+  u.resetRecycledFeedCardState(c2.card);
+  c2.card.dataset.ytaisVideoId = 'vid_card_B';
+  c2.card._originalTitle = 'Original Card B';
+  c2.link.textContent = 'Original Card B';
+
+  genResolvers[2]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Ghost Stale A After Recycle' }] } }] })
+  });
+  await slowBeforeRecycleP;
+  assert.equal(c2.card.dataset.ytaisVideoId, 'vid_card_B');
+  assert.equal(c2.link.textContent, 'Original Card B', 'Recycled card must ignore stale video A completion');
+  assert.equal(c2.card._aiTitle, undefined);
+  openWinA.close();
+});
+
+test('91. F-07: Watch page regeneration, revert, and SPA navigation guard against stale title/thumbnail mutations', async () => {
+  const genResolvers: Array<(payload: any) => void> = [];
+
+  const vmEnv = loadUserscriptVmHarness({
+    locationHref: 'https://www.youtube.com/watch?v=vid_watch_1',
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1',
+      alt_title_mode: 'on'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/models?')) {
+        const t = setTimeout(
+          () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }]
+              })
+            }),
+          5
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      if (url.includes(':generateContent')) {
+        genResolvers.push((payload: any) => opts.onload?.(payload));
+        return { abort: () => {} };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 5);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, doc, win, makeStub } = vmEnv;
+  win.__yt_mock_transcripts = {
+    vid_watch_1: '[00:05] Watch video 1 transcript details',
+    vid_watch_2: '[00:05] Watch video 2 transcript details'
+  };
+
+  const watchMeta = makeStub('ytd-watch-metadata');
+  const titleScope = makeStub('div');
+  titleScope.id = 'title';
+  titleScope.dataset.ytaisWatchVideoId = 'vid_watch_1';
+  titleScope._originalTitle = 'Watch Video One Original';
+  const h1 = makeStub('h1');
+  h1.textContent = 'Watch Video One Original';
+  const switchBtn = makeStub('button');
+  switchBtn.className = 'yt-alt-title-btn';
+  const regenBtn = makeStub('button');
+  regenBtn.className = 'yt-regen-title-btn';
+  titleScope.appendChild(h1);
+  titleScope.appendChild(switchBtn);
+  titleScope.appendChild(regenBtn);
+  watchMeta.appendChild(titleScope);
+  doc.body.appendChild(watchMeta);
+
+  // Start slow apply, supersede with regenerateWatchPageTitle
+  const pSlow = u.applyAiTitleToWatchPage(titleScope, true);
+  for (let i = 0; i < 30 && genResolvers.length < 1; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const pRegen = u.regenerateWatchPageTitle(titleScope);
+  for (let i = 0; i < 30 && genResolvers.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  genResolvers[0]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Stale Watch Title 1' }] } }] })
+  });
+  await pSlow;
+  assert.equal(switchBtn.classList.contains('loading'), true, 'Superseded watch apply must keep loading active for newer regen');
+
+  genResolvers[1]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fresh Watch Title 1' }] } }] })
+  });
+  const regenWatchRes = await pRegen;
+  assert.equal(regenWatchRes, 'Fresh Watch Title 1');
+  assert.equal(titleScope._aiTitle, 'Fresh Watch Title 1');
+  assert.equal(switchBtn.classList.contains('loading'), false);
+
+  // Navigate to vid_watch_2 while a third request for vid_watch_1 is in-flight -> stale must not overwrite vid_watch_2
+  u.deleteCachedAltTitle('vid_watch_1');
+  const pBeforeNav = u.regenerateWatchPageTitle(titleScope);
+  for (let i = 0; i < 30 && genResolvers.length < 3; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  win.location.href = 'https://www.youtube.com/watch?v=vid_watch_2';
+  win.location.search = '?v=vid_watch_2';
+  h1.textContent = 'Watch Video Two Original';
+  u.syncWatchPageTitle();
+  assert.equal(titleScope.dataset.ytaisWatchVideoId, 'vid_watch_2');
+
+  genResolvers[2]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Stale Vid 1 After SPA Nav' }] } }] })
+  });
+  const resAfterNav = await pBeforeNav;
+  assert.equal(resAfterNav, null);
+  assert.equal(titleScope.dataset.ytaisWatchVideoId, 'vid_watch_2');
+  assert.notEqual(h1.textContent, 'Stale Vid 1 After SPA Nav');
+});
+
+test('92. F-07: SummaryWindow header regenerateHeaderTitle supersedes cleanly and respects toggle-to-original and close()', async () => {
+  const genResolvers: Array<(payload: any) => void> = [];
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1',
+      alt_title_mode: 'on'
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/models?')) {
+        const t = setTimeout(
+          () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }]
+              })
+            }),
+          5
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      if (url.includes(':generateContent')) {
+        genResolvers.push((payload: any) => opts.onload?.(payload));
+        return { abort: () => {} };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 5);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u, win, gmSetCalls } = vmEnv;
+  win.__yt_mock_transcripts = {
+    vid_hdr_1: '[00:05] Header video transcript content for regeneration checks.'
+  };
+
+  // Overlapping regenerateHeaderTitle calls: only second wins
+  const sumWin = new u.SummaryWindow('vid_hdr_1', 'Original Header Video');
+  const pRegen1 = sumWin.regenerateHeaderTitle();
+  for (let i = 0; i < 30 && genResolvers.length < 1; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(sumWin.titleSwitching, true);
+
+  const pRegen2 = sumWin.regenerateHeaderTitle();
+  for (let i = 0; i < 30 && genResolvers.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  genResolvers[0]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Stale Header Title 1' }] } }] })
+  });
+  await pRegen1;
+  assert.equal(sumWin.titleSwitching, true, 'Stale header regen must not clear titleSwitching of newer regen');
+  assert.equal(sumWin.aiTitle, '');
+
+  genResolvers[1]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fresh Header Title 2' }] } }] })
+  });
+  await pRegen2;
+  assert.equal(sumWin.aiTitle, 'Fresh Header Title 2');
+  assert.equal(sumWin.titleDisplayMode, 'ai');
+  assert.equal(sumWin.titleSwitching, false);
+
+  // User switches back to original while a 3rd regenerateHeaderTitle is pending -> mode remains original
+  u.deleteCachedAltTitle('vid_hdr_1');
+  const pRegen3 = sumWin.regenerateHeaderTitle();
+  for (let i = 0; i < 30 && genResolvers.length < 3; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  sumWin.titleDisplayMode = 'ai';
+  sumWin.aiTitle = 'Old AI';
+  await sumWin.toggleHeaderTitleMode(); // switches to 'original' & bumps _headerTitleOpSeq
+  assert.equal(sumWin.titleDisplayMode, 'original');
+  assert.equal(sumWin.titleSwitching, false);
+
+  genResolvers[2]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Late Regen Over Original' }] } }] })
+  });
+  await pRegen3;
+  assert.equal(sumWin.titleDisplayMode, 'original', 'Late regen must not switch header back from original');
+
+  // close() during pending header generation blocks all post-close mutations & commits
+  u.deleteCachedAltTitle('vid_hdr_1');
+  sumWin.aiTitle = '';
+  const pRegen4 = sumWin.regenerateHeaderTitle();
+  for (let i = 0; i < 30 && genResolvers.length < 4; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const commitsBeforeClose = gmSetCalls.filter((c) => c.key === 'win:vid_hdr_1').length;
+  sumWin.close();
+  genResolvers[3]({
+    status: 200,
+    responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Post-Close Ghost Header Title' }] } }] })
+  });
+  await pRegen4;
+  const commitsAfterClose = gmSetCalls.filter((c) => c.key === 'win:vid_hdr_1').length;
+  assert.equal(commitsAfterClose, commitsBeforeClose, 'Closed window must not commit post-close header regeneration');
+  assert.equal(sumWin.aiTitle, '');
+});
+
 
 
 
