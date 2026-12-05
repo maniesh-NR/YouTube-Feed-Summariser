@@ -56,6 +56,7 @@ import {
   resolveSummaryWindowDisplayTitle,
   normalizeFollowUpTurn,
   getActiveFollowUpVersion,
+  resolveVoiceInputCapability,
   SUMMARY_PERSONA_PRESETS,
   FREE_TEXT_MODELS,
   FREE_LIVE_MODELS,
@@ -70,6 +71,7 @@ import {
   type ResponseRatingRecord,
   type SummaryPersona,
   type SummaryWindowTitleMode,
+  type VoiceInputEngine,
   type WindowBounds,
   type PodcastHost,
   type PodcastEpisode
@@ -228,6 +230,7 @@ interface FloatingSummaryWindowProps {
   composerGMaps: boolean;
   onToggleComposerGMaps: () => void;
   isRecordingVoice: boolean;
+  voiceInputEngine?: VoiceInputEngine;
   onToggleVoiceInput: () => void;
   onSendFollowUp: () => void;
   // Request 10: Chat Delete/Clear, Error Recovery, Live Conversation, Translation, Coordinator & Voice Profiles
@@ -471,6 +474,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   composerGMaps,
   onToggleComposerGMaps,
   isRecordingVoice,
+  voiceInputEngine = 'browser',
   onToggleVoiceInput,
   onSendFollowUp,
   onDeleteTurn,
@@ -521,6 +525,13 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   onTogglePodcastVoiceQuestion
 }) => {
   const videoId = video.id;
+  const hasSpeechRecognition =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  const voiceCapability = resolveVoiceInputCapability({
+    engine: voiceInputEngine,
+    hasSpeechRecognition
+  });
   const isShowingTranslation = Boolean(translationEntry?.showTranslated && translationEntry?.text);
   const activeSummaryText = winState.mode === 'summary' && isShowingTranslation ? translationEntry!.text : video.summary;
   const activeTranscriptText = winState.mode === 'transcript' && isShowingTranslation ? translationEntry!.text : video.transcript;
@@ -1585,6 +1596,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                 onSubmitInteraction={onSubmitPodcastInteraction}
                 onToggleVoiceQuestion={onTogglePodcastVoiceQuestion}
                 onSeekTimestamp={onSeekTimestamp}
+                voiceInputEngine={voiceInputEngine}
               />
             ) : winState.mode === 'summary' ? (
               <div className="space-y-4 max-w-none">
@@ -2635,16 +2647,21 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                 <button
                   type="button"
                   onClick={onToggleVoiceInput}
+                  aria-disabled={!voiceCapability.available && !isRecordingVoice}
+                  data-voice-available={voiceCapability.available ? 'true' : 'false'}
+                  data-voice-reason={voiceCapability.reason}
                   title={
                     isRecordingVoice
                       ? 'Listening... click to stop'
-                      : 'Voice input (gemini-3.5-transcribe / Web Speech)'
+                      : voiceCapability.buttonTitle
                   }
                   aria-label="Voice input"
                   className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all yt-composer-mic-btn cursor-pointer ${
                     isRecordingVoice
                       ? 'bg-[var(--md-sys-color-error)] text-[var(--md-sys-color-on-primary)] ring-2 ring-[var(--md-sys-color-error)]/40 shadow-md yt-mic-recording'
-                      : 'bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)]'
+                      : voiceCapability.available
+                      ? 'bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)]'
+                      : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border border-dashed border-[var(--md-sys-color-outline-variant)] opacity-55 yt-mic-unavailable'
                   }`}
                 >
                   {isRecordingVoice ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}

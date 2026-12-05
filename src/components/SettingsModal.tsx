@@ -40,6 +40,7 @@ import {
   DECISION_COORDINATOR_MODEL,
   TRANSLATE_TARGET_LANGUAGES,
   rankBrowserSpeechVoices,
+  resolveVoiceInputCapability,
   normalizePodcastHostCount,
   normalizeAccentColorHex,
   hexToRgb,
@@ -1738,8 +1739,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="m3-select bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-xs text-[var(--md-sys-color-on-surface)]"
                   >
                     <option value="browser">Browser Web Speech Recognition</option>
-                    <option value="gemini">Gemini Audio Transcribe (gemini-3.5-transcribe)</option>
+                    <option value="gemini">Gemini Audio Transcribe (Not yet implemented)</option>
                   </select>
+                  {(() => {
+                    const hasSpeechRec =
+                      typeof window !== 'undefined' &&
+                      Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+                    const cap = resolveVoiceInputCapability({
+                      engine: voiceInputEngine,
+                      hasSpeechRecognition: hasSpeechRec
+                    });
+                    return (
+                      <span
+                        data-testid="voice-input-capability-note"
+                        data-voice-reason={cap.reason}
+                        className={`text-[11px] leading-snug ${
+                          cap.available
+                            ? 'text-[var(--md-sys-color-on-surface-variant)]'
+                            : 'text-[var(--md-sys-color-error)]'
+                        }`}
+                      >
+                        {cap.available
+                          ? 'Browser Web Speech Recognition ready.'
+                          : cap.message}
+                      </span>
+                    );
+                  })()}
                 </label>
 
                 <label className="flex flex-col gap-1 text-xs">

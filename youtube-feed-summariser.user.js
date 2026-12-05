@@ -8567,6 +8567,189 @@ ${clipped}
     return 'browser';
   }
 
+  function validateSentencePlaybackInput(sentences, startIndex) {
+    if (!Array.isArray(sentences) || sentences.length === 0) {
+      return { valid: false, startIndex: 0, remainingText: '' };
+    }
+    if (typeof startIndex !== 'number' || !Number.isFinite(startIndex)) {
+      return { valid: false, startIndex: 0, remainingText: '' };
+    }
+    const idx = Math.floor(startIndex);
+    if (idx < 0 || idx >= sentences.length) {
+      return { valid: false, startIndex: 0, remainingText: '' };
+    }
+    const remainingText = sentences
+      .slice(idx)
+      .map((s) => (typeof s === 'string' ? s.trim() : ''))
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    if (!remainingText) {
+      return { valid: false, startIndex: idx, remainingText: '' };
+    }
+    return { valid: true, startIndex: idx, remainingText };
+  }
+
+  function isTtsPlaybackSessionCurrent(options) {
+    if (!options || options.closed) return false;
+    if (typeof options.sessionId !== 'number' || options.sessionId !== options.activeSessionId) {
+      return false;
+    }
+    if (options.utterance !== undefined && options.utterance !== options.activeUtterance) {
+      return false;
+    }
+    if (options.audioEl !== undefined && options.audioEl !== options.activeAudioEl) {
+      return false;
+    }
+    return true;
+  }
+
+  function classifySpeechSynthesisError(errOrEvent) {
+    const raw =
+      typeof errOrEvent === 'string'
+        ? errOrEvent
+        : String(errOrEvent?.error || errOrEvent?.message || '');
+    const code = raw.trim().toLowerCase();
+    if (code === 'canceled' || code === 'cancelled' || code === 'interrupted') {
+      return { code: code === 'cancelled' ? 'canceled' : code, isCancellation: true, message: '' };
+    }
+    if (code === 'not-allowed') {
+      return {
+        code: 'not-allowed',
+        isCancellation: false,
+        message: 'Speech playback was blocked by browser autoplay policy. Click Listen to retry.'
+      };
+    }
+    if (code === 'audio-busy' || code === 'audio-hardware') {
+      return {
+        code,
+        isCancellation: false,
+        message: 'Browser speech audio output is busy or unavailable.'
+      };
+    }
+    if (code === 'synthesis-unavailable' || code === 'synthesis-failed') {
+      return {
+        code,
+        isCancellation: false,
+        message: 'Browser speech synthesis is unavailable right now.'
+      };
+    }
+    if (code === 'language-unavailable' || code === 'voice-unavailable') {
+      return {
+        code,
+        isCancellation: false,
+        message: 'Selected browser speech voice or language is unavailable.'
+      };
+    }
+    if (code === 'network') {
+      return {
+        code: 'network',
+        isCancellation: false,
+        message: 'Browser speech synthesis failed due to a network error.'
+      };
+    }
+    return {
+      code: code || 'unknown',
+      isCancellation: false,
+      message: 'Browser speech playback failed.'
+    };
+  }
+
+  function resolveVoiceInputCapability(options = {}) {
+    const engine = normalizeVoiceInputEngine(options?.engine);
+    if (engine === 'gemini') {
+      return {
+        available: false,
+        engine,
+        reason: 'gemini_not_implemented',
+        message:
+          'Gemini audio transcription is not yet implemented. Switch Voice Question Input Engine to Browser Web Speech Recognition in Settings.',
+        buttonTitle: 'Voice input unavailable — Gemini audio transcription is not yet implemented'
+      };
+    }
+    if (!options?.hasSpeechRecognition) {
+      return {
+        available: false,
+        engine,
+        reason: 'speech_recognition_unsupported',
+        message: 'Voice input is unavailable because this browser does not support Web Speech Recognition.',
+        buttonTitle: 'Voice input unavailable — browser speech recognition is not supported'
+      };
+    }
+    return {
+      available: true,
+      engine,
+      reason: 'browser_ready',
+      message: '',
+      buttonTitle: 'Voice input (Browser Web Speech Recognition)'
+    };
+  }
+
+  function classifyVoiceRecognitionError(errOrCode) {
+    const raw =
+      typeof errOrCode === 'string'
+        ? errOrCode
+        : String(errOrCode?.error || errOrCode?.name || errOrCode?.message || '');
+    const norm = raw.trim().toLowerCase();
+    if (norm === 'not-allowed' || norm === 'service-not-allowed' || norm === 'notallowederror' || norm.includes('permission')) {
+      return {
+        code: 'permission_denied',
+        isCancellation: false,
+        message: 'Microphone permission was denied. Allow microphone access in browser settings and try again.'
+      };
+    }
+    if (norm === 'audio-capture' || norm === 'notfounderror' || norm.includes('microphone')) {
+      return {
+        code: 'audio_capture',
+        isCancellation: false,
+        message: 'Microphone unavailable or audio capture failed.'
+      };
+    }
+    if (norm === 'no-speech') {
+      return {
+        code: 'no_speech',
+        isCancellation: false,
+        message: 'No speech detected. Please speak closer to the microphone and try again.'
+      };
+    }
+    if (norm === 'network') {
+      return {
+        code: 'network',
+        isCancellation: false,
+        message: 'Browser speech recognition failed due to a network error.'
+      };
+    }
+    if (norm === 'aborted') {
+      return {
+        code: 'aborted',
+        isCancellation: true,
+        message: 'Voice recognition stopped.'
+      };
+    }
+    return {
+      code: 'error',
+      isCancellation: false,
+      message: 'Voice recognition failed. Please type your question or try again.'
+    };
+  }
+
+  function getSpeechRecognitionConstructor() {
+    if (typeof window === 'undefined') return null;
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  }
+
+  function stopOtherWindowsTts(exceptWin) {
+    if (typeof activeWindows === 'undefined' || !activeWindows) return;
+    for (const win of activeWindows.values()) {
+      if (!win || win === exceptWin) continue;
+      if (win.ttsState !== 'idle' || win.ttsAudioEl || win.ttsUtterance || win._ttsAbortCtrl) {
+        try {
+          win.stopTts({ skipGlobalSpeechCancel: true });
+        } catch (_) {}
+      }
+    }
+  }
+
   function getVoiceInputEngine() {
     return normalizeVoiceInputEngine(GM_getValue('voice_input_engine', 'browser'));
   }
@@ -8574,6 +8757,16 @@ ${clipped}
   function setVoiceInputEngine(engine) {
     const norm = normalizeVoiceInputEngine(engine);
     GM_setValue('voice_input_engine', norm);
+    if (typeof activeWindows !== 'undefined' && activeWindows) {
+      for (const win of activeWindows.values()) {
+        if (!win || win.closed) continue;
+        if (norm === 'gemini') {
+          try { win.stopVoiceRecognition?.(); } catch (_) {}
+          try { win.stopPodcastVoiceRecognition?.(); } catch (_) {}
+        }
+        try { win.syncVoiceInputControls?.(); } catch (_) {}
+      }
+    }
     return norm;
   }
 
@@ -12098,7 +12291,9 @@ INSTRUCTIONS:
     };
   }
 
-  async function requestTtsFromModelLadder(cleanText, voiceSpec, keyObj) {
+  async function requestTtsFromModelLadder(cleanText, voiceSpec, keyObj, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) throw createAbortError('AI Studio TTS aborted');
     const key = keyObj?.key;
     if (!key) throw new Error('No API key configured for AI Studio TTS');
 
@@ -12109,11 +12304,13 @@ INSTRUCTIONS:
     const coord = await coordinateWithDecisionModel('tts', baseCandidates, keyObj, {
       voice: voiceSpec.prebuiltVoice,
       hasCustomStyle: Boolean(voiceSpec.profileId)
-    });
+    }, { signal });
+    if (signal?.aborted) throw createAbortError('AI Studio TTS aborted');
     const orderedModels = coord.orderedCandidates?.length ? coord.orderedCandidates : baseCandidates;
 
     let lastErr = null;
     for (const ttsModel of orderedModels) {
+      if (signal?.aborted) throw createAbortError('AI Studio TTS aborted');
       let res = null;
       try {
         const bodyWithMeta = buildTtsRequestBody(ttsModel, cleanText, {
@@ -12121,8 +12318,9 @@ INSTRUCTIONS:
           stylePrompt: voiceSpec.stylePrompt,
           includeSpeechMetadata: true
         });
-        res = await callGeminiRaw(ttsModel, key, bodyWithMeta, 60000);
+        res = await callGeminiRaw(ttsModel, key, bodyWithMeta, 60000, { signal });
       } catch (err) {
+        if (signal?.aborted || isAbortError(err)) throw err;
         lastErr = err;
         // Preview/2.5 TTS models reject speechMetadata on parts -> retry same model without metadata
         if (err?.status === 400 || /speechmetadata|unknown name|invalid/i.test(String(err?.message || ''))) {
@@ -12132,13 +12330,15 @@ INSTRUCTIONS:
               stylePrompt: voiceSpec.stylePrompt,
               includeSpeechMetadata: false
             });
-            res = await callGeminiRaw(ttsModel, key, plainBody, 60000);
+            res = await callGeminiRaw(ttsModel, key, plainBody, 60000, { signal });
           } catch (retryErr) {
+            if (signal?.aborted || isAbortError(retryErr)) throw retryErr;
             lastErr = retryErr;
           }
         }
       }
 
+      if (signal?.aborted) throw createAbortError('AI Studio TTS aborted');
       if (res) {
         const extracted = extractAudioPartFromGeminiResponse(res);
         const audioB64 = extracted?.data || extracted?.base64 || '';
@@ -12219,7 +12419,9 @@ INSTRUCTIONS:
     throw lastErr || new Error('Translation failed across free translate models');
   }
 
-  async function generateAiSpeech(cleanText, voiceName, keyObj) {
+  async function generateAiSpeech(cleanText, voiceName, keyObj, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) throw createAbortError('AI Studio TTS aborted');
     const key = keyObj?.key;
     if (!key) throw new Error('No API key configured for AI Studio TTS');
 
@@ -12231,7 +12433,8 @@ INSTRUCTIONS:
     }
 
     const clippedText = String(cleanText || '').slice(0, 6000);
-    const playable = await requestTtsFromModelLadder(clippedText, voiceSpec, keyObj);
+    const playable = await requestTtsFromModelLadder(clippedText, voiceSpec, keyObj, { signal });
+    if (signal?.aborted) throw createAbortError('AI Studio TTS aborted');
     const dataUrl = `data:${playable.mimeType || 'audio/wav'};base64,${playable.base64}`;
     ttsAudioCache.set(cacheKey, dataUrl);
     return dataUrl;
@@ -13230,6 +13433,12 @@ Return JSON with exact placement instructions:
       this.ttsSentenceIndex = 0;
       this._ttsFeedbackTimer = null;
       this._prevTtsVolume = 1.0;
+      this._ttsSessionId = 0;
+      this._ttsAbortCtrl = null;
+      this.ttsProgressTimer = null;
+      this._ttsProgressState = null;
+      this._voiceSessionId = 0;
+      this._podcastVoiceSessionId = 0;
 
       // Real-time Audio Waveform Visualizer
       this.ttsWaveformWrap = null;
@@ -13522,6 +13731,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     startJob() {
       this.stopTts();
+      this.stopVoiceRecognition();
+      this.stopPodcastVoiceRecognition();
       this.cancelInFlightFollowUps('Job restarted');
       if (this.currentJob) {
         this.currentJob.abort();
@@ -13804,16 +14015,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       this.cleanupWindowInteractions();
       this.stopTts();
       this.stopPodcastPlayback();
-      if (this._speechRecInstance) {
-        try { this._speechRecInstance.stop(); } catch (_) {}
-        this._speechRecInstance = null;
-      }
-      this._isListening = false;
-      if (this._podcastSpeechRec) {
-        try { this._podcastSpeechRec.stop(); } catch (_) {}
-        this._podcastSpeechRec = null;
-      }
-      this._podcastListening = false;
+      this.stopVoiceRecognition();
+      this.stopPodcastVoiceRecognition();
       if (this.currentJob) {
         this.currentJob.abort();
       }
@@ -15056,6 +15259,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           if (this.ttsState === 'playing') {
             this.stopTts();
             this.startTts();
+          } else if (this.ttsState === 'paused' || this.ttsState === 'loading') {
+            this.stopTts();
           }
         }
       });
@@ -15196,6 +15401,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       if (this.ttsState === 'playing') {
         this.stopTts();
         this.startTts();
+      } else if (this.ttsState === 'paused' || this.ttsState === 'loading') {
+        this.stopTts();
       }
     }
 
@@ -15373,14 +15580,97 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
     }
 
+    _detachTtsAudioHandlers(audio) {
+      if (!audio) return;
+      try {
+        audio.ontimeupdate = null;
+        audio.onended = null;
+        audio.onerror = null;
+        audio.onpause = null;
+        audio.onplay = null;
+      } catch (_) {}
+    }
+
+    _detachTtsUtteranceHandlers(utt) {
+      if (!utt) return;
+      try {
+        utt.onboundary = null;
+        utt.onend = null;
+        utt.onerror = null;
+        utt.onstart = null;
+      } catch (_) {}
+    }
+
+    _startWebSpeechProgressTimer(sessionId, utt, transcriptCues, fullSpokenLen, initialElapsedMs = 0) {
+      if (this.ttsProgressTimer) {
+        clearInterval(this.ttsProgressTimer);
+        this.ttsProgressTimer = null;
+      }
+      if (!transcriptCues || transcriptCues.length === 0) {
+        this._ttsProgressState = null;
+        return;
+      }
+      const totalChars = transcriptCues[transcriptCues.length - 1].charEnd || fullSpokenLen || 1;
+      const rate = Math.max(0.5, this.ttsRate || 1.0);
+      const estTotalDurationMs = Math.max(1000, (totalChars / 14) * (1000 / rate));
+      const baseElapsed = Math.max(0, Number(initialElapsedMs) || 0);
+      const startedAt = Date.now();
+      this._ttsProgressState = {
+        transcriptCues,
+        totalChars,
+        fullSpokenLen,
+        estTotalDurationMs,
+        elapsedBeforePauseMs: baseElapsed,
+        startedAt
+      };
+      this.ttsProgressTimer = setInterval(() => {
+        if (
+          !isTtsPlaybackSessionCurrent({
+            sessionId,
+            activeSessionId: this._ttsSessionId,
+            closed: this.closed,
+            utterance: utt,
+            activeUtterance: this.ttsUtterance
+          }) ||
+          this.ttsState !== 'playing'
+        ) {
+          if (this.ttsProgressTimer) {
+            clearInterval(this.ttsProgressTimer);
+            this.ttsProgressTimer = null;
+          }
+          return;
+        }
+        const elapsed = baseElapsed + (Date.now() - startedAt);
+        const progress = Math.min(1, elapsed / estTotalDurationMs);
+        const estChar = Math.round(progress * totalChars);
+        const cue = findActiveCueByCharIndex(transcriptCues, estChar);
+        if (cue && this.currentSpeakingCue !== cue) {
+          this.highlightActiveTranscriptLine(cue);
+        }
+      }, 250);
+    }
+
     async startTts() {
+      if (this.closed) return;
       const spokenSourceText = this.translationActive && this.translatedText ? this.translatedText : this.text;
       if (!spokenSourceText || this.status !== 'done') return;
+
       this.stopTts();
+      stopOtherWindowsTts(this);
+
       const clean = cleanTextForSpeech(spokenSourceText, { skipSilence: this.skipSilence });
       if (!clean) return;
 
       this.clearTranscriptHighlight();
+
+      const sessionId = (this._ttsSessionId = (this._ttsSessionId || 0) + 1);
+      const isSessionCurrent = (extra = {}) =>
+        isTtsPlaybackSessionCurrent({
+          sessionId,
+          activeSessionId: this._ttsSessionId,
+          closed: this.closed,
+          ...extra
+        });
 
       let transcriptCues = null;
       let fullSpoken = clean;
@@ -15396,7 +15686,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       const voiceChoice = this.getTtsVoice();
 
-      // Path 1: Google AI Studio Neural Voice or Custom Voice Design profile (4-model free TTS cascade + PCM->WAV wrapper)
+      // Path 1: Google AI Studio Neural Voice or Custom Voice Design profile
       if (voiceChoice.startsWith('ai:') || voiceChoice.startsWith('design:')) {
         const displayLabel = voiceChoice.startsWith('design:')
           ? (resolveAiVoiceSpec(voiceChoice).displayName || 'Custom Voice')
@@ -15404,12 +15694,19 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
 
         if (keyObj?.key) {
+          const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          this._ttsAbortCtrl = abortCtrl;
           try {
             this.ttsState = 'loading';
             this.updateTtsUI();
 
-            const dataUrl = await generateAiSpeech(fullSpoken, voiceChoice, keyObj);
-            if (this.ttsState !== 'loading') return; // Cancelled
+            const dataUrl = await generateAiSpeech(fullSpoken, voiceChoice, keyObj, {
+              signal: abortCtrl?.signal || null
+            });
+            if (this._ttsAbortCtrl === abortCtrl) {
+              this._ttsAbortCtrl = null;
+            }
+            if (!isSessionCurrent()) return;
 
             const audio = new Audio(dataUrl);
             audio.playbackRate = this.ttsRate;
@@ -15417,6 +15714,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
             if (transcriptCues && transcriptCues.length > 0) {
               audio.ontimeupdate = () => {
+                if (!isSessionCurrent({ audioEl: audio, activeAudioEl: this.ttsAudioEl })) return;
                 if (this.mode !== 'transcript' || !audio.duration) return;
                 const cue = findActiveCueByTime(transcriptCues, audio.currentTime, audio.duration);
                 if (cue && this.currentSpeakingCue !== cue) {
@@ -15426,17 +15724,22 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             }
 
             audio.onended = () => {
+              this._detachTtsAudioHandlers(audio);
+              if (!isSessionCurrent({ audioEl: audio, activeAudioEl: this.ttsAudioEl })) return;
               this.clearTranscriptHighlight();
               this.ttsState = 'idle';
               this.ttsAudioEl = null;
               this.updateTtsUI();
             };
             audio.onerror = (e) => {
+              this._detachTtsAudioHandlers(audio);
+              if (!isSessionCurrent({ audioEl: audio, activeAudioEl: this.ttsAudioEl })) return;
               if (CONFIG.debug) console.warn('[YTAIS] AI Audio playback error:', e);
               this.clearTranscriptHighlight();
               this.ttsState = 'idle';
               this.ttsAudioEl = null;
               this.updateTtsUI();
+              this.showTtsFeedback('⚠ AI audio playback failed');
             };
 
             this.ttsAudioEl = audio;
@@ -15446,14 +15749,36 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             try {
               await audio.play();
             } catch (err) {
+              this._detachTtsAudioHandlers(audio);
+              if (!isSessionCurrent({ audioEl: audio, activeAudioEl: this.ttsAudioEl })) {
+                try { audio.pause(); } catch (_) {}
+                return;
+              }
               if (CONFIG.debug) console.warn('[YTAIS] Audio play rejected:', err);
+              try {
+                audio.pause();
+                audio.src = '';
+              } catch (_) {}
               this.clearTranscriptHighlight();
               this.ttsState = 'idle';
               this.ttsAudioEl = null;
               this.updateTtsUI();
+              this.showTtsFeedback('⚠ Audio playback blocked or failed');
             }
             return;
           } catch (aiErr) {
+            if (this._ttsAbortCtrl === abortCtrl) {
+              this._ttsAbortCtrl = null;
+            }
+            if (!isSessionCurrent() || isAbortError(aiErr)) {
+              if (isSessionCurrent()) {
+                this.clearTranscriptHighlight();
+                this.ttsState = 'idle';
+                this.ttsAudioEl = null;
+                this.updateTtsUI();
+              }
+              return;
+            }
             this.ttsState = 'idle';
             this.updateTtsUI();
             if (CONFIG.debug) console.warn('[YTAIS] AI Studio TTS generation failed, falling back to ranked Web Speech:', aiErr);
@@ -15470,9 +15795,21 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         }
       }
 
+      if (!isSessionCurrent()) return;
+
       // Path 2: Browser Web Speech API (ranked natural voices first; Microsoft Desktop robotic voices last)
-      if (!window.speechSynthesis) return;
-      window.speechSynthesis.cancel();
+      if (!window.speechSynthesis) {
+        this.clearTranscriptHighlight();
+        this.ttsState = 'idle';
+        this.updateTtsUI();
+        this.showTtsFeedback('⚠ Speech Synthesis is unsupported in this browser');
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+
+      if (!isSessionCurrent()) return;
 
       const utt = new SpeechSynthesisUtterance(fullSpoken);
       utt.rate = this.ttsRate;
@@ -15497,6 +15834,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       if (transcriptCues && transcriptCues.length > 0) {
         utt.onboundary = (e) => {
+          if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
           this.ttsBoundaryPulse = 1.0;
           if (this.mode !== 'transcript') return;
           const cue = findActiveCueByCharIndex(transcriptCues, e.charIndex);
@@ -15504,87 +15842,164 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             this.highlightActiveTranscriptLine(cue);
           }
         };
-
-        const startPlaybackTime = Date.now();
-        const totalChars = transcriptCues[transcriptCues.length - 1].charEnd || fullSpoken.length;
-        const estTotalDurationMs = Math.max(1000, (totalChars / 14) * (1000 / this.ttsRate));
-        this.ttsProgressTimer = setInterval(() => {
-          if (this.ttsState !== 'playing') {
-            if (this.ttsProgressTimer) clearInterval(this.ttsProgressTimer);
-            return;
-          }
-          const elapsed = Date.now() - startPlaybackTime;
-          const progress = Math.min(1, elapsed / estTotalDurationMs);
-          const estChar = Math.round(progress * totalChars);
-          const cue = findActiveCueByCharIndex(transcriptCues, estChar);
-          if (cue && this.currentSpeakingCue !== cue) {
-            this.highlightActiveTranscriptLine(cue);
-          }
-        }, 250);
       } else {
         utt.onboundary = () => {
+          if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
           this.ttsBoundaryPulse = 1.0;
         };
       }
 
       utt.onend = () => {
+        this._detachTtsUtteranceHandlers(utt);
+        if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
+        this._ttsProgressState = null;
         this.clearTranscriptHighlight();
         this.ttsState = 'idle';
         this.ttsUtterance = null;
         this.updateTtsUI();
       };
       utt.onerror = (e) => {
-        if (e && e.error !== 'canceled' && e.error !== 'interrupted') {
+        this._detachTtsUtteranceHandlers(utt);
+        if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
+        const cls = classifySpeechSynthesisError(e);
+        if (!cls.isCancellation && CONFIG.debug) {
           console.warn('TTS error:', e);
         }
+        this._ttsProgressState = null;
         this.clearTranscriptHighlight();
         this.ttsState = 'idle';
         this.ttsUtterance = null;
         this.updateTtsUI();
+        const suppressUnavailableDuringSeek =
+          (cls.code === 'synthesis-unavailable' || cls.code === 'synthesis-failed') &&
+          this._suppressUnavailableToastUntil &&
+          Date.now() < this._suppressUnavailableToastUntil;
+        if (!cls.isCancellation && cls.message && !suppressUnavailableDuringSeek) {
+          this.showTtsFeedback('⚠ ' + cls.message);
+        }
       };
 
       this.ttsUtterance = utt;
       this.ttsState = 'playing';
       if (transcriptCues && transcriptCues.length > 0) {
         this.highlightActiveTranscriptLine(transcriptCues[0]);
+        this._startWebSpeechProgressTimer(sessionId, utt, transcriptCues, fullSpoken.length, 0);
+      } else {
+        this._ttsProgressState = null;
       }
-      window.speechSynthesis.speak(utt);
-      this.updateTtsUI();
+      try {
+        window.speechSynthesis.speak(utt);
+      } catch (speakErr) {
+        this._detachTtsUtteranceHandlers(utt);
+        if (isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) {
+          this._ttsProgressState = null;
+          this.clearTranscriptHighlight();
+          this.ttsState = 'idle';
+          this.ttsUtterance = null;
+          this.showTtsFeedback('⚠ Failed to start browser speech');
+        }
+      }
+      if (!this.closed) this.updateTtsUI();
     }
 
     pauseTts() {
+      if (this.closed || this.ttsState !== 'playing') return;
+      if (this._ttsProgressState) {
+        this._ttsProgressState.elapsedBeforePauseMs =
+          (this._ttsProgressState.elapsedBeforePauseMs || 0) +
+          Math.max(0, Date.now() - (this._ttsProgressState.startedAt || Date.now()));
+      }
       if (this.ttsProgressTimer) {
         clearInterval(this.ttsProgressTimer);
         this.ttsProgressTimer = null;
       }
       if (this.ttsAudioEl) {
-        this.ttsAudioEl.pause();
-        this.ttsState = 'paused';
-        this.updateTtsUI();
-        this.showTtsFeedback('⏸ Paused');
-      } else if (window.speechSynthesis && this.ttsState === 'playing') {
-        window.speechSynthesis.pause();
-        this.ttsState = 'paused';
-        this.updateTtsUI();
-        this.showTtsFeedback('⏸ Paused');
+        try {
+          this.ttsAudioEl.pause();
+          this.ttsState = 'paused';
+          this.updateTtsUI();
+          this.showTtsFeedback('⏸ Paused');
+        } catch (_) {
+          this.stopTts();
+          this.showTtsFeedback('⚠ Audio pause failed');
+        }
+      } else if (window.speechSynthesis) {
+        try {
+          window.speechSynthesis.pause();
+          this.ttsState = 'paused';
+          this.updateTtsUI();
+          this.showTtsFeedback('⏸ Paused');
+        } catch (_) {
+          this.stopTts();
+          this.showTtsFeedback('⚠ Could not pause browser speech');
+        }
+      } else {
+        this.stopTts();
       }
     }
 
     resumeTts() {
-      if (this.ttsAudioEl && this.ttsState === 'paused') {
-        this.ttsAudioEl.play();
+      if (this.closed || this.ttsState !== 'paused') return;
+      const sessionId = this._ttsSessionId;
+      if (this.ttsAudioEl) {
+        const audio = this.ttsAudioEl;
         this.ttsState = 'playing';
         this.updateTtsUI();
         this.showTtsFeedback('▶ Playing');
-      } else if (window.speechSynthesis && this.ttsState === 'paused') {
-        window.speechSynthesis.resume();
-        this.ttsState = 'playing';
-        this.updateTtsUI();
-        this.showTtsFeedback('▶ Playing');
+        try {
+          Promise.resolve(audio.play()).catch(() => {
+            if (
+              !isTtsPlaybackSessionCurrent({
+                sessionId,
+                activeSessionId: this._ttsSessionId,
+                closed: this.closed,
+                audioEl: audio,
+                activeAudioEl: this.ttsAudioEl
+              })
+            ) {
+              return;
+            }
+            this.stopTts();
+            this.showTtsFeedback('⚠ Audio playback blocked or failed');
+          });
+        } catch (_) {
+          this.stopTts();
+          this.showTtsFeedback('⚠ Audio resume failed');
+        }
+      } else if (window.speechSynthesis) {
+        try {
+          window.speechSynthesis.resume();
+          this.ttsState = 'playing';
+          if (this._ttsProgressState && this._ttsProgressState.transcriptCues?.length) {
+            this._startWebSpeechProgressTimer(
+              sessionId,
+              this.ttsUtterance,
+              this._ttsProgressState.transcriptCues,
+              this._ttsProgressState.fullSpokenLen,
+              this._ttsProgressState.elapsedBeforePauseMs || 0
+            );
+          }
+          this.updateTtsUI();
+          this.showTtsFeedback('▶ Playing');
+        } catch (_) {
+          this.stopTts();
+          this.showTtsFeedback('⚠ Could not resume browser speech');
+        }
+      } else {
+        this.stopTts();
       }
     }
 
-    stopTts() {
+    stopTts(options = {}) {
+      this._ttsSessionId = (this._ttsSessionId || 0) + 1;
+      if (this._ttsAbortCtrl) {
+        try {
+          this._ttsAbortCtrl.abort();
+        } catch (_) {}
+        this._ttsAbortCtrl = null;
+      }
+      this._ttsProgressState = null;
+      this._suppressUnavailableToastUntil = 0;
       this.clearTranscriptHighlight();
       if (this.ttsProgressTimer) {
         clearInterval(this.ttsProgressTimer);
@@ -15594,28 +16009,35 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         clearTimeout(this._ttsFeedbackTimer);
         this._ttsFeedbackTimer = null;
       }
+      this.stopWaveformAnimation();
       if (this.ttsAudioEl) {
-        try {
-          this.ttsAudioEl.ontimeupdate = null;
-          this.ttsAudioEl.onended = null;
-          this.ttsAudioEl.onerror = null;
-          this.ttsAudioEl.pause();
-          this.ttsAudioEl.currentTime = 0;
-          this.ttsAudioEl.src = '';
-          this.ttsAudioEl.load();
-        } catch (_) {}
+        const audio = this.ttsAudioEl;
         this.ttsAudioEl = null;
+        this._detachTtsAudioHandlers(audio);
+        try {
+          audio.pause();
+          audio.currentTime = 0;
+          audio.src = '';
+          if (typeof audio.load === 'function') audio.load();
+        } catch (_) {}
       }
-      if (window.speechSynthesis) {
-        window.speechSynthesis.cancel();
+      if (this.ttsUtterance) {
+        this._detachTtsUtteranceHandlers(this.ttsUtterance);
+        this.ttsUtterance = null;
+      }
+      if (!options?.skipGlobalSpeechCancel && typeof window !== 'undefined' && window.speechSynthesis) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch (_) {}
       }
       this.ttsState = 'idle';
-      this.ttsUtterance = null;
-      this.updateTtsUI();
+      if (!this.closed && !options?.skipUiUpdate) {
+        this.updateTtsUI();
+      }
     }
 
     rewindTts(sec = 5) {
-      if (this.status !== 'done' || !this.text) return;
+      if (this.closed || this.status !== 'done' || !this.text) return;
 
       if (this.ttsAudioEl) {
         const cur = this.ttsAudioEl.currentTime || 0;
@@ -15634,6 +16056,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
         if (this.ttsState === 'idle') {
           this.startTts();
+          this._suppressUnavailableToastUntil = Date.now() + 1200;
           this.showTtsFeedback(`⏪ Rewind ${sec}s`);
           return;
         }
@@ -15642,12 +16065,13 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         const prevIdx = Math.max(0, (this.ttsSentenceIndex || 0) - 1);
         this.ttsSentenceIndex = prevIdx;
         this.speakFromSentence(sentences, prevIdx);
+        this._suppressUnavailableToastUntil = Date.now() + 1200;
         this.showTtsFeedback(`⏪ Rewound (${prevIdx + 1}/${sentences.length})`);
       }
     }
 
     skipTts(sec = 5) {
-      if (this.status !== 'done' || !this.text) return;
+      if (this.closed || this.status !== 'done' || !this.text) return;
 
       if (this.ttsAudioEl) {
         const cur = this.ttsAudioEl.currentTime || 0;
@@ -15667,6 +16091,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
         if (this.ttsState === 'idle') {
           this.startTts();
+          this._suppressUnavailableToastUntil = Date.now() + 1200;
           this.showTtsFeedback(`⏩ Skip ${sec}s`);
           return;
         }
@@ -15675,67 +16100,110 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         const nextIdx = Math.min(sentences.length - 1, (this.ttsSentenceIndex || 0) + 1);
         this.ttsSentenceIndex = nextIdx;
         this.speakFromSentence(sentences, nextIdx);
+        this._suppressUnavailableToastUntil = Date.now() + 1200;
         this.showTtsFeedback(`⏩ Skipped (${nextIdx + 1}/${sentences.length})`);
       }
     }
 
     speakFromSentence(sentences, startIndex) {
-      if (!window.speechSynthesis) return;
-      window.speechSynthesis.cancel();
+      if (this.closed) return;
+      this.stopTts();
+      stopOtherWindowsTts(this);
 
-      const remainingText = sentences.slice(startIndex).join(' ').trim();
-      if (!remainingText) {
+      if (!window.speechSynthesis) {
+        this.showTtsFeedback('⚠ Speech Synthesis is unsupported in this browser');
+        return;
+      }
+
+      const validated = validateSentencePlaybackInput(sentences, startIndex);
+      if (!validated.valid || !validated.remainingText) {
+        this.ttsSentenceIndex = 0;
         this.ttsState = 'idle';
         this.ttsUtterance = null;
         this.updateTtsUI();
         return;
       }
 
-      const utt = new SpeechSynthesisUtterance(remainingText);
+      this.ttsSentenceIndex = validated.startIndex;
+      const sessionId = (this._ttsSessionId = (this._ttsSessionId || 0) + 1);
+      const isSessionCurrent = (extra = {}) =>
+        isTtsPlaybackSessionCurrent({
+          sessionId,
+          activeSessionId: this._ttsSessionId,
+          closed: this.closed,
+          ...extra
+        });
+
+      const utt = new SpeechSynthesisUtterance(validated.remainingText);
       utt.rate = this.ttsRate;
       utt.volume = this.ttsVolume;
       utt.pitch = this.ttsPitch;
 
       const voiceChoice = this.getTtsVoice();
-      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const rawVoices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const rankedVoices = rankBrowserSpeechVoices(rawVoices);
       let targetVoice = null;
       if (voiceChoice.startsWith('browser:')) {
         const vName = voiceChoice.slice(8);
-        targetVoice = voices.find((v) => v.name === vName);
+        targetVoice = rankedVoices.find((v) => v.name === vName);
       }
       if (!targetVoice) {
-        targetVoice =
-          voices.find((v) => (v.name.includes('Google') || v.name.includes('Natural')) && v.lang?.startsWith('en')) ||
-          voices.find((v) => v.name.includes('Google')) ||
-          voices.find((v) => v.lang?.startsWith('en')) ||
-          voices[0];
+        targetVoice = rankedVoices[0] || rawVoices[0] || null;
       }
       if (targetVoice) {
         try { utt.voice = targetVoice; } catch (_) {}
       }
 
       utt.onboundary = () => {
+        if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
         this.ttsBoundaryPulse = 1.0;
       };
 
       utt.onend = () => {
+        this._detachTtsUtteranceHandlers(utt);
+        if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
+        this._ttsProgressState = null;
+        this.clearTranscriptHighlight();
         this.ttsState = 'idle';
         this.ttsUtterance = null;
         this.updateTtsUI();
       };
       utt.onerror = (e) => {
-        if (e && e.error !== 'canceled' && e.error !== 'interrupted') {
+        this._detachTtsUtteranceHandlers(utt);
+        if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
+        const cls = classifySpeechSynthesisError(e);
+        if (!cls.isCancellation && CONFIG.debug) {
           console.warn('TTS error:', e);
         }
+        this._ttsProgressState = null;
+        this.clearTranscriptHighlight();
         this.ttsState = 'idle';
         this.ttsUtterance = null;
         this.updateTtsUI();
+        const suppressUnavailableDuringSeek =
+          (cls.code === 'synthesis-unavailable' || cls.code === 'synthesis-failed') &&
+          this._suppressUnavailableToastUntil &&
+          Date.now() < this._suppressUnavailableToastUntil;
+        if (!cls.isCancellation && cls.message && !suppressUnavailableDuringSeek) {
+          this.showTtsFeedback('⚠ ' + cls.message);
+        }
       };
 
       this.ttsUtterance = utt;
       this.ttsState = 'playing';
-      window.speechSynthesis.speak(utt);
-      this.updateTtsUI();
+      try {
+        window.speechSynthesis.speak(utt);
+      } catch (_) {
+        this._detachTtsUtteranceHandlers(utt);
+        if (isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) {
+          this._ttsProgressState = null;
+          this.clearTranscriptHighlight();
+          this.ttsState = 'idle';
+          this.ttsUtterance = null;
+          this.showTtsFeedback('⚠ Failed to start browser speech');
+        }
+      }
+      if (!this.closed) this.updateTtsUI();
     }
 
     stepTtsRate(dir) {
@@ -16580,11 +17048,19 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       );
       this.composerDraftBadge = draftBadge;
 
+      const voiceCap = resolveVoiceInputCapability({
+        engine: getVoiceInputEngine(),
+        hasSpeechRecognition: Boolean(getSpeechRecognitionConstructor())
+      });
       const micBtn = h(
         'button',
         {
-          className: 'yt-composer-mic-btn',
-          title: `Voice input (Speech to Text with ${getTranscribeModel()} / Web Speech)`,
+          className: `yt-composer-mic-btn ${this._isListening ? 'yt-mic-recording' : ''} ${!voiceCap.available ? 'yt-mic-unavailable' : ''}`,
+          title: this._isListening ? 'Listening… Click to stop' : voiceCap.buttonTitle,
+          'aria-label': 'Voice input',
+          'aria-disabled': !voiceCap.available ? 'true' : 'false',
+          'data-voice-available': voiceCap.available ? 'true' : 'false',
+          'data-voice-reason': voiceCap.reason,
           disabled: this.status !== 'done' || this.busy,
           onclick: () => this.toggleVoiceInput(micBtn, ta)
         },
@@ -16883,35 +17359,71 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
     }
 
+    syncVoiceInputControls() {
+      const voiceCap = resolveVoiceInputCapability({
+        engine: getVoiceInputEngine(),
+        hasSpeechRecognition: Boolean(getSpeechRecognitionConstructor())
+      });
+      const applyToBtn = (btn, isListening, activeTitle) => {
+        if (!btn) return;
+        btn.classList.toggle('yt-mic-recording', Boolean(isListening));
+        btn.classList.toggle('yt-mic-unavailable', !voiceCap.available);
+        btn.setAttribute('aria-disabled', !voiceCap.available ? 'true' : 'false');
+        btn.setAttribute('data-voice-available', voiceCap.available ? 'true' : 'false');
+        btn.setAttribute('data-voice-reason', voiceCap.reason);
+        btn.title = isListening ? activeTitle : voiceCap.buttonTitle;
+      };
+      applyToBtn(this.composerMicBtn, this._isListening, 'Listening… Click to stop');
+      const podMicBtn = this.bodyEl?.querySelector?.('.yt-podcast-mic-btn');
+      applyToBtn(podMicBtn, this._podcastListening, 'Listening to your question… Click to stop');
+    }
+
+    stopVoiceRecognition() {
+      this._voiceSessionId = (this._voiceSessionId || 0) + 1;
+      if (this._speechRecInstance) {
+        const rec = this._speechRecInstance;
+        this._speechRecInstance = null;
+        try {
+          rec.onresult = null;
+          rec.onerror = null;
+          rec.onend = null;
+        } catch (_) {}
+        try {
+          if (typeof rec.abort === 'function') rec.abort();
+          else if (typeof rec.stop === 'function') rec.stop();
+        } catch (_) {}
+      }
+      this._isListening = false;
+      this.syncVoiceInputControls();
+    }
+
     toggleVoiceInput(micBtn, ta) {
-      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (this.closed) return;
+      if (micBtn) this.composerMicBtn = micBtn;
       if (this._isListening) {
-        if (this._speechRecInstance) {
-          try { this._speechRecInstance.stop(); } catch (_) {}
-          this._speechRecInstance = null;
-        }
-        this._isListening = false;
-        if (micBtn) {
-          micBtn.classList.remove('yt-mic-recording');
-          micBtn.title = `Voice input (Speech to Text with ${getTranscribeModel()} / Web Speech)`;
-        }
+        this.stopVoiceRecognition();
+        this.showTtsFeedback('Voice input stopped');
         return;
       }
 
-      if (window.__yt_mock_voice_text || !SpeechRec || getVoiceInputEngine() === 'gemini') {
-        const sample = window.__yt_mock_voice_text || 'Can you highlight the key takeaways and conclusions?';
-        if (ta) {
-          ta.value = (ta.value ? ta.value + ' ' : '') + sample;
-          setDraftFollowUp(this.videoId, ta.value);
-          if (this.composerDraftBadge) {
-            this.composerDraftBadge.style.display = 'inline-flex';
-          }
-          ta.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-        const engineLabel = getVoiceInputEngine() === 'gemini' ? getTranscribeModel() : 'Web Speech';
-        this.showTtsFeedback(`🎤 Voice transcribed (${engineLabel})`);
+      const SpeechRec = getSpeechRecognitionConstructor();
+      const cap = resolveVoiceInputCapability({
+        engine: getVoiceInputEngine(),
+        hasSpeechRecognition: Boolean(SpeechRec)
+      });
+      this.syncVoiceInputControls();
+
+      if (!cap.available) {
+        this.showTtsFeedback(cap.message);
+        announceLive(cap.message);
         return;
       }
+
+      const sessionId = (this._voiceSessionId = (this._voiceSessionId || 0) + 1);
+      const isVoiceCurrent = (recInstance) =>
+        !this.closed &&
+        this._voiceSessionId === sessionId &&
+        this._speechRecInstance === recInstance;
 
       try {
         const rec = new SpeechRec();
@@ -16920,15 +17432,16 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         rec.lang = 'en-US';
         this._speechRecInstance = rec;
         this._isListening = true;
-
-        if (micBtn) {
-          micBtn.classList.add('yt-mic-recording');
-          micBtn.title = 'Listening… Click to stop';
-        }
+        this.syncVoiceInputControls();
 
         rec.onresult = (evt) => {
-          const transcript = evt.results?.[0]?.[0]?.transcript;
-          if (transcript && ta) {
+          if (!isVoiceCurrent(rec)) return;
+          const transcript = String(evt?.results?.[0]?.[0]?.transcript || '').trim();
+          if (!transcript) {
+            this.showTtsFeedback('No speech was transcribed. Please try again.');
+            return;
+          }
+          if (ta) {
             ta.value = (ta.value ? ta.value + ' ' : '') + transcript;
             setDraftFollowUp(this.videoId, ta.value);
             if (this.composerDraftBadge) {
@@ -16936,29 +17449,45 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             }
             ta.dispatchEvent(new Event('input', { bubbles: true }));
           }
+          this.showTtsFeedback('🎤 Voice transcribed (Web Speech)');
         };
 
-        rec.onerror = () => {
+        rec.onerror = (evt) => {
+          try {
+            rec.onresult = null;
+            rec.onerror = null;
+            rec.onend = null;
+          } catch (_) {}
+          if (!isVoiceCurrent(rec)) return;
+          this._speechRecInstance = null;
           this._isListening = false;
-          if (micBtn) {
-            micBtn.classList.remove('yt-mic-recording');
-            micBtn.title = `Voice input (Speech to Text with ${getTranscribeModel()} / Web Speech)`;
-          }
+          this.syncVoiceInputControls();
+          const cls = classifyVoiceRecognitionError(evt);
+          this.showTtsFeedback(cls.message);
+          announceLive(cls.message);
         };
 
         rec.onend = () => {
+          try {
+            rec.onresult = null;
+            rec.onerror = null;
+            rec.onend = null;
+          } catch (_) {}
+          if (!isVoiceCurrent(rec)) return;
+          this._speechRecInstance = null;
           this._isListening = false;
-          if (micBtn) {
-            micBtn.classList.remove('yt-mic-recording');
-            micBtn.title = `Voice input (Speech to Text with ${getTranscribeModel()} / Web Speech)`;
-          }
+          this.syncVoiceInputControls();
         };
 
         rec.start();
       } catch (err) {
-        this._isListening = false;
-        if (micBtn) {
-          micBtn.classList.remove('yt-mic-recording');
+        if (this._voiceSessionId === sessionId) {
+          this._speechRecInstance = null;
+          this._isListening = false;
+          this.syncVoiceInputControls();
+          const cls = classifyVoiceRecognitionError(err);
+          this.showTtsFeedback(cls.message);
+          announceLive(cls.message);
         }
       }
     }
@@ -19127,14 +19656,43 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       });
     }
 
+    stopPodcastVoiceRecognition() {
+      this._podcastVoiceSessionId = (this._podcastVoiceSessionId || 0) + 1;
+      if (this._podcastSpeechRec) {
+        const rec = this._podcastSpeechRec;
+        this._podcastSpeechRec = null;
+        try {
+          rec.onresult = null;
+          rec.onerror = null;
+          rec.onend = null;
+        } catch (_) {}
+        try {
+          if (typeof rec.abort === 'function') rec.abort();
+          else if (typeof rec.stop === 'function') rec.stop();
+        } catch (_) {}
+      }
+      this._podcastListening = false;
+      this.syncVoiceInputControls();
+    }
+
     togglePodcastVoiceInput(micBtn, inputEl) {
+      if (this.closed) return;
       if (this._podcastListening) {
-        if (this._podcastSpeechRec) {
-          try { this._podcastSpeechRec.stop(); } catch (_) {}
-          this._podcastSpeechRec = null;
-        }
-        this._podcastListening = false;
-        if (micBtn) micBtn.classList.remove('yt-mic-recording');
+        this.stopPodcastVoiceRecognition();
+        this.showTtsFeedback('Voice question cancelled');
+        return;
+      }
+
+      const SpeechRec = getSpeechRecognitionConstructor();
+      const cap = resolveVoiceInputCapability({
+        engine: getVoiceInputEngine(),
+        hasSpeechRecognition: Boolean(SpeechRec)
+      });
+      this.syncVoiceInputControls();
+
+      if (!cap.available) {
+        this.showTtsFeedback(cap.message);
+        announceLive(cap.message);
         return;
       }
 
@@ -19143,18 +19701,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this.pausePodcastPlayback();
       }
 
-      const SpeechRec = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
-      if (window.__yt_mock_voice_text || !SpeechRec || getVoiceInputEngine() === 'gemini') {
-        const spoken = String(
-          window.__yt_mock_voice_text || 'How does this compare in practical real-world deployments?'
-        ).trim();
-        this.podcastQaDraft = spoken;
-        if (inputEl) inputEl.value = spoken;
-        const engineLabel = getVoiceInputEngine() === 'gemini' ? 'Gemini 3.5 Transcribe' : 'Web Speech';
-        this.showTtsFeedback(`🎤 Voice question captured (${engineLabel})`);
-        this.submitPodcastInteraction(spoken, { isVoice: true });
-        return;
-      }
+      const sessionId = (this._podcastVoiceSessionId = (this._podcastVoiceSessionId || 0) + 1);
+      const isPodVoiceCurrent = (recInstance) =>
+        !this.closed &&
+        this._podcastVoiceSessionId === sessionId &&
+        this._podcastSpeechRec === recInstance;
 
       try {
         const rec = new SpeechRec();
@@ -19163,30 +19714,58 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         rec.lang = 'en-US';
         this._podcastSpeechRec = rec;
         this._podcastListening = true;
+        this.syncVoiceInputControls();
         if (micBtn) {
           micBtn.classList.add('yt-mic-recording');
           micBtn.title = 'Listening to your question… Click to stop';
         }
         rec.onresult = (evt) => {
-          const transcript = evt.results?.[0]?.[0]?.transcript;
-          if (transcript && transcript.trim()) {
-            this.podcastQaDraft = transcript.trim();
-            if (inputEl) inputEl.value = this.podcastQaDraft;
-            this.submitPodcastInteraction(this.podcastQaDraft, { isVoice: true });
+          if (!isPodVoiceCurrent(rec)) return;
+          const transcript = String(evt?.results?.[0]?.[0]?.transcript || '').trim();
+          if (!transcript) {
+            this.showTtsFeedback('No speech was transcribed. Please try again.');
+            return;
           }
+          this.podcastQaDraft = transcript;
+          if (inputEl) inputEl.value = this.podcastQaDraft;
+          this.showTtsFeedback('🎤 Voice question captured (Web Speech)');
+          this.submitPodcastInteraction(this.podcastQaDraft, { isVoice: true });
         };
-        rec.onerror = () => {
+        rec.onerror = (evt) => {
+          try {
+            rec.onresult = null;
+            rec.onerror = null;
+            rec.onend = null;
+          } catch (_) {}
+          if (!isPodVoiceCurrent(rec)) return;
+          this._podcastSpeechRec = null;
           this._podcastListening = false;
-          if (micBtn) micBtn.classList.remove('yt-mic-recording');
+          this.syncVoiceInputControls();
+          const cls = classifyVoiceRecognitionError(evt);
+          this.showTtsFeedback(cls.message);
+          announceLive(cls.message);
         };
         rec.onend = () => {
+          try {
+            rec.onresult = null;
+            rec.onerror = null;
+            rec.onend = null;
+          } catch (_) {}
+          if (!isPodVoiceCurrent(rec)) return;
+          this._podcastSpeechRec = null;
           this._podcastListening = false;
-          if (micBtn) micBtn.classList.remove('yt-mic-recording');
+          this.syncVoiceInputControls();
         };
         rec.start();
-      } catch (_) {
-        this._podcastListening = false;
-        if (micBtn) micBtn.classList.remove('yt-mic-recording');
+      } catch (err) {
+        if (this._podcastVoiceSessionId === sessionId) {
+          this._podcastSpeechRec = null;
+          this._podcastListening = false;
+          this.syncVoiceInputControls();
+          const cls = classifyVoiceRecognitionError(err);
+          this.showTtsFeedback(cls.message);
+          announceLive(cls.message);
+        }
       }
     }
 
@@ -19551,13 +20130,20 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           }
         }
       });
+      const podVoiceCap = resolveVoiceInputCapability({
+        engine: getVoiceInputEngine(),
+        hasSpeechRecognition: Boolean(getSpeechRecognitionConstructor())
+      });
       const micBtn = h(
         'button',
         {
           type: 'button',
-          className: `yt-composer-mic-btn yt-podcast-mic-btn ${this._podcastListening ? 'yt-mic-recording' : ''}`,
-          title: 'Speak a question to interrupt the hosts',
+          className: `yt-composer-mic-btn yt-podcast-mic-btn ${this._podcastListening ? 'yt-mic-recording' : ''} ${!podVoiceCap.available ? 'yt-mic-unavailable' : ''}`,
+          title: this._podcastListening ? 'Listening to your question… Click to stop' : podVoiceCap.buttonTitle,
           'aria-label': 'Voice question to podcast hosts',
+          'aria-disabled': !podVoiceCap.available ? 'true' : 'false',
+          'data-voice-available': podVoiceCap.available ? 'true' : 'false',
+          'data-voice-reason': podVoiceCap.reason,
           disabled: this.podcastInteracting,
           onclick: () => this.togglePodcastVoiceInput(micBtn, qaInput)
         },
@@ -19589,6 +20175,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     onModeOrSourceChanged() {
+      this.stopTts();
+      this.stopVoiceRecognition();
       if (this.mode === 'podcast') {
         this.podcastSummaryText = this.getResolvedSummaryForPodcast();
         if (!this.podcastEpisode) {
@@ -19609,6 +20197,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
 
       this.stopPodcastPlayback();
+      this.stopPodcastVoiceRecognition();
       const persistedChat = readFollowUpChatHistory(this.videoId);
       const cached = readCache(this.videoId, this.mode, this.source, false, this.getSummaryPersona());
       if (cached) {
@@ -21554,19 +22143,34 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     const voiceEngRow = h('div', { className: 'yt-key-row' });
     voiceEngRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Voice Question Input Engine'));
+    const voiceCapNote = h('div', { className: 'yt-dialog-info yt-voice-engine-note', style: 'margin:0;' });
+    const updateVoiceCapNote = (eng) => {
+      const cap = resolveVoiceInputCapability({
+        engine: eng,
+        hasSpeechRecognition: Boolean(getSpeechRecognitionConstructor())
+      });
+      voiceCapNote.textContent = cap.available
+        ? 'Browser Web Speech Recognition is available in this browser.'
+        : cap.message;
+    };
     const voiceEngSel = h(
       'select',
       {
         className: 'yt-select yt-voice-engine-select',
         'aria-label': 'Voice Question Input Engine',
-        onchange: (e) => setVoiceInputEngine(e.target.value)
+        onchange: (e) => {
+          const nextEng = setVoiceInputEngine(e.target.value);
+          updateVoiceCapNote(nextEng);
+        }
       },
       h('option', { value: 'browser' }, 'Browser Web Speech Recognition'),
-      h('option', { value: 'gemini' }, `Gemini Audio Transcribe (${getTranscribeModel()})`)
+      h('option', { value: 'gemini' }, 'Gemini Audio Transcribe (Not yet implemented)')
     );
     voiceEngSel.value = getVoiceInputEngine();
+    updateVoiceCapNote(voiceEngSel.value);
     voiceEngRow.appendChild(voiceEngSel);
     ttsSec.appendChild(voiceEngRow);
+    ttsSec.appendChild(voiceCapNote);
 
     const ttsModelRow = h('div', { className: 'yt-key-row' });
     ttsModelRow.appendChild(h('span', { className: 'yt-setting-label' }, 'Default Natural AI TTS Model'));
@@ -28987,6 +29591,10 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     opacity: 0.4;
     cursor: default;
   }
+  .yt-composer-mic-btn.yt-mic-unavailable {
+    opacity: 0.55;
+    border-style: dashed;
+  }
   .yt-composer-send-btn:disabled {
     opacity: 0.5;
     cursor: default;
@@ -31141,6 +31749,11 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     getDefaultPodcastHostsConfig,
     setDefaultPodcastHostsConfig,
     normalizeVoiceInputEngine,
+    validateSentencePlaybackInput,
+    isTtsPlaybackSessionCurrent,
+    classifySpeechSynthesisError,
+    resolveVoiceInputCapability,
+    classifyVoiceRecognitionError,
     getVoiceInputEngine,
     setVoiceInputEngine,
     getFollowAlongLock,

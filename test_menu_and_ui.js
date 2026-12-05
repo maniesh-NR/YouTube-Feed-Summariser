@@ -1669,12 +1669,74 @@ export async function runMenuAndUiTests() {
       const initialHasSend = Boolean(sendBtn);
       const initialHasTa = Boolean(ta);
 
-      // Trigger simulated voice input
-      window.__yt_mock_voice_text = 'What are the main experimental conclusions?';
+      const getToastText = () => win?.el?.querySelector('.yt-tts-toast')?.textContent || '';
+      const origSpeechRec = window.SpeechRecognition;
+      const origWebkitSpeechRec = window.webkitSpeechRecognition;
+      const origEngine = window.__yt_summariser_test.getVoiceInputEngine?.() || 'browser';
+
+      // 1) Unsupported browser: no SpeechRecognition constructor -> truthful toast & zero text inserted
+      delete window.SpeechRecognition;
+      delete window.webkitSpeechRecognition;
+      window.__yt_summariser_test.setVoiceInputEngine?.('browser');
+      win?.syncVoiceInputControls?.();
+      const unsupportedAvail = micBtn?.dataset?.voiceAvailable;
+      const unsupportedReason = micBtn?.dataset?.voiceReason;
+      if (ta) ta.value = '';
+      micBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const taAfterUnsupported = ta?.value || '';
+      const toastAfterUnsupported = getToastText();
+
+      // 2) Gemini engine selected -> truthful "not yet implemented" toast & zero text inserted
+      window.__yt_summariser_test.setVoiceInputEngine?.('gemini');
+      const geminiAvail = micBtn?.dataset?.voiceAvailable;
+      const geminiReason = micBtn?.dataset?.voiceReason;
+      micBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const taAfterGemini = ta?.value || '';
+      const toastAfterGemini = getToastText();
+
+      // 3) Permission denied (onerror: 'not-allowed') -> truthful error toast & zero text inserted
+      window.__yt_summariser_test.setVoiceInputEngine?.('browser');
+      window.SpeechRecognition = class MockDeniedSpeechRecognition {
+        start() {
+          queueMicrotask(() => {
+            this.onerror?.({ error: 'not-allowed' });
+            this.onend?.();
+          });
+        }
+        abort() {}
+      };
+      win?.syncVoiceInputControls?.();
+      micBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+      const taAfterDenied = ta?.value || '';
+      const toastAfterDenied = getToastText();
+
+      // 4) Real Web Speech Recognition success -> inserts trimmed returned transcript
+      window.SpeechRecognition = class MockOkSpeechRecognition {
+        start() {
+          queueMicrotask(() => {
+            this.onresult?.({
+              results: [[{ transcript: 'What are the main experimental conclusions?' }]]
+            });
+            this.onend?.();
+          });
+        }
+        abort() {}
+      };
+      win?.syncVoiceInputControls?.();
       micBtn?.click();
       await new Promise((r) => setTimeout(r, 60));
 
       const taValAfterMic = ta?.value || '';
+
+      if (origSpeechRec !== undefined) window.SpeechRecognition = origSpeechRec;
+      else delete window.SpeechRecognition;
+      if (origWebkitSpeechRec !== undefined) window.webkitSpeechRecognition = origWebkitSpeechRec;
+      else delete window.webkitSpeechRecognition;
+      window.__yt_summariser_test.setVoiceInputEngine?.(origEngine);
+      win?.syncVoiceInputControls?.();
 
       // Test LRU memory cache bound
       const setAltTitle = window.__yt_summariser_test.setCachedAltTitle;
@@ -1689,6 +1751,16 @@ export async function runMenuAndUiTests() {
         initialHasMic,
         initialHasSend,
         initialHasTa,
+        unsupportedAvail,
+        unsupportedReason,
+        taAfterUnsupported,
+        toastAfterUnsupported,
+        geminiAvail,
+        geminiReason,
+        taAfterGemini,
+        toastAfterGemini,
+        taAfterDenied,
+        toastAfterDenied,
         taValAfterMic,
         hasCachedAltTitle: Boolean(getAltTitle?.('test_vid_1'))
       };
@@ -1697,9 +1769,19 @@ export async function runMenuAndUiTests() {
     assert.ok(compCheck.initialHasMic, 'Follow-up composer includes voice input microphone button');
     assert.ok(compCheck.initialHasSend, 'Follow-up composer includes Send button');
     assert.ok(compCheck.initialHasTa, 'Follow-up composer includes textarea');
-    assert.ok(compCheck.taValAfterMic.includes('conclusions'), 'Clicking voice input populates composer textarea');
+    assert.equal(compCheck.unsupportedAvail, 'false', 'Mic button reports unavailable when Web Speech is missing');
+    assert.equal(compCheck.unsupportedReason, 'speech_recognition_unsupported', 'Mic button exposes unsupported reason metadata');
+    assert.equal(compCheck.taAfterUnsupported, '', 'Unsupported browser never inserts fabricated voice text');
+    assert.ok(compCheck.toastAfterUnsupported.includes('not support Web Speech Recognition'), `Unsupported browser shows truthful toast (got "${compCheck.toastAfterUnsupported}")`);
+    assert.equal(compCheck.geminiAvail, 'false', 'Mic button reports unavailable when Gemini engine is selected');
+    assert.equal(compCheck.geminiReason, 'gemini_not_implemented', 'Mic button exposes gemini_not_implemented reason');
+    assert.equal(compCheck.taAfterGemini, '', 'Gemini engine never inserts fabricated voice text');
+    assert.ok(compCheck.toastAfterGemini.includes('not yet implemented'), `Gemini engine shows truthful not-implemented toast (got "${compCheck.toastAfterGemini}")`);
+    assert.equal(compCheck.taAfterDenied, '', 'Permission-denied error never inserts fabricated voice text');
+    assert.ok(compCheck.toastAfterDenied.includes('Microphone permission was denied'), `Permission-denied error shows truthful toast (got "${compCheck.toastAfterDenied}")`);
+    assert.ok(compCheck.taValAfterMic.includes('conclusions'), 'Clicking voice input populates composer textarea from SpeechRecognition');
     assert.ok(compCheck.hasCachedAltTitle, 'Alternative title memory cache stores entries correctly');
-    passed += 5;
+    passed += 15;
 
     // Check 31: Follow-up chat draft auto-save and recovery
     const draftCheck = await page.evaluate(async () => {
@@ -3519,15 +3601,54 @@ export async function runMenuAndUiTests() {
     await page.waitForSelector('.yt-podcast-turn-user');
     await page.waitForSelector('.yt-podcast-turn-reply');
 
-    // Test voice interruption Q&A using mock voice transcript
+    // Test voice interruption Q&A using scoped SpeechRecognition mock
     await page.evaluate(() => {
-      window.__yt_mock_voice_text = 'How much factory retooling is needed for existing battery lines?';
+      window.__origSpeechRecPod = window.SpeechRecognition;
+      window.__origWebkitSpeechRecPod = window.webkitSpeechRecognition;
+      window.SpeechRecognition = class MockPodcastSpeechRecognition {
+        start() {
+          queueMicrotask(() => {
+            this.onresult?.({
+              results: [[{ transcript: 'How much factory retooling is needed for existing battery lines?' }]]
+            });
+            this.onend?.();
+          });
+        }
+        abort() {}
+      };
+      window.__yt_summariser_test.setVoiceInputEngine?.('browser');
+      const win = window.__yt_summariser_test.activeWindows.get('POD_E2E_VID');
+      win?.syncVoiceInputControls?.();
     });
     await page.locator('.yt-podcast-mic-btn').click();
     await page.waitForFunction(() => {
       const sr = document.querySelector('#yt-ai-summary-host')?.shadowRoot;
       return (sr?.querySelectorAll('.yt-podcast-turn-user').length || 0) >= 2;
     });
+
+    // Verify Gemini engine or unavailable browser does NOT fabricate or auto-submit podcast voice turns
+    await page.evaluate(() => {
+      window.__yt_summariser_test.setVoiceInputEngine?.('gemini');
+    });
+    await page.locator('.yt-podcast-mic-btn').evaluate((btn) => btn.click());
+    await page.waitForTimeout(160);
+    const podGeminiGuard = await page.evaluate(() => {
+      const sr = document.querySelector('#yt-ai-summary-host')?.shadowRoot;
+      const win = window.__yt_summariser_test.activeWindows.get('POD_E2E_VID');
+      const toastText = win?.el?.querySelector('.yt-tts-toast')?.textContent || '';
+      const userCount = sr?.querySelectorAll('.yt-podcast-turn-user').length || 0;
+      window.__yt_summariser_test.setVoiceInputEngine?.('browser');
+      if (window.__origSpeechRecPod !== undefined) window.SpeechRecognition = window.__origSpeechRecPod;
+      else delete window.SpeechRecognition;
+      if (window.__origWebkitSpeechRecPod !== undefined) window.webkitSpeechRecognition = window.__origWebkitSpeechRecPod;
+      else delete window.webkitSpeechRecognition;
+      delete window.__origSpeechRecPod;
+      delete window.__origWebkitSpeechRecPod;
+      win?.syncVoiceInputControls?.();
+      return { toastText, userCount };
+    });
+    assert.equal(podGeminiGuard.userCount, 2, 'Unavailable/Gemini podcast voice click does not auto-submit fabricated turns');
+    assert.ok(podGeminiGuard.toastText.includes('not yet implemented'), `Podcast voice under Gemini mode shows truthful toast (got "${podGeminiGuard.toastText}")`);
 
     // Mobile 390px check while viewing interactive podcast studio
     await page.setViewportSize({ width: 390, height: 844 });
@@ -3541,7 +3662,6 @@ export async function runMenuAndUiTests() {
       const replyTexts = Array.from(box?.querySelectorAll('.yt-podcast-turn-reply .yt-podcast-turn-text') || []).map((el) => el.textContent);
       const rect = box?.getBoundingClientRect();
       win?.close();
-      delete window.__yt_mock_voice_text;
       return {
         userTexts,
         replyTexts,
@@ -3553,10 +3673,10 @@ export async function runMenuAndUiTests() {
     await page.setViewportSize({ width: 1280, height: 800 });
 
     assert.ok(mobilePodCheck.userTexts.some((t) => t.includes('4,500') || t.includes('cycles')), 'Typed listener question spliced into dialogue');
-    assert.ok(mobilePodCheck.userTexts.some((t) => t.includes('factory retooling')), 'Voice listener question captured & spliced into dialogue');
+    assert.ok(mobilePodCheck.userTexts.some((t) => t.includes('factory retooling')), 'Voice listener question captured via SpeechRecognition & spliced into dialogue');
     assert.ok(mobilePodCheck.replyTexts.length >= 4, 'Multi-host responses appended for both typed and voice questions');
     assert.ok(mobilePodCheck.noOverflow && mobilePodCheck.boxWidth <= mobilePodCheck.innerWidth, 'Podcast studio adapts cleanly to 390px viewport with zero horizontal overflow');
-    passed += 5;
+    passed += 7;
 
     // Check 49: Page-load performance optimizations — fast O(keys) history count without payload parsing + offscreen card fetch deferral via IntersectionObserver
     await page.setViewportSize({ width: 1280, height: 800 });

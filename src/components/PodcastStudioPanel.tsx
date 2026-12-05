@@ -16,10 +16,12 @@ import {
 import {
   formatMathSymbolsInText,
   formatSecondsToTimestamp,
+  resolveVoiceInputCapability,
   type AdaptiveWindowFlags,
   type GeminiPrebuiltVoice,
   type PodcastEpisode,
-  type PodcastHost
+  type PodcastHost,
+  type VoiceInputEngine
 } from '../utils/userscript-helpers';
 
 const GEMINI_VOICE_OPTIONS: Array<{ voiceName: GeminiPrebuiltVoice; label: string }> = [
@@ -56,6 +58,7 @@ interface PodcastStudioPanelProps {
   onSubmitInteraction: (query?: string, isVoice?: boolean) => void;
   onToggleVoiceQuestion: () => void;
   onSeekTimestamp: (tsStr: string, seconds: number) => void;
+  voiceInputEngine?: VoiceInputEngine;
 }
 
 export const PodcastStudioPanel: React.FC<PodcastStudioPanelProps> = ({
@@ -83,8 +86,16 @@ export const PodcastStudioPanel: React.FC<PodcastStudioPanelProps> = ({
   onChangeQaDraft,
   onSubmitInteraction,
   onToggleVoiceQuestion,
-  onSeekTimestamp
+  onSeekTimestamp,
+  voiceInputEngine = 'browser'
 }) => {
+  const hasSpeechRecognition =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  const voiceCapability = resolveVoiceInputCapability({
+    engine: voiceInputEngine,
+    hasSpeechRecognition
+  });
   const safeIdx =
     episode && episode.turns.length > 0
       ? Math.max(0, Math.min(activeTurnIdx, episode.turns.length - 1))
@@ -365,15 +376,22 @@ export const PodcastStudioPanel: React.FC<PodcastStudioPanelProps> = ({
               type="button"
               onClick={onToggleVoiceQuestion}
               aria-label="Voice question to podcast hosts"
+              aria-disabled={!voiceCapability.available && !isListeningVoice}
+              data-voice-available={voiceCapability.available ? 'true' : 'false'}
+              data-voice-reason={voiceCapability.reason}
               title={
                 isListeningVoice
                   ? 'Listening... click to cancel'
-                  : 'Speak a live question (pauses show & sends to hosts)'
+                  : voiceCapability.available
+                  ? 'Speak a live question (pauses show & sends to hosts)'
+                  : voiceCapability.buttonTitle
               }
               className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all cursor-pointer yt-podcast-mic-btn ${
                 isListeningVoice
                   ? 'bg-[var(--md-sys-color-error)] text-[var(--md-sys-color-on-primary)] ring-2 ring-[var(--md-sys-color-error)]/40 yt-mic-recording'
-                  : 'bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)]'
+                  : voiceCapability.available
+                  ? 'bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)]'
+                  : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border border-dashed border-[var(--md-sys-color-outline-variant)] opacity-55 yt-mic-unavailable'
               }`}
             >
               {isListeningVoice ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}

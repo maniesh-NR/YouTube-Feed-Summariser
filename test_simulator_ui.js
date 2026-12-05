@@ -334,8 +334,36 @@ export async function runSimulatorUiTests() {
     await winLong.locator('.yt-podcast-turn-user').waitFor({ state: 'visible' });
     await winLong.locator('.yt-podcast-turn-reply').first().waitFor({ state: 'visible' });
 
+    // Wait for background multi-part podcast generation to finish so completion toast does not race voice toast
+    await winLong.locator('.yt-podcast-gen-badge.complete').waitFor({ state: 'visible' });
+
+    // 1) Test unavailable browser (no SpeechRecognition) does NOT fabricate or auto-submit voice questions
     await page.evaluate(() => {
-      window.__yt_mock_voice_text = 'Why do split votes resolve faster with randomized timeouts?';
+      window.__simOrigSpeechRec = window.SpeechRecognition;
+      window.__simOrigWebkitSpeechRec = window.webkitSpeechRecognition;
+      delete window.SpeechRecognition;
+      delete window.webkitSpeechRecognition;
+    });
+    await winLong.locator('.yt-podcast-mic-btn').evaluate((btn) => btn.click());
+    await page.waitForTimeout(160);
+    const podUnsupportedCount = await winLong.locator('.yt-podcast-turn-user').count();
+    const podUnsupportedToast = (await winLong.locator('.yt-tts-toast').textContent()) || '';
+    assert.equal(podUnsupportedCount, 1, 'Simulator Podcast mic does not auto-submit fabricated turns when Web Speech is unavailable');
+    assert.ok(podUnsupportedToast.includes('not support Web Speech Recognition'), `Simulator Podcast mic shows truthful unavailable toast (got "${podUnsupportedToast}")`);
+
+    // 2) Test real SpeechRecognition voice interruption captures transcript & submits turn
+    await page.evaluate(() => {
+      window.SpeechRecognition = class SimMockPodcastSpeechRec {
+        start() {
+          queueMicrotask(() => {
+            this.onresult?.({
+              results: [[{ transcript: 'Why do split votes resolve faster with randomized timeouts?' }]]
+            });
+            this.onend?.();
+          });
+        }
+        abort() {}
+      };
     });
     await winLong.locator('.yt-podcast-mic-btn').click();
     await page.waitForFunction(
@@ -344,13 +372,40 @@ export async function runSimulatorUiTests() {
           .length >= 2
     );
 
+    // Also test composer mic permission-denied error + real SpeechRecognition capture without closing
+    await page.evaluate(() => {
+      window.SpeechRecognition = class SimMockDeniedSpeechRec {
+        start() {
+          queueMicrotask(() => {
+            this.onerror?.({ error: 'not-allowed' });
+            this.onend?.();
+          });
+        }
+        abort() {}
+      };
+    });
+    await winLong.locator('[data-mode="summary"]').click();
+    await winLong.locator('.yt-composer-textarea').fill('');
+    await winLong.locator('.yt-composer-mic-btn').click();
+    await page.waitForTimeout(100);
+    const simComposerAfterDenied = await winLong.locator('.yt-composer-textarea').inputValue();
+    const simComposerDeniedToast = (await winLong.locator('.yt-tts-toast').textContent()) || '';
+    assert.equal(simComposerAfterDenied, '', 'Simulator composer mic never inserts fabricated text on permission error');
+    assert.ok(simComposerDeniedToast.includes('Microphone permission was denied'), `Simulator composer mic shows permission-denied toast (got "${simComposerDeniedToast}")`);
+    await winLong.locator('[data-mode="podcast"]').click();
+
     // Verify 375px mobile fit on active Podcast tab
     await page.setViewportSize({ width: 375, height: 812 });
     await page.waitForTimeout(140);
     const simMobilePod = await page.evaluate(() => {
       const box = document.querySelector('.yt-window-box[data-video-id="D_long_lecture"]');
       const studio = box?.querySelector('.yt-podcast-studio');
-      delete window.__yt_mock_voice_text;
+      if (window.__simOrigSpeechRec !== undefined) window.SpeechRecognition = window.__simOrigSpeechRec;
+      else delete window.SpeechRecognition;
+      if (window.__simOrigWebkitSpeechRec !== undefined) window.webkitSpeechRecognition = window.__simOrigWebkitSpeechRec;
+      else delete window.webkitSpeechRecognition;
+      delete window.__simOrigSpeechRec;
+      delete window.__simOrigWebkitSpeechRec;
       return {
         docOverflow: document.documentElement.scrollWidth > window.innerWidth,
         studioOverflow: Boolean(studio && studio.scrollWidth > studio.clientWidth + 2)
@@ -359,7 +414,7 @@ export async function runSimulatorUiTests() {
     assert.equal(simMobilePod.docOverflow, false, 'Simulator Podcast tab has zero page overflow at 375px');
     assert.equal(simMobilePod.studioOverflow, false, 'Simulator Podcast studio fits cleanly inside compact 375px window');
     assert.equal(pageErrors.length, 0, `Zero runtime page errors after Podcast tests (${pageErrors.join('; ')})`);
-    passed += 7;
+    passed += 11;
 
     // 8. Material You UI Theme Toggle (System / Light / Dark), reload persistence, & OS tracking
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -596,6 +651,11 @@ export async function runSimulatorUiTests() {
     await sDlg10.locator('[data-setting="default-podcast-host-count"]').selectOption('4');
     await sDlg10.locator('[data-setting="podcast-synthesis-mode"]').selectOption('webspeech');
     await sDlg10.locator('[data-setting="voice-input-engine"]').selectOption('gemini');
+    const geminiCapNote = (await sDlg10.locator('[data-testid="voice-input-capability-note"]').textContent()) || '';
+    const geminiOptLabel = (await sDlg10.locator('[data-setting="voice-input-engine"] option[value="gemini"]').textContent()) || '';
+    assert.ok(geminiOptLabel.includes('Not yet implemented'), `Sim Section 10: Gemini option label clearly states not yet implemented (got "${geminiOptLabel}")`);
+    assert.ok(geminiCapNote.includes('not yet implemented'), `Sim Section 10: Settings capability note reports Gemini is not yet implemented (got "${geminiCapNote}")`);
+    passed += 2;
 
     // 3-Way Video Title Mode: Manual disables auto replacement on load, clicking card toggle applies AI title
     await sDlg10.locator('.yt-alt-title-mode-btn[data-alt-title-mode="manual"]').click();

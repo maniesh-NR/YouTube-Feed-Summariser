@@ -3935,6 +3935,217 @@ export function normalizeVoiceInputEngine(val: unknown): VoiceInputEngine {
   return 'browser';
 }
 
+export interface SentencePlaybackValidation {
+  valid: boolean;
+  startIndex: number;
+  remainingText: string;
+}
+
+export function validateSentencePlaybackInput(
+  sentences: unknown,
+  startIndex: unknown
+): SentencePlaybackValidation {
+  if (!Array.isArray(sentences) || sentences.length === 0) {
+    return { valid: false, startIndex: 0, remainingText: '' };
+  }
+  if (typeof startIndex !== 'number' || !Number.isFinite(startIndex)) {
+    return { valid: false, startIndex: 0, remainingText: '' };
+  }
+  const idx = Math.floor(startIndex);
+  if (idx < 0 || idx >= sentences.length) {
+    return { valid: false, startIndex: 0, remainingText: '' };
+  }
+  const remainingText = sentences
+    .slice(idx)
+    .map((s) => (typeof s === 'string' ? s.trim() : ''))
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  if (!remainingText) {
+    return { valid: false, startIndex: idx, remainingText: '' };
+  }
+  return { valid: true, startIndex: idx, remainingText };
+}
+
+export function isTtsPlaybackSessionCurrent(options: {
+  sessionId: number;
+  activeSessionId: number;
+  closed?: boolean;
+  utterance?: unknown;
+  activeUtterance?: unknown;
+  audioEl?: unknown;
+  activeAudioEl?: unknown;
+}): boolean {
+  if (!options || options.closed) return false;
+  if (typeof options.sessionId !== 'number' || options.sessionId !== options.activeSessionId) {
+    return false;
+  }
+  if (options.utterance !== undefined && options.utterance !== options.activeUtterance) {
+    return false;
+  }
+  if (options.audioEl !== undefined && options.audioEl !== options.activeAudioEl) {
+    return false;
+  }
+  return true;
+}
+
+export interface SpeechSynthesisErrorClassification {
+  code: string;
+  isCancellation: boolean;
+  message: string;
+}
+
+export function classifySpeechSynthesisError(errOrEvent: unknown): SpeechSynthesisErrorClassification {
+  const raw =
+    typeof errOrEvent === 'string'
+      ? errOrEvent
+      : String((errOrEvent as any)?.error || (errOrEvent as any)?.message || '');
+  const code = raw.trim().toLowerCase();
+  if (code === 'canceled' || code === 'cancelled' || code === 'interrupted') {
+    return { code: code === 'cancelled' ? 'canceled' : code, isCancellation: true, message: '' };
+  }
+  if (code === 'not-allowed') {
+    return {
+      code: 'not-allowed',
+      isCancellation: false,
+      message: 'Speech playback was blocked by browser autoplay policy. Click Listen to retry.'
+    };
+  }
+  if (code === 'audio-busy' || code === 'audio-hardware') {
+    return {
+      code,
+      isCancellation: false,
+      message: 'Browser speech audio output is busy or unavailable.'
+    };
+  }
+  if (code === 'synthesis-unavailable' || code === 'synthesis-failed') {
+    return {
+      code,
+      isCancellation: false,
+      message: 'Browser speech synthesis is unavailable right now.'
+    };
+  }
+  if (code === 'language-unavailable' || code === 'voice-unavailable') {
+    return {
+      code,
+      isCancellation: false,
+      message: 'Selected browser speech voice or language is unavailable.'
+    };
+  }
+  if (code === 'network') {
+    return {
+      code: 'network',
+      isCancellation: false,
+      message: 'Browser speech synthesis failed due to a network error.'
+    };
+  }
+  return {
+    code: code || 'unknown',
+    isCancellation: false,
+    message: 'Browser speech playback failed.'
+  };
+}
+
+export type VoiceInputCapabilityReason =
+  | 'browser_ready'
+  | 'gemini_not_implemented'
+  | 'speech_recognition_unsupported';
+
+export interface VoiceInputCapability {
+  available: boolean;
+  engine: VoiceInputEngine;
+  reason: VoiceInputCapabilityReason;
+  message: string;
+  buttonTitle: string;
+}
+
+export function resolveVoiceInputCapability(options: {
+  engine?: VoiceInputEngine | string;
+  hasSpeechRecognition?: boolean;
+}): VoiceInputCapability {
+  const engine = normalizeVoiceInputEngine(options?.engine);
+  if (engine === 'gemini') {
+    return {
+      available: false,
+      engine,
+      reason: 'gemini_not_implemented',
+      message:
+        'Gemini audio transcription is not yet implemented. Switch Voice Question Input Engine to Browser Web Speech Recognition in Settings.',
+      buttonTitle: 'Voice input unavailable — Gemini audio transcription is not yet implemented'
+    };
+  }
+  if (!options?.hasSpeechRecognition) {
+    return {
+      available: false,
+      engine,
+      reason: 'speech_recognition_unsupported',
+      message: 'Voice input is unavailable because this browser does not support Web Speech Recognition.',
+      buttonTitle: 'Voice input unavailable — browser speech recognition is not supported'
+    };
+  }
+  return {
+    available: true,
+    engine,
+    reason: 'browser_ready',
+    message: '',
+    buttonTitle: 'Voice input (Browser Web Speech Recognition)'
+  };
+}
+
+export interface VoiceRecognitionErrorClassification {
+  code: 'permission_denied' | 'audio_capture' | 'no_speech' | 'network' | 'aborted' | 'error';
+  isCancellation: boolean;
+  message: string;
+}
+
+export function classifyVoiceRecognitionError(errOrCode: unknown): VoiceRecognitionErrorClassification {
+  const raw =
+    typeof errOrCode === 'string'
+      ? errOrCode
+      : String((errOrCode as any)?.error || (errOrCode as any)?.name || (errOrCode as any)?.message || '');
+  const norm = raw.trim().toLowerCase();
+  if (norm === 'not-allowed' || norm === 'service-not-allowed' || norm === 'notallowederror' || norm.includes('permission')) {
+    return {
+      code: 'permission_denied',
+      isCancellation: false,
+      message: 'Microphone permission was denied. Allow microphone access in browser settings and try again.'
+    };
+  }
+  if (norm === 'audio-capture' || norm === 'notfounderror' || norm.includes('microphone')) {
+    return {
+      code: 'audio_capture',
+      isCancellation: false,
+      message: 'Microphone unavailable or audio capture failed.'
+    };
+  }
+  if (norm === 'no-speech') {
+    return {
+      code: 'no_speech',
+      isCancellation: false,
+      message: 'No speech detected. Please speak closer to the microphone and try again.'
+    };
+  }
+  if (norm === 'network') {
+    return {
+      code: 'network',
+      isCancellation: false,
+      message: 'Browser speech recognition failed due to a network error.'
+    };
+  }
+  if (norm === 'aborted') {
+    return {
+      code: 'aborted',
+      isCancellation: true,
+      message: 'Voice recognition stopped.'
+    };
+  }
+  return {
+    code: 'error',
+    isCancellation: false,
+    message: 'Voice recognition failed. Please type your question or try again.'
+  };
+}
+
 export function normalizeOutputLanguage(val: unknown): string {
   const clean = String(val || '').replace(/[\r\n<>]/g, '').trim();
   return clean ? clean.slice(0, 48) : 'English';
