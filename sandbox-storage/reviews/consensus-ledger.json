@@ -317,7 +317,7 @@
     },
     "stage-5-offline-export-bundle": {
       "stageId": "stage-5-offline-export-bundle",
-      "evaluatedAt": "2026-12-07T09:57:48.198Z",
+      "evaluatedAt": "2026-12-03T10:51:47.271Z",
       "verificationMode": "full",
       "fullyVerified": true,
       "consensusReached": true,
@@ -365,29 +365,29 @@
         "syntax": {
           "ok": true,
           "skipped": false,
-          "durationMs": 79
+          "durationMs": 166
         },
         "unit": {
           "ok": true,
           "skipped": false,
-          "durationMs": 6293,
-          "summary": "passed (108/108)"
+          "durationMs": 4970,
+          "summary": "passed (83/83)"
         },
         "lint": {
           "ok": true,
           "skipped": false,
-          "durationMs": 2408
+          "durationMs": 2377
         },
         "build": {
           "ok": true,
           "skipped": false,
-          "durationMs": 1475
+          "durationMs": 1676
         },
         "e2e": {
           "ok": true,
           "skipped": false,
-          "durationMs": 167367,
-          "summary": "passed (1133/1133 across 5 suites)"
+          "durationMs": 155615,
+          "summary": "passed (1088/1088 across 5 suites)"
         }
       }
     }
@@ -431,6 +431,53 @@
           "skipped": false,
           "durationMs": 159539,
           "summary": "passed (1093/1093 across 5 suites)"
+        }
+      }
+    },
+    "execution-3c-r1-tts-podcast-exclusivity": {
+      "executionId": "execution-3c-r1-tts-podcast-exclusivity",
+      "baselineCommit": "7f0200f1f6600333e588cd3edc359ba8eec39ece",
+      "implementationCommit": "8e253630f7a5ce663d8ef999f28709d96b192085",
+      "scope": [
+        "3C-AUD-01",
+        "3C-AUD-02",
+        "3C-AUD-04"
+      ],
+      "deferredFindings": [
+        "3C-AUD-03"
+      ],
+      "evaluatedAt": "2026-12-07T09:57:48.198Z",
+      "verificationMode": "full",
+      "consensusReached": true,
+      "fullyVerified": true,
+      "harnessGate": "passed",
+      "automatedChecks": {
+        "syntax": {
+          "ok": true,
+          "skipped": false,
+          "durationMs": 79
+        },
+        "unit": {
+          "ok": true,
+          "skipped": false,
+          "durationMs": 6293,
+          "summary": "passed (108/108)"
+        },
+        "lint": {
+          "ok": true,
+          "skipped": false,
+          "durationMs": 2408
+        },
+        "build": {
+          "ok": true,
+          "skipped": false,
+          "durationMs": 1475
+        },
+        "e2e": {
+          "ok": true,
+          "skipped": false,
+          "durationMs": 167367,
+          "summary": "passed (1133/1133 across 5 suites)"
         }
       }
     }
