@@ -2025,6 +2025,7 @@ export default function App() {
   const [composerGMaps, setComposerGMaps] = useState<{ [id: string]: boolean }>({});
   const [isRecordingVoice, setIsRecordingVoice] = useState<{ [id: string]: boolean }>({});
   const [isAnsweringFollowUp, setIsAnsweringFollowUp] = useState<{ [id: string]: boolean }>({});
+  const followUpInFlightRef = useRef<Record<string, boolean>>({});
   const [regeneratingTurnIdx, setRegeneratingTurnIdx] = useState<Record<string, number | null>>({});
 
   // FEAT-07 Multi-Host Podcast State
@@ -3352,7 +3353,7 @@ export default function App() {
   };
 
   const handleSendFollowUp = (videoId: string, overrideQuestion?: string, overrideModel?: string) => {
-    if (isAnsweringFollowUp[videoId]) return;
+    if (isAnsweringFollowUp[videoId] || followUpInFlightRef.current[videoId]) return;
     const rawQ = overrideQuestion !== undefined ? overrideQuestion : composerText[videoId] || '';
     const q = rawQ.trim();
     if (!q) return;
@@ -3364,6 +3365,7 @@ export default function App() {
       (activeMode === 'live' ? liveFollowUpModel : windowModels[videoId] || 'gemini-3.8-flash');
 
     const simErrKind = simFollowUpErrorKind[videoId] || 'none';
+    followUpInFlightRef.current[videoId] = true;
     setFollowUpErrorState((prev) => ({ ...prev, [videoId]: null }));
     setIsAnsweringFollowUp((prev) => ({ ...prev, [videoId]: true }));
 
@@ -3389,6 +3391,7 @@ export default function App() {
             pendingQuestion: q
           }
         }));
+        followUpInFlightRef.current[videoId] = false;
         setIsAnsweringFollowUp((prev) => ({ ...prev, [videoId]: false }));
         announceLive(`${classified.kind}: ${classified.userFriendlyMessage}`);
         return;
@@ -3400,6 +3403,7 @@ export default function App() {
       } catch {}
       setComposerText((prev) => ({ ...prev, [videoId]: '' }));
 
+      const outcome = buildSimulatedFollowUpOutcome(videoId, q, selectedModel, activeMode);
       let notePrefix = '';
       if (simErrKind === 'tool_limit') {
         const classified = classifyGeminiApiError(429, 'SearchGroundingToolQuota exceeded');
@@ -3412,8 +3416,6 @@ export default function App() {
           }));
         }
       }
-
-      const outcome = buildSimulatedFollowUpOutcome(videoId, q, selectedModel, activeMode);
       const finalAnswer = notePrefix + outcome.a;
       const initialTurn: ChatTurn = {
         q: outcome.q,
@@ -3439,6 +3441,7 @@ export default function App() {
         persistChatTurns(videoId, nextList);
         return { ...prev, [videoId]: nextList };
       });
+      followUpInFlightRef.current[videoId] = false;
       setIsAnsweringFollowUp((prev) => ({ ...prev, [videoId]: false }));
     }, 220);
   };

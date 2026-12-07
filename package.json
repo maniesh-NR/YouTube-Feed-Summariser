@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:unit": "tsx --test src/utils/clipboard.test.ts src/utils/userscript-helpers.test.ts",
+    "test:unit": "tsx --test src/utils/clipboard.test.ts src/utils/userscript-helpers.test.ts src/utils/harness-verification.test.ts src/utils/integration-contracts.test.ts",
     "test:all": "node --check youtube-feed-summariser.user.js && npm run test:unit && node run_all_tests.js",
     "backup": "node scripts/sandbox-backup.mjs",
     "backup:verify": "node scripts/sandbox-backup.mjs --verify latest",

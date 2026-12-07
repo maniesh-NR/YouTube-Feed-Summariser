@@ -3,10 +3,12 @@ import { createHarness } from './harness.js';
 
 export async function runCacheAndTabsTests() {
   console.log('\n--- Running Test Suite 2: Caching & Cross-Tab Synchronization ---');
+  const EXPECTED_TOTAL = 17;
   let passed = 0;
-  const harness = await createHarness();
+  let harness = null;
 
   try {
+    harness = await createHarness();
     const tab1 = await harness.openFeed();
 
     // Setup a valid API key in storage
@@ -250,9 +252,19 @@ export async function runCacheAndTabsTests() {
     assert.equal(lruPersistenceCheck.newestDraftKept, 'Draft text 204', 'AUD-01: Latest draft entry preserved cleanly');
     passed += 9;
 
-    console.log(`✓ Suite 2 passed: ${passed} checks verified.`);
-    return { passed, total: passed };
+    const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
+    const total = passed + notExecuted;
+    console.log(`✓ Suite 2 completed: ${passed}/${total} checks verified.`);
+    return {
+      passed,
+      failed: 0,
+      skipped: 0,
+      unsupported: 0,
+      notExecuted,
+      expectedTotal: EXPECTED_TOTAL,
+      total
+    };
   } finally {
-    await harness.browser.close();
+    await harness?.browser?.close().catch(() => {});
   }
 }

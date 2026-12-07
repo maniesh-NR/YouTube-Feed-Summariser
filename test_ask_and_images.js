@@ -3,10 +3,12 @@ import { createHarness } from './harness.js';
 
 export async function runAskAndImagesTests() {
   console.log('\n--- Running Test Suite 4: YouTube Ask Provider & Image Pipeline ---');
+  const EXPECTED_TOTAL = 41;
   let passed = 0;
-  const harness = await createHarness();
+  let harness = null;
 
   try {
+    harness = await createHarness();
     const page = await harness.openFeed();
 
     // 1. YouTube Ask without any API key
@@ -545,9 +547,19 @@ export async function runAskAndImagesTests() {
     assert.ok(exhaustionResult.notes.some((n) => n.includes('Simulated 429 exhaustion')), 'Preserves downstream model 429 note');
     passed += 4;
 
-    console.log(`✓ Suite 4 passed: ${passed} checks verified.`);
-    return { passed, total: passed };
+    const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
+    const total = passed + notExecuted;
+    console.log(`✓ Suite 4 completed: ${passed}/${total} checks verified.`);
+    return {
+      passed,
+      failed: 0,
+      skipped: 0,
+      unsupported: 0,
+      notExecuted,
+      expectedTotal: EXPECTED_TOTAL,
+      total
+    };
   } finally {
-    await harness.browser.close();
+    await harness?.browser?.close().catch(() => {});
   }
 }

@@ -22,6 +22,51 @@
 'use strict';
 
 (function () {
+  const TEST_BOOTSTRAP_CONFIG_ALLOWLIST = Object.freeze({
+    heartbeatMs: { min: 50, max: 60000 },
+    staleMs: { min: 100, max: 120000 },
+    askConcurrency: { min: 1, max: 10 },
+    askLoadMs: { min: 200, max: 120000 },
+    askStableMs: { min: 50, max: 30000 },
+    askAnswerMs: { min: 500, max: 300000 },
+    askSendEventsMs: { min: 50, max: 60000 },
+    askSendEnterMs: { min: 50, max: 60000 },
+    askSendSubmitMs: { min: 50, max: 60000 },
+    askSendForcedClickMs: { min: 50, max: 60000 },
+    askSendChipsMs: { min: 50, max: 60000 },
+    askSendTimeoutMs: { min: 100, max: 120000 }
+  });
+
+  function resolveTestBootstrapConfig(rawBootstrap) {
+    if (!rawBootstrap || typeof rawBootstrap !== 'object' || Array.isArray(rawBootstrap)) {
+      return { appliedKeys: [], rejectedKeys: [], overrides: {} };
+    }
+    const appliedKeys = [];
+    const rejectedKeys = [];
+    const overrides = {};
+    for (const [key, val] of Object.entries(rawBootstrap)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        rejectedKeys.push(key);
+        continue;
+      }
+      const bounds = Object.prototype.hasOwnProperty.call(TEST_BOOTSTRAP_CONFIG_ALLOWLIST, key)
+        ? TEST_BOOTSTRAP_CONFIG_ALLOWLIST[key]
+        : null;
+      if (!bounds || typeof val !== 'number' || !Number.isFinite(val)) {
+        rejectedKeys.push(key);
+        continue;
+      }
+      const normalized = Math.floor(val);
+      if (normalized < bounds.min || normalized > bounds.max) {
+        rejectedKeys.push(key);
+        continue;
+      }
+      overrides[key] = normalized;
+      appliedKeys.push(key);
+    }
+    return { appliedKeys, rejectedKeys, overrides };
+  }
+
   // --- CONFIGURATION ---
   const CONFIG = {
     version: '2.12.0',
@@ -128,8 +173,28 @@
     askLoadMs: 30000,
     askStableMs: 3000,
     askAnswerMs: 120000,
+    askSendEventsMs: 2500,
+    askSendEnterMs: 5000,
+    askSendSubmitMs: 7500,
+    askSendForcedClickMs: 10000,
+    askSendChipsMs: 12500,
+    askSendTimeoutMs: 16000,
     debug: true
   };
+
+  // One-shot test-only timing/concurrency bootstrap (strictly allowlisted, consumed at startup).
+  const rawTestBootstrap = typeof window !== 'undefined' ? window.__yt_summariser_test_bootstrap : undefined;
+  if (typeof window !== 'undefined' && '__yt_summariser_test_bootstrap' in window) {
+    try {
+      delete window.__yt_summariser_test_bootstrap;
+    } catch (_) {
+      window.__yt_summariser_test_bootstrap = undefined;
+    }
+  }
+  const appliedTestBootstrap = resolveTestBootstrapConfig(rawTestBootstrap);
+  if (appliedTestBootstrap.appliedKeys.length > 0) {
+    Object.assign(CONFIG, appliedTestBootstrap.overrides);
+  }
 
   const DEFAULT_OPTS = {
     fc: true,
@@ -11685,8 +11750,8 @@ ${clipped}
               return;
             }
 
-            // If 2.5s passed after typing and not sent, try input events
-            if (Date.now() - (baselineTime + 1200) > 2500 && sentMethod === 'typing') {
+            // If sendEvents delay passed after typing and not sent, try input events
+            if (Date.now() - (baselineTime + 1200) > CONFIG.askSendEventsMs && sentMethod === 'typing') {
               sentMethod = 'events';
               try {
                 const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
@@ -11705,13 +11770,13 @@ ${clipped}
             }
 
             // Try enter keydown
-            if (Date.now() - (baselineTime + 1200) > 5000 && sentMethod === 'events') {
+            if (Date.now() - (baselineTime + 1200) > CONFIG.askSendEnterMs && sentMethod === 'events') {
               sentMethod = 'enter';
               ta.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', code: 'Enter', keyCode: 13 }));
             }
 
             // Try form submit event (NEVER requestSubmit!)
-            if (Date.now() - (baselineTime + 1200) > 7500 && sentMethod === 'enter' && !formSubmitted) {
+            if (Date.now() - (baselineTime + 1200) > CONFIG.askSendSubmitMs && sentMethod === 'enter' && !formSubmitted) {
               sentMethod = 'submit';
               formSubmitted = true;
               if (form) {
@@ -11720,7 +11785,7 @@ ${clipped}
             }
 
             // Try forced click
-            if (Date.now() - (baselineTime + 1200) > 10000 && sentMethod === 'submit') {
+            if (Date.now() - (baselineTime + 1200) > CONFIG.askSendForcedClickMs && sentMethod === 'submit') {
               sentMethod = 'forced_click';
               if (sendBtn) {
                 sendBtn.disabled = false;
@@ -11730,7 +11795,7 @@ ${clipped}
             }
 
             // For summary, try chips
-            if (Date.now() - (baselineTime + 1200) > 12500 && isSummary && sentMethod === 'forced_click') {
+            if (Date.now() - (baselineTime + 1200) > CONFIG.askSendChipsMs && isSummary && sentMethod === 'forced_click') {
               sentMethod = 'chips';
               const chips = Array.from(doc.querySelectorAll('button.ytwYouChatChipsDataChip, .chat-chip, yt-chip-cloud-chip-renderer button'));
               const sumChip = chips.find((c) => /summari[sz]e/i.test(c.textContent || ''));
@@ -11740,7 +11805,7 @@ ${clipped}
             }
 
             // Timeout send ladder
-            if (Date.now() - (baselineTime + 1200) > 16000) {
+            if (Date.now() - (baselineTime + 1200) > CONFIG.askSendTimeoutMs) {
               console.warn('Ask: could not send the prompt', {
                 tried: sentMethod,
                 textareaChars: ta.value.length,
@@ -32384,12 +32449,14 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     applyAiThumbnailToWatchPage,
     restoreOriginalThumbnailOnWatchPage,
     applyPairedAiThumbnailForWatchPage,
+    watchMetadataCache,
     heatmapCache,
     frameSelectionCache,
     frameSelectionInflight,
     altTitleInFlight,
     altTitleFailureReasons,
     AskSemaphore,
+    askLimiter,
     altTitleLimiter,
     produce,
     runPolicy,
@@ -32422,6 +32489,13 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     exportAsPdf,
     activeWindows,
     isAbortError,
-    createAbortError
+    createAbortError,
+    TEST_BOOTSTRAP_CONFIG_ALLOWLIST,
+    resolveTestBootstrapConfig,
+    appliedTestConfig: Object.freeze({
+      appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),
+      rejectedKeys: Object.freeze([...appliedTestBootstrap.rejectedKeys]),
+      overrides: Object.freeze({ ...appliedTestBootstrap.overrides })
+    })
   };
 })();

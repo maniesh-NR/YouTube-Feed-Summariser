@@ -3,10 +3,12 @@ import { createHarness } from './harness.js';
 
 export async function runMenuAndUiTests() {
   console.log('\n--- Running Test Suite 1: Menu Integration & UI Mechanics ---');
+  const EXPECTED_TOTAL = 767;
   let passed = 0;
-  const harness = await createHarness();
+  let harness = null;
 
   try {
+    harness = await createHarness();
     const page = await harness.openFeed();
     await page.waitForTimeout(300);
 
@@ -7443,9 +7445,19 @@ export async function runMenuAndUiTests() {
     assert.equal(check67.voiceFinalizedWithoutEnd, true, 'Check 67: Non-continuous SpeechRecognition clears listening onresult without onend');
     passed += 6;
 
-    console.log(`✓ Suite 1 passed: ${passed} checks verified.`);
-    return { passed, total: passed };
+    const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
+    const total = passed + notExecuted;
+    console.log(`✓ Suite 1 completed: ${passed}/${total} checks verified.`);
+    return {
+      passed,
+      failed: 0,
+      skipped: 0,
+      unsupported: 0,
+      notExecuted,
+      expectedTotal: EXPECTED_TOTAL,
+      total
+    };
   } finally {
-    await harness.browser.close();
+    await harness?.browser?.close().catch(() => {});
   }
 }

@@ -1,49 +1,68 @@
+import { runE2eSuites } from './scripts/e2e-runner.mjs';
 import { runMenuAndUiTests } from './test_menu_and_ui.js';
 import { runCacheAndTabsTests } from './test_cache_and_tabs.js';
 import { runPipelineAndApiTests } from './test_pipeline_and_api.js';
 import { runAskAndImagesTests } from './test_ask_and_images.js';
 import { runSimulatorUiTests } from './test_simulator_ui.js';
 
+export const DEFAULT_E2E_SUITES = [
+  {
+    id: 'suite-1-menu-and-ui',
+    name: 'Menu Integration & UI Mechanics',
+    expectedTotal: 767,
+    run: runMenuAndUiTests
+  },
+  {
+    id: 'suite-2-cache-and-tabs',
+    name: 'Caching & Cross-Tab Synchronization',
+    expectedTotal: 17,
+    run: runCacheAndTabsTests
+  },
+  {
+    id: 'suite-3-pipeline-and-api',
+    name: 'Gemini API Pipeline, Options, & Transcripts',
+    expectedTotal: 40,
+    run: runPipelineAndApiTests
+  },
+  {
+    id: 'suite-4-ask-and-images',
+    name: 'YouTube Ask Provider & Image Pipeline',
+    expectedTotal: 41,
+    run: runAskAndImagesTests
+  },
+  {
+    id: 'suite-5-simulator-ui',
+    name: 'React Simulator Parity, Accessibility & Mobile Stress',
+    expectedTotal: 298,
+    run: runSimulatorUiTests
+  }
+];
+
 async function main() {
   console.log('===============================================================');
   console.log(' YouTube Feed Summariser (Gemini) v2.12.0 — Acceptance Test Suite');
   console.log('===============================================================\n');
 
-  const startTime = Date.now();
-  let totalPassed = 0;
-  let totalTests = 0;
+  const summary = await runE2eSuites(DEFAULT_E2E_SUITES);
+  const elapsed = (summary.durationMs / 1000).toFixed(2);
 
-  try {
-    const s1 = await runMenuAndUiTests();
-    totalPassed += s1.passed;
-    totalTests += s1.total;
+  console.log(`E2E_SUMMARY_JSON:${JSON.stringify(summary)}`);
 
-    const s2 = await runCacheAndTabsTests();
-    totalPassed += s2.passed;
-    totalTests += s2.total;
-
-    const s3 = await runPipelineAndApiTests();
-    totalPassed += s3.passed;
-    totalTests += s3.total;
-
-    const s4 = await runAskAndImagesTests();
-    totalPassed += s4.passed;
-    totalTests += s4.total;
-
-    const s5 = await runSimulatorUiTests();
-    totalPassed += s5.passed;
-    totalTests += s5.total;
-
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+  if (summary.allPassed) {
     console.log('\n===============================================================');
-    console.log(` ALL ACCEPTANCE CHECKS PASSED: ${totalPassed}/${totalTests} in ${elapsed}s`);
+    console.log(
+      ` ALL ACCEPTANCE CHECKS PASSED: ${summary.totalPassed}/${summary.totalChecks} across ${summary.suitesPassed}/${summary.suitesTotal} suites in ${elapsed}s`
+    );
     console.log('===============================================================\n');
     process.exit(0);
-  } catch (err) {
-    console.error('\n❌ TEST FAILURE:');
-    console.error(err);
-    process.exit(1);
   }
+
+  console.error('\n===============================================================');
+  console.error(
+    ` ❌ E2E VERIFICATION FAILED: ${summary.totalPassed}/${summary.totalChecks} passed, ${summary.totalFailed} failed, ${summary.totalSkipped} skipped, ${summary.totalUnsupported} unsupported, ${summary.totalNotExecuted} not_executed (${summary.suitesPassed}/${summary.suitesTotal} suites passed) in ${elapsed}s`
+  );
+  console.error('===============================================================\n');
+  process.exit(1);
 }
 
 main();

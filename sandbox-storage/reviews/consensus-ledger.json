@@ -480,6 +480,84 @@
           "summary": "passed (1133/1133 across 5 suites)"
         }
       }
+    },
+    "execution-3d-verification-harness": {
+      "executionId": "execution-3d-verification-harness",
+      "evaluatedAt": "2026-12-07T11:42:42.535Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
+      "consensusReached": true,
+      "missingRoles": [],
+      "nonApproved": [],
+      "openCriticalFindings": [],
+      "rolesEvaluated": [],
+      "requiredChecks": {
+        "declared": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": [],
+        "notExecuted": []
+      },
+      "automatedChecks": {
+        "syntax": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 78
+        },
+        "unit": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 6424,
+          "summary": "passed (124/124)"
+        },
+        "lint": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 2456
+        },
+        "build": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 1481
+        },
+        "e2e": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 178579,
+          "summary": "passed (1163/1163 across 5/5 suites)"
+        }
+      },
+      "baselineCommit": "503a75600d02b5baa0febe8951dacf4f0bd41c69",
+      "scope": [
+        "F-09",
+        "F-10"
+      ],
+      "deferredFindings": [
+        "3C-AUD-03",
+        "3C-R1-AUD-01",
+        "3C-R1-AUD-02",
+        "3C-R1-AUD-03",
+        "3C-R1-AUD-04"
+      ],
+      "harnessGate": "passed"
     }
   }
 }

@@ -5,6 +5,7 @@ import { createServer } from 'vite';
 
 export async function runSimulatorUiTests() {
   console.log('\n--- Running Test Suite 5: React Simulator Parity, Accessibility & Mobile Stress ---');
+  const EXPECTED_TOTAL = 298;
   let passed = 0;
   let server;
   let browser;
@@ -1975,11 +1976,214 @@ export async function runSimulatorUiTests() {
     assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 23 tests (${pageErrors.join('; ')})`);
     passed += 16;
 
-    console.log(`✓ Suite 5 passed: ${passed} checks verified.`);
-    return { passed, total: passed };
+    // 24. Execution 3D (F-10): Real React Simulator Behavioral E2E & Strict CSP Trusted Types Enforcement
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: 'networkidle' });
+
+    // Open D_clickbait_chip summary window for React behavioral tests
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win24 = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+    await win24.waitFor({ state: 'visible' });
+
+    // 24a) React handleExportPdf: creates hidden iframe with literal text nodes, cleans up on afterprint and on print error
+    await win24.locator('.yt-win-export-btn').click();
+    await win24.getByRole('button', { name: /Export as PDF/i }).click();
+    await page.waitForSelector('iframe', { state: 'attached' });
+    const pdfCheck24 = await page.evaluate(async () => {
+      const iframe = document.querySelector('iframe');
+      if (!iframe) return { hasIframe: false };
+      const bodyText = iframe.contentDocument?.body?.textContent || '';
+      const scriptCount = iframe.contentDocument?.body?.querySelectorAll('script')?.length || 0;
+      let printCalled = 0;
+      iframe.contentWindow.print = () => {
+        printCalled += 1;
+        setTimeout(() => iframe.contentWindow?.dispatchEvent(new Event('afterprint')), 10);
+      };
+      await new Promise((r) => setTimeout(r, 340));
+      return {
+        hasIframe: true,
+        hasHeadingText: bodyText.includes('YouTube Video Summary') && bodyText.includes('THIS CHANGES EVERYTHING'),
+        scriptCount,
+        printCalled,
+        remainingAfterPrint: document.querySelectorAll('iframe').length
+      };
+    });
+    assert.equal(
+      pdfCheck24.hasIframe && pdfCheck24.hasHeadingText && pdfCheck24.scriptCount === 0,
+      true,
+      'Sim Section 24: React handleExportPdf builds safe text-node print iframe without injected scripts'
+    );
+    assert.equal(
+      pdfCheck24.printCalled === 1 && pdfCheck24.remainingAfterPrint === 0,
+      true,
+      'Sim Section 24: React handleExportPdf removes iframe cleanly on afterprint'
+    );
+    passed += 2;
+
+    await win24.locator('.yt-win-export-btn').click();
+    await win24.getByRole('button', { name: /Export as PDF/i }).click();
+    await page.waitForSelector('iframe', { state: 'attached' });
+    const errRemaining24 = await page.evaluate(async () => {
+      const iframe = document.querySelector('iframe');
+      if (!iframe) return -1;
+      iframe.contentWindow.print = () => {
+        throw new Error('Print cancelled');
+      };
+      await new Promise((r) => setTimeout(r, 340));
+      return document.querySelectorAll('iframe').length;
+    });
+    assert.equal(errRemaining24, 0, 'Sim Section 24: React handleExportPdf cleans up iframe cleanly when print throws');
+    passed += 1;
+
+    // 24b) React Follow-Up double-submit guard
+    const initialTurns24 = await win24.locator('.yt-turn-block').count();
+    await win24.locator('.yt-composer-textarea').fill('Rapid React double click check');
+    await win24.evaluate((box) => {
+      const sendBtn = box.querySelector('.yt-composer-send-btn');
+      sendBtn?.click();
+      sendBtn?.click();
+    });
+    await page.waitForFunction((expectedCount) => {
+      const turns = document.querySelectorAll('.yt-window-box[data-video-id="D_clickbait_chip"] .yt-turn-block');
+      return turns.length >= expectedCount;
+    }, initialTurns24 + 1, { timeout: 4000 });
+    await page.waitForTimeout(300);
+    const turnCountAfterRapid24 = await win24.locator('.yt-turn-block').count();
+    assert.equal(turnCountAfterRapid24, initialTurns24 + 1, 'Sim Section 24: React Follow-Up double-submit guard prevents duplicate turns');
+    passed += 1;
+
+    // 24c) Simulated rate_limit preserves composer draft and recovers cleanly on retry
+    await win24.locator('[data-testid="sim-followup-error-kind"]').selectOption('rate_limit');
+    await win24.locator('.yt-composer-textarea').fill('Draft survives React rate limit');
+    await win24.locator('.yt-composer-send-btn').click();
+    await win24.locator('.yt-followup-error-recovery').waitFor({ state: 'visible' });
+    assert.equal(
+      await win24.locator('.yt-composer-textarea').inputValue(),
+      'Draft survives React rate limit',
+      'Sim Section 24: React rate_limit preserves unfinished composer draft'
+    );
+    await win24.locator('[data-testid="sim-followup-error-kind"]').selectOption('none');
+    await win24.locator('[data-testid="followup-retry-btn"]').click();
+    await page.waitForFunction((expectedCount) => {
+      const turns = document.querySelectorAll('.yt-window-box[data-video-id="D_clickbait_chip"] .yt-turn-block');
+      return turns.length >= expectedCount;
+    }, initialTurns24 + 2, { timeout: 4000 });
+    assert.equal(
+      await win24.locator('.yt-composer-textarea').inputValue(),
+      '',
+      'Sim Section 24: Retrying after rate_limit succeeds and clears draft cleanly'
+    );
+    passed += 2;
+
+    // 24d) Simulated tool_limit + Live Conversation toggle + history reload persistence
+    await win24.locator('[data-testid="sim-followup-error-kind"]').selectOption('tool_limit');
+    await win24.locator('.yt-composer-textarea').fill('Tool quota bypass check');
+    await win24.locator('.yt-composer-send-btn').click();
+    await win24.locator('.yt-followup-fallback-note').waitFor({ state: 'visible' });
+    assert.ok(
+      ((await win24.locator('.yt-followup-fallback-note').textContent()) || '').includes('Search grounding limit bypassed'),
+      'Sim Section 24: React tool_limit bypasses cleanly with fallback note without freezing model'
+    );
+
+    await win24.locator('button[data-followup-mode="live"]').click();
+    await win24.locator('[data-testid="live-session-toggle-btn"]').click();
+    assert.ok(
+      ((await win24.locator('[data-testid="live-session-toggle-btn"]').textContent()) || '').includes('Live Active'),
+      'Sim Section 24: Live session toggle activates Live Active indicator in React UI'
+    );
+    await win24.locator('button[data-followup-mode="standard"]').click();
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win24Reopened = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+    await win24Reopened.waitFor({ state: 'visible' });
+    assert.equal(
+      await win24Reopened.locator('.yt-turn-block').count(),
+      initialTurns24 + 3,
+      'Sim Section 24: Saved follow-up turn history persists cleanly across reload'
+    );
+    await win24Reopened.locator('button[aria-label="Close window"]').click();
+    passed += 3;
+
+    // 24e) Real React Simulator under Strict CSP Trusted Types (require-trusted-types-for 'script')
+    const ttContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const ttPage = await ttContext.newPage();
+    const ttPageErrors = [];
+    ttPage.on('pageerror', (err) => ttPageErrors.push(err?.message || String(err)));
+    try {
+      await ttPage.route('**/*', async (route) => {
+        const reqUrl = route.request().url();
+        if (route.request().resourceType() === 'document' && reqUrl.startsWith(baseUrl)) {
+          const resp = await route.fetch();
+          const body = await resp.text();
+          return route.fulfill({
+            status: resp.status(),
+            headers: {
+              ...resp.headers(),
+              'content-security-policy': "require-trusted-types-for 'script'"
+            },
+            body
+          });
+        }
+        return route.continue();
+      });
+
+      await ttPage.addInitScript(() => {
+        window.__simTtViolations = [];
+        document.addEventListener('securitypolicyviolation', (ev) => {
+          window.__simTtViolations.push({
+            effectiveDirective: ev.effectiveDirective,
+            violatedDirective: ev.violatedDirective,
+            blockedURI: ev.blockedURI
+          });
+        });
+      });
+
+      await ttPage.goto(baseUrl, { waitUntil: 'networkidle' });
+      await ttPage.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+      await ttPage.locator('span:text-is("Summarize")').first().click();
+      const ttWin = ttPage.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+      await ttWin.waitFor({ state: 'visible' });
+      await ttWin.locator('.yt-win-export-btn').click();
+      await ttWin.getByRole('button', { name: /Export as PDF/i }).click();
+      await ttPage.waitForSelector('iframe', { state: 'attached' });
+      const ttIframeRemaining = await ttPage.evaluate(async () => {
+        const iframe = document.querySelector('iframe');
+        if (!iframe) return -1;
+        iframe.contentWindow.print = () => {
+          setTimeout(() => iframe.contentWindow?.dispatchEvent(new Event('afterprint')), 10);
+        };
+        await new Promise((r) => setTimeout(r, 340));
+        return document.querySelectorAll('iframe').length;
+      });
+      const ttViolations24 = await ttPage.evaluate(() => window.__simTtViolations || []);
+      assert.equal(
+        ttIframeRemaining === 0 && ttViolations24.length === 0,
+        true,
+        `Sim Section 24: React Simulator & handleExportPdf pass zero Trusted Types violations (${JSON.stringify(ttViolations24)})`
+      );
+      assert.equal(ttPageErrors.length, 0, `Sim Section 24: Zero pageerror events in React Trusted Types check (${ttPageErrors.join('; ')})`);
+      passed += 2;
+    } finally {
+      await ttContext.close().catch(() => {});
+    }
+
+    const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
+    const total = passed + notExecuted;
+    console.log(`✓ Suite 5 completed: ${passed}/${total} checks verified.`);
+    return {
+      passed,
+      failed: 0,
+      skipped: 0,
+      unsupported: 0,
+      notExecuted,
+      expectedTotal: EXPECTED_TOTAL,
+      total
+    };
   } finally {
-    if (browser) await browser.close();
-    if (server) await server.close();
+    if (browser) await browser.close().catch(() => {});
+    if (server) await server.close().catch(() => {});
   }
 }
 

@@ -1,6 +1,20 @@
 {
-  "updatedAt": "2026-12-02T12:50:38.011Z",
+  "updatedAt": "2026-12-07T11:42:53.354Z",
   "backups": [
+    {
+      "id": "snap-20261207-114252-prompt-end",
+      "createdAt": "2026-12-07T11:42:53.354Z",
+      "trigger": "prompt-end",
+      "label": "prompt-end",
+      "stageId": "execution-3d-verification-harness",
+      "fileCount": 178,
+      "archivedEntryCount": 178,
+      "bytes": 13159699,
+      "workspaceDigest": "00ebb525074164b3ca467b708dfa9a5088576737e36f29bed3c3ee3d00339aae",
+      "archiveSha256": "0b6fbb3df1d2fc909a6e651a3d6fbba9790b3bd5a24c2f83d4a189141f7a3964",
+      "archivePath": "sandbox-storage/backups/snap-20261207-114252-prompt-end.tar.gz",
+      "verified": true
+    },
     {
       "id": "snap-20261202-125036-prompt-end",
       "createdAt": "2026-12-02T12:50:38.011Z",
@@ -405,20 +419,6 @@
       "workspaceDigest": "e94d34033adb040e91b8be6ef7d95fa381eaf0d93d74e98295fb8f4ef7d1283b",
       "archiveSha256": "795db92394c359085adabb197ff2c50ba71b4474c55aca06162697ab9d61a06c",
       "archivePath": "sandbox-storage/backups/snap-20261117-124017-prompt-end-stage4-completed.tar.gz",
-      "verified": true
-    },
-    {
-      "id": "snap-20261117-114854-prompt-end-stage3-completed",
-      "createdAt": "2026-11-17T11:48:55.774Z",
-      "trigger": "prompt-end",
-      "label": "prompt-end-stage3-completed",
-      "stageId": "stage-3-accessibility-keyboard-nav",
-      "fileCount": 76,
-      "archivedEntryCount": 76,
-      "bytes": 4376346,
-      "workspaceDigest": "87fe30da724095f49b5da8291437be1543834e970f7981a814aa7427ca11abff",
-      "archiveSha256": "90cfae500252e3f9499c2655abc0785f3cfc2acdbbae0e324654c2e679d8c11a",
-      "archivePath": "sandbox-storage/backups/snap-20261117-114854-prompt-end-stage3-completed.tar.gz",
       "verified": true
     }
   ]

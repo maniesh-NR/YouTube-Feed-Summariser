@@ -7149,6 +7149,73 @@ export function resolveVoiceResultLifecycle(options?: {
   };
 }
 
+export interface TestBootstrapBounds {
+  min: number;
+  max: number;
+}
+
+export const TEST_BOOTSTRAP_CONFIG_ALLOWLIST: Record<string, TestBootstrapBounds> = {
+  heartbeatMs: { min: 50, max: 60000 },
+  staleMs: { min: 100, max: 120000 },
+  askConcurrency: { min: 1, max: 10 },
+  askLoadMs: { min: 200, max: 120000 },
+  askStableMs: { min: 50, max: 30000 },
+  askAnswerMs: { min: 500, max: 300000 },
+  askSendEventsMs: { min: 50, max: 60000 },
+  askSendEnterMs: { min: 50, max: 60000 },
+  askSendSubmitMs: { min: 50, max: 60000 },
+  askSendForcedClickMs: { min: 50, max: 60000 },
+  askSendChipsMs: { min: 50, max: 60000 },
+  askSendTimeoutMs: { min: 100, max: 120000 }
+};
+
+export interface ResolvedTestBootstrapConfig {
+  appliedKeys: string[];
+  rejectedKeys: string[];
+  overrides: Record<string, number>;
+}
+
+export function resolveTestBootstrapConfig(
+  rawBootstrap: unknown,
+  _baseConfig?: Record<string, unknown>
+): ResolvedTestBootstrapConfig {
+  if (!rawBootstrap || typeof rawBootstrap !== 'object' || Array.isArray(rawBootstrap)) {
+    return { appliedKeys: [], rejectedKeys: [], overrides: {} };
+  }
+  const appliedKeys: string[] = [];
+  const rejectedKeys: string[] = [];
+  const overrides: Record<string, number> = {};
+  const entries = Object.entries(rawBootstrap as Record<string, unknown>);
+
+  for (const [key, val] of entries) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      rejectedKeys.push(key);
+      continue;
+    }
+    const bounds = Object.prototype.hasOwnProperty.call(TEST_BOOTSTRAP_CONFIG_ALLOWLIST, key)
+      ? TEST_BOOTSTRAP_CONFIG_ALLOWLIST[key]
+      : null;
+    if (!bounds) {
+      rejectedKeys.push(key);
+      continue;
+    }
+    if (typeof val !== 'number' || !Number.isFinite(val)) {
+      rejectedKeys.push(key);
+      continue;
+    }
+    const normalized = Math.floor(val);
+    if (normalized < bounds.min || normalized > bounds.max) {
+      rejectedKeys.push(key);
+      continue;
+    }
+    overrides[key] = normalized;
+    appliedKeys.push(key);
+  }
+
+  return { appliedKeys, rejectedKeys, overrides };
+}
+
+
 
 
 

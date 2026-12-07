@@ -1,15 +1,10 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { normalizeLegacyStageRecord } from './adversarial-gate.mjs';
 
-const ROOT = path.resolve(process.cwd());
-const MEMORY_DIR = path.join(ROOT, 'sandbox-storage', 'memory');
-const REVIEWS_DIR = path.join(ROOT, 'sandbox-storage', 'reviews');
-const STATE_PATH = path.join(MEMORY_DIR, 'state.json');
-const ROADMAP_PATH = path.join(MEMORY_DIR, 'roadmap.json');
-const EPISODES_PATH = path.join(MEMORY_DIR, 'episodes.jsonl');
-const POLICY_PATH = path.join(MEMORY_DIR, 'workflow-policy.json');
-const LEDGER_PATH = path.join(REVIEWS_DIR, 'consensus-ledger.json');
+const DEFAULT_ROOT = path.resolve(process.cwd());
 
 function readJson(p, fallback = {}) {
   try {
@@ -45,38 +40,73 @@ function parseArgs(argv) {
   return out;
 }
 
+export function buildHarnessStatus(options = {}) {
+  const rootDir = path.resolve(options.rootDir || DEFAULT_ROOT);
+  const storageRoot = path.resolve(options.storageRoot || path.join(rootDir, 'sandbox-storage'));
+  const memoryDir = path.join(storageRoot, 'memory');
+  const reviewsDir = path.join(storageRoot, 'reviews');
+  const statePath = path.join(memoryDir, 'state.json');
+  const roadmapPath = path.join(memoryDir, 'roadmap.json');
+  const episodesPath = path.join(memoryDir, 'episodes.jsonl');
+  const policyPath = path.join(memoryDir, 'workflow-policy.json');
+  const ledgerPath = path.join(reviewsDir, 'consensus-ledger.json');
+
+  const state = readJson(statePath);
+  const roadmap = readJson(roadmapPath);
+  const policy = readJson(policyPath);
+  const ledger = readJson(ledgerPath, { stages: {} });
+
+  const episodes = fs.existsSync(episodesPath)
+    ? fs
+        .readFileSync(episodesPath, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+    : [];
+
+  const curStageObj = (roadmap.stages || []).find((s) => s.id === state.currentStageId) || null;
+  const currentConsensus = ledger.stages?.[state.currentStageId] || null;
+  const historicalEvidence = normalizeLegacyStageRecord(currentConsensus, curStageObj);
+
+  return {
+    currentStageId: state.currentStageId,
+    stageStatus: state.stageStatus,
+    backupMode: policy?.backupPolicy?.mode || state.backupMode,
+    consensusRule: policy?.adversarialConsensusPolicy?.consensusRule,
+    consensusReachedForCurrentStage: Boolean(currentConsensus?.consensusReached),
+    lastBackup: state.lastBackup,
+    historicalEvidence: {
+      stageId: state.currentStageId,
+      lastVerification: state.lastVerification,
+      normalizedLedger: historicalEvidence
+    },
+    currentExecution: state.latestExecution || null,
+    lastVerification: state.lastVerification,
+    recentEpisodes: episodes.slice(-5)
+  };
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const cmd = args._[0] || 'status';
-
-  const state = readJson(STATE_PATH);
-  const roadmap = readJson(ROADMAP_PATH);
-  const policy = readJson(POLICY_PATH);
-  const ledger = readJson(LEDGER_PATH, { stages: {} });
+  const rootDir = DEFAULT_ROOT;
+  const storageRoot = path.resolve(args['storage-root'] || path.join(rootDir, 'sandbox-storage'));
+  const memoryDir = path.join(storageRoot, 'memory');
+  const reviewsDir = path.join(storageRoot, 'reviews');
+  const statePath = path.join(memoryDir, 'state.json');
+  const roadmapPath = path.join(memoryDir, 'roadmap.json');
+  const episodesPath = path.join(memoryDir, 'episodes.jsonl');
+  const ledgerPath = path.join(reviewsDir, 'consensus-ledger.json');
 
   if (cmd === 'status') {
-    const episodes = fs.existsSync(EPISODES_PATH)
-      ? fs.readFileSync(EPISODES_PATH, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
-      : [];
-    const currentConsensus = ledger.stages?.[state.currentStageId] || null;
-    console.log(
-      JSON.stringify(
-        {
-          currentStageId: state.currentStageId,
-          stageStatus: state.stageStatus,
-          backupMode: policy?.backupPolicy?.mode || state.backupMode,
-          consensusRule: policy?.adversarialConsensusPolicy?.consensusRule,
-          consensusReachedForCurrentStage: Boolean(currentConsensus?.consensusReached),
-          lastBackup: state.lastBackup,
-          lastVerification: state.lastVerification,
-          recentEpisodes: episodes.slice(-5)
-        },
-        null,
-        2
-      )
-    );
+    console.log(JSON.stringify(buildHarnessStatus({ rootDir, storageRoot }), null, 2));
     return;
   }
+
+  const state = readJson(statePath);
+  const roadmap = readJson(roadmapPath);
+  const ledger = readJson(ledgerPath, { stages: {} });
 
   if (cmd === 'record') {
     const type = String(args.type || 'note');
@@ -91,8 +121,8 @@ function main() {
       stage: String(args.stage || state.currentStageId),
       summary
     };
-    fs.mkdirSync(MEMORY_DIR, { recursive: true });
-    fs.appendFileSync(EPISODES_PATH, JSON.stringify(entry) + '\n', 'utf8');
+    fs.mkdirSync(memoryDir, { recursive: true });
+    fs.appendFileSync(episodesPath, JSON.stringify(entry) + '\n', 'utf8');
     console.log(JSON.stringify({ recorded: true, entry }, null, 2));
     return;
   }
@@ -105,9 +135,15 @@ function main() {
     }
     const curStage = state.currentStageId;
     const curConsensus = ledger.stages?.[curStage];
-    if (!curConsensus || !curConsensus.consensusReached) {
+    const hasMissingChecks =
+      Array.isArray(curConsensus?.requiredChecks?.failed) && curConsensus.requiredChecks.failed.length > 0 ||
+      Array.isArray(curConsensus?.requiredChecks?.skipped) && curConsensus.requiredChecks.skipped.length > 0 ||
+      Array.isArray(curConsensus?.requiredChecks?.unsupported) && curConsensus.requiredChecks.unsupported.length > 0 ||
+      Array.isArray(curConsensus?.requiredChecks?.notExecuted) && curConsensus.requiredChecks.notExecuted.length > 0;
+
+    if (!curConsensus || !curConsensus.consensusReached || curConsensus.fullyVerified === false || hasMissingChecks) {
       console.error(
-        `CONSENSUS BLOCK: Cannot advance from "${curStage}" to "${nextId}". Independent adversarial consensus has not been reached.`
+        `CONSENSUS BLOCK: Cannot advance from "${curStage}" to "${nextId}". Independent adversarial consensus and full verification have not been reached.`
       );
       process.exit(2);
     }
@@ -123,7 +159,7 @@ function main() {
       return s;
     });
     roadmap.currentStageId = nextId;
-    writeJson(ROADMAP_PATH, roadmap);
+    writeJson(roadmapPath, roadmap);
 
     const nextIdx = roadmap.stages.findIndex((s) => s.id === nextId);
     const following = nextIdx >= 0 && nextIdx + 1 < roadmap.stages.length ? roadmap.stages[nextIdx + 1].id : null;
@@ -135,9 +171,9 @@ function main() {
       nextStageId: following,
       updatedAt: now
     };
-    writeJson(STATE_PATH, nextState);
+    writeJson(statePath, nextState);
     fs.appendFileSync(
-      EPISODES_PATH,
+      episodesPath,
       JSON.stringify({
         ts: now,
         type: 'stage-advance',
@@ -154,4 +190,10 @@ function main() {
   process.exit(1);
 }
 
-main();
+const isEntrypoint =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isEntrypoint) {
+  main();
+}

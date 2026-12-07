@@ -3,7 +3,22 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { generateWatchHtml } from './watch.js';
 
-export async function createHarness({ headless = true } = {}) {
+export const HARNESS_TEST_CONFIG_OVERRIDES = Object.freeze({
+  heartbeatMs: 300,
+  staleMs: 1500,
+  askLoadMs: 3000,
+  askStableMs: 300,
+  askAnswerMs: 10000,
+  askConcurrency: 1,
+  askSendEventsMs: 250,
+  askSendEnterMs: 500,
+  askSendSubmitMs: 750,
+  askSendForcedClickMs: 1000,
+  askSendChipsMs: 1250,
+  askSendTimeoutMs: 2000
+});
+
+export async function createHarness({ headless = true, cspHeader = null, configOverrides = null } = {}) {
   // Locate existing Playwright Chromium binary if present
   let executablePath = undefined;
   const knownPaths = [
@@ -28,31 +43,24 @@ export async function createHarness({ headless = true } = {}) {
     viewport: { width: 1280, height: 800 }
   });
 
-  // Prepare shortened script and shim
+  // Load unmodified userscript and shim; pass timing overrides strictly through explicit startup bootstrap.
   const scriptContent = fs.readFileSync(path.resolve('./youtube-feed-summariser.user.js'), 'utf-8');
   const shimContent = fs.readFileSync(path.resolve('./shim.js'), 'utf-8');
+  const mergedOverrides = {
+    ...HARNESS_TEST_CONFIG_OVERRIDES,
+    ...(configOverrides && typeof configOverrides === 'object' ? configOverrides : {})
+  };
 
-  const fastScript = scriptContent
-    .replace('heartbeatMs: 5000', 'heartbeatMs: 300')
-    .replace('staleMs: 20000', 'staleMs: 1500')
-    .replace('askLoadMs: 30000', 'askLoadMs: 3000')
-    .replace('askStableMs: 3000', 'askStableMs: 300')
-    .replace('askAnswerMs: 120000', 'askAnswerMs: 10000')
-    .replace('askConcurrency: 2', 'askConcurrency: 1')
-    .replace('> 2500 &&', '> 250 &&')
-    .replace('> 5000 &&', '> 500 &&')
-    .replace('> 7500 &&', '> 750 &&')
-    .replace('> 10000 &&', '> 1000 &&')
-    .replace('> 12500 &&', '> 1250 &&')
-    .replace('> 16000', '> 2000');
-
-  // Inject shim and script in top frames only
+  // Inject bootstrap, shim, and unmodified script in top frames only
   await context.addInitScript(`
     if (window.top === window) {
+      window.__yt_summariser_test_bootstrap = ${JSON.stringify(mergedOverrides)};
       ${shimContent}
-      ${fastScript}
+      ${scriptContent}
     }
   `);
+
+  const responseHeadersForHtml = () => (cspHeader ? { 'Content-Security-Policy': String(cspHeader) } : undefined);
 
   // Context-level routing
   await context.route('**/*', async (route) => {
@@ -65,6 +73,7 @@ export async function createHarness({ headless = true } = {}) {
       return route.fulfill({
         status: 200,
         contentType: 'text/html',
+        headers: responseHeadersForHtml(),
         body: generateWatchHtml(v)
       });
     }
@@ -74,6 +83,7 @@ export async function createHarness({ headless = true } = {}) {
       return route.fulfill({
         status: 200,
         contentType: 'text/html',
+        headers: responseHeadersForHtml(),
         body: '<html><body><div id="embed-player">YouTube Embed Player</div></body></html>'
       });
     }
@@ -91,7 +101,6 @@ export async function createHarness({ headless = true } = {}) {
     // 4. Transcript API endpoint
     if (url.includes('/youtubei/v1/get_transcript')) {
       const postData = route.request().postData() || '';
-      let videoId = 'D';
       try {
         const parsed = JSON.parse(postData);
         if (parsed.params?.includes('Z') || parsed.params?.includes('U')) {
@@ -172,6 +181,7 @@ export async function createHarness({ headless = true } = {}) {
       return route.fulfill({
         status: 200,
         contentType: 'text/html',
+        headers: responseHeadersForHtml(),
         body: generateFeedHtml()
       });
     }
@@ -179,17 +189,50 @@ export async function createHarness({ headless = true } = {}) {
     route.continue();
   });
 
+  async function assertTestConfigApplied(page) {
+    const check = await page.evaluate((expected) => {
+      const api = window.__yt_summariser_test;
+      if (!api) return { ok: false, reason: 'window.__yt_summariser_test missing' };
+      if ('__yt_summariser_test_bootstrap' in window && window.__yt_summariser_test_bootstrap !== undefined) {
+        return { ok: false, reason: 'window.__yt_summariser_test_bootstrap was not consumed at initialization' };
+      }
+      const applied = api.appliedTestConfig;
+      if (!applied) return { ok: false, reason: 'appliedTestConfig metadata missing' };
+      if (Array.isArray(applied.rejectedKeys) && applied.rejectedKeys.length > 0) {
+        return { ok: false, reason: `Unexpected rejected bootstrap keys: ${applied.rejectedKeys.join(', ')}` };
+      }
+      for (const [k, v] of Object.entries(expected)) {
+        if (!applied.appliedKeys.includes(k) || api.CONFIG?.[k] !== v) {
+          return {
+            ok: false,
+            reason: `Bootstrap override mismatch for "${k}": expected=${v}, actual=${api.CONFIG?.[k]}`
+          };
+        }
+      }
+      return { ok: true, appliedKeys: applied.appliedKeys };
+    }, mergedOverrides);
+
+    if (!check?.ok) {
+      throw new Error(`Harness test bootstrap verification failed: ${check?.reason || 'unknown failure'}`);
+    }
+    return check;
+  }
+
   return {
     browser,
     context,
+    expectedTestConfig: mergedOverrides,
+    assertTestConfigApplied,
     openFeed: async () => {
       const page = await context.newPage();
       await page.goto('https://www.youtube.com/mock-feed.html');
+      await assertTestConfigApplied(page);
       return page;
     },
     openTab: async () => {
       const page = await context.newPage();
       await page.goto('https://www.youtube.com/mock-feed.html');
+      await assertTestConfigApplied(page);
       return page;
     }
   };
