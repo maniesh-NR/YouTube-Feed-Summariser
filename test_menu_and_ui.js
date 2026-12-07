@@ -7318,6 +7318,131 @@ export async function runMenuAndUiTests() {
     assert.equal(check66.watchOverlayRemoved, true, 'Check 66: Watch Page restore removes overlay element');
     passed += 25;
 
+    // Check 67: 3C-R1 Userscript Cross-Playback Exclusivity, Podcast AI-Audio XHR Abort & Non-Continuous Voice Capture
+    const check67 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      const origKeys67 = window.GM_getValue('keys', []);
+      const origGmxhr67 = window.GM_xmlhttpRequest;
+      const origRec67 = window.SpeechRecognition;
+      const origVoice67 = window.GM_getValue('tts_voice', undefined);
+      const origSynthMode67 = window.GM_getValue('podcast_synthesis_mode', undefined);
+
+      window.GM_setValue('keys', [{ id: 'k67', name: 'Test 67', key: 'AIzaTest67Key' }]);
+      window.GM_setValue('tts_voice', 'browser:Google US English');
+      window.GM_setValue('podcast_synthesis_mode', 'webspeech');
+
+      const w1 = new api.SummaryWindow('vid67_a', 'Video 67 A');
+      const w2 = new api.SummaryWindow('vid67_b', 'Video 67 B');
+      w1.status = 'done';
+      w1.text = 'Alpha sentence one. Alpha sentence two.';
+      w2.status = 'done';
+      w2.text = 'Beta sentence one. Beta sentence two.';
+      const ep = (tag) => ({
+        title: `Show ${tag}`,
+        hosts: [
+          { id: 'h1', name: 'Alex', role: 'Host', voiceName: 'Kore', pitch: 1.0, color: '#8ab4f8' },
+          { id: 'h2', name: 'Sam', role: 'Co-Host', voiceName: 'Puck', pitch: 0.95, color: '#81c995' }
+        ],
+        turns: [
+          { speaker: 'Alex', text: `Turn 1 ${tag}.`, pitch: 1.0 },
+          { speaker: 'Sam', text: `Turn 2 ${tag}.`, pitch: 0.95 }
+        ]
+      });
+      w1.podcastEpisode = ep('A');
+      w2.podcastEpisode = ep('B');
+
+      await w1.startTts();
+      const w1TtsStarted = w1.ttsState === 'playing';
+      await w2.playPodcastFromTurn(0);
+      const w1StoppedByW2Pod = w1.ttsState === 'idle' && w2.podcastStatus === 'playing';
+      await w1.playPodcastFromTurn(0);
+      const w2PodStoppedByW1Pod = w2.podcastStatus === 'idle' && w1.podcastStatus === 'playing';
+      await w1.startTts();
+      const ownPodStoppedByTts = w1.ttsState === 'playing' && w1.podcastStatus === 'idle';
+      w1.stopTts();
+
+      // Podcast AI-audio AbortController cancellation on pausePodcastPlayback
+      let podAbortCount = 0;
+      window.GM_setValue('podcast_synthesis_mode', 'gemini_tts');
+      window.GM_xmlhttpRequest = function (opts) {
+        const u = String(opts?.url || '');
+        if (u.includes('/decisions')) {
+          setTimeout(() => opts.onload?.({ status: 200, responseText: JSON.stringify({ answers: { route: { choice: 'gemini-3.8-flash-tts' } } }) }), 2);
+          return { abort: () => {} };
+        }
+        if (u.includes(':generateContent')) {
+          return {
+            abort: () => {
+              podAbortCount += 1;
+              opts.onabort?.();
+            }
+          };
+        }
+        setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 2);
+        return { abort: () => {} };
+      };
+
+      w1.podcastEpisode = {
+        title: 'Abortable Show',
+        hosts: ep('Abort').hosts,
+        turns: [{ speaker: 'Alex', text: 'Pending AI turn for abort test 67.', pitch: 1.0 }]
+      };
+      w1.playPodcastFromTurn(0);
+      await new Promise((r) => setTimeout(r, 35));
+      w1.pausePodcastPlayback();
+      await new Promise((r) => setTimeout(r, 20));
+      const podAbortedOnPause = podAbortCount >= 1 && w1.podcastStatus === 'paused';
+
+      // Non-continuous voice recognition clears listening state onresult without onend
+      const recs = [];
+      window.SpeechRecognition = class MockNonCont67 {
+        constructor() {
+          this.continuous = false;
+          this.interimResults = false;
+          this.lang = '';
+          this.onresult = null;
+          this.onerror = null;
+          this.onend = null;
+          recs.push(this);
+        }
+        start() {}
+        abort() {}
+      };
+      const micBtn = document.createElement('button');
+      const ta = document.createElement('textarea');
+      w1.toggleVoiceInput(micBtn, ta);
+      const rec0 = recs[0];
+      const savedRes = rec0.onresult;
+      savedRes?.({ results: [[{ transcript: 'Non-continuous DOM voice' }]] });
+      savedRes?.({ results: [[{ transcript: 'Duplicate ignored' }]] });
+      const voiceFinalizedWithoutEnd = w1._isListening === false && ta.value === 'Non-continuous DOM voice' && !micBtn.classList.contains('yt-mic-recording');
+
+      w1.close();
+      w2.close();
+      window.GM_xmlhttpRequest = origGmxhr67;
+      window.SpeechRecognition = origRec67;
+      window.GM_setValue('keys', origKeys67);
+      if (origVoice67 !== undefined) window.GM_setValue('tts_voice', origVoice67);
+      if (origSynthMode67 !== undefined) window.GM_setValue('podcast_synthesis_mode', origSynthMode67);
+
+      return {
+        w1TtsStarted,
+        w1StoppedByW2Pod,
+        w2PodStoppedByW1Pod,
+        ownPodStoppedByTts,
+        podAbortedOnPause,
+        voiceFinalizedWithoutEnd
+      };
+    });
+
+    assert.equal(check67.w1TtsStarted, true, 'Check 67: Window 1 starts TTS cleanly');
+    assert.equal(check67.w1StoppedByW2Pod, true, 'Check 67: Sibling podcast stops active TTS in Window 1');
+    assert.equal(check67.w2PodStoppedByW1Pod, true, 'Check 67: Window 1 podcast stops sibling podcast in Window 2');
+    assert.equal(check67.ownPodStoppedByTts, true, 'Check 67: Window 1 TTS stops Window 1 own active podcast');
+    assert.equal(check67.podAbortedOnPause, true, 'Check 67: Pausing podcast aborts pending AI-audio XHR');
+    assert.equal(check67.voiceFinalizedWithoutEnd, true, 'Check 67: Non-continuous SpeechRecognition clears listening onresult without onend');
+    passed += 6;
+
     console.log(`✓ Suite 1 passed: ${passed} checks verified.`);
     return { passed, total: passed };
   } finally {

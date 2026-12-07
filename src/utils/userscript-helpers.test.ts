@@ -179,7 +179,12 @@ import {
   isTtsPlaybackSessionCurrent,
   classifySpeechSynthesisError,
   resolveVoiceInputCapability,
-  classifyVoiceRecognitionError
+  classifyVoiceRecognitionError,
+  resolveExclusiveMediaStopTargets,
+  splitTextIntoTtsSentences,
+  computeSteppedTtsSentenceIndex,
+  recalculateTtsProgressOnRateChange,
+  resolveVoiceResultLifecycle
 } from './userscript-helpers';
 
 test('formatSecondsToTimestamp formats correctly below and above 1 hour', () => {
@@ -8041,6 +8046,510 @@ test('103. F-06 & F-08 contract checks: zero __yt_mock_voice_text fallback in pr
   assert.equal(floatSrc.includes('data-voice-reason'), true, 'Simulator composer mic button exposes truthful voice capability metadata');
   assert.equal(podSrc.includes('data-voice-reason'), true, 'Simulator podcast mic button exposes truthful voice capability metadata');
   assert.equal(appSrc.includes('ttsRunSeqRef') && appSrc.includes('ttsDelayTimerRef'), true, 'Simulator App.tsx guards delayed TTS timers and session tokens');
+});
+
+test('104. 3C-R1 pure helpers validate exclusive media targets, sentence stepping, rate recalculation, and voice lifecycle + AUD-08 parity', () => {
+  // 1. resolveExclusiveMediaStopTargets
+  const winSnap = [
+    { id: 'w1', hasActiveTts: true, hasActivePodcast: true },
+    { id: 'w2', hasActiveTts: true, hasActivePodcast: false },
+    { id: 'w3', hasActiveTts: false, hasActivePodcast: true },
+    { id: 'w4', hasActiveTts: false, hasActivePodcast: false }
+  ];
+  assert.deepEqual(resolveExclusiveMediaStopTargets({ starterId: 'w1', kind: 'tts', windows: winSnap }), {
+    stopSelfTts: false,
+    stopSelfPodcast: true,
+    stopOtherTtsIds: ['w2'],
+    stopOtherPodcastIds: ['w3']
+  });
+  assert.deepEqual(resolveExclusiveMediaStopTargets({ starterId: 'w1', kind: 'podcast', windows: winSnap }), {
+    stopSelfTts: true,
+    stopSelfPodcast: false,
+    stopOtherTtsIds: ['w2'],
+    stopOtherPodcastIds: ['w3']
+  });
+
+  // 2. splitTextIntoTtsSentences
+  assert.deepEqual(splitTextIntoTtsSentences(''), []);
+  assert.deepEqual(splitTextIntoTtsSentences('   \n '), []);
+  assert.deepEqual(
+    splitTextIntoTtsSentences('First claim here. Is second real? Yes! Final fragment'),
+    ['First claim here.', 'Is second real?', 'Yes!', 'Final fragment']
+  );
+
+  // 3. computeSteppedTtsSentenceIndex
+  assert.deepEqual(computeSteppedTtsSentenceIndex({ sentenceCount: 0, currentIndex: 2, delta: 1 }), { valid: false, targetIndex: 0 });
+  assert.deepEqual(computeSteppedTtsSentenceIndex({ sentenceCount: 4, currentIndex: 0, delta: -1 }), { valid: true, targetIndex: 0 });
+  assert.deepEqual(computeSteppedTtsSentenceIndex({ sentenceCount: 4, currentIndex: 1, delta: 1 }), { valid: true, targetIndex: 2 });
+  assert.deepEqual(computeSteppedTtsSentenceIndex({ sentenceCount: 4, currentIndex: 3, delta: 1 }), { valid: true, targetIndex: 3 });
+
+  // 4. recalculateTtsProgressOnRateChange (playing vs paused + clamping)
+  const playingRecalc = recalculateTtsProgressOnRateChange({
+    totalChars: 1400, // 100s at 1x = 100000ms
+    previousRate: 1.0,
+    nextRate: 2.0,
+    elapsedBeforePauseMs: 25000,
+    segmentStartedAt: 10000,
+    nowMs: 35000, // +25000ms = 50000ms elapsed = 50% of 100000ms
+    isPlaying: true
+  });
+  assert.equal(playingRecalc.previousRate, 1.0);
+  assert.equal(playingRecalc.nextRate, 2.0);
+  assert.ok(Math.abs(playingRecalc.progressFraction - 0.5) < 0.001);
+  assert.equal(playingRecalc.estMs, 50000);
+  assert.ok(Math.abs(playingRecalc.elapsedBeforePauseMs - 25000) < 1);
+  assert.equal(playingRecalc.segmentStartedAt, 35000);
+
+  const pausedRecalc = recalculateTtsProgressOnRateChange({
+    totalChars: 1400,
+    previousRate: 2.0,
+    nextRate: 1.0,
+    elapsedBeforePauseMs: 25000, // 50% of 50000ms
+    segmentStartedAt: 0,
+    nowMs: 99999,
+    isPlaying: false
+  });
+  assert.ok(Math.abs(pausedRecalc.progressFraction - 0.5) < 0.001);
+  assert.equal(pausedRecalc.estMs, 100000);
+  assert.ok(Math.abs(pausedRecalc.elapsedBeforePauseMs - 50000) < 1);
+  assert.equal(pausedRecalc.segmentStartedAt, 0);
+
+  // 5. resolveVoiceResultLifecycle
+  assert.deepEqual(resolveVoiceResultLifecycle({ continuous: false, transcript: '  Hello AI  ' }), {
+    transcript: 'Hello AI',
+    hasTranscript: true,
+    shouldFinalizeListening: true
+  });
+  assert.deepEqual(resolveVoiceResultLifecycle({ continuous: true, transcript: '  Interim  ' }), {
+    transcript: 'Interim',
+    hasTranscript: true,
+    shouldFinalizeListening: false
+  });
+  assert.deepEqual(resolveVoiceResultLifecycle({ continuous: false, transcript: '   ' }), {
+    transcript: '',
+    hasTranscript: false,
+    shouldFinalizeListening: true
+  });
+
+  // 6. AUD-08 parity against userscript VM exports
+  const { u } = loadUserscriptVmHarness();
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(u.resolveExclusiveMediaStopTargets({ starterId: 'w1', kind: 'tts', windows: winSnap }))),
+    resolveExclusiveMediaStopTargets({ starterId: 'w1', kind: 'tts', windows: winSnap })
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(u.splitTextIntoTtsSentences('One. Two! Three?'))),
+    splitTextIntoTtsSentences('One. Two! Three?')
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(u.computeSteppedTtsSentenceIndex({ sentenceCount: 5, currentIndex: 2, delta: -1 }))),
+    computeSteppedTtsSentenceIndex({ sentenceCount: 5, currentIndex: 2, delta: -1 })
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(u.recalculateTtsProgressOnRateChange({
+      totalChars: 1400,
+      previousRate: 1.0,
+      nextRate: 1.5,
+      elapsedBeforePauseMs: 10000,
+      segmentStartedAt: 0,
+      nowMs: 20000,
+      isPlaying: false
+    }))),
+    recalculateTtsProgressOnRateChange({
+      totalChars: 1400,
+      previousRate: 1.0,
+      nextRate: 1.5,
+      elapsedBeforePauseMs: 10000,
+      segmentStartedAt: 0,
+      nowMs: 20000,
+      isPlaying: false
+    })
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(u.resolveVoiceResultLifecycle({ continuous: false, transcript: '  Test  ' }))),
+    resolveVoiceResultLifecycle({ continuous: false, transcript: '  Test  ' })
+  );
+});
+
+test('105. 3C-AUD-01: Userscript enforces single-active-audio exclusivity across TTS and Podcast in same and sibling windows', async () => {
+  const spokenUtterances: any[] = [];
+  let cancelCount = 0;
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      podcast_synthesis_mode: 'webspeech',
+      tts_voice: 'browser:Google US English'
+    },
+    speechSynthesis: {
+      getVoices: () => [
+        { name: 'Google US English', lang: 'en-US', localService: false },
+        { name: 'Google UK English Male', lang: 'en-GB', localService: false }
+      ],
+      speak: (utt: any) => {
+        spokenUtterances.push(utt);
+      },
+      cancel: () => {
+        cancelCount += 1;
+      },
+      pause: () => {},
+      resume: () => {}
+    }
+  });
+
+  const { u } = vmEnv;
+  const win1 = new u.SummaryWindow('vid_3c_w1', 'Window One');
+  const win2 = new u.SummaryWindow('vid_3c_w2', 'Window Two');
+  win1.status = 'done';
+  win1.mode = 'transcript';
+  win1.text = '[00:05] Sentence one in window one.\n[00:15] Sentence two in window one.';
+  win2.status = 'done';
+  win2.text = 'Sentence one in window two. Sentence two in window two.';
+
+  const makeEp = (tag: string) => ({
+    title: `Podcast ${tag}`,
+    hosts: [
+      { id: 'h1', name: 'Alex', role: 'Host', voiceName: 'Kore', pitch: 1.0, color: '#8ab4f8' },
+      { id: 'h2', name: 'Sam', role: 'Co-Host', voiceName: 'Puck', pitch: 0.95, color: '#81c995' }
+    ],
+    turns: [
+      { speaker: 'Alex', text: `Opening turn from ${tag}.`, pitch: 1.0 },
+      { speaker: 'Sam', text: `Second turn from ${tag}.`, pitch: 0.95 }
+    ]
+  });
+  win1.podcastEpisode = makeEp('One');
+  win2.podcastEpisode = makeEp('Two');
+
+  // 1) Start TTS in win1 -> start Podcast in win2 -> stops win1 TTS
+  await win1.startTts();
+  assert.equal(win1.ttsState, 'playing');
+  const firstTtsUtt = win1.ttsUtterance;
+  assert.ok(firstTtsUtt);
+
+  await win2.playPodcastFromTurn(0);
+  assert.equal(win2.podcastStatus, 'playing');
+  assert.equal(win1.ttsState, 'idle', 'Starting sibling Podcast must stop active TTS in win1');
+  assert.equal(win1.ttsUtterance, null);
+  assert.equal(firstTtsUtt.onend, null, 'Stopped win1 utterance must detach handlers');
+
+  // 2) Start Podcast in win1 -> stops sibling Podcast in win2 and detaches win2 podcastUtterance
+  const win2PodUtt = win2.podcastUtterance;
+  assert.ok(win2PodUtt);
+  await win1.playPodcastFromTurn(0);
+  assert.equal(win1.podcastStatus, 'playing');
+  assert.equal(win2.podcastStatus, 'idle', 'Starting Podcast in win1 must stop sibling Podcast in win2');
+  assert.equal(win2.podcastUtterance, null);
+  assert.equal(win2PodUtt.onend, null);
+
+  // 3) Start TTS in same window (win1) -> stops win1's own Podcast cleanly
+  const win1PodUtt = win1.podcastUtterance;
+  assert.ok(win1PodUtt);
+  await win1.startTts();
+  assert.equal(win1.ttsState, 'playing');
+  assert.equal(win1.podcastStatus, 'idle', 'Starting TTS in same window must stop active Podcast');
+  assert.equal(win1.podcastUtterance, null);
+  assert.equal(win1PodUtt.onend, null);
+
+  // 4) Pause TTS -> check startedAt zeroed -> resume TTS while win2 plays Podcast stops win2 Podcast
+  win1.pauseTts();
+  assert.equal(win1.ttsState, 'paused');
+  assert.equal(win1._ttsProgressState.startedAt, 0, 'pauseTts must zero _ttsProgressState.startedAt');
+  await win2.playPodcastFromTurn(0);
+  assert.equal(win2.podcastStatus, 'playing');
+  assert.equal(win1.ttsState, 'idle', 'Starting win2 Podcast must stop paused TTS in win1');
+
+  // 5) speakFromSentence in win1 stops win2 Podcast
+  await win1.speakFromSentence(['Sentence A.', 'Sentence B.'], 1);
+  assert.equal(win1.ttsState, 'playing');
+  assert.equal(win2.podcastStatus, 'idle', 'speakFromSentence must stop sibling Podcast');
+
+  // 6) Mode change stops podcast & TTS
+  await win1.playPodcastFromTurn(0);
+  assert.equal(win1.podcastStatus, 'playing');
+  win1.mode = 'summary';
+  win1.onModeOrSourceChanged();
+  assert.equal(win1.podcastStatus, 'idle');
+  assert.equal(win1.podcastUtterance, null);
+  assert.ok(cancelCount > 0);
+  win1.close();
+  win2.close();
+});
+
+test('106. 3C-AUD-01: Podcast AI-audio requests use reference-counted AbortController cancellation across stop, pause, close, mode change, and regenerate', async () => {
+  const ttsXhrCalls: Array<{ text: string; abortCount: number; resolve: (b64: string) => void }> = [];
+  const audioInstances: any[] = [];
+  const spokenFallback: any[] = [];
+  const fakeWav = Buffer.from([1, 2, 3, 4]).toString('base64');
+
+  class MockPodAudio {
+    src: string;
+    preload = '';
+    playbackRate = 1;
+    volume = 1;
+    currentTime = 0;
+    paused = true;
+    pauseCalls = 0;
+    onended: (() => void) | null = null;
+    onerror: ((e: any) => void) | null = null;
+    constructor(src = '') {
+      this.src = src;
+      audioInstances.push(this);
+    }
+    play() {
+      this.paused = false;
+      return Promise.resolve();
+    }
+    pause() {
+      this.pauseCalls += 1;
+      this.paused = true;
+    }
+    load() {}
+  }
+
+  const vmEnv = loadUserscriptVmHarness({
+    gmValues: {
+      keys: [{ id: 'k1', name: 'Test Key', key: 'AIzaTestKey' }],
+      lastKeyId: 'k1',
+      podcast_synthesis_mode: 'gemini_tts'
+    },
+    audioCtor: MockPodAudio,
+    speechSynthesis: {
+      getVoices: () => [{ name: 'Google US English', lang: 'en-US', localService: false }],
+      speak: (utt: any) => spokenFallback.push(utt),
+      cancel: () => {},
+      pause: () => {},
+      resume: () => {}
+    },
+    gmXhr: (opts: any) => {
+      const url = String(opts.url || '');
+      if (url.includes('/decisions')) {
+        const t = setTimeout(
+          () => opts.onload?.({ status: 200, responseText: JSON.stringify({ answers: { route: { choice: 'gemini-3.8-flash-tts' } } }) }),
+          2
+        );
+        return { abort: () => clearTimeout(t) };
+      }
+      if (url.includes(':generateContent')) {
+        const body = JSON.parse(String(opts.data || '{}'));
+        const reqText = body?.contents?.[0]?.parts?.[0]?.text || '';
+        const item = {
+          text: reqText,
+          abortCount: 0,
+          resolve: (b64: string) =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/wav', data: b64 } }] } }]
+              })
+            })
+        };
+        ttsXhrCalls.push(item);
+        return {
+          abort: () => {
+            item.abortCount += 1;
+            opts.onabort?.();
+          }
+        };
+      }
+      const t = setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 2);
+      return { abort: () => clearTimeout(t) };
+    }
+  });
+
+  const { u } = vmEnv;
+  const keyObj = { id: 'k1', name: 'Test Key', key: 'AIzaTestKey' };
+  const hosts = [{ id: 'h1', name: 'Alex', role: 'Host', voiceName: 'Kore', pitch: 1.0, color: '#8ab4f8' }];
+
+  // A) Unshared generatePodcastTurnAudio aborts immediately
+  const acSingle = new AbortController();
+  const pSingle = u.generatePodcastTurnAudio(
+    { speaker: 'Alex', text: 'Unshared podcast cancellation turn.', pitch: 1.0 },
+    hosts,
+    keyObj,
+    { signal: acSingle.signal }
+  );
+  for (let i = 0; i < 40 && ttsXhrCalls.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ttsXhrCalls.length, 1);
+  acSingle.abort();
+  await assert.rejects(() => pSingle, (err: any) => u.isAbortError(err));
+  assert.equal(ttsXhrCalls[0].abortCount, 1, 'Aborting unshared generatePodcastTurnAudio aborts underlying XHR');
+  assert.equal(u.podcastTurnAudioInFlight.size, 0);
+
+  // B) Reference-counted shared waiters: aborting 1 of 2 keeps XHR alive for survivor
+  const acWaiter1 = new AbortController();
+  const acWaiter2 = new AbortController();
+  const sharedTurn = { speaker: 'Alex', text: 'Shared waiter podcast turn text.', pitch: 1.0 };
+  const pWait1 = u.generatePodcastTurnAudio(sharedTurn, hosts, keyObj, { signal: acWaiter1.signal });
+  const pWait2 = u.generatePodcastTurnAudio(sharedTurn, hosts, keyObj, { signal: acWaiter2.signal });
+  for (let i = 0; i < 40 && ttsXhrCalls.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ttsXhrCalls.length, 2, 'Concurrent identical podcast turn audio requests coalesce to one XHR');
+
+  acWaiter1.abort();
+  await assert.rejects(() => pWait1, (err: any) => u.isAbortError(err));
+  assert.equal(ttsXhrCalls[1].abortCount, 0, 'Aborting first of two waiters must NOT abort shared XHR');
+
+  ttsXhrCalls[1].resolve(fakeWav);
+  const survivedDataUrl = await pWait2;
+  assert.ok(String(survivedDataUrl).startsWith('data:audio/'));
+  assert.equal(u.podcastTurnAudioInFlight.size, 0);
+
+  // C) Aborting ALL shared waiters aborts underlying XHR
+  const acAll1 = new AbortController();
+  const acAll2 = new AbortController();
+  const allTurn = { speaker: 'Alex', text: 'All waiters aborted turn text.', pitch: 1.0 };
+  const pAll1 = u.generatePodcastTurnAudio(allTurn, hosts, keyObj, { signal: acAll1.signal });
+  const pAll2 = u.generatePodcastTurnAudio(allTurn, hosts, keyObj, { signal: acAll2.signal });
+  for (let i = 0; i < 40 && ttsXhrCalls.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+  acAll1.abort();
+  await assert.rejects(() => pAll1, (err: any) => u.isAbortError(err));
+  assert.equal(ttsXhrCalls[2].abortCount, 0);
+  acAll2.abort();
+  await assert.rejects(() => pAll2, (err: any) => u.isAbortError(err));
+  assert.equal(ttsXhrCalls[2].abortCount, 1, 'Aborting final waiter aborts underlying podcast XHR');
+  assert.equal(u.podcastTurnAudioInFlight.size, 0);
+
+  // D) SummaryWindow lifecycle teardown aborts pending prefetch + active playback WITHOUT Web Speech fallback
+  const winP = new u.SummaryWindow('vid_pod_cancel', 'Podcast Cancel Test');
+  winP.status = 'done';
+  winP.text = 'Podcast summary body.';
+  winP.podcastHosts = hosts;
+  winP.podcastEpisode = {
+    title: 'Cancel Show',
+    hosts,
+    turns: [
+      { speaker: 'Alex', text: 'Turn alpha pending XHR.', pitch: 1.0 },
+      { speaker: 'Alex', text: 'Turn beta prefetched XHR.', pitch: 1.0 }
+    ]
+  };
+
+  const countBeforeStart = ttsXhrCalls.length;
+  winP.playPodcastFromTurn(0);
+  for (let i = 0; i < 40 && ttsXhrCalls.length < countBeforeStart + 2; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(ttsXhrCalls.length >= countBeforeStart + 2, 'playPodcastFromTurn launches turn + lookahead prefetch XHRs');
+
+  // pausePodcastPlayback must abort pending XHRs without triggering Web Speech fallback or creating Audio
+  winP.pausePodcastPlayback();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(winP.podcastStatus, 'paused');
+  for (let i = countBeforeStart; i < ttsXhrCalls.length; i++) {
+    assert.equal(ttsXhrCalls[i].abortCount, 1, `pausePodcastPlayback must abort pending podcast XHR #${i}`);
+  }
+  assert.equal(spokenFallback.length, 0, 'Intentional abort must NOT trigger Web Speech fallback');
+  assert.equal(audioInstances.length, 0);
+
+  // Start again and test close() abort + cleanup
+  const countBeforeClose = ttsXhrCalls.length;
+  winP.playPodcastFromTurn(0);
+  for (let i = 0; i < 40 && ttsXhrCalls.length < countBeforeClose + 2; i++) await new Promise((r) => setTimeout(r, 10));
+  winP.close();
+  await new Promise((r) => setTimeout(r, 20));
+  for (let i = countBeforeClose; i < ttsXhrCalls.length; i++) {
+    assert.equal(ttsXhrCalls[i].abortCount, 1, `close() must abort pending podcast XHR #${i}`);
+  }
+  assert.equal(spokenFallback.length, 0);
+  assert.equal(winP.podcastAudioEl, null);
+  assert.equal(winP.podcastUtterance, null);
+  assert.equal(u.podcastTurnAudioInFlight.size, 0);
+});
+
+test('107. 3C-AUD-04: Non-continuous SpeechRecognition finalizes listening onresult even if onend never fires, deduplicates results, and preserves continuous=true', () => {
+  const recInstances: any[] = [];
+
+  class HangingEndSpeechRecognition {
+    continuous = false;
+    interimResults = false;
+    lang = '';
+    aborted = false;
+    stopped = false;
+    onresult: ((e: any) => void) | null = null;
+    onerror: ((e: any) => void) | null = null;
+    onend: (() => void) | null = null;
+    constructor() {
+      recInstances.push(this);
+    }
+    start() {}
+    abort() {
+      this.aborted = true;
+    }
+    stop() {
+      this.stopped = true;
+    }
+  }
+
+  const vmEnv = loadUserscriptVmHarness({
+    speechRecognitionCtor: HangingEndSpeechRecognition
+  });
+  const { u, makeStub } = vmEnv;
+  const win = new u.SummaryWindow('vid_3c_aud04', 'Voice Lifecycle');
+  win.status = 'done';
+  win.text = 'Voice test summary.';
+  const ta = makeStub('textarea');
+  const micBtn = makeStub('button');
+  const podInput = makeStub('input');
+  const podMicBtn = makeStub('button');
+  const submitted: any[] = [];
+  win.submitPodcastInteraction = (q: string, opts: any) => submitted.push({ q, opts });
+
+  // 1) Composer mic with continuous=false and NO onend callback
+  win.toggleVoiceInput(micBtn, ta);
+  assert.equal(win._isListening, true);
+  const rec1 = recInstances[0];
+  assert.equal(rec1.continuous, false);
+  const savedResult1 = rec1.onresult;
+
+  savedResult1?.({ results: [[{ transcript: 'First capture' }]] });
+  assert.equal(win._isListening, false, 'Non-continuous onresult must immediately finalize _isListening without waiting for onend');
+  assert.equal(win._speechRecInstance, null);
+  assert.equal(ta.value, 'First capture');
+  assert.equal(rec1.onresult, null, 'Handlers must be detached on non-continuous finalization');
+
+  // Late duplicate onresult on old instance must be ignored
+  savedResult1?.({ results: [[{ transcript: 'Duplicate late capture' }]] });
+  assert.equal(ta.value, 'First capture');
+
+  // Clicking mic again immediately starts a fresh session (does not get stuck stopping a dead session)
+  win.toggleVoiceInput(micBtn, ta);
+  assert.equal(win._isListening, true);
+  assert.equal(recInstances.length, 2, 'Next mic click starts a new session cleanly');
+  const rec2 = recInstances[1];
+  // Simulate continuous=true session stays active onresult until onend fires
+  rec2.continuous = true;
+  rec2.onresult?.({ results: [[{ transcript: 'Continued' }]] });
+  assert.equal(win._isListening, true, 'continuous=true must stay listening after intermediate onresult');
+  rec2.onend?.();
+  assert.equal(win._isListening, false, 'continuous=true finalizes on onend');
+
+  // 2) Podcast mic with continuous=false and NO onend callback
+  win.togglePodcastVoiceInput(podMicBtn, podInput);
+  const podRec = recInstances[2];
+  assert.equal(win._podcastListening, true);
+  podRec.onresult?.({ results: [[{ transcript: 'Podcast voice question' }]] });
+  assert.equal(win._podcastListening, false, 'Podcast mic must immediately clear _podcastListening onresult without onend');
+  assert.equal(win._podcastSpeechRec, null);
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].q, 'Podcast voice question');
+
+  win.close();
+});
+
+test('108. 3C-AUD-02: Simulator App.tsx integrates exclusivity, delay timers, rate recalculation, sentence stepping, utterance ownership, and unmount cleanup', () => {
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  for (const symbol of [
+    'resolveExclusiveMediaStopTargets',
+    'splitTextIntoTtsSentences',
+    'computeSteppedTtsSentenceIndex',
+    'recalculateTtsProgressOnRateChange',
+    'resolveVoiceResultLifecycle',
+    'enforceExclusiveAudioStart',
+    'isSimulatorTtsOwnedBy',
+    'cancelSimulatorSpeechKeepPaused',
+    'scheduleTtsRestart',
+    'stepTtsSentence',
+    'ttsDelayTimerRef',
+    'ttsPendingRestartRef',
+    'activePodcastUtteranceRef'
+  ]) {
+    assert.equal(appSrc.includes(symbol), true, `src/App.tsx must integrate ${symbol}`);
+  }
 });
 
 

@@ -8738,6 +8738,189 @@ ${clipped}
     return window.SpeechRecognition || window.webkitSpeechRecognition || null;
   }
 
+  function resolveExclusiveMediaStopTargets(options) {
+    const starterId = String(options?.starterId || '');
+    const kind = options?.kind === 'podcast' ? 'podcast' : 'tts';
+    const windows = Array.isArray(options?.windows) ? options.windows : [];
+    let selfSnapshot = null;
+    const stopOtherTtsIds = [];
+    const stopOtherPodcastIds = [];
+    const seenOtherTts = new Set();
+    const seenOtherPodcast = new Set();
+
+    for (const w of windows) {
+      if (!w || !w.id) continue;
+      const wid = String(w.id);
+      if (wid === starterId) {
+        selfSnapshot = w;
+        continue;
+      }
+      if (w.hasActiveTts && !seenOtherTts.has(wid)) {
+        seenOtherTts.add(wid);
+        stopOtherTtsIds.push(wid);
+      }
+      if (w.hasActivePodcast && !seenOtherPodcast.has(wid)) {
+        seenOtherPodcast.add(wid);
+        stopOtherPodcastIds.push(wid);
+      }
+    }
+
+    const stopSelfTts = kind === 'podcast' && (selfSnapshot ? Boolean(selfSnapshot.hasActiveTts) : true);
+    const stopSelfPodcast = kind === 'tts' && (selfSnapshot ? Boolean(selfSnapshot.hasActivePodcast) : true);
+
+    return {
+      stopSelfTts,
+      stopSelfPodcast,
+      stopOtherTtsIds,
+      stopOtherPodcastIds
+    };
+  }
+
+  function splitTextIntoTtsSentences(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return [];
+    const matches = clean.match(/[^.!?\n]+[.!?\n]*/g);
+    if (!matches || matches.length === 0) return [clean];
+    const sentences = matches.map((s) => s.trim()).filter(Boolean);
+    return sentences.length > 0 ? sentences : [clean];
+  }
+
+  function computeSteppedTtsSentenceIndex(options) {
+    const count =
+      typeof options?.sentenceCount === 'number' && Number.isFinite(options.sentenceCount)
+        ? Math.floor(options.sentenceCount)
+        : 0;
+    if (count <= 0) {
+      return { valid: false, targetIndex: 0 };
+    }
+    const cur =
+      typeof options?.currentIndex === 'number' && Number.isFinite(options.currentIndex)
+        ? Math.floor(options.currentIndex)
+        : 0;
+    const delta =
+      typeof options?.delta === 'number' && Number.isFinite(options.delta)
+        ? Math.trunc(options.delta)
+        : 0;
+    const boundedCur = Math.max(0, Math.min(count - 1, cur));
+    const targetIndex = Math.max(0, Math.min(count - 1, boundedCur + delta));
+    return { valid: true, targetIndex };
+  }
+
+  function recalculateTtsProgressOnRateChange(options) {
+    const clampRate = (v) => {
+      const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+      if (!Number.isFinite(n)) return 1.0;
+      return Math.max(0.5, Math.min(2.0, n));
+    };
+    const previousRate = clampRate(options?.previousRate);
+    const nextRate = clampRate(options?.nextRate);
+    const totalChars =
+      typeof options?.totalChars === 'number' && Number.isFinite(options.totalChars) && options.totalChars > 0
+        ? options.totalChars
+        : 1;
+    const baseElapsed =
+      typeof options?.elapsedBeforePauseMs === 'number' &&
+      Number.isFinite(options.elapsedBeforePauseMs) &&
+      options.elapsedBeforePauseMs > 0
+        ? options.elapsedBeforePauseMs
+        : 0;
+    const nowMs =
+      typeof options?.nowMs === 'number' && Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
+    const isPlaying = Boolean(options?.isPlaying);
+    const segStart =
+      typeof options?.segmentStartedAt === 'number' &&
+      Number.isFinite(options.segmentStartedAt) &&
+      options.segmentStartedAt > 0
+        ? options.segmentStartedAt
+        : 0;
+
+    const prevEstMs = Math.max(1000, (totalChars / 14) * (1000 / previousRate));
+    const activeElapsed = isPlaying && segStart > 0 ? Math.max(0, nowMs - segStart) : 0;
+    const progressFraction = Math.min(1, Math.max(0, (baseElapsed + activeElapsed) / prevEstMs));
+    const nextEstMs = Math.max(1000, (totalChars / 14) * (1000 / nextRate));
+
+    return {
+      previousRate,
+      nextRate,
+      progressFraction,
+      estMs: nextEstMs,
+      elapsedBeforePauseMs: progressFraction * nextEstMs,
+      segmentStartedAt: isPlaying ? nowMs : 0
+    };
+  }
+
+  function resolveVoiceResultLifecycle(options = {}) {
+    const transcript = String(options?.transcript || '').trim();
+    return {
+      transcript,
+      hasTranscript: transcript.length > 0,
+      shouldFinalizeListening: options?.continuous !== true
+    };
+  }
+
+  function collectWindowMediaSnapshots() {
+    if (typeof activeWindows === 'undefined' || !activeWindows) return [];
+    const list = [];
+    for (const win of activeWindows.values()) {
+      if (!win) continue;
+      list.push({
+        id: String(win.videoId || ''),
+        hasActiveTts: Boolean(win.ttsState !== 'idle' || win.ttsAudioEl || win.ttsUtterance || win._ttsAbortCtrl),
+        hasActivePodcast: Boolean(
+          win.podcastStatus !== 'idle' ||
+          win.podcastAudioEl ||
+          win.podcastUtterance ||
+          win.podcastFallbackTimer ||
+          win._podcastPlaybackAbortCtrl ||
+          (win._podcastAudioWaiters && win._podcastAudioWaiters.size > 0) ||
+          (win.podcastAudioPrefetch && win.podcastAudioPrefetch.size > 0)
+        )
+      });
+    }
+    return list;
+  }
+
+  function enforceExclusiveWindowMediaStart(exceptWin, kind = 'tts', options = {}) {
+    if (typeof activeWindows === 'undefined' || !activeWindows) return;
+    const starterId = exceptWin ? String(exceptWin.videoId || '') : '';
+    const plan = resolveExclusiveMediaStopTargets({
+      starterId,
+      kind,
+      windows: collectWindowMediaSnapshots()
+    });
+    const stopOpts = { skipGlobalSpeechCancel: Boolean(options?.skipGlobalSpeechCancel) };
+
+    if (exceptWin) {
+      if (kind === 'tts' && plan.stopSelfPodcast) {
+        try {
+          exceptWin.stopPodcastPlayback(stopOpts);
+        } catch (_) {}
+      }
+      if (kind === 'podcast' && plan.stopSelfTts) {
+        try {
+          exceptWin.stopTts(stopOpts);
+        } catch (_) {}
+      }
+    }
+
+    for (const id of plan.stopOtherTtsIds) {
+      const win = activeWindows.get(id);
+      if (win && win !== exceptWin) {
+        try {
+          win.stopTts({ skipGlobalSpeechCancel: true });
+        } catch (_) {}
+      }
+    }
+    for (const id of plan.stopOtherPodcastIds) {
+      const win = activeWindows.get(id);
+      if (win && win !== exceptWin) {
+        try {
+          win.stopPodcastPlayback({ skipGlobalSpeechCancel: true });
+        } catch (_) {}
+      }
+    }
+  }
+
   function stopOtherWindowsTts(exceptWin) {
     if (typeof activeWindows === 'undefined' || !activeWindows) return;
     for (const win of activeWindows.values()) {
@@ -8745,6 +8928,26 @@ ${clipped}
       if (win.ttsState !== 'idle' || win.ttsAudioEl || win.ttsUtterance || win._ttsAbortCtrl) {
         try {
           win.stopTts({ skipGlobalSpeechCancel: true });
+        } catch (_) {}
+      }
+    }
+  }
+
+  function stopOtherWindowsPodcasts(exceptWin) {
+    if (typeof activeWindows === 'undefined' || !activeWindows) return;
+    for (const win of activeWindows.values()) {
+      if (!win || win === exceptWin) continue;
+      if (
+        win.podcastStatus !== 'idle' ||
+        win.podcastAudioEl ||
+        win.podcastUtterance ||
+        win.podcastFallbackTimer ||
+        win._podcastPlaybackAbortCtrl ||
+        (win._podcastAudioWaiters && win._podcastAudioWaiters.size > 0) ||
+        (win.podcastAudioPrefetch && win.podcastAudioPrefetch.size > 0)
+      ) {
+        try {
+          win.stopPodcastPlayback({ skipGlobalSpeechCancel: true });
         } catch (_) {}
       }
     }
@@ -12440,7 +12643,13 @@ INSTRUCTIONS:
     return dataUrl;
   }
 
-  async function generatePodcastTurnAudio(turn, hosts, keyObj) {
+  const podcastTurnAudioInFlight = new Map();
+
+  async function generatePodcastTurnAudio(turn, hosts, keyObj, options = {}) {
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      throw createAbortError('Podcast audio aborted');
+    }
     const key = keyObj?.key;
     if (!key) throw new Error('No API key configured for Podcast Audio');
     const hostNames = Array.isArray(hosts) ? hosts.map((h) => h.name) : [];
@@ -12455,12 +12664,70 @@ INSTRUCTIONS:
       return ttsAudioCache.get(cacheKey);
     }
 
+    if (podcastTurnAudioInFlight.has(cacheKey)) {
+      const existing = podcastTurnAudioInFlight.get(cacheKey);
+      existing.waiters += 1;
+      try {
+        return await raceWithAbort(existing.promise, signal, 'Podcast audio aborted');
+      } finally {
+        existing.waiters = Math.max(0, existing.waiters - 1);
+        if (signal?.aborted && existing.waiters === 0) {
+          try { existing.controller?.abort?.(); } catch (_) {}
+          if (podcastTurnAudioInFlight.get(cacheKey) === existing) {
+            podcastTurnAudioInFlight.delete(cacheKey);
+          }
+        }
+      }
+    }
+
+    const internalController = typeof AbortController === 'function' ? new AbortController() : null;
+    const entry = {
+      waiters: 1,
+      controller: internalController,
+      promise: null
+    };
+
     // Single-speaker prebuiltVoiceConfig: pass ONLY the spoken line without any "Speaker: " prefix
     // so Gemini TTS never speaks the host's own name aloud at the start of the turn.
-    const playable = await requestTtsFromModelLadder(cleanText.slice(0, 4500), voiceSpec, keyObj);
-    const dataUrl = `data:${playable.mimeType || 'audio/wav'};base64,${playable.base64}`;
-    ttsAudioCache.set(cacheKey, dataUrl);
-    return dataUrl;
+    const task = (async () => {
+      try {
+        if (internalController?.signal?.aborted) {
+          throw createAbortError('Podcast audio aborted');
+        }
+        const playable = await requestTtsFromModelLadder(
+          cleanText.slice(0, 4500),
+          voiceSpec,
+          keyObj,
+          { signal: internalController?.signal || null }
+        );
+        if (internalController?.signal?.aborted) {
+          throw createAbortError('Podcast audio aborted');
+        }
+        const dataUrl = `data:${playable.mimeType || 'audio/wav'};base64,${playable.base64}`;
+        ttsAudioCache.set(cacheKey, dataUrl);
+        return dataUrl;
+      } finally {
+        if (podcastTurnAudioInFlight.get(cacheKey) === entry) {
+          podcastTurnAudioInFlight.delete(cacheKey);
+        }
+      }
+    })();
+
+    entry.promise = task;
+    podcastTurnAudioInFlight.set(cacheKey, entry);
+    task.catch(() => {});
+
+    try {
+      return await raceWithAbort(task, signal, 'Podcast audio aborted');
+    } finally {
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (signal?.aborted && entry.waiters === 0) {
+        try { internalController?.abort?.(); } catch (_) {}
+        if (podcastTurnAudioInFlight.get(cacheKey) === entry) {
+          podcastTurnAudioInFlight.delete(cacheKey);
+        }
+      }
+    }
   }
 
   // --- AI IMAGES GENERATION PIPELINE (§10) ---
@@ -13501,8 +13768,11 @@ Return JSON with exact placement instructions:
       this.podcastActiveTurnIdx = 0;
       this.podcastRate = typeof initialMeta.podcastRate === 'number' ? initialMeta.podcastRate : getPodcastDefaultRate();
       this.podcastAudioEl = null;
+      this.podcastUtterance = null;
       this.podcastPlaybackToken = 0;
       this.podcastFallbackTimer = null;
+      this._podcastPlaybackAbortCtrl = null;
+      this._podcastAudioWaiters = new Set();
       this.podcastQaDraft = '';
       this._podcastListening = false;
       this._podcastSpeechRec = null;
@@ -15408,6 +15678,21 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     setTtsRate(val) {
       const r = typeof val === 'number' && !isNaN(val) ? Math.max(0.5, Math.min(2.0, val)) : 1.0;
+      if (this._ttsProgressState) {
+        const recalc = recalculateTtsProgressOnRateChange({
+          totalChars: this._ttsProgressState.totalChars || 1,
+          previousRate: this._ttsProgressState.rate || this.ttsRate || 1.0,
+          nextRate: r,
+          elapsedBeforePauseMs: this._ttsProgressState.elapsedBeforePauseMs || 0,
+          segmentStartedAt: this._ttsProgressState.startedAt || 0,
+          nowMs: Date.now(),
+          isPlaying: this.ttsState === 'playing'
+        });
+        this._ttsProgressState.estTotalDurationMs = recalc.estMs;
+        this._ttsProgressState.elapsedBeforePauseMs = recalc.elapsedBeforePauseMs;
+        this._ttsProgressState.startedAt = recalc.segmentStartedAt;
+        this._ttsProgressState.rate = r;
+      }
       this.ttsRate = r;
       setLastTtsRate(r);
       if (this.ttsUtterance) {
@@ -15611,7 +15896,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         return;
       }
       const totalChars = transcriptCues[transcriptCues.length - 1].charEnd || fullSpokenLen || 1;
-      const rate = Math.max(0.5, this.ttsRate || 1.0);
+      const rate = Math.max(0.5, Math.min(2.0, this.ttsRate || 1.0));
       const estTotalDurationMs = Math.max(1000, (totalChars / 14) * (1000 / rate));
       const baseElapsed = Math.max(0, Number(initialElapsedMs) || 0);
       const startedAt = Date.now();
@@ -15621,7 +15906,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         fullSpokenLen,
         estTotalDurationMs,
         elapsedBeforePauseMs: baseElapsed,
-        startedAt
+        startedAt,
+        rate
       };
       this.ttsProgressTimer = setInterval(() => {
         if (
@@ -15640,10 +15926,14 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           }
           return;
         }
-        const elapsed = baseElapsed + (Date.now() - startedAt);
-        const progress = Math.min(1, elapsed / estTotalDurationMs);
-        const estChar = Math.round(progress * totalChars);
-        const cue = findActiveCueByCharIndex(transcriptCues, estChar);
+        const st = this._ttsProgressState;
+        if (!st) return;
+        const elapsed =
+          (st.elapsedBeforePauseMs || 0) +
+          (st.startedAt > 0 ? Math.max(0, Date.now() - st.startedAt) : 0);
+        const progress = Math.min(1, elapsed / (st.estTotalDurationMs || 1000));
+        const estChar = Math.round(progress * (st.totalChars || totalChars));
+        const cue = findActiveCueByCharIndex(st.transcriptCues || transcriptCues, estChar);
         if (cue && this.currentSpeakingCue !== cue) {
           this.highlightActiveTranscriptLine(cue);
         }
@@ -15656,7 +15946,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       if (!spokenSourceText || this.status !== 'done') return;
 
       this.stopTts();
-      stopOtherWindowsTts(this);
+      enforceExclusiveWindowMediaStart(this, 'tts');
 
       const clean = cleanTextForSpeech(spokenSourceText, { skipSilence: this.skipSilence });
       if (!clean) return;
@@ -15907,7 +16197,10 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       if (this._ttsProgressState) {
         this._ttsProgressState.elapsedBeforePauseMs =
           (this._ttsProgressState.elapsedBeforePauseMs || 0) +
-          Math.max(0, Date.now() - (this._ttsProgressState.startedAt || Date.now()));
+          (this._ttsProgressState.startedAt > 0
+            ? Math.max(0, Date.now() - this._ttsProgressState.startedAt)
+            : 0);
+        this._ttsProgressState.startedAt = 0;
       }
       if (this.ttsProgressTimer) {
         clearInterval(this.ttsProgressTimer);
@@ -15940,6 +16233,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     resumeTts() {
       if (this.closed || this.ttsState !== 'paused') return;
+      enforceExclusiveWindowMediaStart(this, 'tts', { skipGlobalSpeechCancel: true });
       const sessionId = this._ttsSessionId;
       if (this.ttsAudioEl) {
         const audio = this.ttsAudioEl;
@@ -16061,8 +16355,13 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           return;
         }
 
-        const sentences = clean.match(/[^.!?\n]+[.!?\n]*/g) || [clean];
-        const prevIdx = Math.max(0, (this.ttsSentenceIndex || 0) - 1);
+        const sentences = splitTextIntoTtsSentences(clean);
+        const step = computeSteppedTtsSentenceIndex({
+          sentenceCount: sentences.length,
+          currentIndex: this.ttsSentenceIndex || 0,
+          delta: -1
+        });
+        const prevIdx = step.targetIndex;
         this.ttsSentenceIndex = prevIdx;
         this.speakFromSentence(sentences, prevIdx);
         this._suppressUnavailableToastUntil = Date.now() + 1200;
@@ -16096,8 +16395,13 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           return;
         }
 
-        const sentences = clean.match(/[^.!?\n]+[.!?\n]*/g) || [clean];
-        const nextIdx = Math.min(sentences.length - 1, (this.ttsSentenceIndex || 0) + 1);
+        const sentences = splitTextIntoTtsSentences(clean);
+        const step = computeSteppedTtsSentenceIndex({
+          sentenceCount: sentences.length,
+          currentIndex: this.ttsSentenceIndex || 0,
+          delta: 1
+        });
+        const nextIdx = step.targetIndex;
         this.ttsSentenceIndex = nextIdx;
         this.speakFromSentence(sentences, nextIdx);
         this._suppressUnavailableToastUntil = Date.now() + 1200;
@@ -16108,7 +16412,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     speakFromSentence(sentences, startIndex) {
       if (this.closed) return;
       this.stopTts();
-      stopOtherWindowsTts(this);
+      enforceExclusiveWindowMediaStart(this, 'tts');
 
       if (!window.speechSynthesis) {
         this.showTtsFeedback('⚠ Speech Synthesis is unsupported in this browser');
@@ -17434,15 +17738,33 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this._isListening = true;
         this.syncVoiceInputControls();
 
+        let resultHandled = false;
         rec.onresult = (evt) => {
           if (!isVoiceCurrent(rec)) return;
-          const transcript = String(evt?.results?.[0]?.[0]?.transcript || '').trim();
-          if (!transcript) {
+          if (rec.continuous !== true && resultHandled) return;
+          const resLife = resolveVoiceResultLifecycle({
+            continuous: rec.continuous,
+            transcript: evt?.results?.[0]?.[0]?.transcript
+          });
+          if (resLife.shouldFinalizeListening) {
+            resultHandled = true;
+            try {
+              rec.onresult = null;
+              rec.onerror = null;
+              rec.onend = null;
+            } catch (_) {}
+            if (this._speechRecInstance === rec) {
+              this._speechRecInstance = null;
+            }
+            this._isListening = false;
+            this.syncVoiceInputControls();
+          }
+          if (!resLife.hasTranscript) {
             this.showTtsFeedback('No speech was transcribed. Please try again.');
             return;
           }
           if (ta) {
-            ta.value = (ta.value ? ta.value + ' ' : '') + transcript;
+            ta.value = (ta.value ? ta.value + ' ' : '') + resLife.transcript;
             setDraftFollowUp(this.videoId, ta.value);
             if (this.composerDraftBadge) {
               this.composerDraftBadge.style.display = 'inline-flex';
@@ -19160,7 +19482,32 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.commit(true);
     }
 
-    prefetchPodcastTurnAudio(turn) {
+    abortPendingPodcastAudioRequests() {
+      if (this._podcastPlaybackAbortCtrl) {
+        try { this._podcastPlaybackAbortCtrl.abort(); } catch (_) {}
+        this._podcastPlaybackAbortCtrl = null;
+      }
+      if (this._podcastAudioWaiters && this._podcastAudioWaiters.size > 0) {
+        for (const ctrl of Array.from(this._podcastAudioWaiters)) {
+          try { ctrl.abort(); } catch (_) {}
+        }
+        this._podcastAudioWaiters.clear();
+      }
+      if (this.podcastAudioPrefetch && this.podcastAudioPrefetch.size > 0) {
+        for (const [k, entry] of Array.from(this.podcastAudioPrefetch.entries())) {
+          if (entry && typeof entry === 'object' && entry.controller) {
+            try { entry.controller.abort(); } catch (_) {}
+          }
+          this.podcastAudioPrefetch.delete(k);
+        }
+      }
+    }
+
+    prefetchPodcastTurnAudio(turn, options = {}) {
+      const signal = options?.signal || null;
+      if (signal?.aborted) {
+        return Promise.reject(createAbortError('Podcast audio prefetch aborted'));
+      }
       if (!turn || turn.isUser) return null;
       const synthMode = getPodcastSynthesisMode();
       if (synthMode === 'webspeech') return null;
@@ -19171,12 +19518,48 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       const clean = sanitizeSpokenTurnText(turn.text || '', hostNames);
       if (!clean) return null;
       const cacheKey = `${turn.voiceName || 'Kore'}:${clean.slice(0, 220)}`;
-      if (this.podcastAudioPrefetch.has(cacheKey)) {
-        return this.podcastAudioPrefetch.get(cacheKey);
+
+      let entry = this.podcastAudioPrefetch.get(cacheKey);
+      if (!entry || !entry.promise) {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        if (controller) {
+          this._podcastAudioWaiters.add(controller);
+        }
+        entry = { controller, waiters: 0, promise: null };
+        entry.promise = generatePodcastTurnAudio(turn, this.podcastHosts, keyObj, {
+          signal: controller?.signal || null
+        })
+          .catch(() => {
+            if (this.podcastAudioPrefetch.get(cacheKey) === entry) {
+              this.podcastAudioPrefetch.delete(cacheKey);
+            }
+            return null;
+          })
+          .finally(() => {
+            if (controller) {
+              this._podcastAudioWaiters.delete(controller);
+            }
+          });
+        this.podcastAudioPrefetch.set(cacheKey, entry);
       }
-      const p = generatePodcastTurnAudio(turn, this.podcastHosts, keyObj).catch(() => null);
-      this.podcastAudioPrefetch.set(cacheKey, p);
-      return p;
+
+      if (!signal) {
+        return entry.promise;
+      }
+
+      entry.waiters += 1;
+      return raceWithAbort(entry.promise, signal, 'Podcast audio prefetch aborted').finally(() => {
+        entry.waiters = Math.max(0, entry.waiters - 1);
+        if (signal.aborted && entry.waiters === 0) {
+          try { entry.controller?.abort?.(); } catch (_) {}
+          if (entry.controller) {
+            this._podcastAudioWaiters.delete(entry.controller);
+          }
+          if (this.podcastAudioPrefetch.get(cacheKey) === entry) {
+            this.podcastAudioPrefetch.delete(cacheKey);
+          }
+        }
+      });
     }
 
     prefetchUpcomingPodcastTurns(startIdx, lookahead = 3) {
@@ -19430,31 +19813,41 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
     }
 
-    stopPodcastPlayback() {
+    stopPodcastPlayback(options = {}) {
       this.podcastPlaybackToken += 1;
+      this.abortPendingPodcastAudioRequests();
       if (this.podcastFallbackTimer) {
         clearTimeout(this.podcastFallbackTimer);
         this.podcastFallbackTimer = null;
       }
       if (this.podcastAudioEl) {
-        try {
-          this.podcastAudioEl.onended = null;
-          this.podcastAudioEl.onerror = null;
-          this.podcastAudioEl.pause();
-          this.podcastAudioEl.src = '';
-        } catch (_) {}
+        const audio = this.podcastAudioEl;
         this.podcastAudioEl = null;
+        this._detachTtsAudioHandlers(audio);
+        try {
+          audio.pause();
+          audio.currentTime = 0;
+          audio.src = '';
+          if (typeof audio.load === 'function') audio.load();
+        } catch (_) {}
       }
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
+      if (this.podcastUtterance) {
+        this._detachTtsUtteranceHandlers(this.podcastUtterance);
+        this.podcastUtterance = null;
+      }
+      if (!options?.skipGlobalSpeechCancel && typeof window !== 'undefined' && window.speechSynthesis) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
       }
       this.podcastStatus = 'idle';
-      this.updatePodcastPlayerDom();
+      if (!this.closed && !options?.skipUiUpdate) {
+        this.updatePodcastPlayerDom();
+      }
     }
 
     pausePodcastPlayback() {
       if (this.podcastStatus !== 'playing') return;
       this.podcastPlaybackToken += 1;
+      this.abortPendingPodcastAudioRequests();
       if (this.podcastFallbackTimer) {
         clearTimeout(this.podcastFallbackTimer);
         this.podcastFallbackTimer = null;
@@ -19462,11 +19855,17 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       if (this.podcastAudioEl) {
         try { this.podcastAudioEl.pause(); } catch (_) {}
       }
+      if (this.podcastUtterance) {
+        this._detachTtsUtteranceHandlers(this.podcastUtterance);
+        this.podcastUtterance = null;
+      }
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
       }
       this.podcastStatus = 'paused';
-      this.updatePodcastPlayerDom();
+      if (!this.closed) {
+        this.updatePodcastPlayerDom();
+      }
     }
 
     togglePodcastPlayback() {
@@ -19492,11 +19891,28 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     async playPodcastFromTurn(startIdx = 0) {
-      if (!this.podcastEpisode || !Array.isArray(this.podcastEpisode.turns) || this.podcastEpisode.turns.length === 0) return;
-      this.stopTts();
-      const clampedIdx = Math.max(0, Math.min(this.podcastEpisode.turns.length - 1, Math.floor(startIdx)));
+      if (this.closed || !this.podcastEpisode || !Array.isArray(this.podcastEpisode.turns) || this.podcastEpisode.turns.length === 0) return;
+      enforceExclusiveWindowMediaStart(this, 'podcast');
       this.podcastPlaybackToken += 1;
       const token = this.podcastPlaybackToken;
+      this.abortPendingPodcastAudioRequests();
+
+      if (this.podcastAudioEl) {
+        const oldAudio = this.podcastAudioEl;
+        this.podcastAudioEl = null;
+        this._detachTtsAudioHandlers(oldAudio);
+        try {
+          oldAudio.pause();
+          oldAudio.currentTime = 0;
+          oldAudio.src = '';
+          if (typeof oldAudio.load === 'function') oldAudio.load();
+        } catch (_) {}
+      }
+      if (this.podcastUtterance) {
+        this._detachTtsUtteranceHandlers(this.podcastUtterance);
+        this.podcastUtterance = null;
+      }
+      const clampedIdx = Math.max(0, Math.min(this.podcastEpisode.turns.length - 1, Math.floor(startIdx)));
 
       if (this.podcastFallbackTimer) {
         clearTimeout(this.podcastFallbackTimer);
@@ -19506,15 +19922,21 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         try { window.speechSynthesis.cancel(); } catch (_) {}
       }
 
+      const playbackAbortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      this._podcastPlaybackAbortCtrl = playbackAbortCtrl;
+
       // Immediately pre-warm current + next 3 turns concurrently to remove inter-speaker pauses
       this.prefetchUpcomingPodcastTurns(clampedIdx, 3);
 
       const advance = async (idx) => {
-        if (token !== this.podcastPlaybackToken || this.closed || !this.podcastEpisode) return;
+        if (token !== this.podcastPlaybackToken || this.closed || !this.podcastEpisode || playbackAbortCtrl?.signal?.aborted) return;
         const turns = this.podcastEpisode.turns;
         if (idx >= turns.length) {
           this.podcastStatus = 'idle';
           this.podcastActiveTurnIdx = 0;
+          if (this._podcastPlaybackAbortCtrl === playbackAbortCtrl) {
+            this._podcastPlaybackAbortCtrl = null;
+          }
           this.updatePodcastPlayerDom();
           return;
         }
@@ -19526,7 +19948,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this.prefetchUpcomingPodcastTurns(idx + 1, 3);
 
         if (turn.isUser) {
-          this.podcastFallbackTimer = setTimeout(() => advance(idx + 1), 350);
+          this.podcastFallbackTimer = setTimeout(() => {
+            this.podcastFallbackTimer = null;
+            advance(idx + 1);
+          }, 350);
           return;
         }
 
@@ -19535,9 +19960,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
         if (synthMode !== 'webspeech' && keyObj?.key && typeof Audio !== 'undefined') {
           try {
-            const prefetched = await this.prefetchPodcastTurnAudio(turn);
-            const dataUrl = prefetched || (await generatePodcastTurnAudio(turn, this.podcastHosts, keyObj));
-            if (token !== this.podcastPlaybackToken) return;
+            const prefetched = await this.prefetchPodcastTurnAudio(turn, {
+              signal: playbackAbortCtrl?.signal || null
+            });
+            if (token !== this.podcastPlaybackToken || this.closed || playbackAbortCtrl?.signal?.aborted) return;
+            const dataUrl =
+              prefetched ||
+              (await generatePodcastTurnAudio(turn, this.podcastHosts, keyObj, {
+                signal: playbackAbortCtrl?.signal || null
+              }));
+            if (token !== this.podcastPlaybackToken || this.closed || playbackAbortCtrl?.signal?.aborted) return;
             const audio = new Audio(dataUrl);
             audio.preload = 'auto';
             audio.playbackRate = this.podcastRate || 1.0;
@@ -19548,35 +19980,57 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               const done = () => {
                 if (settled) return;
                 settled = true;
+                this._detachTtsAudioHandlers(audio);
                 resolve();
               };
               audio.onended = done;
               audio.onerror = done;
-              audio.play().catch(done);
+              try {
+                Promise.resolve(audio.play()).catch(done);
+              } catch (_) {
+                done();
+              }
             });
-            this.podcastAudioEl = null;
-            if (token === this.podcastPlaybackToken) {
+            if (this.podcastAudioEl === audio) {
+              this.podcastAudioEl = null;
+              this._detachTtsAudioHandlers(audio);
+              try {
+                audio.pause();
+                audio.src = '';
+              } catch (_) {}
+            }
+            if (token === this.podcastPlaybackToken && !this.closed && !playbackAbortCtrl?.signal?.aborted) {
               advance(idx + 1);
             }
             return;
-          } catch (_) {
+          } catch (aiErr) {
+            if (isAbortError(aiErr) || token !== this.podcastPlaybackToken || this.closed || playbackAbortCtrl?.signal?.aborted) {
+              return;
+            }
             // Fall through gracefully to Web Speech / timed turn progression
           }
         }
 
-        if (token !== this.podcastPlaybackToken) return;
+        if (token !== this.podcastPlaybackToken || this.closed || playbackAbortCtrl?.signal?.aborted) return;
 
         // Browser Web Speech fallback with distinct voice & pitch per host (zero self-names)
         if (typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
           let settled = false;
+          let utt = null;
           const finishTurn = () => {
             if (settled) return;
             settled = true;
+            if (utt) {
+              this._detachTtsUtteranceHandlers(utt);
+              if (this.podcastUtterance === utt) {
+                this.podcastUtterance = null;
+              }
+            }
             if (this.podcastFallbackTimer) {
               clearTimeout(this.podcastFallbackTimer);
               this.podcastFallbackTimer = null;
             }
-            if (token === this.podcastPlaybackToken) {
+            if (token === this.podcastPlaybackToken && !this.closed && !playbackAbortCtrl?.signal?.aborted) {
               advance(idx + 1);
             }
           };
@@ -19587,7 +20041,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               sanitizeSpokenTurnText(turn.text, hostNames),
               { skipSilence: false }
             );
-            const utt = new SpeechSynthesisUtterance(speechText);
+            utt = new SpeechSynthesisUtterance(speechText);
             utt.rate = this.podcastRate || 1.0;
             utt.volume = this.ttsVolume ?? 1.0;
             utt.pitch = clampPitch(turn.pitch || 1.0);
@@ -19598,6 +20052,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               const pool = enVoices.length > 0 ? enVoices : voices;
               utt.voice = pool[hostIdx % pool.length];
             }
+            this.podcastUtterance = utt;
             utt.onend = finishTurn;
             utt.onerror = finishTurn;
             // Safety guard timer in headless browsers where speechSynthesis callbacks do not fire
@@ -19605,11 +20060,19 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             this.podcastFallbackTimer = setTimeout(finishTurn, estMs);
             window.speechSynthesis.speak(utt);
             return;
-          } catch (_) {}
+          } catch (_) {
+            if (utt) {
+              this._detachTtsUtteranceHandlers(utt);
+              if (this.podcastUtterance === utt) this.podcastUtterance = null;
+            }
+          }
         }
 
         const fallbackMs = Math.max(950, Math.min(4800, Math.round((turn.text.length / 21) * (1000 / (this.podcastRate || 1)))));
-        this.podcastFallbackTimer = setTimeout(() => advance(idx + 1), fallbackMs);
+        this.podcastFallbackTimer = setTimeout(() => {
+          this.podcastFallbackTimer = null;
+          advance(idx + 1);
+        }, fallbackMs);
       };
 
       advance(clampedIdx);
@@ -19719,14 +20182,32 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           micBtn.classList.add('yt-mic-recording');
           micBtn.title = 'Listening to your question… Click to stop';
         }
+        let resultHandled = false;
         rec.onresult = (evt) => {
           if (!isPodVoiceCurrent(rec)) return;
-          const transcript = String(evt?.results?.[0]?.[0]?.transcript || '').trim();
-          if (!transcript) {
+          if (rec.continuous !== true && resultHandled) return;
+          const resLife = resolveVoiceResultLifecycle({
+            continuous: rec.continuous,
+            transcript: evt?.results?.[0]?.[0]?.transcript
+          });
+          if (resLife.shouldFinalizeListening) {
+            resultHandled = true;
+            try {
+              rec.onresult = null;
+              rec.onerror = null;
+              rec.onend = null;
+            } catch (_) {}
+            if (this._podcastSpeechRec === rec) {
+              this._podcastSpeechRec = null;
+            }
+            this._podcastListening = false;
+            this.syncVoiceInputControls();
+          }
+          if (!resLife.hasTranscript) {
             this.showTtsFeedback('No speech was transcribed. Please try again.');
             return;
           }
-          this.podcastQaDraft = transcript;
+          this.podcastQaDraft = resLife.transcript;
           if (inputEl) inputEl.value = this.podcastQaDraft;
           this.showTtsFeedback('🎤 Voice question captured (Web Speech)');
           this.submitPodcastInteraction(this.podcastQaDraft, { isVoice: true });
@@ -20176,7 +20657,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     onModeOrSourceChanged() {
       this.stopTts();
+      this.stopPodcastPlayback();
       this.stopVoiceRecognition();
+      this.stopPodcastVoiceRecognition();
       if (this.mode === 'podcast') {
         this.podcastSummaryText = this.getResolvedSummaryForPodcast();
         if (!this.podcastEpisode) {
@@ -31754,6 +32237,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     classifySpeechSynthesisError,
     resolveVoiceInputCapability,
     classifyVoiceRecognitionError,
+    resolveExclusiveMediaStopTargets,
+    splitTextIntoTtsSentences,
+    computeSteppedTtsSentenceIndex,
+    recalculateTtsProgressOnRateChange,
+    resolveVoiceResultLifecycle,
+    stopOtherWindowsTts,
+    stopOtherWindowsPodcasts,
+    enforceExclusiveWindowMediaStart,
+    podcastTurnAudioInFlight,
     getVoiceInputEngine,
     setVoiceInputEngine,
     getFollowAlongLock,

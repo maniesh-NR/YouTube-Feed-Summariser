@@ -102,6 +102,12 @@ import {
   classifySpeechSynthesisError,
   resolveVoiceInputCapability,
   classifyVoiceRecognitionError,
+  validateSentencePlaybackInput,
+  resolveExclusiveMediaStopTargets,
+  splitTextIntoTtsSentences,
+  computeSteppedTtsSentenceIndex,
+  recalculateTtsProgressOnRateChange,
+  resolveVoiceResultLifecycle,
   type TranscriptCue,
   type HistoryTabVisibility,
   type HistoryPageScope,
@@ -1876,9 +1882,41 @@ export default function App() {
         estMs: number;
         elapsedBeforePauseMs: number;
         segmentStartedAt: number;
+        rate: number;
+        charOffset: number;
+        fullSpokenLength: number;
+        sentenceOffsets: number[];
       }
     >
   >({});
+  const ttsSentenceIndexRef = useRef<Record<string, number>>({});
+  const ttsPendingRestartRef = useRef<
+    Record<
+      string,
+      {
+        startSentenceIndex: number;
+        elapsedBeforePauseMs?: number;
+      } | null
+    >
+  >({});
+  const selectedVoiceRef = useRef(selectedVoice);
+  selectedVoiceRef.current = selectedVoice;
+  const skipSilenceRef = useRef(skipSilence);
+  skipSilenceRef.current = skipSilence;
+  const ttsVolumeRef = useRef(ttsVolume);
+  ttsVolumeRef.current = ttsVolume;
+  const ttsPitchRef = useRef(ttsPitch);
+  ttsPitchRef.current = ttsPitch;
+  const defaultTtsVoiceRef = useRef(defaultTtsVoice);
+  defaultTtsVoiceRef.current = defaultTtsVoice;
+  const browserVoicesRef = useRef(browserVoices);
+  browserVoicesRef.current = browserVoices;
+  const customVoiceProfilesRef = useRef(customVoiceProfiles);
+  customVoiceProfilesRef.current = customVoiceProfiles;
+  const selectedTtsModelRef = useRef(selectedTtsModel);
+  selectedTtsModelRef.current = selectedTtsModel;
+  const effectiveVideosRef = useRef(effectiveVideos);
+  effectiveVideosRef.current = effectiveVideos;
   const voiceRunSeqRef = useRef<Record<string, number>>({});
   const voiceRecRef = useRef<Record<string, any>>({});
   const podcastVoiceRunSeqRef = useRef<Record<string, number>>({});
@@ -2007,7 +2045,13 @@ export default function App() {
   const podcastEpisodesRef = useRef<Record<string, PodcastEpisode | null>>({});
   const podcastFallbackTimerRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const podcastRateRef = useRef<Record<string, number>>({});
+  const podcastStatusRef = useRef<Record<string, 'idle' | 'playing' | 'paused'>>({});
+  const activePodcastUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const activePodcastVideoIdRef = useRef<string | null>(null);
+  const translationsMapRef = useRef<Record<string, TranslationCacheEntry>>({});
   podcastEpisodesRef.current = podcastEpisodes;
+  podcastStatusRef.current = podcastPlaybackStatus;
+  translationsMapRef.current = translationsMap;
 
   useEffect(() => {
     setReadabilityTheme((prev) => {
@@ -2390,7 +2434,7 @@ export default function App() {
   const startTtsProgressInterval = (id: string, sessionId: number) => {
     clearActiveTtsInterval();
     const prog = ttsProgressStateRef.current[id];
-    if (!prog || !prog.cues.length) return;
+    if (!prog) return;
     prog.segmentStartedAt = Date.now();
     activeTtsTimerRef.current = setInterval(() => {
       if ((ttsRunSeqRef.current[id] || 0) !== sessionId || !openWindowsRef.current[id]) {
@@ -2402,13 +2446,20 @@ export default function App() {
         clearActiveTtsInterval();
         return;
       }
-      const elapsed = curProg.elapsedBeforePauseMs + Math.max(0, Date.now() - curProg.segmentStartedAt);
+      const elapsed =
+        curProg.elapsedBeforePauseMs +
+        (curProg.segmentStartedAt > 0 ? Math.max(0, Date.now() - curProg.segmentStartedAt) : 0);
       const progress = curProg.estMs > 0 ? Math.min(1, elapsed / curProg.estMs) : 1;
-      const targetChar = Math.round(progress * curProg.totalChars);
-      const cue = findActiveCueByCharIndex(curProg.cues, targetChar);
-      if (cue) {
-        setActiveTtsLine((prev) => ({ ...prev, [id]: cue.lineIndex }));
-        setActiveTtsTs((prev) => ({ ...prev, [id]: cue.tsStr }));
+      const targetChar = Math.min(
+        curProg.fullSpokenLength,
+        curProg.charOffset + Math.round(progress * Math.max(1, curProg.totalChars - curProg.charOffset))
+      );
+      if (curProg.cues.length > 0) {
+        const cue = findActiveCueByCharIndex(curProg.cues, targetChar);
+        if (cue) {
+          setActiveTtsLine((prev) => ({ ...prev, [id]: cue.lineIndex }));
+          setActiveTtsTs((prev) => ({ ...prev, [id]: cue.tsStr }));
+        }
       }
     }, 250);
   };
@@ -2458,10 +2509,16 @@ export default function App() {
       Object.keys(ttsRunSeqRef.current).forEach((vid) => {
         ttsRunSeqRef.current[vid] = (ttsRunSeqRef.current[vid] || 0) + 1;
       });
+      Object.keys(podcastRunSeqRef.current).forEach((vid) => {
+        podcastRunSeqRef.current[vid] = (podcastRunSeqRef.current[vid] || 0) + 1;
+      });
       clearActiveTtsInterval();
       detachUtteranceHandlers(activeUtteranceRef.current);
       activeUtteranceRef.current = null;
       activeTtsVideoIdRef.current = null;
+      detachUtteranceHandlers(activePodcastUtteranceRef.current);
+      activePodcastUtteranceRef.current = null;
+      activePodcastVideoIdRef.current = null;
       Object.values(podcastFallbackTimerRef.current).forEach((t) => clearTimeout(t));
       podcastFallbackTimerRef.current = {};
       Object.keys(voiceRecRef.current).forEach((vid) => {
@@ -2486,68 +2543,226 @@ export default function App() {
     };
   }, []);
 
-  const stopTts = (id: string) => {
+  const isSimulatorTtsOwnedBy = (id: string): boolean =>
+    Boolean(
+      id &&
+        activeTtsVideoIdRef.current === id &&
+        activeUtteranceRef.current &&
+        (ttsRunSeqRef.current[id] || 0) > 0 &&
+        (ttsStateRef.current[id]?.status === 'playing' || ttsStateRef.current[id]?.status === 'paused')
+    );
+
+  const resolveSimulatorTtsText = (id: string, explicitText?: string): string => {
+    if (typeof explicitText === 'string' && explicitText.trim()) return explicitText;
+    const win = openWindowsRef.current[id];
+    const vid = effectiveVideosRef.current.find((v) => v.id === id);
+    if (!win || !vid || win.mode === 'podcast') return '';
+    const transEntry = translationsMapRef.current[`${id}::${win.mode}`];
+    if (transEntry?.showTranslated && transEntry.text) return transEntry.text;
+    return win.mode === 'transcript' ? vid.transcript : vid.summary;
+  };
+
+  const buildTtsSentencePlan = (id: string, text: string, skipSilOverride?: boolean) => {
+    const isTx = openWindowsRef.current[id]?.mode === 'transcript';
+    const skipSil = skipSilOverride !== undefined ? skipSilOverride : skipSilenceRef.current[id] !== false;
+    const clean = cleanTextForSpeech(text, { skipSilence: skipSil });
+    let fullBase = clean;
+    let cues: TranscriptCue[] = [];
+    if (isTx && clean) {
+      const parsed = parseTranscriptCues(text, { skipSilence: skipSil });
+      cues = parsed.cues;
+      if (parsed.fullSpokenText) fullBase = parsed.fullSpokenText;
+    }
+    const sentences = splitTextIntoTtsSentences(fullBase);
+    const sentenceOffsets: number[] = [];
+    let cursor = 0;
+    for (const s of sentences) {
+      const idx = fullBase.indexOf(s, cursor);
+      if (idx >= 0) {
+        sentenceOffsets.push(idx);
+        cursor = idx + s.length;
+      } else {
+        sentenceOffsets.push(cursor);
+        cursor += s.length;
+      }
+    }
+    return { isTx, clean, fullBase, sentences, sentenceOffsets, cues };
+  };
+
+  const findSentenceIndexForCharOffset = (offsets: number[], absChar: number): number => {
+    if (!offsets.length) return 0;
+    let found = 0;
+    for (let i = 0; i < offsets.length; i++) {
+      if (offsets[i] <= absChar) found = i;
+      else break;
+    }
+    return found;
+  };
+
+  const stopTts = (id: string, options?: { skipGlobalSpeechCancel?: boolean }) => {
     ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
     clearTtsDelayTimer(id);
+    delete ttsPendingRestartRef.current[id];
+    delete ttsProgressStateRef.current[id];
+    ttsSentenceIndexRef.current[id] = 0;
     if (activeTtsVideoIdRef.current === id || activeTtsVideoIdRef.current === null) {
       clearActiveTtsInterval();
       detachUtteranceHandlers(activeUtteranceRef.current);
       activeUtteranceRef.current = null;
       activeTtsVideoIdRef.current = null;
     }
-    delete ttsProgressStateRef.current[id];
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (!options?.skipGlobalSpeechCancel && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {}
     }
     setTtsState((prev) => {
       const cur = prev[id] || { status: 'idle', rate: 1.0 };
-      return { ...prev, [id]: { ...cur, status: 'idle' } };
+      const nextRate = cur.rate ?? 1.0;
+      ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...cur, status: 'idle', rate: nextRate } };
+      return { ...prev, [id]: { ...cur, status: 'idle', rate: nextRate } };
     });
     setActiveTtsLine((prev) => ({ ...prev, [id]: null }));
     setActiveTtsTs((prev) => ({ ...prev, [id]: null }));
   };
 
-  const stopOtherSimulatorTts = (exceptId: string) => {
-    const idsToStop = new Set<string>();
-    if (activeTtsVideoIdRef.current && activeTtsVideoIdRef.current !== exceptId) {
-      idsToStop.add(activeTtsVideoIdRef.current);
+  const enforceExclusiveAudioStart = (
+    starterId: string,
+    kind: 'tts' | 'podcast',
+    options?: { skipGlobalSpeechCancel?: boolean }
+  ) => {
+    const allIds = new Set<string>([
+      ...Object.keys(openWindowsRef.current),
+      ...Object.keys(ttsStateRef.current),
+      ...Object.keys(ttsDelayTimerRef.current),
+      ...Object.keys(podcastStatusRef.current),
+      ...Object.keys(podcastFallbackTimerRef.current)
+    ]);
+    if (activeTtsVideoIdRef.current) allIds.add(activeTtsVideoIdRef.current);
+    if (activePodcastVideoIdRef.current) allIds.add(activePodcastVideoIdRef.current);
+
+    const windows = Array.from(allIds).map((wid) => ({
+      id: wid,
+      hasActiveTts: Boolean(
+        (ttsStateRef.current[wid]?.status && ttsStateRef.current[wid].status !== 'idle') ||
+          ttsDelayTimerRef.current[wid] ||
+          ttsPendingRestartRef.current[wid] ||
+          activeTtsVideoIdRef.current === wid
+      ),
+      hasActivePodcast: Boolean(
+        (podcastStatusRef.current[wid] && podcastStatusRef.current[wid] !== 'idle') ||
+          podcastFallbackTimerRef.current[wid] ||
+          activePodcastVideoIdRef.current === wid
+      )
+    }));
+
+    const plan = resolveExclusiveMediaStopTargets({ starterId, kind, windows });
+    const selfStopOpts = { skipGlobalSpeechCancel: Boolean(options?.skipGlobalSpeechCancel) };
+
+    if (kind === 'tts' && plan.stopSelfPodcast) {
+      stopPodcastPlayback(starterId, true, selfStopOpts);
     }
-    Object.entries(ttsStateRef.current).forEach(([vid, st]) => {
-      if (vid !== exceptId && st?.status !== 'idle') {
-        idsToStop.add(vid);
-      }
+    if (kind === 'podcast' && plan.stopSelfTts) {
+      stopTts(starterId, selfStopOpts);
+    }
+    plan.stopOtherTtsIds.forEach((otherId) => {
+      stopTts(otherId, { skipGlobalSpeechCancel: true });
     });
-    idsToStop.forEach((otherId) => {
-      stopTts(otherId);
+    plan.stopOtherPodcastIds.forEach((otherId) => {
+      stopPodcastPlayback(otherId, true, { skipGlobalSpeechCancel: true });
     });
   };
 
-  const startTtsPlayback = (id: string, text: string, rateOverride?: number) => {
+  const stopOtherSimulatorTts = (exceptId: string) => {
+    enforceExclusiveAudioStart(exceptId, 'tts', { skipGlobalSpeechCancel: true });
+  };
+
+  const cancelSimulatorSpeechKeepPaused = (
+    id: string,
+    startSentenceIndex: number,
+    elapsedBeforePauseMs?: number
+  ) => {
+    ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
+    clearTtsDelayTimer(id);
+    clearActiveTtsInterval();
+    if (activeTtsVideoIdRef.current === id) {
+      detachUtteranceHandlers(activeUtteranceRef.current);
+      activeUtteranceRef.current = null;
+      activeTtsVideoIdRef.current = null;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {}
+      }
+    }
+    ttsSentenceIndexRef.current[id] = startSentenceIndex;
+    ttsPendingRestartRef.current[id] = {
+      startSentenceIndex,
+      elapsedBeforePauseMs
+    };
+  };
+
+  const startTtsPlayback = (
+    id: string,
+    text: string,
+    optionsOrRate?:
+      | number
+      | {
+          rateOverride?: number;
+          startSentenceIndex?: number;
+          voiceOverride?: string;
+          skipSilenceOverride?: boolean;
+          initialElapsedMs?: number;
+          suppressVoiceToast?: boolean;
+        }
+  ) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       showTtsToast('Speech Synthesis API is not supported in this browser.', id);
       announceLive('Speech Synthesis API is not supported in this browser.');
       return;
     }
 
-    stopOtherSimulatorTts(id);
-    stopTts(id);
+    const opts =
+      typeof optionsOrRate === 'number'
+        ? { rateOverride: optionsOrRate }
+        : optionsOrRate || {};
 
-    const rate = rateOverride ?? ttsStateRef.current[id]?.rate ?? 1.0;
-    const isTx = openWindowsRef.current[id]?.mode === 'transcript';
-    const clean = cleanTextForSpeech(text, { skipSilence: skipSilence[id] !== false });
-    if (!clean) return;
+    enforceExclusiveAudioStart(id, 'tts');
+    const prevRate = ttsStateRef.current[id]?.rate ?? 1.0;
+    const rate = opts.rateOverride ?? prevRate;
+    const desiredStartIdx = Math.max(0, Math.floor(opts.startSentenceIndex ?? 0));
 
-    let fullSpoken = clean;
-    let cues: TranscriptCue[] = [];
-    if (isTx) {
-      const parsed = parseTranscriptCues(text, { skipSilence: skipSilence[id] !== false });
-      cues = parsed.cues;
-      if (parsed.fullSpokenText) fullSpoken = parsed.fullSpokenText;
-      if (cues.length > 0) {
-        setActiveTtsLine((prev) => ({ ...prev, [id]: cues[0].lineIndex }));
-        setActiveTtsTs((prev) => ({ ...prev, [id]: cues[0].tsStr }));
+    ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
+    clearTtsDelayTimer(id);
+    delete ttsPendingRestartRef.current[id];
+    if (activeTtsVideoIdRef.current === id || activeTtsVideoIdRef.current === null) {
+      clearActiveTtsInterval();
+      detachUtteranceHandlers(activeUtteranceRef.current);
+      activeUtteranceRef.current = null;
+      activeTtsVideoIdRef.current = null;
+    }
+    try {
+      window.speechSynthesis.cancel();
+    } catch {}
+
+    const resolvedSource = resolveSimulatorTtsText(id, text);
+    const plan = buildTtsSentencePlan(id, resolvedSource, opts.skipSilenceOverride);
+    if (!plan.clean) {
+      stopTts(id, { skipGlobalSpeechCancel: true });
+      return;
+    }
+
+    const validated = validateSentencePlaybackInput(plan.sentences, desiredStartIdx);
+    const startIdx = validated.valid ? validated.startIndex : 0;
+    const fullSpoken = validated.valid && validated.remainingText ? validated.remainingText : plan.fullBase;
+    const charOffset = plan.sentenceOffsets[startIdx] ?? 0;
+    ttsSentenceIndexRef.current[id] = startIdx;
+
+    if (plan.isTx && plan.cues.length > 0) {
+      const initCue = findActiveCueByCharIndex(plan.cues, charOffset) || plan.cues[0];
+      if (initCue) {
+        setActiveTtsLine((prev) => ({ ...prev, [id]: initCue.lineIndex }));
+        setActiveTtsTs((prev) => ({ ...prev, [id]: initCue.tsStr }));
       }
     } else {
       setActiveTtsLine((prev) => ({ ...prev, [id]: null }));
@@ -2559,21 +2774,21 @@ export default function App() {
 
     const utt = new SpeechSynthesisUtterance(fullSpoken);
     utt.rate = rate;
-    utt.volume = ttsVolume[id] ?? 1.0;
-    utt.pitch = ttsPitch[id] ?? 1.0;
+    utt.volume = ttsVolumeRef.current[id] ?? 1.0;
+    utt.pitch = ttsPitchRef.current[id] ?? 1.0;
 
-    const chosenVoiceId = selectedVoice[id] || defaultTtsVoice || 'ai:Kore';
+    const chosenVoiceId = opts.voiceOverride ?? selectedVoiceRef.current[id] ?? defaultTtsVoiceRef.current ?? 'ai:Kore';
     const customProfile = chosenVoiceId.startsWith('design:')
-      ? customVoiceProfiles.find((vp) => vp.id === chosenVoiceId)
+      ? customVoiceProfilesRef.current.find((vp) => vp.id === chosenVoiceId)
       : undefined;
-    if (chosenVoiceId.startsWith('ai:') || customProfile) {
+    if (!opts.suppressVoiceToast && (chosenVoiceId.startsWith('ai:') || customProfile)) {
       const label = customProfile
         ? `${customProfile.name} (${customProfile.baseVoiceName})`
         : chosenVoiceId.replace(/^ai:/, '');
-      showTtsToast(`Natural TTS (${selectedTtsModel} · ${label})`, id);
+      showTtsToast(`Natural TTS (${selectedTtsModelRef.current} · ${label})`, id);
     }
 
-    const rankedVoices = rankBrowserSpeechVoices(browserVoices);
+    const rankedVoices = rankBrowserSpeechVoices(browserVoicesRef.current);
     if (!chosenVoiceId.startsWith('ai:') && !chosenVoiceId.startsWith('design:') && rankedVoices.length > 0) {
       const found = rankedVoices.find((v) => v.voiceURI === chosenVoiceId) || rankedVoices[0];
       if (found) {
@@ -2596,34 +2811,52 @@ export default function App() {
         activeUtterance: activeUtteranceRef.current
       });
 
-    if (isTx && cues.length > 0) {
-      utt.onboundary = (e) => {
-        if (!isSessionValid()) return;
-        const cue = findActiveCueByCharIndex(cues, e.charIndex);
+    utt.onboundary = (e) => {
+      if (!isSessionValid()) return;
+      const absChar = charOffset + (typeof e.charIndex === 'number' ? e.charIndex : 0);
+      ttsSentenceIndexRef.current[id] = findSentenceIndexForCharOffset(plan.sentenceOffsets, absChar);
+      if (plan.isTx && plan.cues.length > 0) {
+        const cue = findActiveCueByCharIndex(plan.cues, absChar);
         if (cue) {
           setActiveTtsLine((prev) => ({ ...prev, [id]: cue.lineIndex }));
           setActiveTtsTs((prev) => ({ ...prev, [id]: cue.tsStr }));
         }
-      };
+      }
+    };
 
-      const totalChars = cues[cues.length - 1].charEnd || fullSpoken.length;
-      const estMs = Math.max(1000, (totalChars / 14) * (1000 / rate));
-      ttsProgressStateRef.current[id] = {
-        cues,
-        totalChars,
-        estMs,
-        elapsedBeforePauseMs: 0,
-        segmentStartedAt: Date.now()
-      };
+    const totalChars =
+      plan.cues.length > 0
+        ? plan.cues[plan.cues.length - 1].charEnd || plan.fullBase.length
+        : Math.max(1, plan.fullBase.length);
+    const estMs = Math.max(1000, (totalChars / 14) * (1000 / Math.max(0.5, rate)));
+    const initialElapsed =
+      typeof opts.initialElapsedMs === 'number' && Number.isFinite(opts.initialElapsedMs)
+        ? Math.max(0, Math.min(estMs, opts.initialElapsedMs))
+        : totalChars > 0 && charOffset > 0
+          ? (charOffset / totalChars) * estMs
+          : 0;
+
+    ttsProgressStateRef.current[id] = {
+      cues: plan.cues,
+      totalChars,
+      estMs,
+      elapsedBeforePauseMs: initialElapsed,
+      segmentStartedAt: Date.now(),
+      rate,
+      charOffset,
+      fullSpokenLength: plan.fullBase.length,
+      sentenceOffsets: plan.sentenceOffsets
+    };
+    if (plan.isTx && plan.cues.length > 0) {
       startTtsProgressInterval(id, sessionId);
-    } else {
-      delete ttsProgressStateRef.current[id];
     }
 
     const cleanupUtterance = (ev?: unknown, isErr = false) => {
       if (!isSessionValid()) return;
       clearActiveTtsInterval();
       delete ttsProgressStateRef.current[id];
+      delete ttsPendingRestartRef.current[id];
+      ttsSentenceIndexRef.current[id] = 0;
       detachUtteranceHandlers(utt);
       if (activeUtteranceRef.current === utt) {
         activeUtteranceRef.current = null;
@@ -2638,10 +2871,8 @@ export default function App() {
           announceLive(errInfo.message);
         }
       }
-      setTtsState((prev) => {
-        const cur = prev[id] || { status: 'idle', rate };
-        return { ...prev, [id]: { ...cur, status: 'idle' } };
-      });
+      ttsStateRef.current = { ...ttsStateRef.current, [id]: { status: 'idle', rate } };
+      setTtsState((prev) => ({ ...prev, [id]: { status: 'idle', rate } }));
       setActiveTtsLine((prev) => ({ ...prev, [id]: null }));
       setActiveTtsTs((prev) => ({ ...prev, [id]: null }));
     };
@@ -2651,12 +2882,61 @@ export default function App() {
 
     activeUtteranceRef.current = utt;
     activeTtsVideoIdRef.current = id;
+    ttsStateRef.current = { ...ttsStateRef.current, [id]: { status: 'playing', rate } };
     setTtsState((prev) => ({ ...prev, [id]: { status: 'playing', rate } }));
     try {
       window.speechSynthesis.speak(utt);
     } catch (err) {
       cleanupUtterance(err, true);
     }
+  };
+
+  const scheduleTtsRestart = (
+    id: string,
+    text: string,
+    options?: {
+      rate?: number;
+      startSentenceIndex?: number;
+      voiceOverride?: string;
+      skipSilenceOverride?: boolean;
+      initialElapsedMs?: number;
+      delayMs?: number;
+      suppressVoiceToast?: boolean;
+    }
+  ) => {
+    const rate = options?.rate ?? ttsStateRef.current[id]?.rate ?? 1.0;
+    const nextIdx = Math.max(0, Math.floor(options?.startSentenceIndex ?? ttsSentenceIndexRef.current[id] ?? 0));
+    ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
+    clearTtsDelayTimer(id);
+    delete ttsPendingRestartRef.current[id];
+    ttsSentenceIndexRef.current[id] = nextIdx;
+    if (activeTtsVideoIdRef.current === id) {
+      clearActiveTtsInterval();
+      detachUtteranceHandlers(activeUtteranceRef.current);
+      activeUtteranceRef.current = null;
+      activeTtsVideoIdRef.current = null;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {}
+      }
+    }
+    ttsStateRef.current = { ...ttsStateRef.current, [id]: { status: 'playing', rate } };
+    setTtsState((prev) => ({ ...prev, [id]: { status: 'playing', rate } }));
+    const pendingSeq = ttsRunSeqRef.current[id] || 0;
+    ttsDelayTimerRef.current[id] = setTimeout(() => {
+      delete ttsDelayTimerRef.current[id];
+      if ((ttsRunSeqRef.current[id] || 0) !== pendingSeq) return;
+      if (!openWindowsRef.current[id]) return;
+      startTtsPlayback(id, resolveSimulatorTtsText(id, text), {
+        rateOverride: rate,
+        startSentenceIndex: nextIdx,
+        voiceOverride: options?.voiceOverride,
+        skipSilenceOverride: options?.skipSilenceOverride,
+        initialElapsedMs: options?.initialElapsedMs,
+        suppressVoiceToast: options?.suppressVoiceToast
+      });
+    }, options?.delayMs ?? 40);
   };
 
   const toggleTts = (id: string, text: string) => {
@@ -2668,21 +2948,45 @@ export default function App() {
     }
 
     if (current.status === 'playing') {
+      const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
       const prog = ttsProgressStateRef.current[id];
       if (prog && prog.segmentStartedAt > 0) {
         prog.elapsedBeforePauseMs += Math.max(0, Date.now() - prog.segmentStartedAt);
         prog.segmentStartedAt = 0;
       }
       clearActiveTtsInterval();
-      try {
-        window.speechSynthesis.pause();
-      } catch {
-        showTtsToast('Unable to pause browser speech playback.', id);
-        stopTts(id);
+      if (hasPendingDelay) {
+        cancelSimulatorSpeechKeepPaused(
+          id,
+          ttsSentenceIndexRef.current[id] ?? 0,
+          prog?.elapsedBeforePauseMs
+        );
+      } else {
+        try {
+          window.speechSynthesis.pause();
+        } catch {
+          showTtsToast('Unable to pause browser speech playback.', id);
+          stopTts(id);
+          return;
+        }
+      }
+      ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, status: 'paused' } };
+      setTtsState((prev) => ({ ...prev, [id]: { ...current, status: 'paused' } }));
+      showTtsToast('Paused', id);
+    } else if (current.status === 'paused') {
+      const pendingRestart = ttsPendingRestartRef.current[id];
+      if (pendingRestart) {
+        delete ttsPendingRestartRef.current[id];
+        startTtsPlayback(id, resolveSimulatorTtsText(id, text), {
+          rateOverride: current.rate,
+          startSentenceIndex: pendingRestart.startSentenceIndex,
+          initialElapsedMs: pendingRestart.elapsedBeforePauseMs,
+          suppressVoiceToast: true
+        });
+        showTtsToast('Playing', id);
         return;
       }
-      setTtsState((prev) => ({ ...prev, [id]: { ...current, status: 'paused' } }));
-    } else if (current.status === 'paused') {
+      enforceExclusiveAudioStart(id, 'tts', { skipGlobalSpeechCancel: true });
       try {
         window.speechSynthesis.resume();
       } catch {
@@ -2693,18 +2997,72 @@ export default function App() {
       const activeSessionId = ttsRunSeqRef.current[id] || 0;
       if (activeSessionId > 0 && ttsProgressStateRef.current[id]?.cues?.length) {
         startTtsProgressInterval(id, activeSessionId);
+      } else if (ttsProgressStateRef.current[id]) {
+        ttsProgressStateRef.current[id].segmentStartedAt = Date.now();
       }
+      ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, status: 'playing' } };
       setTtsState((prev) => ({ ...prev, [id]: { ...current, status: 'playing' } }));
+      showTtsToast('Playing', id);
     } else {
-      startTtsPlayback(id, text);
+      const resolved = resolveSimulatorTtsText(id, text);
+      if (!resolved) return;
+      startTtsPlayback(id, resolved);
+      if (ttsStateRef.current[id]?.status === 'playing') {
+        showTtsToast('Playing', id);
+      }
     }
   };
 
-  const setTtsRate = (id: string, rate: number) => {
+  const setTtsRate = (id: string, rawRate: number, explicitText?: string) => {
+    const rate =
+      typeof rawRate === 'number' && Number.isFinite(rawRate)
+        ? Math.max(0.5, Math.min(2.0, Math.round(rawRate * 100) / 100))
+        : 1.0;
     const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
+    const prevRate = current.rate ?? 1.0;
+    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
+    const isPlayingOrPending = current.status === 'playing' || hasPendingDelay;
+
+    let recalcElapsed: number | undefined;
+    const prog = ttsProgressStateRef.current[id];
+    if (prog) {
+      const recalc = recalculateTtsProgressOnRateChange({
+        totalChars: prog.totalChars || 1,
+        previousRate: prog.rate || prevRate,
+        nextRate: rate,
+        elapsedBeforePauseMs: prog.elapsedBeforePauseMs || 0,
+        segmentStartedAt: prog.segmentStartedAt || 0,
+        nowMs: Date.now(),
+        isPlaying: isPlayingOrPending && prog.segmentStartedAt > 0
+      });
+      prog.estMs = recalc.estMs;
+      prog.elapsedBeforePauseMs = recalc.elapsedBeforePauseMs;
+      prog.segmentStartedAt = recalc.segmentStartedAt;
+      prog.rate = rate;
+      recalcElapsed = recalc.elapsedBeforePauseMs;
+    }
+
+    ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, rate } };
     setTtsState((prev) => ({ ...prev, [id]: { ...current, rate } }));
-    if (activeTtsVideoIdRef.current === id && activeUtteranceRef.current) {
+
+    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
       activeUtteranceRef.current.rate = rate;
+    }
+
+    if (isPlayingOrPending) {
+      scheduleTtsRestart(id, resolveSimulatorTtsText(id, explicitText), {
+        rate,
+        startSentenceIndex: ttsSentenceIndexRef.current[id] ?? 0,
+        initialElapsedMs: recalcElapsed,
+        suppressVoiceToast: true,
+        delayMs: 40
+      });
+    } else if (current.status === 'paused') {
+      cancelSimulatorSpeechKeepPaused(
+        id,
+        ttsSentenceIndexRef.current[id] ?? 0,
+        recalcElapsed ?? ttsPendingRestartRef.current[id]?.elapsedBeforePauseMs
+      );
     }
   };
 
@@ -2714,53 +3072,108 @@ export default function App() {
     const curIdx = rates.findIndex((r) => Math.abs(r - current.rate) < 0.05);
     const nextIdx = curIdx === -1 ? 2 : (curIdx + 1) % rates.length;
     const nextRate = rates[nextIdx];
-    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
+    setTtsRate(id, nextRate, text);
+    showTtsToast(`Speed: ${nextRate}x`, id);
+  };
 
-    if (current.status === 'playing' || hasPendingDelay) {
-      stopTts(id);
-      setTtsState((prev) => ({ ...prev, [id]: { status: 'idle', rate: nextRate } }));
-      const pendingSeq = ttsRunSeqRef.current[id] || 0;
-      ttsDelayTimerRef.current[id] = setTimeout(() => {
-        delete ttsDelayTimerRef.current[id];
-        if ((ttsRunSeqRef.current[id] || 0) !== pendingSeq) return;
-        if (!openWindowsRef.current[id]) return;
-        startTtsPlayback(id, text, nextRate);
-      }, 50);
-    } else {
-      setTtsState((prev) => ({ ...prev, [id]: { ...current, rate: nextRate } }));
+  const stepTtsSentence = (id: string, text: string, delta: number) => {
+    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
+    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
+    const isPlayingOrPending = current.status === 'playing' || hasPendingDelay;
+    const resolvedText = resolveSimulatorTtsText(id, text);
+    if (!isPlayingOrPending && current.status !== 'paused') {
+      if (!resolvedText) return;
+      startTtsPlayback(id, resolvedText, { startSentenceIndex: 0 });
+      if (ttsStateRef.current[id]?.status === 'playing') {
+        showTtsToast('Starting speech', id);
+      }
+      return;
     }
+
+    const plan = buildTtsSentencePlan(id, resolvedText);
+    if (!plan.clean || plan.sentences.length === 0) return;
+
+    const curSentenceIdx = ttsSentenceIndexRef.current[id] ?? 0;
+    const stepped = computeSteppedTtsSentenceIndex({
+      sentenceCount: plan.sentences.length,
+      currentIndex: curSentenceIdx,
+      delta
+    });
+    const nextIdx = stepped.targetIndex;
+    ttsSentenceIndexRef.current[id] = nextIdx;
+    const nextCharOffset = plan.sentenceOffsets[nextIdx] ?? 0;
+
+    const totalChars =
+      plan.cues.length > 0
+        ? plan.cues[plan.cues.length - 1].charEnd || plan.fullBase.length
+        : Math.max(1, plan.fullBase.length);
+    const estMs = Math.max(1000, (totalChars / 14) * (1000 / Math.max(0.5, current.rate || 1.0)));
+    const nextElapsed = totalChars > 0 ? (nextCharOffset / totalChars) * estMs : 0;
+
+    if (plan.isTx && plan.cues.length > 0) {
+      const cue = findActiveCueByCharIndex(plan.cues, nextCharOffset) || plan.cues[0];
+      if (cue) {
+        setActiveTtsLine((prev) => ({ ...prev, [id]: cue.lineIndex }));
+        setActiveTtsTs((prev) => ({ ...prev, [id]: cue.tsStr }));
+      }
+    }
+
+    if (ttsProgressStateRef.current[id]) {
+      ttsProgressStateRef.current[id].charOffset = nextCharOffset;
+      ttsProgressStateRef.current[id].elapsedBeforePauseMs = nextElapsed;
+    }
+
+    const label = delta < 0 ? 'Rewound' : 'Skipped';
+    if (current.status === 'paused' && !hasPendingDelay) {
+      cancelSimulatorSpeechKeepPaused(id, nextIdx, nextElapsed);
+      showTtsToast(`${label} (${nextIdx + 1}/${plan.sentences.length})`, id);
+      return;
+    }
+
+    scheduleTtsRestart(id, resolvedText, {
+      rate: current.rate,
+      startSentenceIndex: nextIdx,
+      initialElapsedMs: nextElapsed,
+      suppressVoiceToast: true,
+      delayMs: 40
+    });
+    showTtsToast(`${label} (${nextIdx + 1}/${plan.sentences.length})`, id);
   };
 
   const rewindTts = (id: string, text: string) => {
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    if (current.status === 'idle' && !ttsDelayTimerRef.current[id]) {
-      startTtsPlayback(id, text);
-      showTtsToast('Starting speech', id);
-      return;
-    }
-    stopTts(id);
-    const pendingSeq = ttsRunSeqRef.current[id] || 0;
-    ttsDelayTimerRef.current[id] = setTimeout(() => {
-      delete ttsDelayTimerRef.current[id];
-      if ((ttsRunSeqRef.current[id] || 0) !== pendingSeq) return;
-      if (!openWindowsRef.current[id]) return;
-      startTtsPlayback(id, text);
-      showTtsToast('Rewound to start', id);
-    }, 40);
+    stepTtsSentence(id, text, -1);
   };
 
   const skipTts = (id: string, text: string) => {
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    if (current.status === 'idle') {
-      startTtsPlayback(id, text);
-      showTtsToast('Starting speech', id);
-      return;
+    stepTtsSentence(id, text, 1);
+  };
+
+  const applyTtsVolume = (id: string, rawVal: number) => {
+    const val = typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.max(0, Math.min(1, rawVal)) : 1.0;
+    ttsVolumeRef.current = { ...ttsVolumeRef.current, [id]: val };
+    setTtsVolume((prev) => ({ ...prev, [id]: val }));
+    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
+      activeUtteranceRef.current.volume = val;
     }
-    showTtsToast('Skipped forward 5s', id);
+  };
+
+  const applyTtsPitch = (id: string, rawVal: number) => {
+    const clamped =
+      typeof rawVal === 'number' && Number.isFinite(rawVal)
+        ? Math.max(0.5, Math.min(2.0, Math.round(rawVal * 100) / 100))
+        : 1.0;
+    ttsPitchRef.current = { ...ttsPitchRef.current, [id]: clamped };
+    setTtsPitch((prev) => ({ ...prev, [id]: clamped }));
+    try {
+      localStorage.setItem('lastTtsPitch', String(clamped));
+    } catch {}
+    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
+      activeUtteranceRef.current.pitch = clamped;
+    }
   };
 
   const handleToggleVoiceInput = (videoId: string) => {
-    if (isRecordingVoice[videoId] || voiceRecRef.current[videoId]) {
+    if (voiceRecRef.current[videoId]) {
       stopVoiceRecognition(videoId);
       return;
     }
@@ -2795,12 +3208,34 @@ export default function App() {
         voiceRecRef.current[videoId] === rec &&
         Boolean(openWindowsRef.current[videoId]);
 
+      const finalizeSession = () => {
+        voiceRunSeqRef.current[videoId] = (voiceRunSeqRef.current[videoId] || 0) + 1;
+        try {
+          rec.onresult = null;
+          rec.onerror = null;
+          rec.onend = null;
+        } catch {}
+        if (voiceRecRef.current[videoId] === rec) {
+          delete voiceRecRef.current[videoId];
+        }
+        setIsRecordingVoice((prev) => ({ ...prev, [videoId]: false }));
+      };
+
+      let resultHandled = false;
       rec.onresult = (evt: any) => {
         if (!isSessionCurrent()) return;
-        const text = evt?.results?.[0]?.[0]?.transcript?.trim();
-        if (text) {
+        if (rec.continuous !== true && resultHandled) return;
+        const resLife = resolveVoiceResultLifecycle({
+          continuous: rec.continuous,
+          transcript: evt?.results?.[0]?.[0]?.transcript
+        });
+        if (resLife.shouldFinalizeListening) {
+          resultHandled = true;
+          finalizeSession();
+        }
+        if (resLife.hasTranscript) {
           setComposerText((prev) => {
-            const next = (prev[videoId] ? prev[videoId] + ' ' : '') + text;
+            const next = (prev[videoId] ? prev[videoId] + ' ' : '') + resLife.transcript;
             try {
               localStorage.setItem('yt_summariser_draft_' + videoId, next);
             } catch {}
@@ -2822,8 +3257,7 @@ export default function App() {
       };
       rec.onend = () => {
         if (!isSessionCurrent()) return;
-        delete voiceRecRef.current[videoId];
-        setIsRecordingVoice((prev) => ({ ...prev, [videoId]: false }));
+        finalizeSession();
       };
       rec.start();
     } catch (err) {
@@ -3131,17 +3565,27 @@ export default function App() {
     return buildDefaultPodcastHosts(count, podcastHostsMap[videoId]);
   };
 
-  const stopPodcastPlayback = (videoId: string, resetTurn = true) => {
+  const stopPodcastPlayback = (
+    videoId: string,
+    resetTurn = true,
+    options?: { skipGlobalSpeechCancel?: boolean }
+  ) => {
     podcastRunSeqRef.current[videoId] = (podcastRunSeqRef.current[videoId] || 0) + 1;
     if (podcastFallbackTimerRef.current[videoId]) {
       clearTimeout(podcastFallbackTimerRef.current[videoId]);
       delete podcastFallbackTimerRef.current[videoId];
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (activePodcastVideoIdRef.current === videoId || activePodcastVideoIdRef.current === null) {
+      detachUtteranceHandlers(activePodcastUtteranceRef.current);
+      activePodcastUtteranceRef.current = null;
+      activePodcastVideoIdRef.current = null;
+    }
+    if (!options?.skipGlobalSpeechCancel && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {}
     }
+    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'idle' };
     setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'idle' }));
     if (resetTurn) {
       setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: 0 }));
@@ -3154,27 +3598,41 @@ export default function App() {
       clearTimeout(podcastFallbackTimerRef.current[videoId]);
       delete podcastFallbackTimerRef.current[videoId];
     }
+    if (activePodcastVideoIdRef.current === videoId || activePodcastVideoIdRef.current === null) {
+      detachUtteranceHandlers(activePodcastUtteranceRef.current);
+      activePodcastUtteranceRef.current = null;
+      activePodcastVideoIdRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {}
     }
+    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'paused' };
     setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'paused' }));
   };
 
   const playPodcastTurns = (videoId: string, initialEpisode: PodcastEpisode, startIdx = 0) => {
     const liveEpInit = podcastEpisodesRef.current[videoId] || initialEpisode;
     if (!liveEpInit || !liveEpInit.turns.length) return;
+    enforceExclusiveAudioStart(videoId, 'podcast');
     stopPodcastPlayback(videoId, false);
     const runSeq = (podcastRunSeqRef.current[videoId] || 0) + 1;
     podcastRunSeqRef.current[videoId] = runSeq;
     const boundedStart = Math.max(0, Math.min(startIdx, liveEpInit.turns.length - 1));
+    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'playing' };
     setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'playing' }));
 
     const speakIdx = (idx: number) => {
-      if (podcastRunSeqRef.current[videoId] !== runSeq) return;
+      if (podcastRunSeqRef.current[videoId] !== runSeq || !openWindowsRef.current[videoId]) return;
       const episode = podcastEpisodesRef.current[videoId] || initialEpisode;
       if (!episode || idx >= episode.turns.length) {
+        if (activePodcastVideoIdRef.current === videoId) {
+          detachUtteranceHandlers(activePodcastUtteranceRef.current);
+          activePodcastUtteranceRef.current = null;
+          activePodcastVideoIdRef.current = null;
+        }
+        podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'idle' };
         setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'idle' }));
         setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: 0 }));
         showTtsToast('Podcast episode finished', videoId);
@@ -3188,14 +3646,22 @@ export default function App() {
       const rate = podcastRateRef.current[videoId] ?? podcastRate[videoId] ?? 1.0;
 
       let advanced = false;
+      let turnUtt: SpeechSynthesisUtterance | null = null;
       const advanceNext = () => {
         if (advanced) return;
         advanced = true;
+        if (turnUtt) {
+          detachUtteranceHandlers(turnUtt);
+          if (activePodcastUtteranceRef.current === turnUtt) {
+            activePodcastUtteranceRef.current = null;
+            activePodcastVideoIdRef.current = null;
+          }
+        }
         if (podcastFallbackTimerRef.current[videoId]) {
           clearTimeout(podcastFallbackTimerRef.current[videoId]);
           delete podcastFallbackTimerRef.current[videoId];
         }
-        if (podcastRunSeqRef.current[videoId] === runSeq) {
+        if (podcastRunSeqRef.current[videoId] === runSeq && openWindowsRef.current[videoId]) {
           speakIdx(idx + 1);
         }
       };
@@ -3207,18 +3673,33 @@ export default function App() {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window && cleaned) {
         try {
           const utt = new SpeechSynthesisUtterance(cleaned);
+          turnUtt = utt;
           utt.rate = rate;
           utt.pitch = turn.pitch || host?.pitch || 1.0;
-          if (browserVoices.length > 0) {
+          if (browserVoicesRef.current.length > 0) {
             const voiceSlot = Math.max(0, episode.hosts.indexOf(host));
-            const picked = browserVoices[voiceSlot % browserVoices.length];
-            if (picked) utt.voice = picked;
+            const picked = browserVoicesRef.current[voiceSlot % browserVoicesRef.current.length];
+            if (picked) {
+              try {
+                utt.voice = picked;
+              } catch {}
+            }
           }
           utt.onend = () => {
+            if (podcastRunSeqRef.current[videoId] !== runSeq) return;
             if (Date.now() - turnStartedAt < 250) return;
             advanceNext();
           };
-          utt.onerror = () => {};
+          utt.onerror = () => {
+            if (podcastRunSeqRef.current[videoId] !== runSeq) return;
+            detachUtteranceHandlers(utt);
+            if (activePodcastUtteranceRef.current === utt) {
+              activePodcastUtteranceRef.current = null;
+              activePodcastVideoIdRef.current = null;
+            }
+          };
+          activePodcastUtteranceRef.current = utt;
+          activePodcastVideoIdRef.current = videoId;
           window.speechSynthesis.speak(utt);
         } catch {}
       }
@@ -3381,7 +3862,7 @@ export default function App() {
   };
 
   const handleTogglePodcastVoiceQuestion = (video: MockVideo) => {
-    if (podcastListeningVoice[video.id] || podcastVoiceRecRef.current[video.id]) {
+    if (podcastVoiceRecRef.current[video.id]) {
       stopPodcastVoiceRecognition(video.id);
       return;
     }
@@ -3418,14 +3899,34 @@ export default function App() {
         podcastVoiceRecRef.current[video.id] === rec &&
         Boolean(openWindowsRef.current[video.id]);
 
+      const finalizePodVoiceSession = () => {
+        podcastVoiceRunSeqRef.current[video.id] = (podcastVoiceRunSeqRef.current[video.id] || 0) + 1;
+        try {
+          rec.onresult = null;
+          rec.onerror = null;
+          rec.onend = null;
+        } catch {}
+        if (podcastVoiceRecRef.current[video.id] === rec) {
+          delete podcastVoiceRecRef.current[video.id];
+        }
+        setPodcastListeningVoice((prev) => ({ ...prev, [video.id]: false }));
+      };
+
+      let resultHandled = false;
       rec.onresult = (evt: any) => {
         if (!isSessionCurrent()) return;
-        const spoken = evt?.results?.[0]?.[0]?.transcript?.trim();
-        delete podcastVoiceRecRef.current[video.id];
-        setPodcastListeningVoice((prev) => ({ ...prev, [video.id]: false }));
-        if (spoken) {
-          setPodcastQaDraft((prev) => ({ ...prev, [video.id]: spoken }));
-          handleSubmitPodcastInteraction(video, spoken, true);
+        if (rec.continuous !== true && resultHandled) return;
+        const resLife = resolveVoiceResultLifecycle({
+          continuous: rec.continuous,
+          transcript: evt?.results?.[0]?.[0]?.transcript
+        });
+        if (resLife.shouldFinalizeListening) {
+          resultHandled = true;
+          finalizePodVoiceSession();
+        }
+        if (resLife.hasTranscript) {
+          setPodcastQaDraft((prev) => ({ ...prev, [video.id]: resLife.transcript }));
+          handleSubmitPodcastInteraction(video, resLife.transcript, true);
         } else {
           showTtsToast('No speech detected. Please speak closer to the microphone and try again.', video.id);
         }
@@ -3441,8 +3942,7 @@ export default function App() {
       };
       rec.onend = () => {
         if (!isSessionCurrent()) return;
-        delete podcastVoiceRecRef.current[video.id];
-        setPodcastListeningVoice((prev) => ({ ...prev, [video.id]: false }));
+        finalizePodVoiceSession();
       };
       rec.start();
     } catch (err) {
@@ -3487,14 +3987,12 @@ export default function App() {
 
       const video = effectiveVideos.find((v) => v.id === activeVideoId);
       if (!video) return;
-      const contentText = activeWinState.mode === 'summary' ? video.summary : video.transcript;
+      const contentText = resolveSimulatorTtsText(activeVideoId);
 
       if (e.code === 'Space' || e.key === ' ' || e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         e.stopPropagation();
         toggleTts(activeVideoId, contentText);
-        const current = ttsState[activeVideoId] || { status: 'idle', rate: 1.0 };
-        showTtsToast(current.status === 'playing' ? 'Paused' : 'Playing', activeVideoId);
       } else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') {
         e.preventDefault();
         e.stopPropagation();
@@ -3506,18 +4004,16 @@ export default function App() {
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         e.stopPropagation();
-        const curVol = ttsVolume[activeVideoId] ?? 1.0;
+        const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
         const newVol = Math.min(1.0, Math.round((curVol + 0.1) * 10) / 10);
-        setTtsVolume((prev) => ({ ...prev, [activeVideoId]: newVol }));
-        if (activeUtteranceRef.current) activeUtteranceRef.current.volume = newVol;
+        applyTtsVolume(activeVideoId, newVol);
         showTtsToast(`Volume: ${Math.round(newVol * 100)}%`, activeVideoId);
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         e.stopPropagation();
-        const curVol = ttsVolume[activeVideoId] ?? 1.0;
+        const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
         const newVol = Math.max(0.0, Math.round((curVol - 0.1) * 10) / 10);
-        setTtsVolume((prev) => ({ ...prev, [activeVideoId]: newVol }));
-        if (activeUtteranceRef.current) activeUtteranceRef.current.volume = newVol;
+        applyTtsVolume(activeVideoId, newVol);
         showTtsToast(`Volume: ${Math.round(newVol * 100)}%`, activeVideoId);
       } else if (e.key === '[' || e.key === ']') {
         e.preventDefault();
@@ -3526,22 +4022,17 @@ export default function App() {
       } else if (e.key === '{' || e.key === '}') {
         e.preventDefault();
         e.stopPropagation();
-        const curPitch = ttsPitch[activeVideoId] ?? 1.0;
+        const curPitch = ttsPitchRef.current[activeVideoId] ?? 1.0;
         const delta = e.key === '}' ? 0.05 : -0.05;
         const nextPitch = Math.max(0.5, Math.min(2.0, Math.round((curPitch + delta) * 100) / 100));
-        setTtsPitch((prev) => ({ ...prev, [activeVideoId]: nextPitch }));
-        try {
-          localStorage.setItem('lastTtsPitch', String(nextPitch));
-        } catch {}
-        if (activeUtteranceRef.current) activeUtteranceRef.current.pitch = nextPitch;
+        applyTtsPitch(activeVideoId, nextPitch);
         showTtsToast(`Pitch: ${nextPitch.toFixed(2)}x`, activeVideoId);
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         e.stopPropagation();
-        const curVol = ttsVolume[activeVideoId] ?? 1.0;
+        const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
         const newVol = curVol > 0 ? 0 : 1.0;
-        setTtsVolume((prev) => ({ ...prev, [activeVideoId]: newVol }));
-        if (activeUtteranceRef.current) activeUtteranceRef.current.volume = newVol;
+        applyTtsVolume(activeVideoId, newVol);
         showTtsToast(newVol === 0 ? 'Muted' : 'Unmuted', activeVideoId);
       }
     };
@@ -4140,38 +4631,63 @@ export default function App() {
                   ttsModel={selectedTtsModel}
                   activeTtsLine={activeTtsLine[videoId] ?? null}
                   activeTtsTs={activeTtsTs[videoId] ?? null}
-                  onSelectVoice={(v) => setSelectedVoice((prev) => ({ ...prev, [videoId]: v }))}
+                  onSelectVoice={(v) => {
+                    selectedVoiceRef.current = { ...selectedVoiceRef.current, [videoId]: v };
+                    setSelectedVoice((prev) => ({ ...prev, [videoId]: v }));
+                    const curStatus = ttsStateRef.current[videoId]?.status || 'idle';
+                    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[videoId]);
+                    if (curStatus === 'playing' || hasPendingDelay) {
+                      scheduleTtsRestart(videoId, resolveSimulatorTtsText(videoId), {
+                        voiceOverride: v,
+                        startSentenceIndex: ttsSentenceIndexRef.current[videoId] ?? 0,
+                        delayMs: 40
+                      });
+                    } else if (curStatus === 'paused') {
+                      cancelSimulatorSpeechKeepPaused(
+                        videoId,
+                        ttsSentenceIndexRef.current[videoId] ?? 0,
+                        ttsPendingRestartRef.current[videoId]?.elapsedBeforePauseMs ??
+                          ttsProgressStateRef.current[videoId]?.elapsedBeforePauseMs
+                      );
+                    }
+                  }}
                   onToggleTts={(txt) => toggleTts(videoId, txt)}
                   onRewindTts={(txt) => rewindTts(videoId, txt)}
                   onSkipTts={(txt) => skipTts(videoId, txt)}
                   onStopTts={() => stopTts(videoId)}
                   onSetTtsRate={(r) => setTtsRate(videoId, r)}
                   onCycleTtsRate={(txt) => cycleTtsRate(videoId, txt)}
-                  onSetTtsVolume={(val) => {
-                    setTtsVolume((prev) => ({ ...prev, [videoId]: val }));
-                    if (activeUtteranceRef.current) activeUtteranceRef.current.volume = val;
-                  }}
-                  onSetTtsPitch={(val) => {
-                    const clamped = Math.max(0.5, Math.min(2.0, val));
-                    setTtsPitch((prev) => ({ ...prev, [videoId]: clamped }));
-                    try {
-                      localStorage.setItem('lastTtsPitch', String(clamped));
-                    } catch {}
-                    if (activeUtteranceRef.current) activeUtteranceRef.current.pitch = clamped;
-                  }}
+                  onSetTtsVolume={(val) => applyTtsVolume(videoId, val)}
+                  onSetTtsPitch={(val) => applyTtsPitch(videoId, val)}
                   onToggleSkipSilence={(txt) => {
-                    const next = !(skipSilence[videoId] !== false);
+                    const next = !(skipSilenceRef.current[videoId] !== false);
+                    skipSilenceRef.current = { ...skipSilenceRef.current, [videoId]: next };
                     setSkipSilence((prev) => ({ ...prev, [videoId]: next }));
                     showTtsToast(next ? 'Skip Silence: ON' : 'Skip Silence: OFF', videoId);
-                    if ((ttsStateRef.current[videoId]?.status || 'idle') === 'playing' || ttsDelayTimerRef.current[videoId]) {
-                      stopTts(videoId);
-                      const pendingSeq = ttsRunSeqRef.current[videoId] || 0;
-                      ttsDelayTimerRef.current[videoId] = setTimeout(() => {
-                        delete ttsDelayTimerRef.current[videoId];
-                        if ((ttsRunSeqRef.current[videoId] || 0) !== pendingSeq) return;
-                        if (!openWindowsRef.current[videoId]) return;
-                        startTtsPlayback(videoId, txt);
-                      }, 100);
+                    const curStatus = ttsStateRef.current[videoId]?.status || 'idle';
+                    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[videoId]);
+                    const resolved = resolveSimulatorTtsText(videoId, txt);
+                    const nextPlan = buildTtsSentencePlan(videoId, resolved, next);
+                    const maxIdx = Math.max(0, nextPlan.sentences.length - 1);
+                    const preservedIdx = Math.max(
+                      0,
+                      Math.min(maxIdx, ttsSentenceIndexRef.current[videoId] ?? 0)
+                    );
+                    ttsSentenceIndexRef.current[videoId] = preservedIdx;
+                    if (curStatus === 'playing' || hasPendingDelay) {
+                      scheduleTtsRestart(videoId, resolved, {
+                        skipSilenceOverride: next,
+                        startSentenceIndex: preservedIdx,
+                        suppressVoiceToast: true,
+                        delayMs: 40
+                      });
+                    } else if (curStatus === 'paused') {
+                      cancelSimulatorSpeechKeepPaused(
+                        videoId,
+                        preservedIdx,
+                        ttsPendingRestartRef.current[videoId]?.elapsedBeforePauseMs ??
+                          ttsProgressStateRef.current[videoId]?.elapsedBeforePauseMs
+                      );
                     }
                   }}
                   activeSeek={activeSeek[videoId] || null}

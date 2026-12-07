@@ -1683,6 +1683,298 @@ export async function runSimulatorUiTests() {
     assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 22 tests (${pageErrors.join('; ')})`);
     passed += 19;
 
+    // 23. Execution 3C-R1: Simulator Cross-Playback Exclusivity, TTS Lifecycle Parity & Non-Continuous Voice Capture
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: 'networkidle' });
+
+    // Install deterministic SpeechSynthesis & SpeechRecognition harnesses for Section 23
+    await page.evaluate(() => {
+      window.__s23Utterances = [];
+      window.__s23CancelCount = 0;
+      window.__s23PauseCount = 0;
+      window.__s23ResumeCount = 0;
+      window.__s23OrigUtteranceCtor = window.SpeechSynthesisUtterance;
+      window.SpeechSynthesisUtterance = class MockSimUtterance {
+        constructor(text = '') {
+          this.text = String(text);
+          this.rate = 1;
+          this.pitch = 1;
+          this.volume = 1;
+          this.voice = null;
+          this.onend = null;
+          this.onerror = null;
+          this.onboundary = null;
+        }
+      };
+      window.__s23OrigSpeechSynth = {
+        speak: window.speechSynthesis.speak.bind(window.speechSynthesis),
+        cancel: window.speechSynthesis.cancel.bind(window.speechSynthesis),
+        pause: window.speechSynthesis.pause.bind(window.speechSynthesis),
+        resume: window.speechSynthesis.resume.bind(window.speechSynthesis),
+        getVoices: window.speechSynthesis.getVoices.bind(window.speechSynthesis)
+      };
+      Object.defineProperty(window.speechSynthesis, 'getVoices', {
+        configurable: true,
+        value: () => [
+          { name: 'Google US English', lang: 'en-US', localService: false, voiceURI: 'Google US English' },
+          { name: 'Microsoft David Desktop', lang: 'en-US', localService: true, voiceURI: 'Microsoft David Desktop' }
+        ]
+      });
+      Object.defineProperty(window.speechSynthesis, 'speak', {
+        configurable: true,
+        value: (utt) => {
+          window.__s23Utterances.push(utt);
+        }
+      });
+      Object.defineProperty(window.speechSynthesis, 'cancel', {
+        configurable: true,
+        value: () => {
+          window.__s23CancelCount += 1;
+        }
+      });
+      Object.defineProperty(window.speechSynthesis, 'pause', {
+        configurable: true,
+        value: () => {
+          window.__s23PauseCount += 1;
+        }
+      });
+      Object.defineProperty(window.speechSynthesis, 'resume', {
+        configurable: true,
+        value: () => {
+          window.__s23ResumeCount += 1;
+        }
+      });
+      window.speechSynthesis.onvoiceschanged?.(new Event('voiceschanged'));
+    });
+
+    // Open winA (D_clickbait_chip) and winB (D_space_webb), then position them cleanly side-by-side at 1440x900
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win23A = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+    await win23A.waitFor({ state: 'visible' });
+
+    await win23A.locator('button[aria-label="Minimize window"]').click();
+    await page.locator('[data-card-video-id="D_space_webb"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win23B = page.locator('.yt-window-box[data-video-id="D_space_webb"]');
+    await win23B.waitFor({ state: 'visible' });
+
+    // Resize win23B to 600px wide and move it cleanly to the right side of the 1440px viewport
+    const box23B = await win23B.boundingBox();
+    const seB = await win23B.locator('[data-resize-dir="se"]').boundingBox();
+    if (box23B && seB) {
+      await page.mouse.move(seB.x + seB.width / 2, seB.y + seB.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box23B.x + 600, box23B.y + 560, { steps: 6 });
+      await page.mouse.up();
+    }
+    await win23B.locator('.yt-win-drag-grip').focus();
+    for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+ArrowRight');
+
+    await page.locator('.yt-dock-tab[data-dock-video-id="D_clickbait_chip"] button[title="Restore window"]').click();
+    await win23A.waitFor({ state: 'visible' });
+    const box23A = await win23A.boundingBox();
+    const seA = await win23A.locator('[data-resize-dir="se"]').boundingBox();
+    if (box23A && seA) {
+      await page.mouse.move(seA.x + seA.width / 2, seA.y + seA.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box23A.x + 600, box23A.y + 560, { steps: 6 });
+      await page.mouse.up();
+    }
+    await win23A.locator('.yt-win-drag-grip').focus();
+    for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+ArrowLeft');
+
+    // Generate & play Podcast on winB, then verify starting TTS on winA stops winB Podcast
+    await win23B.locator('button[data-mode="podcast"]').click();
+    await win23B.locator('.yt-podcast-generate-btn').click();
+    await win23B.locator('.yt-podcast-play-btn').waitFor({ state: 'visible' });
+    await win23B.locator('.yt-podcast-play-btn').click();
+    await win23B.locator('.yt-podcast-play-btn:has-text("Pause")').waitFor({ state: 'visible' });
+
+    const win23AToggleBtn = win23A.locator('.yt-tts-control-bar button').filter({ hasText: /Listen|Pause|Resume/ }).first();
+    await win23AToggleBtn.click();
+    await win23A.locator('.yt-tts-control-bar button:has-text("Pause")').waitFor({ state: 'visible' });
+    assert.ok(
+      ((await win23B.locator('.yt-podcast-play-btn').textContent()) || '').includes('Play Episode'),
+      'Sim Section 23: Starting TTS on winA stops active Podcast on winB'
+    );
+
+    // Starting Podcast on winB stops active TTS on winA
+    await win23B.locator('.yt-podcast-play-btn').click();
+    await win23B.locator('.yt-podcast-play-btn:has-text("Pause")').waitFor({ state: 'visible' });
+    assert.ok(
+      ((await win23AToggleBtn.textContent()) || '').includes('Listen'),
+      'Sim Section 23: Starting Podcast on winB stops active TTS on winA'
+    );
+
+    // Switch winA to Podcast mode -> Generate & Play -> stops winB Podcast
+    await win23A.locator('button[data-mode="podcast"]').click();
+    await win23A.locator('.yt-podcast-generate-btn').click();
+    await win23A.locator('.yt-podcast-play-btn').waitFor({ state: 'visible' });
+    await win23A.locator('.yt-podcast-play-btn').click();
+    await win23A.locator('.yt-podcast-play-btn:has-text("Pause")').waitFor({ state: 'visible' });
+    assert.ok(
+      ((await win23B.locator('.yt-podcast-play-btn').textContent()) || '').includes('Play Episode'),
+      'Sim Section 23: Starting Podcast on winA stops sibling Podcast on winB'
+    );
+
+    // Switch winA back to Summary -> Start TTS -> stops winA's own Podcast cleanly
+    await win23A.locator('button[data-mode="summary"]').click();
+    await win23AToggleBtn.click();
+    await win23A.locator('.yt-tts-control-bar button:has-text("Pause")').waitFor({ state: 'visible' });
+
+    // Skip forward 1 sentence on winA -> verify stepped utterance text differs from sentence 0
+    const initialSpokenText23 = await page.evaluate(() => window.__s23Utterances[window.__s23Utterances.length - 1]?.text || '');
+    await win23A.locator('.yt-tts-skip-btn').click();
+    await page.waitForTimeout(90);
+    const steppedSpokenText23 = await page.evaluate(() => window.__s23Utterances[window.__s23Utterances.length - 1]?.text || '');
+    assert.ok(
+      steppedSpokenText23.length > 0 && steppedSpokenText23.length < initialSpokenText23.length,
+      'Sim Section 23: Skip forward steps TTS onto later sentences rather than replaying from index 0'
+    );
+
+    // Pause winA -> while paused, change voice, toggle Skip Silence, and change rate -> stays paused without auto-play, then Resume applies updated settings & sentence offset
+    await win23AToggleBtn.click();
+    await win23A.locator('.yt-tts-control-bar button:has-text("Resume")').waitFor({ state: 'visible' });
+    const countWhilePausedBefore = await page.evaluate(() => window.__s23Utterances.length);
+
+    await win23A.locator('.yt-tts-voice-select').selectOption('Google US English');
+    await win23A.locator('.yt-tts-skip-silence-btn').click();
+    await win23A.locator('.yt-tts-rate-btn[data-rate="1.5"]').click();
+    await page.waitForTimeout(90);
+
+    const countWhilePausedAfter = await page.evaluate(() => window.__s23Utterances.length);
+    assert.equal(countWhilePausedAfter, countWhilePausedBefore, 'Sim Section 23: Changing voice/skipSilence/rate while paused does not auto-play');
+    assert.ok(
+      ((await win23AToggleBtn.textContent()) || '').includes('Resume'),
+      'Sim Section 23: TTS remains in paused state across voice, skipSilence, and rate edits'
+    );
+    assert.equal(
+      ((await win23A.locator('.yt-tts-speed-text').textContent()) || '').trim(),
+      '1.5x',
+      'Sim Section 23: Rate label updates cleanly while paused'
+    );
+
+    await win23AToggleBtn.click();
+    await win23A.locator('.yt-tts-control-bar button:has-text("Pause")').waitFor({ state: 'visible' });
+    const resumedUtt23 = await page.evaluate(() => {
+      const last = window.__s23Utterances[window.__s23Utterances.length - 1];
+      return { rate: last?.rate, voiceName: last?.voice?.name, textLen: (last?.text || '').length };
+    });
+    assert.equal(resumedUtt23.rate, 1.5, 'Sim Section 23: Resumed utterance uses updated 1.5x rate');
+    assert.equal(resumedUtt23.voiceName, 'Google US English', 'Sim Section 23: Resumed utterance uses selected browser voice');
+    assert.ok(resumedUtt23.textLen < initialSpokenText23.length, 'Sim Section 23: Resumed utterance preserves stepped sentence position');
+
+    // Rapid rate change during pending delay timer cancels obsolete restart & speaks once with final rate
+    const countBeforeRapid23 = await page.evaluate(() => window.__s23Utterances.length);
+    await win23A.evaluate((box) => {
+      box.querySelector('.yt-tts-rate-btn[data-rate="1.25"]')?.click();
+      box.querySelector('.yt-tts-rate-btn[data-rate="1.75"]')?.click();
+    });
+    await page.waitForTimeout(110);
+    const rapidResult23 = await page.evaluate((prevCount) => {
+      const added = window.__s23Utterances.slice(prevCount);
+      return { addedCount: added.length, lastRate: added[added.length - 1]?.rate };
+    }, countBeforeRapid23);
+    assert.equal(rapidResult23.addedCount, 1, 'Sim Section 23: Superseded delay timer is cancelled when rate changes again');
+    assert.equal(rapidResult23.lastRate, 1.75, 'Sim Section 23: Latest rate 1.75x takes effect cleanly');
+
+    // Focus idle winB and adjust volume/pitch + keyboard ArrowUp / } -> must NOT mutate winA's active utterance!
+    await win23B.locator('button[data-mode="summary"]').click();
+    await win23B.click({ position: { x: 24, y: 120 } });
+    const ownerVolBefore23 = await page.evaluate(() => window.__s23Utterances[window.__s23Utterances.length - 1]?.volume);
+    await win23B.locator('.yt-tts-volume-slider').fill('0.2');
+    await win23B.locator('.yt-tts-pitch-slider').fill('1.6');
+    await page.keyboard.press('}');
+    const ownerVolPitchAfter23 = await page.evaluate(() => {
+      const last = window.__s23Utterances[window.__s23Utterances.length - 1];
+      return { volume: last?.volume, pitch: last?.pitch };
+    });
+    assert.equal(ownerVolPitchAfter23.volume, ownerVolBefore23, 'Sim Section 23: Volume change on non-playing winB does not mutate winA active utterance');
+    assert.equal(ownerVolPitchAfter23.pitch, 1, 'Sim Section 23: Pitch change on non-playing winB does not mutate winA active utterance');
+
+    // Stop winA TTS
+    await win23A.locator('button[aria-label="Stop speech"]').click();
+    assert.ok(((await win23AToggleBtn.textContent()) || '').includes('Listen'));
+
+    // Non-continuous SpeechRecognition (continuous=false) without onend clearing composer + podcast mic state immediately onresult
+    await page.evaluate(() => {
+      window.__s23RecInstances = [];
+      window.__s23OrigSpeechRec = window.SpeechRecognition;
+      window.SpeechRecognition = class HangingEndSimRec {
+        constructor() {
+          this.continuous = false;
+          this.interimResults = false;
+          this.lang = '';
+          this.onresult = null;
+          this.onerror = null;
+          this.onend = null;
+          window.__s23RecInstances.push(this);
+        }
+        start() {}
+        abort() {
+          this.aborted = true;
+        }
+        stop() {
+          this.stopped = true;
+        }
+      };
+    });
+
+    await win23A.locator('.yt-composer-mic-btn').click();
+    await page.waitForFunction(() =>
+      document.querySelector('.yt-window-box[data-video-id="D_clickbait_chip"] .yt-composer-mic-btn')?.classList.contains('yt-mic-recording')
+    );
+    await page.evaluate(() => {
+      const rec = window.__s23RecInstances[0];
+      rec.onresult?.({ results: [[{ transcript: 'Non-continuous captured note' }]] });
+      // Fire duplicate late onresult WITHOUT ever firing onend
+      rec.onresult?.({ results: [[{ transcript: 'Duplicate ignored' }]] });
+    });
+    await page.waitForFunction(() =>
+      !document.querySelector('.yt-window-box[data-video-id="D_clickbait_chip"] .yt-composer-mic-btn')?.classList.contains('yt-mic-recording')
+    );
+    assert.equal(
+      await win23A.locator('.yt-composer-textarea').inputValue(),
+      'Non-continuous captured note',
+      'Sim Section 23: Non-continuous composer mic finalizes listening and blocks duplicate onresult even when onend never fires'
+    );
+
+    // Same for podcast mic without onend
+    await win23A.locator('button[data-mode="podcast"]').click();
+    await win23A.locator('.yt-podcast-mic-btn').click();
+    await page.waitForFunction(() =>
+      document.querySelector('.yt-window-box[data-video-id="D_clickbait_chip"] .yt-podcast-mic-btn')?.classList.contains('yt-mic-recording')
+    );
+    await page.evaluate(() => {
+      const podRec = window.__s23RecInstances[1];
+      podRec.onresult?.({ results: [[{ transcript: 'Instant podcast interruption' }]] });
+    });
+    await page.waitForFunction(() =>
+      !document.querySelector('.yt-window-box[data-video-id="D_clickbait_chip"] .yt-podcast-mic-btn')?.classList.contains('yt-mic-recording')
+    );
+    await win23A.locator('.yt-podcast-turn-user').waitFor({ state: 'visible' });
+
+    // Restore original SpeechSynthesis / SpeechRecognition
+    await page.evaluate(() => {
+      if (window.__s23OrigUtteranceCtor) {
+        window.SpeechSynthesisUtterance = window.__s23OrigUtteranceCtor;
+      }
+      if (window.__s23OrigSpeechSynth) {
+        for (const [k, fn] of Object.entries(window.__s23OrigSpeechSynth)) {
+          Object.defineProperty(window.speechSynthesis, k, { configurable: true, value: fn });
+        }
+      }
+      if (window.__s23OrigSpeechRec !== undefined) window.SpeechRecognition = window.__s23OrigSpeechRec;
+      else delete window.SpeechRecognition;
+    });
+
+    await win23A.locator('button[aria-label="Close window"]').click();
+    await win23B.locator('button[aria-label="Close window"]').click();
+    assert.equal(pageErrors.length, 0, `Zero runtime page errors after Section 23 tests (${pageErrors.join('; ')})`);
+    passed += 16;
+
     console.log(`✓ Suite 5 passed: ${passed} checks verified.`);
     return { passed, total: passed };
   } finally {
