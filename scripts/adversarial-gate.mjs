@@ -225,6 +225,150 @@ export function parseUnitSummary(check) {
   return 'passed';
 }
 
+export const E2E_SUMMARY_NUMERIC_FIELDS = [
+  'suitesTotal',
+  'suitesPassed',
+  'suitesFailed',
+  'suitesNotExecuted',
+  'totalPassed',
+  'totalFailed',
+  'totalSkipped',
+  'totalUnsupported',
+  'totalNotExecuted',
+  'totalChecks'
+];
+
+export function validateE2eStructuredSummary(summary) {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+    return {
+      valid: false,
+      invalidField: 'summary',
+      reason: 'Missing or non-object E2E_SUMMARY_JSON payload.'
+    };
+  }
+
+  for (const field of E2E_SUMMARY_NUMERIC_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(summary, field) || summary[field] === undefined || summary[field] === null) {
+      return {
+        valid: false,
+        invalidField: field,
+        reason: `E2E_SUMMARY_JSON missing required field "${field}".`
+      };
+    }
+    const val = summary[field];
+    if (typeof val !== 'number' || !Number.isFinite(val)) {
+      return {
+        valid: false,
+        invalidField: field,
+        reason: `E2E_SUMMARY_JSON field "${field}" must be a finite number (got ${typeof val}: ${String(val)}).`
+      };
+    }
+    if (!Number.isInteger(val)) {
+      return {
+        valid: false,
+        invalidField: field,
+        reason: `E2E_SUMMARY_JSON field "${field}" must be an integer (got ${val}).`
+      };
+    }
+    if (val < 0) {
+      return {
+        valid: false,
+        invalidField: field,
+        reason: `E2E_SUMMARY_JSON field "${field}" must be non-negative (got ${val}).`
+      };
+    }
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(summary, 'allPassed') || summary.allPassed === undefined || summary.allPassed === null) {
+    return {
+      valid: false,
+      invalidField: 'allPassed',
+      reason: 'E2E_SUMMARY_JSON missing required field "allPassed".'
+    };
+  }
+  if (typeof summary.allPassed !== 'boolean') {
+    return {
+      valid: false,
+      invalidField: 'allPassed',
+      reason: `E2E_SUMMARY_JSON field "allPassed" must be a boolean (got ${typeof summary.allPassed}).`
+    };
+  }
+
+  if (summary.suitesTotal <= 0) {
+    return {
+      valid: false,
+      invalidField: 'suitesTotal',
+      reason: `E2E_SUMMARY_JSON invariant failed: suitesTotal must be > 0 (got ${summary.suitesTotal}).`
+    };
+  }
+  if (summary.suitesPassed !== summary.suitesTotal) {
+    return {
+      valid: false,
+      invalidField: 'suitesPassed',
+      reason: `E2E_SUMMARY_JSON invariant failed: suitesPassed (${summary.suitesPassed}) !== suitesTotal (${summary.suitesTotal}).`
+    };
+  }
+  if (summary.suitesFailed !== 0) {
+    return {
+      valid: false,
+      invalidField: 'suitesFailed',
+      reason: `E2E_SUMMARY_JSON invariant failed: suitesFailed must be 0 (got ${summary.suitesFailed}).`
+    };
+  }
+  if (summary.suitesNotExecuted !== 0) {
+    return {
+      valid: false,
+      invalidField: 'suitesNotExecuted',
+      reason: `E2E_SUMMARY_JSON invariant failed: suitesNotExecuted must be 0 (got ${summary.suitesNotExecuted}).`
+    };
+  }
+  if (summary.totalChecks <= 0) {
+    return {
+      valid: false,
+      invalidField: 'totalChecks',
+      reason: `E2E_SUMMARY_JSON invariant failed: totalChecks must be > 0 (got ${summary.totalChecks}).`
+    };
+  }
+
+  const bucketSum =
+    summary.totalPassed +
+    summary.totalFailed +
+    summary.totalSkipped +
+    summary.totalUnsupported +
+    summary.totalNotExecuted;
+  if (bucketSum !== summary.totalChecks) {
+    return {
+      valid: false,
+      invalidField: 'totalChecks',
+      reason: `E2E_SUMMARY_JSON invariant failed: status buckets sum (${bucketSum}) !== totalChecks (${summary.totalChecks}).`
+    };
+  }
+
+  for (const zeroField of ['totalFailed', 'totalSkipped', 'totalUnsupported', 'totalNotExecuted']) {
+    if (summary[zeroField] !== 0) {
+      return {
+        valid: false,
+        invalidField: zeroField,
+        reason: `E2E_SUMMARY_JSON invariant failed: ${zeroField} must be 0 (got ${summary[zeroField]}).`
+      };
+    }
+  }
+
+  if (summary.allPassed !== true) {
+    return {
+      valid: false,
+      invalidField: 'allPassed',
+      reason: `E2E_SUMMARY_JSON invariant failed: allPassed must be true (got ${summary.allPassed}).`
+    };
+  }
+
+  return {
+    valid: true,
+    invalidField: null,
+    reason: null
+  };
+}
+
 export function parseE2eStructuredSummary(stdout) {
   const lines = String(stdout || '').split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -248,19 +392,27 @@ export function parseE2eSummary(check) {
     return `skipped (${check.reason || 'reduced mode'})`;
   }
   const structured = parseE2eStructuredSummary(check.stdout);
-  if (structured && Number.isFinite(structured.totalChecks)) {
-    const suiteLabel = `${structured.suitesPassed ?? structured.suitesTotal}/${structured.suitesTotal} suites`;
-    if (structured.allPassed && check.ok) {
+  if (structured) {
+    const validation = validateE2eStructuredSummary(structured);
+    if (validation.valid && check.ok) {
+      const suiteLabel = `${structured.suitesPassed}/${structured.suitesTotal} suites`;
       return `passed (${structured.totalPassed}/${structured.totalChecks} across ${suiteLabel})`;
     }
-    return `failed (${structured.totalPassed}/${structured.totalChecks} passed, ${structured.totalFailed} failed, ${structured.totalSkipped} skipped, ${structured.totalUnsupported} unsupported, ${structured.totalNotExecuted} not_executed across ${suiteLabel})`;
+    const hasDisplayCounts =
+      typeof structured.totalChecks === 'number' &&
+      Number.isFinite(structured.totalChecks) &&
+      typeof structured.totalPassed === 'number' &&
+      Number.isFinite(structured.totalPassed) &&
+      typeof structured.suitesTotal === 'number' &&
+      Number.isFinite(structured.suitesTotal);
+    if (hasDisplayCounts && structured.allPassed === false) {
+      const suiteLabel = `${structured.suitesPassed ?? structured.suitesTotal}/${structured.suitesTotal} suites`;
+      return `failed (${structured.totalPassed}/${structured.totalChecks} passed, ${structured.totalFailed} failed, ${structured.totalSkipped} skipped, ${structured.totalUnsupported} unsupported, ${structured.totalNotExecuted} not_executed across ${suiteLabel})`;
+    }
+    return `failed (${validation.valid ? (check.error || 'E2E process exited unsuccessfully') : validation.reason})`;
   }
-  if (!check.ok) return 'failed';
-  const m = String(check.stdout || '').match(/ALL ACCEPTANCE CHECKS PASSED:\s*(\d+\/\d+)(?:\s+across\s+(\d+)\s+suites)?/);
-  if (m) {
-    return m[2] ? `passed (${m[1]} across ${m[2]} suites)` : `passed (${m[1]})`;
-  }
-  return 'passed';
+  if (!check.ok) return check.error ? `failed (${check.error})` : 'failed';
+  return 'failed (Missing or non-object E2E_SUMMARY_JSON payload.)';
 }
 
 /**
@@ -437,28 +589,31 @@ export function evaluateAdversarialGate(options = {}) {
           reason: `Not required by stage "${stageId}" schema.`
         };
 
-  // Enforce structured E2E failure even if process exit was somehow zero with failing/skipped/not_executed or missing summary
-  if (rawE2e && !rawE2e.skipped && rawE2e.status !== 'not_executed') {
-    const parsedE2e = parseE2eStructuredSummary(rawE2e.stdout);
-    const e2eSummaryInvalid =
-      !parsedE2e ||
-      !Number.isFinite(parsedE2e.totalChecks) ||
-      parsedE2e.totalChecks <= 0 ||
-      !parsedE2e.allPassed ||
-      Number(parsedE2e.suitesFailed || 0) > 0 ||
-      Number(parsedE2e.suitesNotExecuted || 0) > 0 ||
-      Number(parsedE2e.totalFailed || 0) > 0 ||
-      Number(parsedE2e.totalSkipped || 0) > 0 ||
-      Number(parsedE2e.totalUnsupported || 0) > 0 ||
-      Number(parsedE2e.totalNotExecuted || 0) > 0;
-    if (e2eSummaryInvalid) {
-      rawE2e.ok = false;
-      rawE2e.status = 'failed';
-      rawE2e.error =
-        rawE2e.error ||
-        (parsedE2e
-          ? `E2E runner reported incomplete/failed verification (${parsedE2e.totalPassed}/${parsedE2e.totalChecks} passed, ${parsedE2e.totalFailed} failed, ${parsedE2e.totalSkipped} skipped, ${parsedE2e.totalUnsupported} unsupported, ${parsedE2e.totalNotExecuted} not_executed).`
-          : 'E2E runner did not emit a valid E2E_SUMMARY_JSON accounting line.');
+  // Enforce process exit success and strict E2E structured summary validation
+  const evaluatedRawE2e = rawE2e ? { ...rawE2e } : rawE2e;
+  let e2eValidationError = null;
+  let e2eInvalidField = null;
+  if (evaluatedRawE2e && !evaluatedRawE2e.skipped && evaluatedRawE2e.status !== 'not_executed') {
+    const processExitedOk =
+      Boolean(evaluatedRawE2e.ok) &&
+      evaluatedRawE2e.status !== 'failed' &&
+      (evaluatedRawE2e.exitCode === undefined || evaluatedRawE2e.exitCode === 0);
+    const parsedE2e = parseE2eStructuredSummary(evaluatedRawE2e.stdout);
+    const summaryValidation = validateE2eStructuredSummary(parsedE2e);
+
+    if (!processExitedOk || !summaryValidation.valid) {
+      const validationMsg = !processExitedOk
+        ? `E2E process exited unsuccessfully (status=${evaluatedRawE2e.status || 'failed'}, ok=${Boolean(evaluatedRawE2e.ok)}${evaluatedRawE2e.exitCode !== undefined ? `, exitCode=${evaluatedRawE2e.exitCode}` : ''})${summaryValidation.valid ? '' : `; ${summaryValidation.reason}`}.`
+        : summaryValidation.reason;
+      e2eInvalidField = !processExitedOk
+        ? (summaryValidation.valid ? 'processExit' : summaryValidation.invalidField)
+        : summaryValidation.invalidField;
+      e2eValidationError = validationMsg;
+      evaluatedRawE2e.ok = false;
+      evaluatedRawE2e.status = 'failed';
+      evaluatedRawE2e.error = evaluatedRawE2e.error
+        ? `${evaluatedRawE2e.error}\n${validationMsg}`
+        : validationMsg;
     }
   }
 
@@ -490,7 +645,7 @@ export function evaluateAdversarialGate(options = {}) {
     unit: normalizeRawCheck(rawUnit, declaredRequiredChecks.includes('unit:tsx-helpers')),
     lint: normalizeRawCheck(rawLint, declaredRequiredChecks.includes('lint:tsc')),
     build: normalizeRawCheck(rawBuild, declaredRequiredChecks.includes('build:vite')),
-    e2e: normalizeRawCheck(rawE2e, e2eRequiredByTarget)
+    e2e: normalizeRawCheck(evaluatedRawE2e, e2eRequiredByTarget)
   };
 
   const browserEvidence = options.browserEvidence || {};
@@ -729,7 +884,9 @@ export function evaluateAdversarialGate(options = {}) {
       failedRequiredChecks,
       skippedRequiredChecks,
       unsupportedRequiredChecks,
-      notExecutedRequiredChecks
+      notExecutedRequiredChecks,
+      ...(e2eInvalidField ? { e2eInvalidField } : {}),
+      ...(e2eValidationError ? { e2eValidationError } : {})
     }
   };
 }

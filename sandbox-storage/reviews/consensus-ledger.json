@@ -483,7 +483,7 @@
     },
     "execution-3d-verification-harness": {
       "executionId": "execution-3d-verification-harness",
-      "evaluatedAt": "2026-12-08T09:07:37.905Z",
+      "evaluatedAt": "2026-12-08T09:42:52.546Z",
       "verificationMode": "full",
       "fullyVerified": true,
       "consensusReached": true,
@@ -516,32 +516,32 @@
           "status": "passed",
           "ok": true,
           "skipped": false,
-          "durationMs": 81
+          "durationMs": 82
         },
         "unit": {
           "status": "passed",
           "ok": true,
           "skipped": false,
-          "durationMs": 6407,
-          "summary": "passed (125/125)"
+          "durationMs": 6375,
+          "summary": "passed (126/126)"
         },
         "lint": {
           "status": "passed",
           "ok": true,
           "skipped": false,
-          "durationMs": 2526
+          "durationMs": 2350
         },
         "build": {
           "status": "passed",
           "ok": true,
           "skipped": false,
-          "durationMs": 1501
+          "durationMs": 1520
         },
         "e2e": {
           "status": "passed",
           "ok": true,
           "skipped": false,
-          "durationMs": 180197,
+          "durationMs": 179424,
           "summary": "passed (1163/1163 across 5/5 suites)"
         }
       },
