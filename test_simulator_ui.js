@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 
 export async function runSimulatorUiTests() {
   console.log('\n--- Running Test Suite 5: React Simulator Parity, Accessibility & Mobile Stress ---');
-  const EXPECTED_TOTAL = 298;
+  const EXPECTED_TOTAL = 303;
   let passed = 0;
   let server;
   let browser;
@@ -2168,6 +2168,101 @@ export async function runSimulatorUiTests() {
     } finally {
       await ttContext.close().catch(() => {});
     }
+
+    // 25. Execution 3E (3C-R1-AUD-02 & 3C-R1-AUD-03): Simulator Idle Mic State Preservation & Podcast Keyboard Shortcut Isolation
+    await page.locator('[data-card-video-id="D_space_webb"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win25 = page.locator('.yt-window-box[data-video-id="D_space_webb"]');
+    await win25.waitFor({ state: 'visible' });
+
+    await win25.evaluate(() => {
+      window.__s25OrigRec = window.SpeechRecognition;
+      window.__s25Utterances = [];
+      window.__s25OrigUtt = window.SpeechSynthesisUtterance;
+      window.SpeechSynthesisUtterance = class MockSim25Utt {
+        constructor(text) {
+          this.text = text;
+          this.rate = 1;
+          this.volume = 1;
+          this.pitch = 1;
+          window.__s25Utterances.push(this);
+        }
+      };
+      window.SpeechRecognition = class MockPodIdleRec25 {
+        constructor() {
+          this.continuous = false;
+          this.interimResults = false;
+          this.lang = '';
+          this.onresult = null;
+          this.onerror = null;
+          this.onend = null;
+        }
+        start() {}
+        abort() {}
+      };
+    });
+
+    await win25.locator('button[data-mode="podcast"]').click();
+    await win25.locator('.yt-podcast-generate-btn').click();
+    await win25.locator('.yt-podcast-play-btn').waitFor({ state: 'visible', timeout: 5000 });
+
+    // 25a) 3C-R1-AUD-02: Activating voice question while podcast is 'idle' MUST NOT move it to 'paused'
+    assert.ok(
+      ((await win25.locator('.yt-podcast-play-btn').textContent()) || '').includes('Play Episode'),
+      'Sim Section 25: Podcast starts in idle Play Episode state'
+    );
+    await win25.locator('.yt-podcast-mic-btn').click();
+    await page.waitForTimeout(80);
+    assert.ok(
+      ((await win25.locator('.yt-podcast-play-btn').textContent()) || '').includes('Play Episode'),
+      'Sim Section 25 (3C-R1-AUD-02): Activating podcast mic while idle keeps Play Episode (does not force paused)'
+    );
+    // Cancel listening cleanly before keyboard check
+    await win25.locator('.yt-podcast-mic-btn').click();
+
+    // 25b) 3C-R1-AUD-03: Pressing playback/rate/pitch/volume shortcuts while in podcast mode MUST NOT start or alter summary TTS
+    await win25.evaluate(() => {
+      document.activeElement?.blur?.();
+      document.body.focus();
+    });
+    const initialTurnLabel25 = (await win25.locator('.yt-podcast-now-playing').textContent()) || '';
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press(']');
+    await page.keyboard.press('}');
+    await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(90);
+    const nextTurnLabel25 = (await win25.locator('.yt-podcast-now-playing').textContent()) || '';
+    assert.notEqual(
+      nextTurnLabel25,
+      initialTurnLabel25,
+      'Sim Section 25 (3C-R1-AUD-03): ArrowRight in podcast mode steps podcast turn cleanly'
+    );
+
+    // Switch to Summary mode -> verify summary TTS stayed completely idle and rate/pitch stayed at defaults
+    await win25.locator('button[data-mode="summary"]').click();
+    const sim25TtsToggleBtn = win25.locator('.yt-tts-control-bar button').filter({ hasText: /Listen|Pause|Resume/ }).first();
+    assert.ok(
+      ((await sim25TtsToggleBtn.textContent()) || '').includes('Listen'),
+      'Sim Section 25 (3C-R1-AUD-03): Summary TTS remains idle after keyboard presses in podcast mode'
+    );
+    assert.equal(
+      ((await win25.locator('.yt-tts-speed-text').textContent()) || '').trim(),
+      '1x',
+      'Sim Section 25 (3C-R1-AUD-03): Summary TTS rate stays unmodified when brackets are pressed in podcast mode'
+    );
+    assert.equal(
+      await win25.evaluate(() => (window.__s25Utterances || []).length),
+      0,
+      'Sim Section 25 (3C-R1-AUD-03): Summary TTS utterance count remains 0 after podcast keyboard presses'
+    );
+
+    await win25.evaluate(() => {
+      if (window.__s25OrigUtt) window.SpeechSynthesisUtterance = window.__s25OrigUtt;
+      if (window.__s25OrigRec !== undefined) window.SpeechRecognition = window.__s25OrigRec;
+      else delete window.SpeechRecognition;
+    });
+    await win25.locator('button[aria-label="Close window"]').click();
+    passed += 5;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
     const total = passed + notExecuted;

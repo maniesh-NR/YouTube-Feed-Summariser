@@ -558,6 +558,80 @@
         "3C-R1-AUD-04"
       ],
       "harnessGate": "passed"
+    },
+    "execution-3e-tts-findings": {
+      "executionId": "execution-3e-tts-findings",
+      "evaluatedAt": "2026-12-08T10:31:18.431Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
+      "consensusReached": true,
+      "missingRoles": [],
+      "nonApproved": [],
+      "openCriticalFindings": [],
+      "rolesEvaluated": [],
+      "requiredChecks": {
+        "declared": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": [],
+        "notExecuted": []
+      },
+      "automatedChecks": {
+        "syntax": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 87
+        },
+        "unit": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 6436,
+          "summary": "passed (131/131)"
+        },
+        "lint": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 2344
+        },
+        "build": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 1468
+        },
+        "e2e": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 178441,
+          "summary": "passed (1174/1174 across 5/5 suites)"
+        }
+      },
+      "baselineCommit": "ddff09c1085c97cb2c06e095fef336c42507d444",
+      "scope": [
+        "3C-AUD-03",
+        "3C-R1-AUD-01",
+        "3C-R1-AUD-02",
+        "3C-R1-AUD-03",
+        "3C-R1-AUD-04"
+      ],
+      "harnessGate": "passed"
     }
   }
 }

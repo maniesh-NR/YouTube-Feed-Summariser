@@ -136,7 +136,8 @@
     window.speechSynthesis.speak = function (utt) {
       window.__tts_spoken.push(utt?.text || '');
       window.__tts_utterances.push(utt);
-      if (realSpeak) {
+      const nativeVoices = realGetVoices ? realGetVoices() : [];
+      if (realSpeak && Array.isArray(nativeVoices) && nativeVoices.length > 0) {
         try { realSpeak(utt); } catch (_) {}
       }
       setTimeout(() => {

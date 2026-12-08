@@ -1,6 +1,20 @@
 {
-  "updatedAt": "2026-12-08T09:42:59.451Z",
+  "updatedAt": "2026-12-08T10:31:26.219Z",
   "backups": [
+    {
+      "id": "snap-20261208-103124-prompt-end",
+      "createdAt": "2026-12-08T10:31:26.219Z",
+      "trigger": "prompt-end",
+      "label": "prompt-end",
+      "stageId": "execution-3e-tts-findings",
+      "fileCount": 178,
+      "archivedEntryCount": 178,
+      "bytes": 13172731,
+      "workspaceDigest": "d51567d9b959e52a5fe419b446c9d7edd455c9d1e5d62120ed93dc30c5b0199e",
+      "archiveSha256": "74a30c3b56c7dfb23544b6833d1a81c2b00db1cbd3fad7504ce3df4b08260465",
+      "archivePath": "sandbox-storage/backups/snap-20261208-103124-prompt-end.tar.gz",
+      "verified": true
+    },
     {
       "id": "snap-20261208-094258-prompt-end",
       "createdAt": "2026-12-08T09:42:59.451Z",
@@ -405,20 +419,6 @@
       "workspaceDigest": "20803d4aed53a0667cb359cd839fa587e0b2ecb65d69e6e132ed472909c54ded",
       "archiveSha256": "f5ca83b9c269d44465a0eb5c3502d3e935428343cb7e0796e077c8a624a3c9a6",
       "archivePath": "sandbox-storage/backups/snap-20261118-165720-prompt-end-interactive-podcast.tar.gz",
-      "verified": true
-    },
-    {
-      "id": "snap-20261118-152518-prompt-end-tts-scale-no-autoplay",
-      "createdAt": "2026-11-18T15:25:19.083Z",
-      "trigger": "prompt-end",
-      "label": "prompt-end-tts-scale-no-autoplay",
-      "stageId": "stage-5-offline-export-bundle",
-      "fileCount": 101,
-      "archivedEntryCount": 101,
-      "bytes": 5820332,
-      "workspaceDigest": "4dcce4cf5c67b2801fb80fb86bec0572a1ee9b223f7f2c9096581b25ae66b382",
-      "archiveSha256": "d9c7d0c98486a50dd9751461076aaacf641496d45f4a15cf2db913077ec28311",
-      "archivePath": "sandbox-storage/backups/snap-20261118-152518-prompt-end-tts-scale-no-autoplay.tar.gz",
       "verified": true
     }
   ]

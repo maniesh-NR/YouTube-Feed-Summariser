@@ -3,7 +3,7 @@ import { createHarness } from './harness.js';
 
 export async function runMenuAndUiTests() {
   console.log('\n--- Running Test Suite 1: Menu Integration & UI Mechanics ---');
-  const EXPECTED_TOTAL = 767;
+  const EXPECTED_TOTAL = 773;
   let passed = 0;
   let harness = null;
 
@@ -7443,6 +7443,174 @@ export async function runMenuAndUiTests() {
     assert.equal(check67.ownPodStoppedByTts, true, 'Check 67: Window 1 TTS stops Window 1 own active podcast');
     assert.equal(check67.podAbortedOnPause, true, 'Check 67: Pausing podcast aborts pending AI-audio XHR');
     assert.equal(check67.voiceFinalizedWithoutEnd, true, 'Check 67: Non-continuous SpeechRecognition clears listening onresult without onend');
+    passed += 6;
+
+    // Check 68: Execution 3E (3C-AUD-03, 3C-R1-AUD-01, 3C-R1-AUD-03, 3C-R1-AUD-04) in real Chromium userscript runtime
+    const check68 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      const origKeys68 = window.GM_getValue('keys', []);
+      const origGmxhr68 = window.GM_xmlhttpRequest;
+      const origVoice68 = window.GM_getValue('lastTtsVoice', undefined);
+      const origSynthMode68 = window.GM_getValue('podcast_synthesis_mode', undefined);
+      const origAllowUntrusted68 = window.__yt_test_allow_untrusted_events;
+      const origSpeechSynth68 = window.speechSynthesis;
+      const origUtt68 = window.SpeechSynthesisUtterance;
+
+      const spoken68 = [];
+      window.SpeechSynthesisUtterance = class MockUtt68 {
+        constructor(text) {
+          this.text = text;
+          this.rate = 1;
+          this.volume = 1;
+          this.pitch = 1;
+          this.voice = null;
+          this.onboundary = null;
+          this.onend = null;
+          this.onerror = null;
+        }
+      };
+      const synthStub68 = {
+        getVoices: () => [{ name: 'Google US English', lang: 'en-US', localService: false }],
+        speak: (uObj) => spoken68.push(uObj),
+        cancel: () => {},
+        pause: () => {},
+        resume: () => {}
+      };
+      try {
+        Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: synthStub68 });
+      } catch (_) {}
+
+      window.GM_setValue('keys', [{ id: 'k68', name: 'Test 68', key: 'AIzaTest68Key' }]);
+      window.GM_setValue('lastTtsVoice', 'browser:Google US English');
+      window.GM_setValue('podcast_synthesis_mode', 'gemini_tts');
+
+      let xhrResolveFirst = null;
+      window.GM_xmlhttpRequest = function (opts) {
+        const u = String(opts?.url || '');
+        if (u.includes('/decisions')) {
+          setTimeout(() => opts.onload?.({ status: 200, responseText: JSON.stringify({ answers: { route: { choice: 'gemini-3.8-flash-tts' } } }) }), 2);
+          return { abort: () => {} };
+        }
+        if (u.includes(':generateContent')) {
+          xhrResolveFirst = () =>
+            opts.onload?.({
+              status: 200,
+              responseText: JSON.stringify({
+                candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/wav', data: 'UklGRg==' } }] } }]
+              })
+            });
+          return { abort: () => opts.onabort?.() };
+        }
+        setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 2);
+        return { abort: () => {} };
+      };
+
+      const wMain = new api.SummaryWindow('vid68_main', 'Video 68 Main');
+      const wIdleSibling = new api.SummaryWindow('vid68_sib', 'Video 68 Sibling');
+      wMain.status = 'done';
+      wMain.text = 'English alpha. English beta. English gamma.';
+      wMain.translatedText = 'Espanol uno. Espanol dos. Espanol tres.';
+      wMain.translationActive = true;
+      wMain.showModal();
+
+      // 3C-R1-AUD-01: Settled prefetch cache on idle sibling survives wMain starting TTS
+      wIdleSibling.status = 'done';
+      wIdleSibling.text = 'Sibling summary';
+      wIdleSibling.podcastHosts = [
+        { id: 'h1', name: 'Alex', role: 'Host', voiceName: 'Kore', pitch: 1.0, color: '#8ab4f8' },
+        { id: 'h2', name: 'Sam', role: 'Co-Host', voiceName: 'Puck', pitch: 0.95, color: '#81c995' }
+      ];
+      const pPref = wIdleSibling.prefetchPodcastTurnAudio({ speaker: 'Alex', voiceName: 'Kore', text: 'Idle cached line.', pitch: 1.0 });
+      for (let i = 0; i < 30 && !xhrResolveFirst; i++) await new Promise((r) => setTimeout(r, 10));
+      xhrResolveFirst?.();
+      await pPref;
+      const prefetchCountBeforeTts = wIdleSibling.podcastAudioPrefetch.size;
+
+      // 3C-AUD-03: Genuine post-seek error immediately after rewindTts surfaces error toast
+      await wMain.startTts();
+      wMain.skipTts(5);
+      const skippedUtt = spoken68[spoken68.length - 1];
+      skippedUtt.onerror?.({ error: 'synthesis-unavailable' });
+      const errToastText = wMain.windowBox?.querySelector('.yt-tts-toast')?.textContent || '';
+      const aud03SurfacedImmediately = /unavailable/i.test(errToastText) && wMain.ttsState === 'idle';
+      const aud01PrefetchPreserved = prefetchCountBeforeTts === 1 && wIdleSibling.podcastAudioPrefetch.size === 1;
+
+      // 3C-R1-AUD-04: Paused translated rewind/skip preserves paused state and resumes stepped translated text
+      await wMain.startTts();
+      wMain.pauseTts();
+      const spokenBeforePausedStep = spoken68.length;
+      wMain.skipTts(5);
+      const stayedPausedOnStep = wMain.ttsState === 'paused' && spoken68.length === spokenBeforePausedStep && wMain.ttsSentenceIndex === 1;
+      wMain.resumeTts();
+      const resumedTranslated = wMain.ttsState === 'playing' && spoken68[spoken68.length - 1]?.text === 'Espanol dos. Espanol tres.';
+      wMain.stopTts();
+
+      // 3C-R1-AUD-03: Switching to podcast mode isolates global shortcuts from summary TTS
+      wMain.mode = 'podcast';
+      wMain.podcastEpisode = {
+        title: 'Keyboard Isolation Podcast',
+        hosts: wIdleSibling.podcastHosts,
+        turns: [
+          { speaker: 'Alex', text: 'Pod turn 1', pitch: 1.0 },
+          { speaker: 'Sam', text: 'Pod turn 2', pitch: 0.95 }
+        ]
+      };
+      wMain.focus();
+      const spokenBeforePodcastKeys = spoken68.length;
+      const rateBeforeKeys = wMain.ttsRate;
+      const pitchBeforeKeys = wMain.ttsPitch;
+      const volBeforeKeys = wMain.ttsVolume;
+      window.__yt_test_allow_untrusted_events = true;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }));
+      const idxAfterRight = wMain.podcastActiveTurnIdx;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true, cancelable: true }));
+      const idxAfterLeft = wMain.podcastActiveTurnIdx;
+      for (const spec of [
+        { key: ' ', code: 'Space' },
+        { key: 'k', code: 'KeyK' },
+        { key: ']', code: 'BracketRight' },
+        { key: '}', code: 'BracketRight' },
+        { key: 'm', code: 'KeyM' }
+      ]) {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { ...spec, bubbles: true, cancelable: true }));
+      }
+      const summaryTtsUntouchedInPodcast =
+        wMain.ttsState === 'idle' &&
+        wMain.ttsRate === rateBeforeKeys &&
+        wMain.ttsPitch === pitchBeforeKeys &&
+        wMain.ttsVolume === volBeforeKeys &&
+        spoken68.length === spokenBeforePodcastKeys;
+      const podcastRespondedToKeys = idxAfterRight === 1 && idxAfterLeft === 0;
+      wMain.stopPodcastPlayback();
+
+      wMain.close();
+      wIdleSibling.close();
+      window.__yt_test_allow_untrusted_events = origAllowUntrusted68;
+      window.GM_xmlhttpRequest = origGmxhr68;
+      window.GM_setValue('keys', origKeys68);
+      if (origVoice68 !== undefined) window.GM_setValue('lastTtsVoice', origVoice68);
+      if (origSynthMode68 !== undefined) window.GM_setValue('podcast_synthesis_mode', origSynthMode68);
+      try {
+        Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: origSpeechSynth68 });
+      } catch (_) {}
+      window.SpeechSynthesisUtterance = origUtt68;
+
+      return {
+        aud03SurfacedImmediately,
+        aud01PrefetchPreserved,
+        stayedPausedOnStep,
+        resumedTranslated,
+        summaryTtsUntouchedInPodcast,
+        podcastRespondedToKeys
+      };
+    });
+
+    assert.equal(check68.aud03SurfacedImmediately, true, 'Check 68 (3C-AUD-03): Active synthesis-unavailable after skip surfaces toast immediately');
+    assert.equal(check68.aud01PrefetchPreserved, true, 'Check 68 (3C-R1-AUD-01): Idle sibling settled podcast prefetch cache is preserved');
+    assert.equal(check68.stayedPausedOnStep, true, 'Check 68 (3C-R1-AUD-04): skipTts while paused keeps paused state without auto-playing');
+    assert.equal(check68.resumedTranslated, true, 'Check 68 (3C-R1-AUD-04): resumeTts speaks stepped translated text');
+    assert.equal(check68.summaryTtsUntouchedInPodcast, true, 'Check 68 (3C-R1-AUD-03): Global shortcuts in podcast mode leave summary TTS idle and unmodified');
+    assert.equal(check68.podcastRespondedToKeys, true, 'Check 68 (3C-R1-AUD-03): Podcast mode keyboard dispatch executes cleanly');
     passed += 6;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);

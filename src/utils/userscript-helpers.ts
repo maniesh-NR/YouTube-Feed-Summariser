@@ -7215,6 +7215,217 @@ export function resolveTestBootstrapConfig(
   return { appliedKeys, rejectedKeys, overrides };
 }
 
+export interface TtsSpeechErrorDisplayDecision {
+  shouldSurface: boolean;
+  code: string;
+  isCancellation: boolean;
+  message: string;
+  toastMessage: string;
+}
+
+export function resolveTtsSpeechErrorDisplay(options: {
+  errorOrEvent: unknown;
+  isCurrentSession: boolean;
+}): TtsSpeechErrorDisplayDecision {
+  const cls = classifySpeechSynthesisError(options?.errorOrEvent);
+  const isCurrent = Boolean(options?.isCurrentSession);
+  const shouldSurface = isCurrent && !cls.isCancellation && Boolean(cls.message);
+  return {
+    shouldSurface,
+    code: cls.code,
+    isCancellation: cls.isCancellation,
+    message: cls.message,
+    toastMessage: shouldSurface ? `⚠ ${cls.message}` : ''
+  };
+}
+
+export function isPodcastPrefetchEntryInFlight(entry: unknown): boolean {
+  if (!entry || typeof entry !== 'object') return false;
+  const rec = entry as Record<string, unknown>;
+  if (typeof rec.waiters === 'number' && rec.waiters > 0) return true;
+  if (typeof rec.inFlight === 'boolean') return rec.inFlight;
+  if (rec.settled === true) return false;
+  return Boolean(rec.controller);
+}
+
+export function hasInFlightPodcastPrefetch(prefetch: unknown): boolean {
+  if (!prefetch) return false;
+  const values =
+    typeof (prefetch as Map<unknown, unknown>).values === 'function'
+      ? Array.from((prefetch as Map<unknown, unknown>).values())
+      : Array.isArray(prefetch)
+        ? prefetch
+        : [];
+  return values.some((entry) => isPodcastPrefetchEntryInFlight(entry));
+}
+
+export function hasActiveWindowPodcastMedia(state: {
+  podcastStatus?: unknown;
+  podcastAudioEl?: unknown;
+  podcastUtterance?: unknown;
+  podcastFallbackTimer?: unknown;
+  _podcastPlaybackAbortCtrl?: unknown;
+  audioWaitersCount?: number;
+  podcastAudioPrefetch?: unknown;
+}): boolean {
+  if (!state || typeof state !== 'object') return false;
+  const status = String(state.podcastStatus || 'idle');
+  if (status !== 'idle') return true;
+  if (
+    state.podcastAudioEl ||
+    state.podcastUtterance ||
+    state.podcastFallbackTimer ||
+    state._podcastPlaybackAbortCtrl
+  ) {
+    return true;
+  }
+  if (typeof state.audioWaitersCount === 'number' && state.audioWaitersCount > 0) {
+    return true;
+  }
+  return hasInFlightPodcastPrefetch(state.podcastAudioPrefetch);
+}
+
+export function shouldPausePodcastForVoiceInput(podcastStatus: unknown): boolean {
+  return podcastStatus === 'playing';
+}
+
+export type WindowShortcutCommand =
+  | { target: 'none'; preventDefault: false }
+  | {
+      target: 'tts';
+      action:
+        | 'toggle'
+        | 'rewind'
+        | 'skip'
+        | 'volume_up'
+        | 'volume_down'
+        | 'rate_step'
+        | 'pitch_step'
+        | 'mute';
+      delta?: number;
+      seconds?: number;
+      preventDefault: true;
+    }
+  | {
+      target: 'podcast';
+      action: 'toggle' | 'step_turn';
+      delta?: number;
+      preventDefault: true;
+    };
+
+export function resolveWindowKeyboardShortcut(options: {
+  mode?: unknown;
+  key?: string;
+  code?: string;
+  isEditable?: boolean;
+  isWindowHandleFocused?: boolean;
+  hasOpenDialog?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  hasPodcastEpisode?: boolean;
+}): WindowShortcutCommand {
+  if (
+    options?.hasOpenDialog ||
+    options?.isEditable ||
+    options?.isWindowHandleFocused ||
+    options?.ctrlKey ||
+    options?.metaKey ||
+    options?.altKey
+  ) {
+    return { target: 'none', preventDefault: false };
+  }
+
+  const mode = String(options?.mode || 'summary').toLowerCase();
+  const key = String(options?.key || '');
+  const code = String(options?.code || '');
+  const lowerKey = key.toLowerCase();
+
+  if (mode === 'podcast') {
+    if (!options?.hasPodcastEpisode) {
+      return { target: 'none', preventDefault: false };
+    }
+    if (code === 'Space' || key === ' ' || lowerKey === 'k') {
+      return { target: 'podcast', action: 'toggle', preventDefault: true };
+    }
+    if (key === 'ArrowLeft' || lowerKey === 'j') {
+      return { target: 'podcast', action: 'step_turn', delta: -1, preventDefault: true };
+    }
+    if (key === 'ArrowRight' || lowerKey === 'l') {
+      return { target: 'podcast', action: 'step_turn', delta: 1, preventDefault: true };
+    }
+    return { target: 'none', preventDefault: false };
+  }
+
+  if (code === 'Space' || key === ' ' || lowerKey === 'k') {
+    return { target: 'tts', action: 'toggle', preventDefault: true };
+  }
+  if (key === 'ArrowLeft' || lowerKey === 'j') {
+    return { target: 'tts', action: 'rewind', seconds: lowerKey === 'j' ? 10 : 5, preventDefault: true };
+  }
+  if (key === 'ArrowRight' || lowerKey === 'l') {
+    return { target: 'tts', action: 'skip', seconds: lowerKey === 'l' ? 10 : 5, preventDefault: true };
+  }
+  if (key === 'ArrowUp') {
+    return { target: 'tts', action: 'volume_up', delta: 0.1, preventDefault: true };
+  }
+  if (key === 'ArrowDown') {
+    return { target: 'tts', action: 'volume_down', delta: -0.1, preventDefault: true };
+  }
+  if (key === '[' || key === ']') {
+    return { target: 'tts', action: 'rate_step', delta: key === ']' ? 1 : -1, preventDefault: true };
+  }
+  if (key === '{' || key === '}') {
+    return { target: 'tts', action: 'pitch_step', delta: key === '}' ? 0.05 : -0.05, preventDefault: true };
+  }
+  if (lowerKey === 'm') {
+    return { target: 'tts', action: 'mute', preventDefault: true };
+  }
+  return { target: 'none', preventDefault: false };
+}
+
+export function resolveActiveTtsSourceText(options: {
+  text?: unknown;
+  translatedText?: unknown;
+  translationActive?: boolean;
+}): string {
+  const translated = typeof options?.translatedText === 'string' ? options.translatedText : '';
+  const original = typeof options?.text === 'string' ? options.text : '';
+  return options?.translationActive && translated ? translated : original;
+}
+
+export function computeTtsSentenceOffsets(fullBase: unknown, sentences: unknown): number[] {
+  const base = String(fullBase || '');
+  const list = Array.isArray(sentences) ? sentences : [];
+  const offsets: number[] = [];
+  let cursor = 0;
+  for (const item of list) {
+    const s = String(item || '');
+    const idx = s ? base.indexOf(s, cursor) : -1;
+    if (idx >= 0) {
+      offsets.push(idx);
+      cursor = idx + s.length;
+    } else {
+      offsets.push(cursor);
+      cursor += s.length;
+    }
+  }
+  return offsets;
+}
+
+export function findSentenceIndexForCharOffset(offsets: unknown, absChar: number): number {
+  const list = Array.isArray(offsets) ? offsets : [];
+  if (list.length === 0) return 0;
+  const target = typeof absChar === 'number' && Number.isFinite(absChar) ? absChar : 0;
+  let found = 0;
+  for (let i = 0; i < list.length; i++) {
+    const off = typeof list[i] === 'number' && Number.isFinite(list[i]) ? list[i] : 0;
+    if (off <= target) found = i;
+    else break;
+  }
+  return found;
+}
+
 
 
 

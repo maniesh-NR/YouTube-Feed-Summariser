@@ -8923,6 +8923,158 @@ ${clipped}
     };
   }
 
+  function resolveTtsSpeechErrorDisplay(options = {}) {
+    const cls = classifySpeechSynthesisError(options?.errorOrEvent);
+    const isCurrent = Boolean(options?.isCurrentSession);
+    const shouldSurface = isCurrent && !cls.isCancellation && Boolean(cls.message);
+    return {
+      shouldSurface,
+      code: cls.code,
+      isCancellation: cls.isCancellation,
+      message: cls.message,
+      toastMessage: shouldSurface ? `⚠ ${cls.message}` : ''
+    };
+  }
+
+  function isPodcastPrefetchEntryInFlight(entry) {
+    if (!entry || typeof entry !== 'object') return false;
+    if (typeof entry.waiters === 'number' && entry.waiters > 0) return true;
+    if (typeof entry.inFlight === 'boolean') return entry.inFlight;
+    if (entry.settled === true) return false;
+    return Boolean(entry.controller);
+  }
+
+  function hasInFlightPodcastPrefetch(prefetch) {
+    if (!prefetch) return false;
+    const values =
+      typeof prefetch.values === 'function'
+        ? Array.from(prefetch.values())
+        : Array.isArray(prefetch)
+          ? prefetch
+          : [];
+    return values.some((entry) => isPodcastPrefetchEntryInFlight(entry));
+  }
+
+  function hasActiveWindowPodcastMedia(state) {
+    if (!state || typeof state !== 'object') return false;
+    const status = String(state.podcastStatus || 'idle');
+    if (status !== 'idle') return true;
+    if (
+      state.podcastAudioEl ||
+      state.podcastUtterance ||
+      state.podcastFallbackTimer ||
+      state._podcastPlaybackAbortCtrl
+    ) {
+      return true;
+    }
+    if (typeof state.audioWaitersCount === 'number' && state.audioWaitersCount > 0) {
+      return true;
+    }
+    return hasInFlightPodcastPrefetch(state.podcastAudioPrefetch);
+  }
+
+  function shouldPausePodcastForVoiceInput(podcastStatus) {
+    return podcastStatus === 'playing';
+  }
+
+  function resolveWindowKeyboardShortcut(options = {}) {
+    if (
+      options?.hasOpenDialog ||
+      options?.isEditable ||
+      options?.isWindowHandleFocused ||
+      options?.ctrlKey ||
+      options?.metaKey ||
+      options?.altKey
+    ) {
+      return { target: 'none', preventDefault: false };
+    }
+
+    const mode = String(options?.mode || 'summary').toLowerCase();
+    const key = String(options?.key || '');
+    const code = String(options?.code || '');
+    const lowerKey = key.toLowerCase();
+
+    if (mode === 'podcast') {
+      if (!options?.hasPodcastEpisode) {
+        return { target: 'none', preventDefault: false };
+      }
+      if (code === 'Space' || key === ' ' || lowerKey === 'k') {
+        return { target: 'podcast', action: 'toggle', preventDefault: true };
+      }
+      if (key === 'ArrowLeft' || lowerKey === 'j') {
+        return { target: 'podcast', action: 'step_turn', delta: -1, preventDefault: true };
+      }
+      if (key === 'ArrowRight' || lowerKey === 'l') {
+        return { target: 'podcast', action: 'step_turn', delta: 1, preventDefault: true };
+      }
+      return { target: 'none', preventDefault: false };
+    }
+
+    if (code === 'Space' || key === ' ' || lowerKey === 'k') {
+      return { target: 'tts', action: 'toggle', preventDefault: true };
+    }
+    if (key === 'ArrowLeft' || lowerKey === 'j') {
+      return { target: 'tts', action: 'rewind', seconds: lowerKey === 'j' ? 10 : 5, preventDefault: true };
+    }
+    if (key === 'ArrowRight' || lowerKey === 'l') {
+      return { target: 'tts', action: 'skip', seconds: lowerKey === 'l' ? 10 : 5, preventDefault: true };
+    }
+    if (key === 'ArrowUp') {
+      return { target: 'tts', action: 'volume_up', delta: 0.1, preventDefault: true };
+    }
+    if (key === 'ArrowDown') {
+      return { target: 'tts', action: 'volume_down', delta: -0.1, preventDefault: true };
+    }
+    if (key === '[' || key === ']') {
+      return { target: 'tts', action: 'rate_step', delta: key === ']' ? 1 : -1, preventDefault: true };
+    }
+    if (key === '{' || key === '}') {
+      return { target: 'tts', action: 'pitch_step', delta: key === '}' ? 0.05 : -0.05, preventDefault: true };
+    }
+    if (lowerKey === 'm') {
+      return { target: 'tts', action: 'mute', preventDefault: true };
+    }
+    return { target: 'none', preventDefault: false };
+  }
+
+  function resolveActiveTtsSourceText(options = {}) {
+    const translated = typeof options?.translatedText === 'string' ? options.translatedText : '';
+    const original = typeof options?.text === 'string' ? options.text : '';
+    return options?.translationActive && translated ? translated : original;
+  }
+
+  function computeTtsSentenceOffsets(fullBase, sentences) {
+    const base = String(fullBase || '');
+    const list = Array.isArray(sentences) ? sentences : [];
+    const offsets = [];
+    let cursor = 0;
+    for (const item of list) {
+      const s = String(item || '');
+      const idx = s ? base.indexOf(s, cursor) : -1;
+      if (idx >= 0) {
+        offsets.push(idx);
+        cursor = idx + s.length;
+      } else {
+        offsets.push(cursor);
+        cursor += s.length;
+      }
+    }
+    return offsets;
+  }
+
+  function findSentenceIndexForCharOffset(offsets, absChar) {
+    const list = Array.isArray(offsets) ? offsets : [];
+    if (list.length === 0) return 0;
+    const target = typeof absChar === 'number' && Number.isFinite(absChar) ? absChar : 0;
+    let found = 0;
+    for (let i = 0; i < list.length; i++) {
+      const off = typeof list[i] === 'number' && Number.isFinite(list[i]) ? list[i] : 0;
+      if (off <= target) found = i;
+      else break;
+    }
+    return found;
+  }
+
   function collectWindowMediaSnapshots() {
     if (typeof activeWindows === 'undefined' || !activeWindows) return [];
     const list = [];
@@ -8931,15 +9083,15 @@ ${clipped}
       list.push({
         id: String(win.videoId || ''),
         hasActiveTts: Boolean(win.ttsState !== 'idle' || win.ttsAudioEl || win.ttsUtterance || win._ttsAbortCtrl),
-        hasActivePodcast: Boolean(
-          win.podcastStatus !== 'idle' ||
-          win.podcastAudioEl ||
-          win.podcastUtterance ||
-          win.podcastFallbackTimer ||
-          win._podcastPlaybackAbortCtrl ||
-          (win._podcastAudioWaiters && win._podcastAudioWaiters.size > 0) ||
-          (win.podcastAudioPrefetch && win.podcastAudioPrefetch.size > 0)
-        )
+        hasActivePodcast: hasActiveWindowPodcastMedia({
+          podcastStatus: win.podcastStatus,
+          podcastAudioEl: win.podcastAudioEl,
+          podcastUtterance: win.podcastUtterance,
+          podcastFallbackTimer: win.podcastFallbackTimer,
+          _podcastPlaybackAbortCtrl: win._podcastPlaybackAbortCtrl,
+          audioWaitersCount: win._podcastAudioWaiters ? win._podcastAudioWaiters.size : 0,
+          podcastAudioPrefetch: win.podcastAudioPrefetch
+        })
       });
     }
     return list;
@@ -9003,13 +9155,15 @@ ${clipped}
     for (const win of activeWindows.values()) {
       if (!win || win === exceptWin) continue;
       if (
-        win.podcastStatus !== 'idle' ||
-        win.podcastAudioEl ||
-        win.podcastUtterance ||
-        win.podcastFallbackTimer ||
-        win._podcastPlaybackAbortCtrl ||
-        (win._podcastAudioWaiters && win._podcastAudioWaiters.size > 0) ||
-        (win.podcastAudioPrefetch && win.podcastAudioPrefetch.size > 0)
+        hasActiveWindowPodcastMedia({
+          podcastStatus: win.podcastStatus,
+          podcastAudioEl: win.podcastAudioEl,
+          podcastUtterance: win.podcastUtterance,
+          podcastFallbackTimer: win.podcastFallbackTimer,
+          _podcastPlaybackAbortCtrl: win._podcastPlaybackAbortCtrl,
+          audioWaitersCount: win._podcastAudioWaiters ? win._podcastAudioWaiters.size : 0,
+          podcastAudioPrefetch: win.podcastAudioPrefetch
+        })
       ) {
         try {
           win.stopPodcastPlayback({ skipGlobalSpeechCancel: true });
@@ -13769,6 +13923,7 @@ Return JSON with exact placement instructions:
       this._ttsAbortCtrl = null;
       this.ttsProgressTimer = null;
       this._ttsProgressState = null;
+      this._ttsPendingRestart = null;
       this._voiceSessionId = 0;
       this._podcastVoiceSessionId = 0;
 
@@ -14350,6 +14505,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       this.cleanupWindowInteractions();
       this.stopTts();
       this.stopPodcastPlayback();
+      this.podcastAudioPrefetch?.clear?.();
       this.stopVoiceRecognition();
       this.stopPodcastVoiceRecognition();
       if (this.currentJob) {
@@ -15440,7 +15596,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     buildTtsControls() {
       const wrap = h('div', { className: 'yt-tts-group' });
-      const canPlay = this.status === 'done' && Boolean(this.text);
+      const canPlay = this.status === 'done' && Boolean(this.getActiveTtsSourceText());
 
       const playBtn = h(
         'button',
@@ -15757,6 +15913,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this._ttsProgressState.elapsedBeforePauseMs = recalc.elapsedBeforePauseMs;
         this._ttsProgressState.startedAt = recalc.segmentStartedAt;
         this._ttsProgressState.rate = r;
+        if (this._ttsPendingRestart) {
+          this._ttsPendingRestart.initialElapsedMs = recalc.elapsedBeforePauseMs;
+        }
       }
       this.ttsRate = r;
       setLastTtsRate(r);
@@ -16005,18 +16164,44 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }, 250);
     }
 
+    getActiveTtsSourceText() {
+      return resolveActiveTtsSourceText({
+        text: this.text,
+        translatedText: this.translatedText,
+        translationActive: this.translationActive
+      });
+    }
+
+    _buildTtsPlaybackPlan(spokenSourceText) {
+      const clean = cleanTextForSpeech(spokenSourceText, { skipSilence: this.skipSilence });
+      let fullBase = clean;
+      let transcriptCues = null;
+      if (this.mode === 'transcript' && clean) {
+        const parsed = parseTranscriptCues(spokenSourceText, { skipSilence: this.skipSilence });
+        transcriptCues = parsed.cues;
+        if (parsed.fullSpokenText) fullBase = parsed.fullSpokenText;
+      }
+      const sentences = splitTextIntoTtsSentences(fullBase);
+      const sentenceOffsets = computeTtsSentenceOffsets(fullBase, sentences);
+      return { clean, fullBase, transcriptCues, sentences, sentenceOffsets };
+    }
+
     async startTts() {
       if (this.closed) return;
-      const spokenSourceText = this.translationActive && this.translatedText ? this.translatedText : this.text;
+      const spokenSourceText = this.getActiveTtsSourceText();
       if (!spokenSourceText || this.status !== 'done') return;
 
       this.stopTts();
       enforceExclusiveWindowMediaStart(this, 'tts');
 
-      const clean = cleanTextForSpeech(spokenSourceText, { skipSilence: this.skipSilence });
-      if (!clean) return;
+      const plan = this._buildTtsPlaybackPlan(spokenSourceText);
+      if (!plan.clean) return;
+      const transcriptCues = plan.transcriptCues;
+      const fullSpoken = plan.fullBase;
+      const sentenceOffsets = plan.sentenceOffsets;
 
       this.clearTranscriptHighlight();
+      this.ttsSentenceIndex = 0;
 
       const sessionId = (this._ttsSessionId = (this._ttsSessionId || 0) + 1);
       const isSessionCurrent = (extra = {}) =>
@@ -16027,14 +16212,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           ...extra
         });
 
-      let transcriptCues = null;
-      let fullSpoken = clean;
       if (this.mode === 'transcript') {
-        const parsed = parseTranscriptCues(spokenSourceText, { skipSilence: this.skipSilence });
-        transcriptCues = parsed.cues;
-        if (parsed.fullSpokenText) fullSpoken = parsed.fullSpokenText;
         this.transcriptCues = transcriptCues;
-        if (transcriptCues.length > 0) {
+        if (transcriptCues && transcriptCues.length > 0) {
           this.highlightActiveTranscriptLine(transcriptCues[0]);
         }
       }
@@ -16187,22 +16367,20 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         } catch (_) {}
       }
 
-      if (transcriptCues && transcriptCues.length > 0) {
-        utt.onboundary = (e) => {
-          if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
-          this.ttsBoundaryPulse = 1.0;
-          if (this.mode !== 'transcript') return;
-          const cue = findActiveCueByCharIndex(transcriptCues, e.charIndex);
+      utt.onboundary = (e) => {
+        if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
+        this.ttsBoundaryPulse = 1.0;
+        const absChar = typeof e?.charIndex === 'number' ? e.charIndex : 0;
+        if (sentenceOffsets.length > 0) {
+          this.ttsSentenceIndex = findSentenceIndexForCharOffset(sentenceOffsets, absChar);
+        }
+        if (this.mode === 'transcript' && transcriptCues && transcriptCues.length > 0) {
+          const cue = findActiveCueByCharIndex(transcriptCues, absChar);
           if (cue && this.currentSpeakingCue !== cue) {
             this.highlightActiveTranscriptLine(cue);
           }
-        };
-      } else {
-        utt.onboundary = () => {
-          if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
-          this.ttsBoundaryPulse = 1.0;
-        };
-      }
+        }
+      };
 
       utt.onend = () => {
         this._detachTtsUtteranceHandlers(utt);
@@ -16216,8 +16394,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       utt.onerror = (e) => {
         this._detachTtsUtteranceHandlers(utt);
         if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
-        const cls = classifySpeechSynthesisError(e);
-        if (!cls.isCancellation && CONFIG.debug) {
+        const errDecision = resolveTtsSpeechErrorDisplay({ errorOrEvent: e, isCurrentSession: true });
+        if (!errDecision.isCancellation && CONFIG.debug) {
           console.warn('TTS error:', e);
         }
         this._ttsProgressState = null;
@@ -16225,12 +16403,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this.ttsState = 'idle';
         this.ttsUtterance = null;
         this.updateTtsUI();
-        const suppressUnavailableDuringSeek =
-          (cls.code === 'synthesis-unavailable' || cls.code === 'synthesis-failed') &&
-          this._suppressUnavailableToastUntil &&
-          Date.now() < this._suppressUnavailableToastUntil;
-        if (!cls.isCancellation && cls.message && !suppressUnavailableDuringSeek) {
-          this.showTtsFeedback('⚠ ' + cls.message);
+        if (errDecision.shouldSurface) {
+          this.showTtsFeedback(errDecision.toastMessage);
         }
       };
 
@@ -16298,6 +16472,46 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     resumeTts() {
       if (this.closed || this.ttsState !== 'paused') return;
+      if (this._ttsPendingRestart) {
+        const pending = this._ttsPendingRestart;
+        this._ttsPendingRestart = null;
+        const currentSource = this.getActiveTtsSourceText();
+        if (pending.spokenSourceText === currentSource) {
+          this.speakFromSentence(pending.sentences, pending.startIndex, {
+            sentenceOffsets: pending.sentenceOffsets,
+            transcriptCues: pending.transcriptCues,
+            fullBase: pending.fullBase,
+            charOffset: pending.charOffset,
+            initialElapsedMs: pending.initialElapsedMs
+          });
+        } else {
+          const refreshedPlan = this._buildTtsPlaybackPlan(currentSource);
+          const clamped = computeSteppedTtsSentenceIndex({
+            sentenceCount: refreshedPlan.sentences.length,
+            currentIndex: pending.startIndex,
+            delta: 0
+          });
+          const idx = clamped.targetIndex;
+          const charOffset = refreshedPlan.sentenceOffsets[idx] ?? 0;
+          const totalChars =
+            refreshedPlan.transcriptCues && refreshedPlan.transcriptCues.length > 0
+              ? refreshedPlan.transcriptCues[refreshedPlan.transcriptCues.length - 1].charEnd || refreshedPlan.fullBase.length
+              : Math.max(1, refreshedPlan.fullBase.length);
+          const estMs = Math.max(1000, (totalChars / 14) * (1000 / Math.max(0.5, this.ttsRate || 1.0)));
+          const initMs = totalChars > 0 ? (charOffset / totalChars) * estMs : 0;
+          this.speakFromSentence(refreshedPlan.sentences, idx, {
+            sentenceOffsets: refreshedPlan.sentenceOffsets,
+            transcriptCues: refreshedPlan.transcriptCues,
+            fullBase: refreshedPlan.fullBase,
+            charOffset,
+            initialElapsedMs: initMs
+          });
+        }
+        if (this.ttsState === 'playing') {
+          this.showTtsFeedback('▶ Playing');
+        }
+        return;
+      }
       enforceExclusiveWindowMediaStart(this, 'tts', { skipGlobalSpeechCancel: true });
       const sessionId = this._ttsSessionId;
       if (this.ttsAudioEl) {
@@ -16358,7 +16572,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this._ttsAbortCtrl = null;
       }
       this._ttsProgressState = null;
-      this._suppressUnavailableToastUntil = 0;
+      this._ttsPendingRestart = null;
       this.clearTranscriptHighlight();
       if (this.ttsProgressTimer) {
         clearInterval(this.ttsProgressTimer);
@@ -16395,86 +16609,126 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
     }
 
-    rewindTts(sec = 5) {
-      if (this.closed || this.status !== 'done' || !this.text) return;
-
-      if (this.ttsAudioEl) {
-        const cur = this.ttsAudioEl.currentTime || 0;
-        const target = Math.max(0, cur - sec);
-        this.ttsAudioEl.currentTime = target;
-        const s = Math.round(target);
-        const m = Math.floor(s / 60);
-        const secRem = s % 60;
-        this.showTtsFeedback(`⏪ Rewind ${sec}s (${m}:${secRem < 10 ? '0' : ''}${secRem})`);
-        return;
-      }
-
-      if (window.speechSynthesis) {
-        const clean = cleanTextForSpeech(this.text, { skipSilence: this.skipSilence });
-        if (!clean) return;
-
-        if (this.ttsState === 'idle') {
-          this.startTts();
-          this._suppressUnavailableToastUntil = Date.now() + 1200;
-          this.showTtsFeedback(`⏪ Rewind ${sec}s`);
-          return;
-        }
-
-        const sentences = splitTextIntoTtsSentences(clean);
-        const step = computeSteppedTtsSentenceIndex({
-          sentenceCount: sentences.length,
-          currentIndex: this.ttsSentenceIndex || 0,
-          delta: -1
-        });
-        const prevIdx = step.targetIndex;
-        this.ttsSentenceIndex = prevIdx;
-        this.speakFromSentence(sentences, prevIdx);
-        this._suppressUnavailableToastUntil = Date.now() + 1200;
-        this.showTtsFeedback(`⏪ Rewound (${prevIdx + 1}/${sentences.length})`);
-      }
-    }
-
-    skipTts(sec = 5) {
-      if (this.closed || this.status !== 'done' || !this.text) return;
+    _stepTtsPlayback(dir, sec = 5) {
+      const spokenSourceText = this.getActiveTtsSourceText();
+      if (this.closed || this.status !== 'done' || !spokenSourceText) return;
+      const isRewind = dir < 0;
 
       if (this.ttsAudioEl) {
         const cur = this.ttsAudioEl.currentTime || 0;
         const dur = this.ttsAudioEl.duration || Infinity;
-        const target = Math.min(dur, cur + sec);
+        const target = isRewind ? Math.max(0, cur - sec) : Math.min(dur, cur + sec);
         this.ttsAudioEl.currentTime = target;
+        if (this.transcriptCues && this.transcriptCues.length > 0 && this.mode === 'transcript' && Number.isFinite(dur) && dur > 0) {
+          const cue = findActiveCueByTime(this.transcriptCues, target, dur);
+          if (cue) this.highlightActiveTranscriptLine(cue);
+        }
         const s = Math.round(target);
         const m = Math.floor(s / 60);
         const secRem = s % 60;
-        this.showTtsFeedback(`⏩ Skip ${sec}s (${m}:${secRem < 10 ? '0' : ''}${secRem})`);
+        this.showTtsFeedback(
+          `${isRewind ? `⏪ Rewind ${sec}s` : `⏩ Skip ${sec}s`} (${m}:${secRem < 10 ? '0' : ''}${secRem})`
+        );
         return;
       }
 
       if (window.speechSynthesis) {
-        const clean = cleanTextForSpeech(this.text, { skipSilence: this.skipSilence });
-        if (!clean) return;
+        const plan = this._buildTtsPlaybackPlan(spokenSourceText);
+        if (!plan.clean || plan.sentences.length === 0) return;
 
         if (this.ttsState === 'idle') {
           this.startTts();
-          this._suppressUnavailableToastUntil = Date.now() + 1200;
-          this.showTtsFeedback(`⏩ Skip ${sec}s`);
+          this.showTtsFeedback(isRewind ? `⏪ Rewind ${sec}s` : `⏩ Skip ${sec}s`);
           return;
         }
 
-        const sentences = splitTextIntoTtsSentences(clean);
         const step = computeSteppedTtsSentenceIndex({
-          sentenceCount: sentences.length,
+          sentenceCount: plan.sentences.length,
           currentIndex: this.ttsSentenceIndex || 0,
-          delta: 1
+          delta: dir
         });
-        const nextIdx = step.targetIndex;
-        this.ttsSentenceIndex = nextIdx;
-        this.speakFromSentence(sentences, nextIdx);
-        this._suppressUnavailableToastUntil = Date.now() + 1200;
-        this.showTtsFeedback(`⏩ Skipped (${nextIdx + 1}/${sentences.length})`);
+        const targetIdx = step.targetIndex;
+        const targetCharOffset = plan.sentenceOffsets[targetIdx] ?? 0;
+        const totalChars =
+          plan.transcriptCues && plan.transcriptCues.length > 0
+            ? plan.transcriptCues[plan.transcriptCues.length - 1].charEnd || plan.fullBase.length
+            : Math.max(1, plan.fullBase.length);
+        const rate = Math.max(0.5, Math.min(2.0, this.ttsRate || 1.0));
+        const estTotalDurationMs = Math.max(1000, (totalChars / 14) * (1000 / rate));
+        const nextElapsedMs = totalChars > 0 ? (targetCharOffset / totalChars) * estTotalDurationMs : 0;
+
+        this.ttsSentenceIndex = targetIdx;
+        if (this.mode === 'transcript' && plan.transcriptCues && plan.transcriptCues.length > 0) {
+          this.transcriptCues = plan.transcriptCues;
+          const cue = findActiveCueByCharIndex(plan.transcriptCues, targetCharOffset) || plan.transcriptCues[0];
+          if (cue) this.highlightActiveTranscriptLine(cue);
+        }
+
+        if (this.ttsState === 'paused') {
+          this._ttsSessionId = (this._ttsSessionId || 0) + 1;
+          if (this.ttsProgressTimer) {
+            clearInterval(this.ttsProgressTimer);
+            this.ttsProgressTimer = null;
+          }
+          if (this.ttsUtterance) {
+            this._detachTtsUtteranceHandlers(this.ttsUtterance);
+            this.ttsUtterance = null;
+          }
+          try {
+            window.speechSynthesis.cancel();
+          } catch (_) {}
+          this._ttsProgressState =
+            plan.transcriptCues && plan.transcriptCues.length > 0
+              ? {
+                  transcriptCues: plan.transcriptCues,
+                  totalChars,
+                  fullSpokenLen: plan.fullBase.length,
+                  estTotalDurationMs,
+                  elapsedBeforePauseMs: nextElapsedMs,
+                  startedAt: 0,
+                  rate
+                }
+              : null;
+          this._ttsPendingRestart = {
+            spokenSourceText,
+            sentences: plan.sentences,
+            sentenceOffsets: plan.sentenceOffsets,
+            transcriptCues: plan.transcriptCues,
+            fullBase: plan.fullBase,
+            startIndex: targetIdx,
+            charOffset: targetCharOffset,
+            initialElapsedMs: nextElapsedMs
+          };
+          this.ttsState = 'paused';
+          this.updateTtsUI();
+          this.showTtsFeedback(
+            `${isRewind ? '⏪ Rewind' : '⏩ Skipped'} (${targetIdx + 1}/${plan.sentences.length})`
+          );
+          return;
+        }
+
+        this.speakFromSentence(plan.sentences, targetIdx, {
+          sentenceOffsets: plan.sentenceOffsets,
+          transcriptCues: plan.transcriptCues,
+          fullBase: plan.fullBase,
+          charOffset: targetCharOffset,
+          initialElapsedMs: nextElapsedMs
+        });
+        this.showTtsFeedback(
+          `${isRewind ? '⏪ Rewind' : '⏩ Skipped'} (${targetIdx + 1}/${plan.sentences.length})`
+        );
       }
     }
 
-    speakFromSentence(sentences, startIndex) {
+    rewindTts(sec = 5) {
+      this._stepTtsPlayback(-1, sec);
+    }
+
+    skipTts(sec = 5) {
+      this._stepTtsPlayback(1, sec);
+    }
+
+    speakFromSentence(sentences, startIndex, playbackMeta = {}) {
       if (this.closed) return;
       this.stopTts();
       enforceExclusiveWindowMediaStart(this, 'tts');
@@ -16493,7 +16747,33 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         return;
       }
 
+      const spokenSourceText = this.getActiveTtsSourceText();
+      const fullBase =
+        typeof playbackMeta.fullBase === 'string' && playbackMeta.fullBase
+          ? playbackMeta.fullBase
+          : Array.isArray(sentences)
+            ? sentences.map((s) => String(s || '').trim()).filter(Boolean).join(' ')
+            : validated.remainingText;
+      const sentenceOffsets = Array.isArray(playbackMeta.sentenceOffsets)
+        ? playbackMeta.sentenceOffsets
+        : computeTtsSentenceOffsets(fullBase, sentences);
+      const baseCharOffset =
+        typeof playbackMeta.charOffset === 'number' && Number.isFinite(playbackMeta.charOffset)
+          ? playbackMeta.charOffset
+          : sentenceOffsets[validated.startIndex] ?? 0;
+      const transcriptCues = Array.isArray(playbackMeta.transcriptCues)
+        ? playbackMeta.transcriptCues
+        : this.mode === 'transcript' && spokenSourceText
+          ? parseTranscriptCues(spokenSourceText, { skipSilence: this.skipSilence }).cues
+          : null;
+
       this.ttsSentenceIndex = validated.startIndex;
+      if (this.mode === 'transcript' && transcriptCues && transcriptCues.length > 0) {
+        this.transcriptCues = transcriptCues;
+        const initCue = findActiveCueByCharIndex(transcriptCues, baseCharOffset) || transcriptCues[0];
+        if (initCue) this.highlightActiveTranscriptLine(initCue);
+      }
+
       const sessionId = (this._ttsSessionId = (this._ttsSessionId || 0) + 1);
       const isSessionCurrent = (extra = {}) =>
         isTtsPlaybackSessionCurrent({
@@ -16523,9 +16803,19 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         try { utt.voice = targetVoice; } catch (_) {}
       }
 
-      utt.onboundary = () => {
+      utt.onboundary = (e) => {
         if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
         this.ttsBoundaryPulse = 1.0;
+        const absChar = baseCharOffset + (typeof e?.charIndex === 'number' ? e.charIndex : 0);
+        if (sentenceOffsets.length > 0) {
+          this.ttsSentenceIndex = findSentenceIndexForCharOffset(sentenceOffsets, absChar);
+        }
+        if (this.mode === 'transcript' && transcriptCues && transcriptCues.length > 0) {
+          const cue = findActiveCueByCharIndex(transcriptCues, absChar);
+          if (cue && this.currentSpeakingCue !== cue) {
+            this.highlightActiveTranscriptLine(cue);
+          }
+        }
       };
 
       utt.onend = () => {
@@ -16540,8 +16830,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       utt.onerror = (e) => {
         this._detachTtsUtteranceHandlers(utt);
         if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
-        const cls = classifySpeechSynthesisError(e);
-        if (!cls.isCancellation && CONFIG.debug) {
+        const errDecision = resolveTtsSpeechErrorDisplay({ errorOrEvent: e, isCurrentSession: true });
+        if (!errDecision.isCancellation && CONFIG.debug) {
           console.warn('TTS error:', e);
         }
         this._ttsProgressState = null;
@@ -16549,17 +16839,26 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this.ttsState = 'idle';
         this.ttsUtterance = null;
         this.updateTtsUI();
-        const suppressUnavailableDuringSeek =
-          (cls.code === 'synthesis-unavailable' || cls.code === 'synthesis-failed') &&
-          this._suppressUnavailableToastUntil &&
-          Date.now() < this._suppressUnavailableToastUntil;
-        if (!cls.isCancellation && cls.message && !suppressUnavailableDuringSeek) {
-          this.showTtsFeedback('⚠ ' + cls.message);
+        if (errDecision.shouldSurface) {
+          this.showTtsFeedback(errDecision.toastMessage);
         }
       };
 
       this.ttsUtterance = utt;
       this.ttsState = 'playing';
+      if (transcriptCues && transcriptCues.length > 0) {
+        const totalChars = transcriptCues[transcriptCues.length - 1].charEnd || fullBase.length || 1;
+        const estMs = Math.max(1000, (totalChars / 14) * (1000 / Math.max(0.5, this.ttsRate || 1.0)));
+        const initElapsedMs =
+          typeof playbackMeta.initialElapsedMs === 'number' && Number.isFinite(playbackMeta.initialElapsedMs)
+            ? playbackMeta.initialElapsedMs
+            : totalChars > 0 && baseCharOffset > 0
+              ? (baseCharOffset / totalChars) * estMs
+              : 0;
+        this._startWebSpeechProgressTimer(sessionId, utt, transcriptCues, fullBase.length, initElapsedMs);
+      } else {
+        this._ttsProgressState = null;
+      }
       try {
         window.speechSynthesis.speak(utt);
       } catch (_) {
@@ -16740,7 +17039,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     updateTtsUI() {
       this.renderDockTab();
       if (!this.ttsPlayBtn || !this.ttsStopBtn) return;
-      const canPlay = this.status === 'done' && Boolean(this.text);
+      const canPlay = this.status === 'done' && Boolean(this.getActiveTtsSourceText());
 
       if (this.ttsState === 'playing') {
         this.startWaveformAnimation();
@@ -19560,6 +19859,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
       if (this.podcastAudioPrefetch && this.podcastAudioPrefetch.size > 0) {
         for (const [k, entry] of Array.from(this.podcastAudioPrefetch.entries())) {
+          if (!isPodcastPrefetchEntryInFlight(entry)) {
+            continue;
+          }
           if (entry && typeof entry === 'object' && entry.controller) {
             try { entry.controller.abort(); } catch (_) {}
           }
@@ -19590,7 +19892,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         if (controller) {
           this._podcastAudioWaiters.add(controller);
         }
-        entry = { controller, waiters: 0, promise: null };
+        entry = { controller, waiters: 0, inFlight: true, settled: false, promise: null };
         entry.promise = generatePodcastTurnAudio(turn, this.podcastHosts, keyObj, {
           signal: controller?.signal || null
         })
@@ -19601,6 +19903,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             return null;
           })
           .finally(() => {
+            entry.inFlight = false;
+            entry.settled = true;
             if (controller) {
               this._podcastAudioWaiters.delete(controller);
             }
@@ -20225,7 +20529,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
 
       // Pause active episode immediately while listener speaks (NotebookLM style)
-      if (this.podcastStatus === 'playing') {
+      if (shouldPausePodcastForVoiceInput(this.podcastStatus)) {
         this.pausePodcastPlayback();
       }
 
@@ -31598,8 +31902,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             }
           }
 
-          // Global TTS Keyboard Shortcuts for Active Summary Window
-          if (maximizedWindow && !keyDialog && !historyDialog) {
+          // Global Media Keyboard Shortcuts for Active Summary Window (isolated by window mode)
+          if (maximizedWindow) {
             const activeEl = shadowRoot?.activeElement || document.activeElement;
             const isEditable = activeEl && (
               activeEl.tagName === 'INPUT' ||
@@ -31612,88 +31916,59 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
               activeEl?.classList?.contains('yt-resize-handle') ||
               activeEl?.classList?.contains('yt-win-drag-grip')
             );
+            const cmd = resolveWindowKeyboardShortcut({
+              mode: maximizedWindow.mode,
+              key: e.key,
+              code: e.code,
+              isEditable: Boolean(isEditable),
+              isWindowHandleFocused,
+              hasOpenDialog: Boolean(keyDialog || historyDialog || quickMenuDialog),
+              ctrlKey: Boolean(e.ctrlKey),
+              metaKey: Boolean(e.metaKey),
+              altKey: Boolean(e.altKey),
+              hasPodcastEpisode: Boolean(maximizedWindow.podcastEpisode?.turns?.length)
+            });
 
-            if (!isEditable && !isWindowHandleFocused) {
-              // Space or K: Toggle Play / Pause
-              if (e.code === 'Space' || e.key === ' ' || e.key === 'k' || e.key === 'K') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
+            if (cmd.target === 'podcast') {
+              e.preventDefault();
+              e.stopPropagation();
+              e.stopImmediatePropagation();
+              if (cmd.action === 'toggle') {
+                maximizedWindow.togglePodcastPlayback();
+              } else if (cmd.action === 'step_turn') {
+                maximizedWindow.stepPodcastTurn(cmd.delta || 0);
+              }
+              return;
+            }
+
+            if (cmd.target === 'tts') {
+              e.preventDefault();
+              e.stopPropagation();
+              e.stopImmediatePropagation();
+              if (cmd.action === 'toggle') {
                 maximizedWindow.toggleTts();
-                return;
-              }
-
-              // Left Arrow or J: Rewind (5s or 10s)
-              if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-                const sec = (e.key === 'j' || e.key === 'J') ? 10 : 5;
-                maximizedWindow.rewindTts(sec);
-                return;
-              }
-
-              // Right Arrow or L: Skip (5s or 10s)
-              if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-                const sec = (e.key === 'l' || e.key === 'L') ? 10 : 5;
-                maximizedWindow.skipTts(sec);
-                return;
-              }
-
-              // Up Arrow: Volume Up (+10%)
-              if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
+              } else if (cmd.action === 'rewind') {
+                maximizedWindow.rewindTts(cmd.seconds || 5);
+              } else if (cmd.action === 'skip') {
+                maximizedWindow.skipTts(cmd.seconds || 5);
+              } else if (cmd.action === 'volume_up') {
                 const newVol = Math.min(1.0, Math.round((maximizedWindow.ttsVolume + 0.1) * 10) / 10);
                 maximizedWindow.setTtsVolume(newVol);
                 maximizedWindow.showTtsFeedback(`🔊 Volume: ${Math.round(newVol * 100)}%`);
-                return;
-              }
-
-              // Down Arrow: Volume Down (-10%)
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
+              } else if (cmd.action === 'volume_down') {
                 const newVol = Math.max(0.0, Math.round((maximizedWindow.ttsVolume - 0.1) * 10) / 10);
                 maximizedWindow.setTtsVolume(newVol);
                 maximizedWindow.showTtsFeedback(`🔉 Volume: ${Math.round(newVol * 100)}%`);
-                return;
-              }
-
-              // [ or ]: Playback Speed Down or Up
-              if (e.key === '[' || e.key === ']') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-                maximizedWindow.stepTtsRate(e.key === ']' ? 1 : -1);
-                return;
-              }
-
-              // { or }: Voice Pitch Down or Up (0.05 step)
-              if (e.key === '{' || e.key === '}') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
-                const delta = e.key === '}' ? 0.05 : -0.05;
-                const nextPitch = clampPitch(Math.round(((maximizedWindow.ttsPitch || 1.0) + delta) * 100) / 100);
+              } else if (cmd.action === 'rate_step') {
+                maximizedWindow.stepTtsRate(cmd.delta || 0);
+              } else if (cmd.action === 'pitch_step') {
+                const nextPitch = clampPitch(Math.round(((maximizedWindow.ttsPitch || 1.0) + (cmd.delta || 0)) * 100) / 100);
                 maximizedWindow.setTtsPitch(nextPitch);
                 maximizedWindow.showTtsFeedback(`🎵 Pitch: ${nextPitch.toFixed(2)}x`);
-                return;
-              }
-
-              // M or m: Mute / Unmute
-              if (e.key === 'm' || e.key === 'M') {
-                e.preventDefault();
-                e.stopPropagation();
-                e.stopImmediatePropagation();
+              } else if (cmd.action === 'mute') {
                 maximizedWindow.toggleTtsMute();
-                return;
               }
+              return;
             }
           }
         }
@@ -32307,6 +32582,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     computeSteppedTtsSentenceIndex,
     recalculateTtsProgressOnRateChange,
     resolveVoiceResultLifecycle,
+    resolveTtsSpeechErrorDisplay,
+    isPodcastPrefetchEntryInFlight,
+    hasInFlightPodcastPrefetch,
+    hasActiveWindowPodcastMedia,
+    shouldPausePodcastForVoiceInput,
+    resolveWindowKeyboardShortcut,
+    resolveActiveTtsSourceText,
+    computeTtsSentenceOffsets,
+    findSentenceIndexForCharOffset,
     stopOtherWindowsTts,
     stopOtherWindowsPodcasts,
     enforceExclusiveWindowMediaStart,

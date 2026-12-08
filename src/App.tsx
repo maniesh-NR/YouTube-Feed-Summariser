@@ -108,6 +108,10 @@ import {
   computeSteppedTtsSentenceIndex,
   recalculateTtsProgressOnRateChange,
   resolveVoiceResultLifecycle,
+  shouldPausePodcastForVoiceInput,
+  resolveWindowKeyboardShortcut,
+  computeTtsSentenceOffsets,
+  findSentenceIndexForCharOffset,
   type TranscriptCue,
   type HistoryTabVisibility,
   type HistoryPageScope,
@@ -2575,29 +2579,8 @@ export default function App() {
       if (parsed.fullSpokenText) fullBase = parsed.fullSpokenText;
     }
     const sentences = splitTextIntoTtsSentences(fullBase);
-    const sentenceOffsets: number[] = [];
-    let cursor = 0;
-    for (const s of sentences) {
-      const idx = fullBase.indexOf(s, cursor);
-      if (idx >= 0) {
-        sentenceOffsets.push(idx);
-        cursor = idx + s.length;
-      } else {
-        sentenceOffsets.push(cursor);
-        cursor += s.length;
-      }
-    }
+    const sentenceOffsets = computeTtsSentenceOffsets(fullBase, sentences);
     return { isTx, clean, fullBase, sentences, sentenceOffsets, cues };
-  };
-
-  const findSentenceIndexForCharOffset = (offsets: number[], absChar: number): number => {
-    if (!offsets.length) return 0;
-    let found = 0;
-    for (let i = 0; i < offsets.length; i++) {
-      if (offsets[i] <= absChar) found = i;
-      else break;
-    }
-    return found;
   };
 
   const stopTts = (id: string, options?: { skipGlobalSpeechCancel?: boolean }) => {
@@ -3596,6 +3579,9 @@ export default function App() {
   };
 
   const pausePodcastPlayback = (videoId: string) => {
+    if (podcastStatusRef.current[videoId] !== 'playing') {
+      return;
+    }
     podcastRunSeqRef.current[videoId] = (podcastRunSeqRef.current[videoId] || 0) + 1;
     if (podcastFallbackTimerRef.current[videoId]) {
       clearTimeout(podcastFallbackTimerRef.current[videoId]);
@@ -3885,7 +3871,9 @@ export default function App() {
       return;
     }
 
-    pausePodcastPlayback(video.id);
+    if (shouldPausePodcastForVoiceInput(podcastStatusRef.current[video.id])) {
+      pausePodcastPlayback(video.id);
+    }
 
     try {
       const rec = new SpeechRec();
@@ -3988,61 +3976,90 @@ export default function App() {
       const isWindowHandleFocused = Boolean(target?.closest?.('.yt-resize-handle, .yt-win-drag-grip'));
       if (isEditable || isWindowHandleFocused) return;
 
-      const video = effectiveVideos.find((v) => v.id === activeVideoId);
-      if (!video) return;
-      const contentText = resolveSimulatorTtsText(activeVideoId);
+      const cmd = resolveWindowKeyboardShortcut({
+        mode: activeWinState.mode,
+        key: e.key,
+        code: e.code,
+        isEditable: Boolean(isEditable),
+        isWindowHandleFocused,
+        hasOpenDialog: false,
+        ctrlKey: Boolean(e.ctrlKey),
+        metaKey: Boolean(e.metaKey),
+        altKey: Boolean(e.altKey),
+        hasPodcastEpisode: Boolean((podcastEpisodesRef.current[activeVideoId] || podcastEpisodes[activeVideoId])?.turns?.length)
+      });
 
-      if (e.code === 'Space' || e.key === ' ' || e.key === 'k' || e.key === 'K') {
+      if (cmd.target === 'podcast') {
         e.preventDefault();
         e.stopPropagation();
-        toggleTts(activeVideoId, contentText);
-      } else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') {
+        const ep = podcastEpisodesRef.current[activeVideoId] || podcastEpisodes[activeVideoId];
+        if (!ep || !ep.turns.length) return;
+        const curIdx = podcastActiveTurnIdx[activeVideoId] ?? 0;
+        if (cmd.action === 'toggle') {
+          if (podcastStatusRef.current[activeVideoId] === 'playing') {
+            pausePodcastPlayback(activeVideoId);
+          } else {
+            playPodcastTurns(activeVideoId, ep, curIdx);
+          }
+        } else if (cmd.action === 'step_turn') {
+          const nextIdx = Math.max(0, Math.min(ep.turns.length - 1, curIdx + (cmd.delta || 0)));
+          if (podcastStatusRef.current[activeVideoId] === 'playing') {
+            playPodcastTurns(activeVideoId, ep, nextIdx);
+          } else {
+            setPodcastActiveTurnIdx((prev) => ({ ...prev, [activeVideoId]: nextIdx }));
+          }
+        }
+        return;
+      }
+
+      if (cmd.target === 'tts') {
+        const video = effectiveVideos.find((v) => v.id === activeVideoId);
+        if (!video) return;
+        const contentText = resolveSimulatorTtsText(activeVideoId);
         e.preventDefault();
         e.stopPropagation();
-        rewindTts(activeVideoId, contentText);
-      } else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') {
-        e.preventDefault();
-        e.stopPropagation();
-        skipTts(activeVideoId, contentText);
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        e.stopPropagation();
-        const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
-        const newVol = Math.min(1.0, Math.round((curVol + 0.1) * 10) / 10);
-        applyTtsVolume(activeVideoId, newVol);
-        showTtsToast(`Volume: ${Math.round(newVol * 100)}%`, activeVideoId);
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        e.stopPropagation();
-        const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
-        const newVol = Math.max(0.0, Math.round((curVol - 0.1) * 10) / 10);
-        applyTtsVolume(activeVideoId, newVol);
-        showTtsToast(`Volume: ${Math.round(newVol * 100)}%`, activeVideoId);
-      } else if (e.key === '[' || e.key === ']') {
-        e.preventDefault();
-        e.stopPropagation();
-        cycleTtsRate(activeVideoId, contentText);
-      } else if (e.key === '{' || e.key === '}') {
-        e.preventDefault();
-        e.stopPropagation();
-        const curPitch = ttsPitchRef.current[activeVideoId] ?? 1.0;
-        const delta = e.key === '}' ? 0.05 : -0.05;
-        const nextPitch = Math.max(0.5, Math.min(2.0, Math.round((curPitch + delta) * 100) / 100));
-        applyTtsPitch(activeVideoId, nextPitch);
-        showTtsToast(`Pitch: ${nextPitch.toFixed(2)}x`, activeVideoId);
-      } else if (e.key === 'm' || e.key === 'M') {
-        e.preventDefault();
-        e.stopPropagation();
-        const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
-        const newVol = curVol > 0 ? 0 : 1.0;
-        applyTtsVolume(activeVideoId, newVol);
-        showTtsToast(newVol === 0 ? 'Muted' : 'Unmuted', activeVideoId);
+        if (cmd.action === 'toggle') {
+          toggleTts(activeVideoId, contentText);
+        } else if (cmd.action === 'rewind') {
+          rewindTts(activeVideoId, contentText);
+        } else if (cmd.action === 'skip') {
+          skipTts(activeVideoId, contentText);
+        } else if (cmd.action === 'volume_up' || cmd.action === 'volume_down') {
+          const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
+          const newVol = Math.max(0.0, Math.min(1.0, Math.round((curVol + (cmd.delta || 0)) * 10) / 10));
+          applyTtsVolume(activeVideoId, newVol);
+          showTtsToast(`Volume: ${Math.round(newVol * 100)}%`, activeVideoId);
+        } else if (cmd.action === 'rate_step') {
+          cycleTtsRate(activeVideoId, contentText);
+        } else if (cmd.action === 'pitch_step') {
+          const curPitch = ttsPitchRef.current[activeVideoId] ?? 1.0;
+          const nextPitch = Math.max(0.5, Math.min(2.0, Math.round((curPitch + (cmd.delta || 0)) * 100) / 100));
+          applyTtsPitch(activeVideoId, nextPitch);
+          showTtsToast(`Pitch: ${nextPitch.toFixed(2)}x`, activeVideoId);
+        } else if (cmd.action === 'mute') {
+          const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
+          const newVol = curVol > 0 ? 0 : 1.0;
+          applyTtsVolume(activeVideoId, newVol);
+          showTtsToast(newVol === 0 ? 'Muted' : 'Unmuted', activeVideoId);
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openWindows, focusedVideoId, windowZIndices, ttsState, ttsVolume, ttsPitch, selectedVoice, isAnsweringFollowUp]);
+  }, [
+    openWindows,
+    focusedVideoId,
+    windowZIndices,
+    ttsState,
+    ttsVolume,
+    ttsPitch,
+    selectedVoice,
+    isAnsweringFollowUp,
+    podcastEpisodes,
+    podcastPlaybackStatus,
+    podcastActiveTurnIdx
+  ]);
 
   const closeWindow = (id: string) => {
     stopTts(id);

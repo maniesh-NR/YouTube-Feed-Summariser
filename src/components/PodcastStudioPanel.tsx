@@ -108,7 +108,7 @@ export const PodcastStudioPanel: React.FC<PodcastStudioPanelProps> = ({
     : playbackStatus === 'paused' && activeTurn
     ? `Paused at ${activeTurn.speaker} · ${safeIdx + 1}/${episode?.turns.length || 0}`
     : episode
-    ? `Ready · ${episode.turns.length} turns · ${episode.hostCount} hosts`
+    ? `Ready · Turn ${safeIdx + 1}/${episode.turns.length} · ${episode.hostCount} hosts`
     : 'Configure hosts and generate your roundtable audio overview.';
 
   return (
