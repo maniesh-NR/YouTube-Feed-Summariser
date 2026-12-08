@@ -1,6 +1,20 @@
 {
-  "updatedAt": "2026-12-07T11:42:53.354Z",
+  "updatedAt": "2026-12-08T09:07:50.956Z",
   "backups": [
+    {
+      "id": "snap-20261208-090749-prompt-end",
+      "createdAt": "2026-12-08T09:07:50.956Z",
+      "trigger": "prompt-end",
+      "label": "prompt-end",
+      "stageId": "execution-3d-verification-harness",
+      "fileCount": 178,
+      "archivedEntryCount": 178,
+      "bytes": 13160424,
+      "workspaceDigest": "8380dabffa2514948398276072d867a50eedffeb74eb31a19190b8da4942d1ab",
+      "archiveSha256": "760597e59ad2e25795a723368881145de8fcd345e666a568f4ea39401ffdbb86",
+      "archivePath": "sandbox-storage/backups/snap-20261208-090749-prompt-end.tar.gz",
+      "verified": true
+    },
     {
       "id": "snap-20261207-114252-prompt-end",
       "createdAt": "2026-12-07T11:42:53.354Z",
@@ -405,20 +419,6 @@
       "workspaceDigest": "9c6d0483a3629cb5878c314f2ed1e470671753576721f37bc06386a83026aeab",
       "archiveSha256": "eac1cb382748ca22e4bc59ffb6c473218270cd206ab51f47f00e946611d7bb85",
       "archivePath": "sandbox-storage/backups/snap-20261118-143640-prompt-end-stage5-completed.tar.gz",
-      "verified": true
-    },
-    {
-      "id": "snap-20261117-124017-prompt-end-stage4-completed",
-      "createdAt": "2026-11-17T12:40:18.575Z",
-      "trigger": "prompt-end",
-      "label": "prompt-end-stage4-completed",
-      "stageId": "stage-4-architecture-and-ux-features",
-      "fileCount": 92,
-      "archivedEntryCount": 92,
-      "bytes": 4891313,
-      "workspaceDigest": "e94d34033adb040e91b8be6ef7d95fa381eaf0d93d74e98295fb8f4ef7d1283b",
-      "archiveSha256": "795db92394c359085adabb197ff2c50ba71b4474c55aca06162697ab9d61a06c",
-      "archivePath": "sandbox-storage/backups/snap-20261117-124017-prompt-end-stage4-completed.tar.gz",
       "verified": true
     }
   ]

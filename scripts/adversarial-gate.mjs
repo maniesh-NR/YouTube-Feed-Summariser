@@ -169,13 +169,17 @@ export function defaultRunCheck(cmd, args, rootDir = DEFAULT_ROOT) {
     };
   } catch (err) {
     const combined = `${err.stdout || ''}\n${err.stderr || ''}\n${err.message || ''}`.trim();
+    const boundedError =
+      combined.length > 8000
+        ? `${combined.slice(0, 2500)}\n...\n${combined.slice(-5500)}`
+        : combined;
     return {
       ok: false,
       skipped: false,
       status: 'failed',
       durationMs: Date.now() - start,
       stdout: err.stdout ? String(err.stdout) : '',
-      error: combined.slice(-2400)
+      error: boundedError
     };
   }
 }
@@ -433,15 +437,28 @@ export function evaluateAdversarialGate(options = {}) {
           reason: `Not required by stage "${stageId}" schema.`
         };
 
-  // Enforce structured E2E failure even if process exit was somehow zero with failing/skipped/not_executed checks
+  // Enforce structured E2E failure even if process exit was somehow zero with failing/skipped/not_executed or missing summary
   if (rawE2e && !rawE2e.skipped && rawE2e.status !== 'not_executed') {
     const parsedE2e = parseE2eStructuredSummary(rawE2e.stdout);
-    if (parsedE2e && !parsedE2e.allPassed) {
+    const e2eSummaryInvalid =
+      !parsedE2e ||
+      !Number.isFinite(parsedE2e.totalChecks) ||
+      parsedE2e.totalChecks <= 0 ||
+      !parsedE2e.allPassed ||
+      Number(parsedE2e.suitesFailed || 0) > 0 ||
+      Number(parsedE2e.suitesNotExecuted || 0) > 0 ||
+      Number(parsedE2e.totalFailed || 0) > 0 ||
+      Number(parsedE2e.totalSkipped || 0) > 0 ||
+      Number(parsedE2e.totalUnsupported || 0) > 0 ||
+      Number(parsedE2e.totalNotExecuted || 0) > 0;
+    if (e2eSummaryInvalid) {
       rawE2e.ok = false;
       rawE2e.status = 'failed';
       rawE2e.error =
         rawE2e.error ||
-        `E2E runner reported incomplete/failed verification (${parsedE2e.totalPassed}/${parsedE2e.totalChecks} passed, ${parsedE2e.totalFailed} failed, ${parsedE2e.totalSkipped} skipped, ${parsedE2e.totalUnsupported} unsupported, ${parsedE2e.totalNotExecuted} not_executed).`;
+        (parsedE2e
+          ? `E2E runner reported incomplete/failed verification (${parsedE2e.totalPassed}/${parsedE2e.totalChecks} passed, ${parsedE2e.totalFailed} failed, ${parsedE2e.totalSkipped} skipped, ${parsedE2e.totalUnsupported} unsupported, ${parsedE2e.totalNotExecuted} not_executed).`
+          : 'E2E runner did not emit a valid E2E_SUMMARY_JSON accounting line.');
     }
   }
 
@@ -532,6 +549,7 @@ export function evaluateAdversarialGate(options = {}) {
   const targetKnown = Boolean(executionId || stageObj);
   const allRequiredChecksSatisfied =
     targetKnown &&
+    declaredRequiredChecks.length > 0 &&
     failedRequiredChecks.length === 0 &&
     skippedRequiredChecks.length === 0 &&
     unsupportedRequiredChecks.length === 0 &&

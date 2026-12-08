@@ -164,11 +164,13 @@ test('F-09.3: Legacy historicalEvidence normalization separates pre-v1 records f
     assert.ok(normalizedStage2?.checkStatuses.satisfied.includes('unit:tsx-helpers'));
     assert.ok(normalizedStage2?.checkStatuses.notRecordedInLegacyLedger.includes('browser:chromium-spa-stress'));
 
+    const fixtureState = JSON.parse(fs.readFileSync(path.join(tmpStorage, 'memory', 'state.json'), 'utf8'));
     const status: any = buildHarnessStatus({ storageRoot: tmpStorage });
     assert.ok(status.historicalEvidence);
     assert.equal(status.historicalEvidence.stageId, 'stage-5-offline-export-bundle');
     assert.equal(status.historicalEvidence.normalizedLedger?.provenance, 'modern-ledger-v1');
-    assert.equal(status.currentExecution?.executionId, 'execution-3c-r1-tts-podcast-exclusivity');
+    assert.equal(status.currentExecution?.executionId, fixtureState.latestExecution?.executionId ?? null);
+    assert.ok(status.currentExecution?.executionId, 'currentExecution tracks active recorded executionId');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -434,4 +436,58 @@ test('F-09.10: parseE2eSummary reflects dynamic suite counts and fails gate if s
 
   const unitFiles = resolveUnitTestFiles(process.cwd());
   assert.ok(unitFiles.includes('src/utils/userscript-helpers.test.ts'));
+});
+
+test('F-09.11: E2E cleanup failure fails suite/overall run, over-count mismatch fails, and gate rejects missing E2E summary', async () => {
+  const cleanupSummary: any = await runE2eSuites(
+    [
+      {
+        id: 's-cleanup-err',
+        name: 'Cleanup Fails',
+        expectedTotal: 3,
+        run: async () => ({ passed: 3, total: 3 })
+      }
+    ],
+    {
+      afterEachSuite: () => {
+        throw new Error('Browser close leaked handle');
+      },
+      logger: { error: () => {}, log: () => {} }
+    }
+  );
+  assert.equal(cleanupSummary.allPassed, false);
+  assert.equal(cleanupSummary.suitesFailed, 1);
+  assert.equal(cleanupSummary.suitesPassed, 0);
+  assert.equal(cleanupSummary.totalFailed, 1);
+  assert.equal(cleanupSummary.suites[0].status, 'failed');
+  assert.equal(cleanupSummary.suites[0].ok, false);
+  assert.ok(cleanupSummary.suites[0].cleanupError?.message.includes('Browser close leaked handle'));
+
+  const overCountNoTotal = normalizeSuiteOutcome({ id: 'o1', name: 'O1', expectedTotal: 10 }, { passed: 12 });
+  assert.equal(overCountNoTotal.countMismatch, true);
+  assert.equal(overCountNoTotal.ok, false);
+
+  const overCountExplicitMatch = normalizeSuiteOutcome({ id: 'o2', name: 'O2', expectedTotal: 10 }, { passed: 12, total: 10 });
+  assert.equal(overCountExplicitMatch.countMismatch, true);
+  assert.equal(overCountExplicitMatch.ok, false);
+
+  const { tmpDir, tmpStorage } = createTempStorageFixture();
+  try {
+    const missingSummaryGate: any = evaluateAdversarialGate({
+      storageRoot: tmpStorage,
+      stageId: 'stage-5-offline-export-bundle',
+      noWrite: true,
+      runCheck: (key: string) => {
+        if (key === 'e2e') {
+          return { ok: true, skipped: false, status: 'passed', durationMs: 10, stdout: 'no structured line' };
+        }
+        return makeAllPassCheckRunner()(key);
+      }
+    });
+    assert.equal(missingSummaryGate.exitCode, 2);
+    assert.equal(missingSummaryGate.currentVerification.fullyVerified, false);
+    assert.ok(missingSummaryGate.diagnostics.failedAutomatedChecks.includes('e2e'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

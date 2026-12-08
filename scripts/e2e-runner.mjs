@@ -39,9 +39,9 @@ export function normalizeSuiteOutcome(spec, rawResult, progress = {}) {
 
   const total = passed + failed + skipped + unsupported + notExecuted;
   const countMismatch =
-    expectedTotal !== null &&
-    explicitTotal !== null &&
-    explicitTotal !== expectedTotal;
+    (expectedTotal !== null && total !== expectedTotal) ||
+    (explicitTotal !== null && total !== explicitTotal) ||
+    (expectedTotal !== null && explicitTotal !== null && explicitTotal !== expectedTotal);
 
   const ok =
     !countMismatch &&
@@ -194,7 +194,30 @@ export async function runE2eSuites(suiteSpecs, options = {}) {
         try {
           await afterEachSuite(spec);
         } catch (cleanupErr) {
-          logger.error(`[e2e-runner] Cleanup warning after "${spec.id}":`, cleanupErr?.stack || cleanupErr);
+          const cleanupMessage = cleanupErr?.message || String(cleanupErr);
+          const cleanupStack = cleanupErr?.stack || String(cleanupErr);
+          logger.error(`\n❌ CLEANUP FAILURE [${spec.id} — ${spec.name}]:`, cleanupStack);
+          const currentResult = suiteResults[suiteResults.length - 1];
+          if (currentResult && currentResult.id === spec.id) {
+            currentResult.ok = false;
+            currentResult.status = 'failed';
+            currentResult.failed += 1;
+            currentResult.total =
+              currentResult.passed +
+              currentResult.failed +
+              currentResult.skipped +
+              currentResult.unsupported +
+              currentResult.notExecuted;
+            currentResult.cleanupError = {
+              message: cleanupMessage,
+              stack: cleanupStack
+            };
+          }
+          const isUnsafeCleanup = Boolean(spec.unsafeToContinue || cleanupErr?.unsafeToContinue);
+          if (isUnsafeCleanup && stopOnUnsafe && !abortedRemaining) {
+            abortedRemaining = true;
+            abortReason = `Stopped remaining suites after unsafe cleanup failure in "${spec.id}": ${cleanupMessage}`;
+          }
         }
       }
     }
