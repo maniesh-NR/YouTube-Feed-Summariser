@@ -57,6 +57,7 @@ import {
   normalizeFollowUpTurn,
   getActiveFollowUpVersion,
   resolveVoiceInputCapability,
+  computeTranslatedTranscriptTtsProgress,
   SUMMARY_PERSONA_PRESETS,
   FREE_TEXT_MODELS,
   FREE_LIVE_MODELS,
@@ -564,6 +565,30 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
     () => buildLongVideoTranscriptChunks(video.transcript, { chapters, totalDurationSec }),
     [video.transcript, chapters, totalDurationSec]
   );
+  const translatedTtsProgress = React.useMemo(
+    () =>
+      computeTranslatedTranscriptTtsProgress({
+        mode: winState.mode,
+        translationActive: isShowingTranslation,
+        translatedText: activeTranscriptText,
+        ttsStatus: tts.status,
+        activeLineIndex: activeTtsLine,
+        activeTimestamp: activeTtsTs,
+        targetLanguage: translationEntry?.targetLanguage || translateTargetLang,
+        skipSilence
+      }),
+    [
+      winState.mode,
+      isShowingTranslation,
+      activeTranscriptText,
+      tts.status,
+      activeTtsLine,
+      activeTtsTs,
+      translationEntry?.targetLanguage,
+      translateTargetLang,
+      skipSilence
+    ]
+  );
 
   const renderFormattedText = (raw: string) => {
     const mathClean = formatMathSymbolsInText(raw);
@@ -620,7 +645,9 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
       {toast?.visible && (
         <div
           data-toast-video-id={videoId}
-          className="absolute top-16 left-1/2 -translate-x-1/2 z-50 bg-[var(--md-sys-color-on-surface)] text-[var(--md-sys-color-surface)] text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-2xl border border-[var(--md-sys-color-outline-variant)] backdrop-blur-md flex items-center gap-1.5 pointer-events-none yt-tts-toast"
+          className={`absolute ${
+            translatedTtsProgress.visible ? 'top-[104px]' : 'top-20'
+          } left-1/2 -translate-x-1/2 z-50 bg-[var(--md-sys-color-on-surface)] text-[var(--md-sys-color-surface)] text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-2xl border border-[var(--md-sys-color-outline-variant)] backdrop-blur-md flex items-center gap-1.5 pointer-events-none yt-tts-toast`}
         >
           {toast.message}
         </div>
@@ -716,6 +743,50 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
               <span>{adaptive.isCompact ? 'Completed' : `Completed (${personaPreset.shortLabel})`}</span>
             </span>
           </p>
+          {translatedTtsProgress.visible && (
+            <div
+              data-testid="header-translated-tts-progress"
+              data-tts-status={tts.status}
+              data-current-segment={translatedTtsProgress.currentSegment}
+              data-total-segments={translatedTtsProgress.totalSegments}
+              data-progress-percent={translatedTtsProgress.percent}
+              className="mt-1.5 flex items-center gap-2 min-w-0 max-w-full yt-header-tts-progress"
+            >
+              <div
+                role="progressbar"
+                aria-label={translatedTtsProgress.ariaLabel}
+                aria-valuemin={0}
+                aria-valuemax={translatedTtsProgress.totalSegments}
+                aria-valuenow={translatedTtsProgress.currentSegment}
+                aria-valuetext={`${translatedTtsProgress.currentSegment} of ${translatedTtsProgress.totalSegments} segments (${translatedTtsProgress.percent}%)`}
+                className="flex-1 min-w-[52px] max-w-[144px] h-1.5 rounded-full bg-[var(--md-sys-color-surface-container-highest)] overflow-hidden border border-[var(--md-sys-color-outline-variant)]/50 yt-header-tts-progress-track"
+              >
+                <div
+                  className={`h-full rounded-full transition-[width,background-color] duration-200 yt-header-tts-progress-fill ${
+                    translatedTtsProgress.isPlaying
+                      ? 'bg-[var(--md-sys-color-primary)]'
+                      : translatedTtsProgress.isPaused
+                      ? 'bg-[var(--md-sys-color-tertiary)]'
+                      : 'bg-[var(--md-sys-color-outline)]/60'
+                  }`}
+                  style={{ width: `${translatedTtsProgress.percent}%` }}
+                />
+              </div>
+              <span
+                className={`text-[10px] font-mono tabular-nums truncate min-w-0 yt-header-tts-progress-label ${
+                  translatedTtsProgress.isPlaying
+                    ? 'text-[var(--md-sys-color-primary)] font-semibold'
+                    : translatedTtsProgress.isPaused
+                    ? 'text-[var(--md-sys-color-tertiary)] font-medium'
+                    : 'text-[var(--md-sys-color-on-surface-variant)]'
+                }`}
+              >
+                {adaptive.isCompact
+                  ? `${translatedTtsProgress.currentSegment}/${translatedTtsProgress.totalSegments}`
+                  : `${translatedTtsProgress.summaryText} · ${translatedTtsProgress.percent}%`}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1 relative flex-shrink-0">

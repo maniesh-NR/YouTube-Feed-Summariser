@@ -2457,8 +2457,9 @@ export default function App() {
       const progress = curProg.estMs > 0 ? Math.min(1, elapsed / curProg.estMs) : 1;
       const targetChar = Math.min(
         curProg.fullSpokenLength,
-        curProg.charOffset + Math.round(progress * Math.max(1, curProg.totalChars - curProg.charOffset))
+        Math.round(progress * Math.max(1, curProg.totalChars))
       );
+      ttsSentenceIndexRef.current[id] = findSentenceIndexForCharOffset(curProg.sentenceOffsets, targetChar);
       if (curProg.cues.length > 0) {
         const cue = findActiveCueByCharIndex(curProg.cues, targetChar);
         if (cue) {
@@ -5028,10 +5029,7 @@ export default function App() {
               ttsState={ttsState}
               podcastPlaybackStatus={podcastPlaybackStatus}
               onToggleTtsPlayback={(vid) => {
-                const v = effectiveVideos.find((m) => m.id === vid);
-                if (!v) return;
-                const w = openWindows[vid];
-                toggleTts(vid, w?.mode === 'transcript' ? v.transcript : v.summary);
+                toggleTts(vid, resolveSimulatorTtsText(vid));
               }}
               onStopTtsPlayback={(vid) => stopTts(vid)}
               onTogglePodcastPlayback={(vid) => {
@@ -5228,6 +5226,14 @@ export default function App() {
         onSetContinueAudioOnMinimize={(next) => {
           const val = normalizeContinueAudioOnMinimize(next);
           setContinueAudioOnMinimize(val);
+          if (!val) {
+            Object.entries(openWindowsRef.current).forEach(([wid, wState]) => {
+              if (wState?.minimized) {
+                stopTts(wid);
+                stopPodcastPlayback(wid);
+              }
+            });
+          }
           announceLive(val ? 'Audio continues playing when minimized' : 'Audio stops when window is minimized');
         }}
         uiFormatting={uiFormatting}

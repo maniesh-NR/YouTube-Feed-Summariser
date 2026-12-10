@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4a-r2-audit-reconstruction-and-preservation",
+  "repository": "maniesh-NR/YouTube-Feed-Summariser",
+  "targetBranch": "main",
+  "publishedBaselineBeforePush": "96d7d9d656e093f5e921202d89164b4861def19a",
+  "version": "2.12.0",
+  "publicationStatus": "NOT_YET_PUSHED_READY_FOR_AI_STUDIO_GITHUB_SYNC",
+  "workspaceCombinedScopeDisclosure": "AI Studio's GitHub integration publishes the full workspace snapshot, combining (A) retained unpublished feature changes and (B) new Execution 4A/4A-R2 audit and governance files. Both scopes were verified together with zero failures.",
+  "groups": {
+    "A_unpublishedFeatureFilesRetained": [
+      {
+        "path": "src/App.tsx",
+        "status": "modified-prior-to-4a-r2",
+        "feature": "Header TTS progress sync, dock resume text resolution, continueAudioOnMinimize state/setting",
+        "bytes": 220994,
+        "sha256": "f5fac9e63595abef6a3a1fdc63b87e953be3acfe23d2af10bc0900909ca5a1cb"
+      },
+      {
+        "path": "src/components/FloatingSummaryWindow.tsx",
+        "status": "modified-prior-to-4a-r2",
+        "feature": "Header [data-testid=\"header-translated-tts-progress\"] progress bar",
+        "bytes": 146544,
+        "sha256": "d6281515edb19f713e8ed3045a9836fe22bd05e74ab326d9900f30b676d9a2dc"
+      },
+      {
+        "path": "src/components/HistoryDock.tsx",
+        "status": "modified-prior-to-4a-r2",
+        "feature": "Minimized dock audio/UI integration",
+        "bytes": 25571,
+        "sha256": "4d750bbbe652d8d05e91a4fa5efbc49ecf15dd93ea486c08995a56284e92b7d7"
+      },
+      {
+        "path": "src/utils/userscript-helpers.ts",
+        "status": "modified-prior-to-4a-r2",
+        "feature": "computeTranslatedTranscriptTtsProgress & minimize audio helper logic",
+        "bytes": 263129,
+        "sha256": "6db0d5ce1ef7c6fdf63d7f7d0e78886283b663da881e5cb4ffa070e0ab2c7ef0"
+      },
+      {
+        "path": "src/utils/userscript-helpers.test.ts",
+        "status": "modified-prior-to-4a-r2",
+        "feature": "Tests 114 and 115 covering translated TTS progress & minimize background audio lifecycle",
+        "bytes": 386384,
+        "sha256": "7da36f37e3f1bc6c8ec4f05f0333ee6e6efca7239112f46dbc7ec77d1a465d16"
+      },
+      {
+        "path": "youtube-feed-summariser.user.js",
+        "status": "modified-prior-to-4a-r2",
+        "feature": "Userscript header progress bar & continueAudioOnMinimize toggle/lifecycle parity",
+        "bytes": 1207052,
+        "sha256": "635682cb11dde3e5ccd44994ef6de31d16e8116e918138044fe04bde4557f954"
+      }
+    ],
+    "B_execution4aReconstructedAuditArtifacts": [
+      "sandbox-storage/reviews/execution-4a/AUDIT_REPORT.md",
+      "sandbox-storage/reviews/execution-4a/FINDINGS_REGISTER.json",
+      "sandbox-storage/reviews/execution-4a/EVIDENCE_REGISTER.md",
+      "sandbox-storage/reviews/execution-4a/VERIFICATION_RESULTS.md",
+      "sandbox-storage/reviews/execution-4a/LIMITATIONS.md",
+      "sandbox-storage/reviews/execution-4a/REMEDIATION_ROADMAP.md",
+      "sandbox-storage/reviews/execution-4a/RECOVERY_AND_PROVENANCE.md",
+      "sandbox-storage/reviews/execution-4a/EXECUTION_4A_R2_CLOSEOUT.md",
+      "sandbox-storage/reviews/execution-4a/PUBLICATION_MANIFEST.json"
+    ],
+    "C_governanceAndPreservationRecords": [
+      "sandbox-storage/memory/state.json",
+      "sandbox-storage/memory/episodes.jsonl",
+      "sandbox-storage/reviews/consensus-ledger.json",
+      "sandbox-storage/backups/snap-20261210-092303-pre-4a-r2.tar.gz",
+      "sandbox-storage/backups/index.json",
+      "sandbox-storage/backups/latest.json"
+    ]
+  },
+  "verificationOnCombinedWorkspace": {
+    "syntaxCheck": "passed",
+    "lint": "passed (tsc --noEmit)",
+    "unitTests": "passed (133/133)",
+    "build": "passed (vite build)",
+    "e2eTests": "passed (1174/1174 across 5/5 suites)",
+    "adversarialGateNoWrite": "passed (exitCode=0, historicalStagePreserved=true)"
+  }
+}

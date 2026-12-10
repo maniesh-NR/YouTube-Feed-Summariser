@@ -399,7 +399,11 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
               data-dock-video-id={videoId}
               data-dock-audio-state={isAudioActive ? (isPlayingNow ? 'playing' : 'paused') : 'idle'}
               onClick={() => onMaximizeWindow(videoId)}
-              className={`min-w-[155px] flex-1 max-w-[300px] sm:flex-none sm:w-72 h-10 rounded-t-2xl px-3 flex items-center justify-between gap-2 shadow-lg border cursor-pointer transition-colors border-b-0 yt-dock-tab ${
+              className={`${
+                isAudioActive
+                  ? 'min-w-[215px] flex-1 max-w-[340px] sm:flex-none sm:w-80'
+                  : 'min-w-[155px] flex-1 max-w-[300px] sm:flex-none sm:w-72'
+              } h-10 rounded-t-2xl px-2.5 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 shadow-lg border cursor-pointer transition-colors border-b-0 yt-dock-tab ${
                 isAudioActive ? (isPlayingNow ? 'audio-playing' : 'audio-paused') : ''
               } ${
                 isAudioActive && isPlayingNow
@@ -409,7 +413,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
                   : 'bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)]'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                 <span
                   className={`w-2 h-2 rounded-full flex-shrink-0 ${
                     isPlayingNow
@@ -423,11 +427,11 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
               </div>
 
               <div
-                className="flex items-center gap-1 flex-shrink-0"
+                className="flex items-center gap-0.5 sm:gap-1 flex-shrink-0"
                 onClick={(e) => e.stopPropagation()}
               >
                 {isAudioActive && (
-                  <div className="inline-flex items-center gap-1 yt-dock-audio-controls">
+                  <div className="inline-flex items-center gap-0.5 sm:gap-1 yt-dock-audio-controls">
                     <span
                       data-testid={`dock-audio-badge-${videoId}`}
                       className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap ${
@@ -446,7 +450,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
                         if (isPodActive) onTogglePodcastPlayback(videoId);
                         else onToggleTtsPlayback(videoId);
                       }}
-                      className="p-1 hover:bg-[var(--md-sys-color-surface-container)] rounded-full cursor-pointer"
+                      className="p-0.5 sm:p-1 hover:bg-[var(--md-sys-color-surface-container)] rounded-full cursor-pointer"
                       title={isPlayingNow ? 'Pause background playback' : 'Resume background playback'}
                       aria-label={isPlayingNow ? `Pause ${video.title} audio` : `Resume ${video.title} audio`}
                     >
@@ -460,7 +464,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
                         if (isPodActive) onStopPodcastPlayback(videoId);
                         else onStopTtsPlayback(videoId);
                       }}
-                      className="p-1 hover:bg-[var(--md-sys-color-surface-container)] rounded-full cursor-pointer"
+                      className="p-0.5 sm:p-1 hover:bg-[var(--md-sys-color-surface-container)] rounded-full cursor-pointer"
                       title="Stop background playback"
                       aria-label={`Stop ${video.title} audio`}
                     >

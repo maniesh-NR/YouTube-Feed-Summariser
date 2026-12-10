@@ -1,0 +1,272 @@
+{
+  "schemaVersion": "1.0.0",
+  "auditId": "execution-4a-release-readiness-audit",
+  "reconstructedBy": "execution-4a-r2-audit-reconstruction-and-preservation",
+  "reconstructedAt": "2026-12-10T09:30:00.000Z",
+  "repository": "maniesh-NR/YouTube-Feed-Summariser",
+  "branch": "main",
+  "auditedBaselineCommit": "96d7d9d656e093f5e921202d89164b4861def19a",
+  "auditedBaselineMessage": "chore: advance to execution-3e-tts-findings",
+  "auditedBaselineCiRun": {
+    "runId": "48043809781",
+    "conclusion": "success",
+    "headSha": "96d7d9d656e093f5e921202d89164b4861def19a",
+    "url": "https://github.com/maniesh-NR/YouTube-Feed-Summariser/actions/runs/48043809781"
+  },
+  "version": "2.12.0",
+  "verdict": {
+    "unrestrictedPublicRelease": "NO-GO",
+    "controlledPreReleaseBeta": "Conditional GO after H-01 through H-04 remediation and real-browser verification",
+    "summaryCounts": {
+      "critical": 0,
+      "high": 4,
+      "medium": 5,
+      "low": 2,
+      "informational": 2
+    }
+  },
+  "findings": [
+    {
+      "id": "H-01",
+      "severity": "HIGH",
+      "title": "Unvalidated external URL schemes and missing noopener,noreferrer in selected window.open / anchor links",
+      "category": "security",
+      "status": "open",
+      "targetExecution": "execution-4b",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js:10950 (3E) / 11061 (current)",
+        "youtube-feed-summariser.user.js:12273 (markdown links, 3E & current)",
+        "youtube-feed-summariser.user.js:12283 (3E) / 12394 (current)",
+        "youtube-feed-summariser.user.js:12291 (3E) / 12402 (current)",
+        "youtube-feed-summariser.user.js:12308 (3E) / 12419 (current)",
+        "youtube-feed-summariser.user.js:14808 (3E) / 14930 (current)",
+        "youtube-feed-summariser.user.js:15137 (3E) / 15288 (current)",
+        "src/components/FloatingSummaryWindow.tsx:1789 (3E) / 1860 (current)",
+        "src/components/FloatingSummaryWindow.tsx:2312 (3E) / 2383 (current)",
+        "src/components/ReadabilityModal.tsx:475 (3E & current)"
+      ],
+      "details": "Wikimedia Commons API URLs (res.fileUrl), Markdown [text](url) hrefs, and generated image URLs (imgData.url) in userscript, plus grounded citation URIs (src.uri / s.uri) in FloatingSummaryWindow.tsx and ReadabilityModal.tsx, are rendered into href or window.open() without strict http:/https: scheme validation. Userscript watch-URL window.open calls omit noopener,noreferrer and encodeURIComponent(this.videoId). FloatingSummaryWindow.tsx:2385 uses rel=\"noreferrer\" (which generally implies noopener in modern browsers, though explicit noopener noreferrer parity and scheme validation are missing).",
+      "remediation": "Introduce shared safeExternalUrl() validator allowing only http:/https:, move generated image preview into safe in-app lightbox/modal with validated image data/blob handling, encode videoId via encodeURIComponent, and enforce noopener,noreferrer consistently."
+    },
+    {
+      "id": "H-02",
+      "severity": "HIGH",
+      "title": "Production default CONFIG.debug: true, ungated host DOM logging, and unconditional window.__yt_summariser_test exposure",
+      "category": "security-and-hygiene",
+      "status": "open",
+      "targetExecution": "execution-4b",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js:182 (3E & current)",
+        "youtube-feed-summariser.user.js:12074-12080 (Ask timeout outerHTML log)",
+        "youtube-feed-summariser.user.js:32365 (3E) / 32606 (current)"
+      ],
+      "details": "CONFIG.debug defaults to true in shipping userscript, producing verbose console diagnostics in end-user sessions, and askSendTimeoutMs logs raw host-page outerHTML.slice(0, 2500) without gating. window.__yt_summariser_test is attached unconditionally on initialization; actual accessibility to page scripts depends on Tampermonkey/Violentmonkey @grant sandbox isolation and execution realms.",
+      "remediation": "Set CONFIG.debug default to false in production builds, sanitize logs / eliminate raw outerHTML dumps, and gate window.__yt_summariser_test behind controlled test-only bootstrap mechanisms."
+    },
+    {
+      "id": "H-03",
+      "severity": "HIGH",
+      "title": "Full-modal DOM rebuilds in renderAll() cause focus loss, scroll jumps, and interaction disruption",
+      "category": "reliability-and-ux",
+      "status": "open",
+      "evidenceType": "source-confirmed-with-unverified-live-dom-impact",
+      "targetExecution": "execution-4c",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js:14707 (3E) / 14826 (current)",
+        "youtube-feed-summariser.user.js:21757 (3E) / 21950 (current)"
+      ],
+      "details": "SummaryWindow.renderAll() invokes this.showModal() whenever maximizedWindow === this. showModal() executes cleanupWindowInteractions(), removes modalScrim, and rebuilds the entire header, toolbar, advanced panel, player slot, and body DOM tree, dropping focus, scroll position, and in-progress form state whenever async updates call renderAll().",
+      "remediation": "Refactor renderAll() to update header, toolbar, body, and dock tab surgically without tearing down modalScrim or window container unless opening/restoring a minimized window."
+    },
+    {
+      "id": "H-04",
+      "severity": "HIGH",
+      "title": "Incomplete async cancellation and stale-result guards across runFactCheck, translateCurrentContent, and submitPodcastInteraction",
+      "category": "concurrency-and-state",
+      "status": "open",
+      "evidenceType": "source-confirmed-with-unverified-live-concurrency-repro",
+      "targetExecution": "execution-4c",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js:14170 (3E) / 14285 (current)",
+        "youtube-feed-summariser.user.js:18692 (3E) / 18884 (current)",
+        "youtube-feed-summariser.user.js:20622 (3E) / 20815 (current)"
+      ],
+      "details": "Technical precision breakdown: (1) runFactCheck() already checks if (this.closed) return at 14303 and 14329 (current), but lacks AbortController/request-ownership/text-identity protection if content regenerates mid-request. (2) translateCurrentContent() already checks if (this.closed) return at 18898/18906/18911 (current), but lacks cancellation or mode-change/request-token protection. (3) submitPodcastInteraction() lacks BOTH post-await this.closed and episode-identity/cancellation checks after callGeminiRaw() (20842) and still writes this.podcastEpisode, calls writePodcastEpisode(), re-renders, and invokes playPodcastFromTurn() (20899).",
+      "remediation": "Add request tokens, AbortSignal plumbing, and post-await closed/identity guards to runFactCheck(), translateCurrentContent(), and especially submitPodcastInteraction()."
+    },
+    {
+      "id": "M-01",
+      "severity": "MEDIUM",
+      "title": "Synchronous browser confirm() used for userscript cache clearing",
+      "category": "ux-and-accessibility",
+      "status": "open",
+      "targetExecution": "execution-4b",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js:24029 (3E) / 24222 (current)"
+      ],
+      "details": "confirm('Clear all cached summaries? (Open windows will remain)') blocks the UI thread and audio/TTS timers and lacks custom theming/accessibility controls compared to React Simulator in-app confirmation modals.",
+      "remediation": "Replace synchronous confirm() with an accessible non-blocking in-shadow confirmation dialog."
+    },
+    {
+      "id": "M-02",
+      "severity": "MEDIUM",
+      "title": "Inconsistent Escape-key precedence and teardown coverage across stacked modals",
+      "category": "ux-and-accessibility",
+      "status": "open",
+      "targetExecution": "execution-4c",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "src/App.tsx:3962 (3E) / 3963 (current)",
+        "src/components/FloatingSummaryWindow.tsx:2258 (current)",
+        "src/components/SettingsModal.tsx",
+        "src/components/HistoryDock.tsx"
+      ],
+      "details": "Escape behavior varies across Simulator window minimization, voice input cancellation, settings dialogs, and userscript overlays without unified top-most-dialog stack arbitration.",
+      "remediation": "Normalize modal stack Escape ordering and add multi-modal teardown tests."
+    },
+    {
+      "id": "M-03",
+      "severity": "MEDIUM",
+      "title": "Cache clear vs. secondary storage namespaces are separated without clear user scope disclosure",
+      "category": "storage-semantics",
+      "status": "open",
+      "targetExecution": "execution-4c",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js:6425 (3E & current)",
+        "youtube-feed-summariser.user.js:5026 (3E & current)",
+        "youtube-feed-summariser.user.js:8573 (3E & current)"
+      ],
+      "details": "clearAllCache() clears summary/transcript cache_index while intentionally preserving open windows, whereas podcast episodes, AI-made tags, follow-up histories, and bounds use distinct keys. Clear Cache should not silently imply Clear History unless clearly scoped or separated.",
+      "remediation": "Provide explicit user-facing scope labels ('Clear Cached Summaries' vs 'Reset All Saved Data') and optional targeted sweep controls."
+    },
+    {
+      "id": "M-04",
+      "severity": "MEDIUM",
+      "title": "Unbounded storage growth in podcast episode and AI-made video tag stores",
+      "category": "reliability-and-storage",
+      "status": "open",
+      "targetExecution": "execution-4c",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js:5026 (3E & current)",
+        "youtube-feed-summariser.user.js:8573 (3E & current)"
+      ],
+      "details": "writePodcastEpisode() and setVideoAiMadeTag() persist per-video records without indexed LRU pruning or capacity ceilings, risking GM/localStorage quota bloat over heavy long-term usage.",
+      "remediation": "Add bounded LRU pruning with max entry/byte quotas and safe quota-exceeded fallback."
+    },
+    {
+      "id": "M-05",
+      "severity": "MEDIUM",
+      "title": "CI harness gate defaults to preserved Stage 5 verification without enforcing execution-specific scope checks",
+      "category": "ci-and-governance",
+      "status": "open",
+      "targetExecution": "execution-4d",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        ".github/workflows/ci.yml:51",
+        "scripts/adversarial-gate.mjs:873"
+      ],
+      "details": ".github/workflows/ci.yml runs `npm run harness:gate` without `--execution`. In adversarial-gate.mjs:873 this intentionally preserves completed Stage 5 (`historicalStagePreserved: true`, `persisted: false`) while running syntax, unit, lint, build, and Playwright E2E checks, but leaves execution-level metadata/scope validation unverified in CI.",
+      "remediation": "Add CI verification for governance/execution manifest consistency alongside the Stage 5 technical check suite."
+    },
+    {
+      "id": "L-01",
+      "severity": "LOW",
+      "title": "Metadata capability declaration and nested YouTube-Feed-Summariser/ directory provenance",
+      "category": "governance-and-packaging",
+      "status": "open",
+      "targetExecution": "execution-4d",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "metadata.json:5",
+        "YouTube-Feed-Summariser/LICENSE",
+        "YouTube-Feed-Summariser/README.md",
+        "YouTube-Feed-Summariser/TAGS.md"
+      ],
+      "details": "metadata.json carries MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API (relevant to AI Studio Build host environment rather than standalone userscript). Nested YouTube-Feed-Summariser/ folder contains legacy metadata/LICENSE files whose ongoing release role should be clarified before pruning.",
+      "remediation": "Audit nested directory ownership/licensing and clarify Simulator vs. standalone userscript deployment capabilities."
+    },
+    {
+      "id": "L-02",
+      "severity": "LOW",
+      "title": "Stale automated test counts referenced in README.md and PROJECT_MEMORY.md",
+      "category": "documentation",
+      "status": "open",
+      "targetExecution": "execution-4d",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "README.md",
+        "PROJECT_MEMORY.md"
+      ],
+      "details": "Historical counts such as 68/68 unit tests and 1088/1088 E2E checks appear in narrative docs instead of Execution 3E (131/131, 1174/1174) or current workspace totals.",
+      "remediation": "Update documentation references during final release preparation (Execution 4D)."
+    },
+    {
+      "id": "I-01",
+      "severity": "INFO",
+      "title": "Gemini Live WebSocket authentication URL query parameter (?key=) and Simulator localStorage credential storage",
+      "category": "credentials-and-auth",
+      "status": "noted",
+      "targetExecution": "execution-4d-or-future",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js:17878 (3E) / 18067-18070 (current)",
+        "src/App.tsx:984-992 (3E & current)"
+      ],
+      "details": "Gemini REST endpoints pass x-goog-api-key headers, but browser WebSocket constructors used for BidiGenerateContent embed ?key= in wss://generativelanguage.googleapis.com/... wsUrl (18070). Simulator stores API keys in plaintext localStorage ('yt_sim_api_keys' at src/App.tsx:984-992) rather than isolated extension storage.",
+      "remediation": "Redact ?key= from logs/diagnostics immediately (Execution 4B H-02) and document/review credential architecture beyond Execution 4B."
+    },
+    {
+      "id": "I-02",
+      "severity": "INFO",
+      "title": "External origin inventory and privacy disclosure completeness",
+      "category": "compliance",
+      "status": "noted",
+      "targetExecution": "execution-4d",
+      "confidence": "verified-in-source",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js",
+        "README.md"
+      ],
+      "details": "Script interacts with YouTube, Gemini API, DeArrow, Wikimedia Commons, and external media/citation domains. Public distribution should list every external endpoint and data flow cleanly.",
+      "remediation": "Publish complete external endpoint & privacy table before public listing."
+    }
+  ],
+  "architectureObservations": [
+    {
+      "id": "ARCH-OBS-01",
+      "severity": "INFO",
+      "title": "Monolithic ~33k-line userscript complicates review and modular extraction",
+      "category": "architecture",
+      "affectedLocations": [
+        "youtube-feed-summariser.user.js (32,786 lines in 3E; 33,028 lines current)"
+      ],
+      "details": "While pure logic parity is tested via src/utils/userscript-helpers.ts VM extraction tests, DOM/network/TTS orchestration remains inside a single ~33k-line userscript."
+    }
+  ],
+  "unpublishedFeatureObservations": {
+    "note": "Observed during Execution 4A-R2 Workstream C review of unpublished local changes retained on top of 96d7d9d656e093f5e921202d89164b4861def19a. Not part of historical Execution 4A baseline.",
+    "observations": [
+      {
+        "id": "WC-OBS-01",
+        "severity": "INFO",
+        "status": "open-blocked-at-4b-preflight-awaiting-4a-r2-publication",
+        "title": "Header translated-TTS progress bar and minimized audio edge cases lack complete dedicated Playwright E2E assertions",
+        "affectedLocations": [
+          "src/components/FloatingSummaryWindow.tsx:748",
+          "src/App.tsx:5229",
+          "youtube-feed-summariser.user.js:9322",
+          "youtube-feed-summariser.user.js:15173",
+          "test_simulator_ui.js:926-977"
+        ],
+        "details": "Unit tests 114 and 115 validate computeTranslatedTranscriptTtsProgress and AUD-08 minimize audio logic, and Sim Section 13 covers basic minimize podcast playback & uncheck-before-minimize persistence. However, Playwright assertions for [data-testid=\"header-translated-tts-progress\"] (appearance, sentence advancement, seek, pause/resume, minimize/restore, window switch, termination reset, userscript parity) and disabling continueAudioOnMinimize while audio is actively playing/paused in a minimized window remain open and queued for Execution 4B remediation once Execution 4A-R2 is published."
+      }
+    ]
+  }
+}

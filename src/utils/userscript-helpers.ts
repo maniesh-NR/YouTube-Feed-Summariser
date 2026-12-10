@@ -7426,6 +7426,133 @@ export function findSentenceIndexForCharOffset(offsets: unknown, absChar: number
   return found;
 }
 
+export interface TranslatedTranscriptTtsProgress {
+  visible: boolean;
+  isPlaying: boolean;
+  isPaused: boolean;
+  isLoading: boolean;
+  currentSegment: number;
+  totalSegments: number;
+  percent: number;
+  activeTimestamp: string;
+  targetLanguage: string;
+  ariaLabel: string;
+  summaryText: string;
+}
+
+export function computeTranslatedTranscriptTtsProgress(options: {
+  mode?: unknown;
+  translationActive?: boolean;
+  translatedText?: unknown;
+  ttsStatus?: unknown;
+  activeLineIndex?: number | null;
+  activeTimestamp?: string | null;
+  cues?: TranscriptCue[] | null;
+  targetLanguage?: unknown;
+  skipSilence?: boolean;
+} = {}): TranslatedTranscriptTtsProgress {
+  const opts = options || {};
+  const mode = String(opts.mode || '').toLowerCase();
+  const translationActive = Boolean(opts.translationActive);
+  const translatedStr = typeof opts.translatedText === 'string' ? opts.translatedText : '';
+  const targetLanguage = typeof opts.targetLanguage === 'string' ? opts.targetLanguage.trim() : '';
+  const rawStatus = String(opts.ttsStatus || 'idle').toLowerCase();
+  const isPlaying = rawStatus === 'playing';
+  const isPaused = rawStatus === 'paused';
+  const isLoading = rawStatus === 'loading';
+
+  const empty: TranslatedTranscriptTtsProgress = {
+    visible: false,
+    isPlaying,
+    isPaused,
+    isLoading,
+    currentSegment: 0,
+    totalSegments: 0,
+    percent: 0,
+    activeTimestamp: '',
+    targetLanguage,
+    ariaLabel: 'Translated transcript TTS progress',
+    summaryText: ''
+  };
+
+  if (mode !== 'transcript' || !translationActive) {
+    return empty;
+  }
+
+  let cues: TranscriptCue[] = Array.isArray(opts.cues) && opts.cues.length > 0 ? opts.cues : [];
+  if (cues.length === 0 && translatedStr.trim()) {
+    const parsed = parseTranscriptCues(translatedStr, {
+      skipSilence: opts.skipSilence !== false
+    });
+    cues = parsed.cues;
+  }
+
+  const totalSegments = cues.length;
+  if (totalSegments === 0) {
+    return empty;
+  }
+
+  let currentSegment = 0;
+  let activeTimestamp = typeof opts.activeTimestamp === 'string' ? opts.activeTimestamp.trim() : '';
+
+  if (isPlaying || isPaused) {
+    let matchedIdx = -1;
+    if (typeof opts.activeLineIndex === 'number' && Number.isFinite(opts.activeLineIndex)) {
+      matchedIdx = cues.findIndex((c) => c.lineIndex === opts.activeLineIndex);
+    }
+    if (matchedIdx < 0 && activeTimestamp) {
+      matchedIdx = cues.findIndex((c) => c.tsStr === activeTimestamp);
+    }
+    if (matchedIdx >= 0) {
+      currentSegment = matchedIdx + 1;
+      if (!activeTimestamp && cues[matchedIdx].tsStr) {
+        activeTimestamp = cues[matchedIdx].tsStr;
+      }
+    } else {
+      currentSegment = 1;
+      if (!activeTimestamp && cues[0]?.tsStr) {
+        activeTimestamp = cues[0].tsStr;
+      }
+    }
+  } else if (isLoading) {
+    currentSegment = 0;
+    activeTimestamp = cues[0]?.tsStr || activeTimestamp;
+  }
+
+  const percent =
+    totalSegments > 0 && currentSegment > 0
+      ? Math.max(0, Math.min(100, Math.round((currentSegment / totalSegments) * 100)))
+      : 0;
+
+  const langPrefix = targetLanguage ? `${targetLanguage} · ` : '';
+  const tsSuffix = activeTimestamp && (isPlaying || isPaused) ? ` · ${activeTimestamp}` : '';
+  const stateLabel = isLoading
+    ? 'Preparing TTS'
+    : isPaused
+    ? 'Paused TTS'
+    : isPlaying
+    ? 'Playing TTS'
+    : 'Translated TTS';
+  const summaryText = isLoading
+    ? `${langPrefix}Generating ${totalSegments} segs`
+    : `${langPrefix}${currentSegment}/${totalSegments}${tsSuffix}`;
+  const ariaLabel = `${stateLabel}${targetLanguage ? ` (${targetLanguage})` : ''}: segment ${currentSegment} of ${totalSegments} (${percent}%)`;
+
+  return {
+    visible: true,
+    isPlaying,
+    isPaused,
+    isLoading,
+    currentSegment,
+    totalSegments,
+    percent,
+    activeTimestamp,
+    targetLanguage,
+    ariaLabel,
+    summaryText
+  };
+}
+
 
 
 

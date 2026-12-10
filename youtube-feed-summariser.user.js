@@ -9075,6 +9075,109 @@ ${clipped}
     return found;
   }
 
+  function computeTranslatedTranscriptTtsProgress(options = {}) {
+    const opts = options || {};
+    const mode = String(opts.mode || '').toLowerCase();
+    const translationActive = Boolean(opts.translationActive);
+    const translatedStr = typeof opts.translatedText === 'string' ? opts.translatedText : '';
+    const targetLanguage = typeof opts.targetLanguage === 'string' ? opts.targetLanguage.trim() : '';
+    const rawStatus = String(opts.ttsStatus || 'idle').toLowerCase();
+    const isPlaying = rawStatus === 'playing';
+    const isPaused = rawStatus === 'paused';
+    const isLoading = rawStatus === 'loading';
+
+    const empty = {
+      visible: false,
+      isPlaying,
+      isPaused,
+      isLoading,
+      currentSegment: 0,
+      totalSegments: 0,
+      percent: 0,
+      activeTimestamp: '',
+      targetLanguage,
+      ariaLabel: 'Translated transcript TTS progress',
+      summaryText: ''
+    };
+
+    if (mode !== 'transcript' || !translationActive) {
+      return empty;
+    }
+
+    let cues = Array.isArray(opts.cues) && opts.cues.length > 0 ? opts.cues : [];
+    if (cues.length === 0 && translatedStr.trim()) {
+      const parsed = parseTranscriptCues(translatedStr, {
+        skipSilence: opts.skipSilence !== false
+      });
+      cues = parsed.cues;
+    }
+
+    const totalSegments = cues.length;
+    if (totalSegments === 0) {
+      return empty;
+    }
+
+    let currentSegment = 0;
+    let activeTimestamp = typeof opts.activeTimestamp === 'string' ? opts.activeTimestamp.trim() : '';
+
+    if (isPlaying || isPaused) {
+      let matchedIdx = -1;
+      if (typeof opts.activeLineIndex === 'number' && Number.isFinite(opts.activeLineIndex)) {
+        matchedIdx = cues.findIndex((c) => c.lineIndex === opts.activeLineIndex);
+      }
+      if (matchedIdx < 0 && activeTimestamp) {
+        matchedIdx = cues.findIndex((c) => c.tsStr === activeTimestamp);
+      }
+      if (matchedIdx >= 0) {
+        currentSegment = matchedIdx + 1;
+        if (!activeTimestamp && cues[matchedIdx].tsStr) {
+          activeTimestamp = cues[matchedIdx].tsStr;
+        }
+      } else {
+        currentSegment = 1;
+        if (!activeTimestamp && cues[0]?.tsStr) {
+          activeTimestamp = cues[0].tsStr;
+        }
+      }
+    } else if (isLoading) {
+      currentSegment = 0;
+      activeTimestamp = cues[0]?.tsStr || activeTimestamp;
+    }
+
+    const percent =
+      totalSegments > 0 && currentSegment > 0
+        ? Math.max(0, Math.min(100, Math.round((currentSegment / totalSegments) * 100)))
+        : 0;
+
+    const langPrefix = targetLanguage ? `${targetLanguage} · ` : '';
+    const tsSuffix = activeTimestamp && (isPlaying || isPaused) ? ` · ${activeTimestamp}` : '';
+    const stateLabel = isLoading
+      ? 'Preparing TTS'
+      : isPaused
+      ? 'Paused TTS'
+      : isPlaying
+      ? 'Playing TTS'
+      : 'Translated TTS';
+    const summaryText = isLoading
+      ? `${langPrefix}Generating ${totalSegments} segs`
+      : `${langPrefix}${currentSegment}/${totalSegments}${tsSuffix}`;
+    const ariaLabel = `${stateLabel}${targetLanguage ? ` (${targetLanguage})` : ''}: segment ${currentSegment} of ${totalSegments} (${percent}%)`;
+
+    return {
+      visible: true,
+      isPlaying,
+      isPaused,
+      isLoading,
+      currentSegment,
+      totalSegments,
+      percent,
+      activeTimestamp,
+      targetLanguage,
+      ariaLabel,
+      summaryText
+    };
+  }
+
   function collectWindowMediaSnapshots() {
     if (typeof activeWindows === 'undefined' || !activeWindows) return [];
     const list = [];
@@ -9216,6 +9319,14 @@ ${clipped}
   function setContinueAudioOnMinimize(val) {
     const enabled = normalizeContinueAudioOnMinimize(val);
     GM_setValue('continue_audio_on_minimize', enabled);
+    if (!enabled && typeof activeWindows !== 'undefined' && activeWindows) {
+      for (const win of activeWindows.values()) {
+        if (win && !win.closed && !win.isOpen) {
+          if (win.ttsState && win.ttsState !== 'idle') win.stopTts();
+          if (win.podcastStatus && win.podcastStatus !== 'idle') win.stopPodcastPlayback();
+        }
+      }
+    }
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-continue-audio-minimize-checkbox').forEach((cb) => {
         cb.checked = enabled;
@@ -13900,6 +14011,10 @@ Return JSON with exact placement instructions:
       this.ttsAudioEl = null;
       this.ttsPlayBtn = null;
       this.ttsStopBtn = null;
+      this.headerTtsProgressWrap = null;
+      this.headerTtsProgressBarEl = null;
+      this.headerTtsProgressFillEl = null;
+      this.headerTtsProgressLabelEl = null;
       this.ttsRateBtn = null;
       this.ttsSpeedWrap = null;
       this.ttsSpeedBtns = [];
@@ -14475,6 +14590,10 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       this.windowBox = null;
       this.ttsPlayBtn = null;
       this.ttsStopBtn = null;
+      this.headerTtsProgressWrap = null;
+      this.headerTtsProgressBarEl = null;
+      this.headerTtsProgressFillEl = null;
+      this.headerTtsProgressLabelEl = null;
       this.stopPlayer();
 
       if (maximizedWindow === this) {
@@ -14764,6 +14883,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       this.focus();
       this.renderBody();
       if (this.ttsState !== 'idle') {
+        if (this.mode === 'transcript' && this.currentSpeakingCue) {
+          this.highlightActiveTranscriptLine(this.currentSpeakingCue);
+        }
         this.updateTtsUI();
       }
     }
@@ -15048,11 +15170,40 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       );
       const statusLine = h('div', { className: 'yt-win-status-line' });
       this.statusLineEl = statusLine;
+      const headerTtsProgressFill = h('div', { className: 'yt-header-tts-progress-fill', style: 'width:0%;' });
+      const headerTtsProgressBar = h(
+        'div',
+        {
+          className: 'yt-header-tts-progress-track',
+          role: 'progressbar',
+          'aria-label': 'Translated transcript TTS progress',
+          'aria-valuemin': '0',
+          'aria-valuemax': '0',
+          'aria-valuenow': '0'
+        },
+        headerTtsProgressFill
+      );
+      const headerTtsProgressLabel = h('span', { className: 'yt-header-tts-progress-label' }, '0/0');
+      const headerTtsProgressWrap = h(
+        'div',
+        {
+          className: 'yt-header-tts-progress',
+          style: 'display:none;',
+          'data-testid': 'header-translated-tts-progress'
+        },
+        headerTtsProgressBar,
+        headerTtsProgressLabel
+      );
+      this.headerTtsProgressWrap = headerTtsProgressWrap;
+      this.headerTtsProgressBarEl = headerTtsProgressBar;
+      this.headerTtsProgressFillEl = headerTtsProgressFill;
+      this.headerTtsProgressLabelEl = headerTtsProgressLabel;
       titleRow.appendChild(titleEl);
       titleRow.appendChild(titleSwitchBtn);
       titleRow.appendChild(titleRegenBtn);
       titleCol.appendChild(titleRow);
       titleCol.appendChild(statusLine);
+      titleCol.appendChild(headerTtsProgressWrap);
 
       const btnGroup = h('div', { className: 'yt-win-header-btns' });
 
@@ -15215,7 +15366,45 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         text = `Error: ${this.errMsg}`;
       }
       this.statusLineEl.textContent = text;
+      this.updateHeaderTranslatedTtsProgress();
       this.renderDockTab();
+    }
+
+    updateHeaderTranslatedTtsProgress() {
+      if (!this.headerTtsProgressWrap || !this.headerTtsProgressBarEl || !this.headerTtsProgressFillEl || !this.headerTtsProgressLabelEl) {
+        return;
+      }
+      const prog = computeTranslatedTranscriptTtsProgress({
+        mode: this.mode,
+        translationActive: this.translationActive,
+        translatedText: this.translatedText,
+        ttsStatus: this.ttsState,
+        activeLineIndex: typeof this.currentSpeakingCue?.lineIndex === 'number' ? this.currentSpeakingCue.lineIndex : null,
+        activeTimestamp: this.currentSpeakingCue?.tsStr || null,
+        cues: this.mode === 'transcript' && this.translationActive && Array.isArray(this.transcriptCues) && this.transcriptCues.length > 0 ? this.transcriptCues : null,
+        targetLanguage: this.translatedLang || this.translateTargetLang,
+        skipSilence: this.skipSilence !== false
+      });
+      if (!prog.visible) {
+        this.headerTtsProgressWrap.style.display = 'none';
+        return;
+      }
+      this.headerTtsProgressWrap.style.display = 'flex';
+      this.headerTtsProgressWrap.setAttribute('data-tts-status', String(this.ttsState || 'idle'));
+      this.headerTtsProgressWrap.setAttribute('data-current-segment', String(prog.currentSegment));
+      this.headerTtsProgressWrap.setAttribute('data-total-segments', String(prog.totalSegments));
+      this.headerTtsProgressWrap.setAttribute('data-progress-percent', String(prog.percent));
+      this.headerTtsProgressWrap.classList.toggle('playing', prog.isPlaying);
+      this.headerTtsProgressWrap.classList.toggle('paused', prog.isPaused);
+      this.headerTtsProgressBarEl.setAttribute('aria-label', prog.ariaLabel);
+      this.headerTtsProgressBarEl.setAttribute('aria-valuemax', String(prog.totalSegments));
+      this.headerTtsProgressBarEl.setAttribute('aria-valuenow', String(prog.currentSegment));
+      this.headerTtsProgressBarEl.setAttribute(
+        'aria-valuetext',
+        `${prog.currentSegment} of ${prog.totalSegments} segments (${prog.percent}%)`
+      );
+      this.headerTtsProgressFillEl.style.width = `${prog.percent}%`;
+      this.headerTtsProgressLabelEl.textContent = `${prog.summaryText} · ${prog.percent}%`;
     }
 
     buildToolbar() {
@@ -16038,8 +16227,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     highlightActiveTranscriptLine(cue) {
-      if (!this.bodyEl) return;
       this.currentSpeakingCue = cue;
+      this.updateHeaderTranslatedTtsProgress();
+      if (!this.bodyEl) return;
       const allLines = this.bodyEl.querySelectorAll('.yt-transcript-line');
       for (const line of allLines) {
         line.classList.remove('yt-transcript-line-speaking');
@@ -16080,6 +16270,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         clearInterval(this.ttsProgressTimer);
         this.ttsProgressTimer = null;
       }
+      this.updateHeaderTranslatedTtsProgress();
       if (!this.bodyEl) return;
       const allLines = this.bodyEl.querySelectorAll('.yt-transcript-line');
       for (const line of allLines) {
@@ -17038,6 +17229,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     updateTtsUI() {
       this.renderDockTab();
+      this.updateHeaderTranslatedTtsProgress();
       if (!this.ttsPlayBtn || !this.ttsStopBtn) return;
       const canPlay = this.status === 'done' && Boolean(this.getActiveTtsSourceText());
 
@@ -18730,6 +18922,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     renderBody() {
+      this.updateHeaderTranslatedTtsProgress();
       if (!this.bodyEl) return;
       clearEl(this.bodyEl);
       this.bodyEl.classList.toggle('yt-gen-plain-text', getGeneratedTextPrefs().richFormatting === false);
@@ -28991,6 +29184,54 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     color: var(--yt-spec-text-secondary, #aaa);
     margin-top: 2px;
   }
+  .yt-header-tts-progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 5px;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .yt-header-tts-progress-track {
+    flex: 1 1 auto;
+    min-width: 52px;
+    max-width: 144px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container-highest, rgba(255,255,255,0.12));
+    overflow: hidden;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255,255,255,0.14));
+  }
+  .yt-header-tts-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--md-sys-color-outline, rgba(255,255,255,0.45));
+    transition: width 180ms ease, background-color 180ms ease;
+  }
+  .yt-header-tts-progress.playing .yt-header-tts-progress-fill {
+    background: var(--md-sys-color-primary, #8ab4f8);
+  }
+  .yt-header-tts-progress.paused .yt-header-tts-progress-fill {
+    background: var(--md-sys-color-tertiary, #c4b5fd);
+  }
+  .yt-header-tts-progress-label {
+    font-size: 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    color: var(--yt-spec-text-secondary, #aaa);
+  }
+  .yt-header-tts-progress.playing .yt-header-tts-progress-label {
+    color: var(--md-sys-color-primary, #8ab4f8);
+    font-weight: 600;
+  }
+  .yt-header-tts-progress.paused .yt-header-tts-progress-label {
+    color: var(--md-sys-color-tertiary, #c4b5fd);
+    font-weight: 500;
+  }
   .yt-win-header-btns {
     display: flex;
     gap: 8px;
@@ -29483,7 +29724,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   }
   .yt-tts-toast {
     position: absolute;
-    top: 56px;
+    top: 100px;
     left: 50%;
     transform: translateX(-50%) translateY(-6px);
     background: rgba(18, 18, 22, 0.94);
@@ -32591,6 +32832,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     resolveActiveTtsSourceText,
     computeTtsSentenceOffsets,
     findSentenceIndexForCharOffset,
+    computeTranslatedTranscriptTtsProgress,
     stopOtherWindowsTts,
     stopOtherWindowsPodcasts,
     enforceExclusiveWindowMediaStart,
