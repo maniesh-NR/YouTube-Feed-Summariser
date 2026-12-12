@@ -2,6 +2,7 @@ import React from 'react';
 import { Clock, Search, X, ExternalLink, Maximize2, GripVertical, SlidersHorizontal, Play, Pause, Square } from 'lucide-react';
 import {
   shouldShowHistoryTab,
+  safeWatchUrl,
   type HistoryPageScope,
   type HistoryTabVisibility,
   type ResizeDirection,
@@ -29,7 +30,7 @@ interface HistoryDockProps {
   closedSummaries: HistoryItem[];
   onReopenSummary: (item: HistoryItem) => void;
   onDeleteFromHistory: (id: string) => void;
-  onClearAllHistory: () => void;
+  onClearAllHistory: (triggerEl?: HTMLElement | null) => void;
   historyTabVisibility: HistoryTabVisibility;
   showHistoryBottomTab: boolean;
   historyPageScope: HistoryPageScope;
@@ -246,15 +247,24 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
                     </div>
 
                     <div className="flex-1 min-w-0 yt-history-info">
-                      <a
-                        href={`https://www.youtube.com/watch?v=${item.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-medium text-xs text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-primary)] truncate block transition-colors yt-history-item-title"
-                        title={`${item.title} (Open video in new tab)`}
-                      >
-                        {item.title}
-                      </a>
+                      {safeWatchUrl(item.id) ? (
+                        <a
+                          href={safeWatchUrl(item.id)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-xs text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-primary)] truncate block transition-colors yt-history-item-title"
+                          title={`${item.title} (Open video in new tab)`}
+                        >
+                          {item.title}
+                        </a>
+                      ) : (
+                        <span
+                          className="font-medium text-xs text-[var(--md-sys-color-on-surface)] truncate block yt-history-item-title"
+                          title={item.title}
+                        >
+                          {item.title}
+                        </span>
+                      )}
                       <div className="flex items-center gap-2 mt-1 text-[11px] text-[var(--md-sys-color-on-surface-variant)] yt-history-item-meta flex-wrap">
                         <span className="text-[var(--md-sys-color-primary)] font-semibold uppercase text-[10px] yt-history-badge mode">
                           {item.mode}
@@ -284,16 +294,18 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
                       >
                         Open Summary
                       </button>
-                      <a
-                        href={`https://www.youtube.com/watch?v=${item.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-2.5 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] transition-colors flex items-center gap-1 text-xs yt-history-video-btn"
-                        title="Open original video in new tab"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Watch</span>
-                      </a>
+                      {safeWatchUrl(item.id) && (
+                        <a
+                          href={safeWatchUrl(item.id)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] transition-colors flex items-center gap-1 text-xs yt-history-video-btn"
+                          title="Open original video in new tab"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Watch</span>
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => onDeleteFromHistory(item.id)}
@@ -313,9 +325,9 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
             <div className="px-6 py-3 border-t border-[var(--md-sys-color-outline-variant)] flex items-center justify-between bg-[var(--md-sys-color-surface-container)] text-xs yt-history-footer">
               <button
                 type="button"
-                onClick={onClearAllHistory}
+                onClick={(e) => onClearAllHistory(e.currentTarget)}
                 disabled={closedSummaries.length === 0}
-                className="text-[var(--md-sys-color-error)] hover:underline disabled:opacity-35 disabled:no-underline cursor-pointer font-medium"
+                className="text-[var(--md-sys-color-error)] hover:underline disabled:opacity-35 disabled:no-underline cursor-pointer font-medium yt-history-clear-all-btn"
               >
                 Clear All History
               </button>
@@ -346,7 +358,10 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
           isFullscreen
         }) && (
           <div
-            onClick={() => setHistoryOpen(true)}
+            onClick={() => {
+              onFocusHistory();
+              setHistoryOpen(true);
+            }}
             data-testid="sim-history-dock-tab"
             style={{
               backgroundColor: 'color-mix(in srgb, var(--md-sys-color-primary-container) 80%, transparent)'
@@ -364,6 +379,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                onFocusHistory();
                 setHistoryOpen(true);
               }}
               className="p-1 hover:bg-[var(--md-sys-color-primary)]/15 rounded-full yt-dock-btn yt-dock-open-history-btn cursor-pointer"

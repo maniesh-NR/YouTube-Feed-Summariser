@@ -179,21 +179,149 @@
     askSendForcedClickMs: 10000,
     askSendChipsMs: 12500,
     askSendTimeoutMs: 16000,
-    debug: true
+    debug: false
   };
 
-  // One-shot test-only timing/concurrency bootstrap (strictly allowlisted, consumed at startup).
-  const rawTestBootstrap = typeof window !== 'undefined' ? window.__yt_summariser_test_bootstrap : undefined;
-  if (typeof window !== 'undefined' && '__yt_summariser_test_bootstrap' in window) {
+  // One-shot test-only capability gate (lexical closure binding only; never window globals or query params).
+  const hasGenuineHarnessBinding = (() => {
     try {
-      delete window.__yt_summariser_test_bootstrap;
-    } catch (_) {
-      window.__yt_summariser_test_bootstrap = undefined;
+      if (
+        typeof __YTAIS_TEST_HARNESS_CAPABILITY__ === 'object' &&
+        __YTAIS_TEST_HARNESS_CAPABILITY__ !== null &&
+        __YTAIS_TEST_HARNESS_CAPABILITY__.authorized === true
+      ) {
+        const onWindow =
+          typeof window !== 'undefined' &&
+          Object.prototype.hasOwnProperty.call(window, '__YTAIS_TEST_HARNESS_CAPABILITY__');
+        const onGlobalThis =
+          typeof globalThis !== 'undefined' &&
+          Object.prototype.hasOwnProperty.call(globalThis, '__YTAIS_TEST_HARNESS_CAPABILITY__');
+        return !onWindow && !onGlobalThis;
+      }
+    } catch (_) {}
+    return false;
+  })();
+
+  // Defensively scrub untrusted page-level test hooks/bootstraps so host scripts cannot activate test mode.
+  if (typeof window !== 'undefined') {
+    for (const legacyHook of ['__yt_summariser_test_bootstrap', '__yt_summariser_test_hook']) {
+      if (legacyHook in window) {
+        try {
+          delete window[legacyHook];
+        } catch (_) {
+          window[legacyHook] = undefined;
+        }
+      }
     }
   }
+
+  const rawTestBootstrap = hasGenuineHarnessBinding
+    ? __YTAIS_TEST_HARNESS_CAPABILITY__.bootstrapConfig
+    : undefined;
   const appliedTestBootstrap = resolveTestBootstrapConfig(rawTestBootstrap);
   if (appliedTestBootstrap.appliedKeys.length > 0) {
     Object.assign(CONFIG, appliedTestBootstrap.overrides);
+  }
+
+  const SENSITIVE_LOG_OBJECT_KEYS = new Set([
+    'outerhtml',
+    'innerhtml',
+    'htmlsnippet',
+    'key',
+    'apikey',
+    'api_key',
+    'token',
+    'access_token',
+    'authorization',
+    'x-goog-api-key',
+    'secret'
+  ]);
+
+  function redactSensitiveLogText(value) {
+    if (value === null || value === undefined) return '';
+    let text = '';
+    if (value instanceof Error) {
+      text = value.message || value.name || 'Error';
+    } else if (typeof value === 'string') {
+      text = value;
+    } else {
+      try {
+        text = String(value);
+      } catch (_) {
+        return '[Unserializable]';
+      }
+    }
+    if (!text) return '';
+    return text
+      .replace(/([?&](?:key|api_key|apikey|token|access_token|secret)=)([^&\s"'`<>)\]]+)/gi, '$1[REDACTED]')
+      .replace(/\bAIza[0-9A-Za-z_-]{16,}\b/g, '[REDACTED_KEY]')
+      .replace(/((?:Authorization|x-goog-api-key)\s*[:=]\s*)(?:Bearer\s+)?([^\s"',;}\]]+)/gi, '$1[REDACTED]');
+  }
+
+  function sanitizeLogArg(value, depth = 0) {
+    if (value === null || value === undefined) return value;
+    if (typeof value === 'string') return redactSensitiveLogText(value);
+    if (typeof value === 'number' || typeof value === 'boolean') return value;
+    if (value instanceof Error) {
+      const name = value.name || 'Error';
+      const msg = redactSensitiveLogText(value.message || '');
+      return msg ? `${name}: ${msg}` : name;
+    }
+    if (depth >= 3) return '[Object]';
+    if (Array.isArray(value)) {
+      return value.slice(0, 20).map((item) => sanitizeLogArg(item, depth + 1));
+    }
+    if (typeof value === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        const lowerKey = k.toLowerCase();
+        if (SENSITIVE_LOG_OBJECT_KEYS.has(lowerKey)) {
+          out[k] = lowerKey.includes('html') ? '[OMITTED_HTML]' : '[REDACTED]';
+          continue;
+        }
+        out[k] = sanitizeLogArg(v, depth + 1);
+      }
+      return out;
+    }
+    return redactSensitiveLogText(value);
+  }
+
+  function buildSafeAskSendTimeoutDiagnostic(options = {}) {
+    const charsNum =
+      typeof options?.textareaChars === 'number' && Number.isFinite(options.textareaChars)
+        ? Math.max(0, Math.floor(options.textareaChars))
+        : 0;
+    return {
+      tried: typeof options?.tried === 'string' && options.tried ? options.tried : 'none',
+      textareaChars: charsNum,
+      send: {
+        disabled: typeof options?.sendDisabled === 'boolean' ? options.sendDisabled : null,
+        ariaDisabled:
+          options?.sendAriaDisabled !== undefined && options?.sendAriaDisabled !== null
+            ? redactSensitiveLogText(options.sendAriaDisabled)
+            : null
+      },
+      formFound: Boolean(options?.formFound),
+      domDumpSuppressed: true
+    };
+  }
+
+  function isDebugLoggingEnabled() {
+    if (CONFIG.debug === true) return true;
+    try {
+      if (typeof GM_getValue === 'function' && GM_getValue('debug_mode', false) === true) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function debugWarn(...args) {
+    if (!isDebugLoggingEnabled()) return;
+    try {
+      console.warn(...args.map((a) => sanitizeLogArg(a)));
+    } catch (_) {}
   }
 
   const DEFAULT_OPTS = {
@@ -991,9 +1119,10 @@
     let out = `${divider}\n`;
     out += `YOUTUBE FEED SUMMARISER - ${isTranscript ? 'TRANSCRIPT' : 'SUMMARY'} EXPORT\n`;
     out += `${divider}\n\n`;
+    const safeExportUrl = safeWatchUrl(win.videoId) || '';
     out += `Title:       ${win.title}\n`;
     out += `Video ID:    ${win.videoId}\n`;
-    out += `Video URL:   https://www.youtube.com/watch?v=${win.videoId}\n`;
+    out += `Video URL:   ${safeExportUrl}\n`;
     out += `Export Type: ${isTranscript ? 'Full Transcript' : 'Video Summary'}\n`;
     out += `Source:      ${win.source === 'text' ? 'Transcript' : 'Video'}\n`;
     out += `Model:       ${win.modelId || 'Default'}\n`;
@@ -1086,7 +1215,7 @@
         videoId: win.videoId,
         videoTitle: win.title || win.videoId || 'Untitled Video',
         channel: channelName,
-        videoUrl: `https://www.youtube.com/watch?v=${win.videoId}`,
+        videoUrl: safeWatchUrl(win.videoId) || '',
         mode: win.mode || 'summary',
         source: win.source || 'video',
         processingMode: processingMode,
@@ -1403,7 +1532,8 @@
   // --- FEAT-06: Offline Obsidian / Markdown Bundle Export ---
   function linkifyTimestampsForObsidian(text, videoId) {
     if (!text) return '';
-    const baseUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    const baseUrl = safeWatchUrl(videoId);
+    if (!baseUrl) return text;
     return text.replace(/\[((?:\d{1,2}:)?\d{1,2}:\d{2})\](?!\()/g, (_m, ts) => {
       const sec = parseTimestampToSeconds(ts);
       return `[${ts}](${baseUrl}&t=${sec}s)`;
@@ -1414,7 +1544,7 @@
     const videoId = data.videoId || 'unknown';
     const title = data.videoTitle || videoId || 'Untitled Video';
     const channel = data.channel || 'YouTube Creator';
-    const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    const videoUrl = safeWatchUrl(videoId) || '';
     const mode = data.mode || 'summary';
     const source = data.source || 'video';
     const processingMode = data.processingMode || 'fast';
@@ -1443,7 +1573,7 @@
       '',
       `# ${title}`,
       '',
-      `> **Channel:** ${channel} | **Source:** [Watch on YouTube](${videoUrl}) | **Persona:** ${SUMMARY_PERSONA_PRESETS[persona].label} | **Model:** \`${model}\``,
+      `> **Channel:** ${channel} | **Source:** ${videoUrl ? `[Watch on YouTube](${videoUrl})` : 'YouTube'} | **Persona:** ${SUMMARY_PERSONA_PRESETS[persona].label} | **Model:** \`${model}\``,
       ''
     ];
 
@@ -1463,7 +1593,11 @@
       lines.push('## Chapters', '');
       for (const ch of chapters) {
         const cleanTs = ch.tsStr.replace(/[\[\]]/g, '');
-        lines.push(`- [${cleanTs}](${videoUrl}&t=${ch.startSec}s) — ${formatMathSymbolsInText(ch.title)}`);
+        lines.push(
+          videoUrl
+            ? `- [${cleanTs}](${videoUrl}&t=${ch.startSec}s) — ${formatMathSymbolsInText(ch.title)}`
+            : `- ${cleanTs} — ${formatMathSymbolsInText(ch.title)}`
+        );
       }
       lines.push('');
     }
@@ -1481,7 +1615,8 @@
       lines.push('## Sources & Citations', '');
       for (const c of data.citations) {
         const label = (c.title || c.uri).replace(/[\[\]]/g, '');
-        lines.push(`- [${label}](${c.uri})`);
+        const safeHref = safeExternalUrl(c.uri);
+        lines.push(safeHref ? `- [${label}](${safeHref})` : `- ${label}`);
       }
       lines.push('');
     }
@@ -1495,12 +1630,19 @@
         }
         lines.push(linkifyTimestampsForObsidian(formatMathSymbolsInText(turn.answer), videoId), '');
         if (turn.imageUri) {
-          lines.push(`![Generated Diagram](${turn.imageUri})`, '');
+          const preview = resolveImagePreviewState(turn.imageUri, { allowSafeSvgDiagram: true });
+          if (preview.valid && preview.src) {
+            lines.push(`![Generated Diagram](${preview.src})`, '');
+          } else if (/^data:image\/svg\+xml;charset=utf-8,[A-Za-z0-9_.~%-]+$/i.test(String(turn.imageUri).trim())) {
+            lines.push(`![Generated Diagram](${String(turn.imageUri).trim()})`, '');
+          }
         }
         if (turn.sources && turn.sources.length > 0) {
           lines.push('**Grounded Sources:**');
           for (const s of turn.sources) {
-            lines.push(`- [${(s.title || s.uri).replace(/[\[\]]/g, '')}](${s.uri})`);
+            const label = (s.title || s.uri).replace(/[\[\]]/g, '');
+            const safeHref = safeExternalUrl(s.uri);
+            lines.push(safeHref ? `- [${label}](${safeHref})` : `- ${label}`);
           }
           lines.push('');
         }
@@ -1732,14 +1874,19 @@
       meta.textContent = `Video ID: ${win?.videoId || ''} · Source: ${win?.source || ''} · Model: ${win?.modelId || 'Default'} · Exported: ${new Date().toLocaleDateString()}`;
       headerDiv.appendChild(meta);
 
-      const safeVideoUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(String(win?.videoId || ''))}`;
-      const link = doc.createElement('div');
-      link.className = 'meta';
-      const a = doc.createElement('a');
-      a.href = safeVideoUrl;
-      a.textContent = safeVideoUrl;
-      link.appendChild(a);
-      headerDiv.appendChild(link);
+      const safeVideoUrl =
+        safeWatchUrl(win?.videoId) ||
+        (win?.videoId ? `https://www.youtube.com/watch?v=${encodeURIComponent(String(win.videoId))}` : '');
+      if (safeVideoUrl) {
+        const link = doc.createElement('div');
+        link.className = 'meta';
+        const a = doc.createElement('a');
+        a.href = safeVideoUrl;
+        a.rel = 'noopener noreferrer';
+        a.textContent = safeVideoUrl;
+        link.appendChild(a);
+        headerDiv.appendChild(link);
+      }
 
       body.appendChild(headerDiv);
 
@@ -1836,7 +1983,7 @@
           activeWin.print();
           printSucceeded = true;
         } catch (e) {
-          console.warn('[YTAIS] Print error:', e);
+          debugWarn('[YTAIS] Print error:', e);
           cleanupPrintIframe();
           return;
         }
@@ -1845,7 +1992,7 @@
         }
       }, 250);
     } catch (err) {
-      console.warn('[YTAIS] PDF export error:', err);
+      debugWarn('[YTAIS] PDF export error:', err);
       cleanupPrintIframe();
     }
   }
@@ -8175,8 +8322,9 @@ ${clipped}
   }
 
   function getVideoThumbnailFallbackUrl(videoId, seconds = 0, durationSeconds = 0) {
-    const cleanId = encodeURIComponent(String(videoId || '').trim());
-    if (!cleanId) return '';
+    const validId = sanitizeYouTubeVideoId(videoId);
+    if (!validId) return '';
+    const cleanId = encodeURIComponent(validId);
     const safeSec = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
     let slot = 2;
     if (durationSeconds > 0) {
@@ -9178,6 +9326,196 @@ ${clipped}
     };
   }
 
+  // --- H-01: External URL Validation, Watch ID Sanitization & Safe Image Preview Helpers ---
+
+  function sanitizeYouTubeVideoId(rawId) {
+    if (typeof rawId !== 'string') return null;
+    const trimmed = rawId.trim();
+    if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(trimmed)) return null;
+    return trimmed;
+  }
+
+  function safeWatchUrl(rawId, options = {}) {
+    const validId = sanitizeYouTubeVideoId(rawId);
+    if (!validId) return null;
+    const base = `https://www.youtube.com/watch?v=${encodeURIComponent(validId)}`;
+    if (typeof options?.tSec === 'number' && Number.isFinite(options.tSec) && options.tSec > 0) {
+      return `${base}&t=${Math.floor(options.tSec)}s`;
+    }
+    return base;
+  }
+
+  function safeExternalUrl(rawUrl, options = {}) {
+    if (typeof rawUrl !== 'string') return null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return null;
+    if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+    if (trimmed.startsWith('//') || trimmed.startsWith('\\')) return null;
+
+    if (options?.allowRelativeWatchPath === true && trimmed.startsWith('/watch?')) {
+      try {
+        const rel = new URL(trimmed, 'https://www.youtube.com');
+        if (rel.pathname !== '/watch') return null;
+        const vid = rel.searchParams.get('v');
+        if (vid !== null && !sanitizeYouTubeVideoId(vid)) return null;
+        return `/watch${rel.search}${rel.hash}`;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    if (!/^https?:\/\//i.test(trimmed)) return null;
+
+    if (!options?.allowEmbeddedCredentials) {
+      const afterScheme = trimmed.replace(/^https?:\/\//i, '');
+      const authority = afterScheme.split(/[/?#\\]/)[0] || '';
+      if (!authority || authority.includes('@')) return null;
+    }
+
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      if (!options?.allowEmbeddedCredentials && (parsed.username || parsed.password)) return null;
+      if (!parsed.hostname) return null;
+      return parsed.href;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isSafeHttpUrl(rawUrl, options = {}) {
+    return safeExternalUrl(rawUrl, options) !== null;
+  }
+
+  function isSafeLocalSchematicDataUri(rawUrl) {
+    if (typeof rawUrl !== 'string') return false;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+    if (!/^data:image\/svg\+xml;charset=utf-8,/i.test(trimmed)) return false;
+    const payloadRaw = trimmed.slice('data:image/svg+xml;charset=utf-8,'.length);
+    if (!payloadRaw) return false;
+    try {
+      const decoded = decodeURIComponent(payloadRaw).trim();
+      if (!decoded.startsWith('<svg') || !decoded.endsWith('</svg>')) return false;
+      if (/<\s*(?:script|foreignObject|iframe|object|embed)\b/i.test(decoded)) return false;
+      if (/\bon[a-z]+\s*=/i.test(decoded)) return false;
+      if (/(?:javascript:|vbscript:|data:text\/html)/i.test(decoded)) return false;
+      if (/\b(?:xlink:)?href\s*=/i.test(decoded)) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isSafeGeneratedImageUrl(rawUrl, options = {}) {
+    if (typeof rawUrl !== 'string') return false;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+    if (/^data:/i.test(trimmed)) {
+      if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(trimmed)) {
+        return true;
+      }
+      if (options?.allowSafeSvgDiagram === true && isSafeLocalSchematicDataUri(trimmed)) {
+        return true;
+      }
+      return false;
+    }
+    return safeExternalUrl(trimmed) !== null;
+  }
+
+  function buildCommonsSearchUrl(terms) {
+    const clean = typeof terms === 'string' && terms.trim() ? terms.trim() : 'diagram';
+    return `https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(clean)}&title=Special:MediaSearch&type=image`;
+  }
+
+  function resolveCommonsVisualAsset(rawAsset, terms) {
+    const searchPageUrl = buildCommonsSearchUrl(terms);
+    const safeThumb = safeExternalUrl(rawAsset?.thumbUrl);
+    if (!safeThumb) {
+      return {
+        ok: false,
+        useFallback: true,
+        thumbUrl: null,
+        fileUrl: searchPageUrl,
+        searchPageUrl,
+        artist: '',
+        license: ''
+      };
+    }
+    const safeFile = safeExternalUrl(rawAsset?.fileUrl) || searchPageUrl;
+    const artist =
+      typeof rawAsset?.artist === 'string' && rawAsset.artist.trim()
+        ? rawAsset.artist.trim()
+        : 'Wikimedia Commons';
+    const license =
+      typeof rawAsset?.license === 'string' && rawAsset.license.trim()
+        ? rawAsset.license.trim()
+        : 'CC';
+    return {
+      ok: true,
+      useFallback: false,
+      thumbUrl: safeThumb,
+      fileUrl: safeFile,
+      searchPageUrl,
+      artist,
+      license
+    };
+  }
+
+  function resolveImagePreviewState(rawUrl, options = {}) {
+    const caption =
+      typeof options?.caption === 'string' && options.caption.trim()
+        ? options.caption.trim()
+        : 'Generated illustration';
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+      return {
+        valid: false,
+        src: null,
+        canOpenLightbox: false,
+        isDataUri: false,
+        reason: 'empty',
+        caption
+      };
+    }
+    const trimmed = rawUrl.trim();
+    if (!isSafeGeneratedImageUrl(trimmed, { allowSafeSvgDiagram: Boolean(options?.allowSafeSvgDiagram) })) {
+      return {
+        valid: false,
+        src: null,
+        canOpenLightbox: false,
+        isDataUri: false,
+        reason: 'unsafe-url',
+        caption
+      };
+    }
+    return {
+      valid: true,
+      src: trimmed,
+      canOpenLightbox: true,
+      isDataUri: /^data:/i.test(trimmed),
+      reason: 'ok',
+      caption
+    };
+  }
+
+  function openSafeExternalWindow(winObj, rawUrl, options = {}) {
+    const safeUrl = safeExternalUrl(rawUrl, options);
+    if (!safeUrl) {
+      return { opened: false, url: null, popup: null, reason: 'invalid-url' };
+    }
+    if (!winObj || typeof winObj.open !== 'function') {
+      return { opened: false, url: safeUrl, popup: null, reason: 'no-opener' };
+    }
+    const popup = winObj.open(safeUrl, '_blank', 'noopener,noreferrer');
+    if (popup && typeof popup === 'object') {
+      try {
+        popup.opener = null;
+      } catch (_) {}
+    }
+    return { opened: true, url: safeUrl, popup: popup || null, reason: 'ok' };
+  }
+
   function collectWindowMediaSnapshots() {
     if (typeof activeWindows === 'undefined' || !activeWindows) return [];
     const list = [];
@@ -9587,7 +9925,11 @@ ${clipped}
   function logAsyncUiError(context, err) {
     if (isAbortError(err)) return;
     try {
-      console.warn(`[YTAIS] Async error in ${context}:`, err);
+      const safeContext = redactSensitiveLogText(context);
+      const safeDetail = isDebugLoggingEnabled()
+        ? sanitizeLogArg(err)
+        : redactSensitiveLogText(err?.message || err || 'Unknown error');
+      console.warn(`[YTAIS] Async error in ${safeContext}:`, safeDetail);
     } catch (_) {}
   }
 
@@ -9784,7 +10126,7 @@ ${clipped}
         if (isAbortError(err) || signal?.aborted) {
           throw isAbortError(err) ? err : createAbortError('Model check cancelled');
         }
-        if (CONFIG.debug) console.warn('[YTAIS] checkModelsForKey failed:', err);
+      debugWarn('[YTAIS] checkModelsForKey failed:', err);
         return null;
       } finally {
         activeReqs.clear();
@@ -10077,14 +10419,12 @@ ${clipped}
         throw isAbortError(err) ? err : createAbortError('Decision coordinator aborted');
       }
       const failure = handleDecisionCoordinatorFailure(err);
-      if (CONFIG.debug) {
-        console.warn(
-          failure.permanent
-            ? '[YTAIS] gemini-decision-1 unavailable for this session, reverting to model ladder:'
-            : '[YTAIS] gemini-decision-1 transient error, falling back to model ladder for this request:',
-          failure.reason
-        );
-      }
+      debugWarn(
+        failure.permanent
+          ? '[YTAIS] gemini-decision-1 unavailable for this session, reverting to model ladder:'
+          : '[YTAIS] gemini-decision-1 transient error, falling back to model ladder for this request:',
+        failure.reason
+      );
       return {
         chosenModel: list[0],
         orderedCandidates: list,
@@ -10267,14 +10607,12 @@ ${clipped}
           throw isAbortError(err) ? err : createAbortError('DeArrow comparison aborted');
         }
         const failure = handleDecisionCoordinatorFailure(err);
-        if (CONFIG.debug) {
-          console.warn(
-            failure.permanent
-              ? '[YTAIS] gemini-decision-1 DeArrow comparison unavailable for this session, reverting to deterministic comparison:'
-              : '[YTAIS] gemini-decision-1 DeArrow comparison transient error, using deterministic comparison without caching fallback:',
-            failure.reason
-          );
-        }
+        debugWarn(
+          failure.permanent
+            ? '[YTAIS] gemini-decision-1 DeArrow comparison unavailable for this session, reverting to deterministic comparison:'
+            : '[YTAIS] gemini-decision-1 DeArrow comparison transient error, using deterministic comparison without caching fallback:',
+          failure.reason
+        );
         const fallbackResult = {
           verdict: detSame ? 'SAME_FORMATTED_COPY' : 'DISTINCT_DEARROW_TITLE',
           sameAsOriginal: detSame,
@@ -10734,7 +11072,7 @@ ${clipped}
       if (isAbortError(e) || signal?.aborted) {
         throw isAbortError(e) ? e : createAbortError('Storyboard fetch aborted');
       }
-      if (CONFIG.debug) console.warn('[YTAIS] fetchVideoStoryboardAndHeatmap failed:', e);
+      debugWarn('[YTAIS] fetchVideoStoryboardAndHeatmap failed:', e);
       return { storyboardConfig: sbCfg || null, heatmapMarkers: markers || [] };
     }
   }
@@ -10943,14 +11281,12 @@ ${clipped}
             } else {
               coordinatorTransientFailed = true;
             }
-            if (CONFIG.debug) {
-              console.warn(
-                failure.permanent
-                  ? '[YTAIS] gemini-decision-1 frame selection unavailable for session, falling back to most replayed heatmap peak:'
-                  : '[YTAIS] gemini-decision-1 frame selection transient error, using fallback without poisoning cache:',
-                failure.reason
-              );
-            }
+            debugWarn(
+              failure.permanent
+                ? '[YTAIS] gemini-decision-1 frame selection unavailable for session, falling back to most replayed heatmap peak:'
+                : '[YTAIS] gemini-decision-1 frame selection transient error, using fallback without poisoning cache:',
+              failure.reason
+            );
             decisionResult = null;
           }
         }
@@ -11051,14 +11387,20 @@ ${clipped}
             const pages = Object.values(data.query.pages);
             for (const p of pages) {
               const info = p.imageinfo?.[0];
-              const thumbUrl = info?.thumburl || info?.url;
-              if (thumbUrl && (info.width >= 200 || info.thumbwidth >= 200 || /\.svg$/i.test(thumbUrl))) {
+              const thumbUrl = safeExternalUrl(info?.thumburl || info?.url);
+              if (thumbUrl && (info.width >= 200 || info.thumbwidth >= 200 || /\.svg(?:[?#]|$)/i.test(thumbUrl))) {
                 const meta = info.extmetadata || {};
                 const license = meta.LicenseShortName?.value || 'CC';
                 const artist = (meta.Artist?.value || '').replace(/<[^>]+>/g, '').trim() || 'Wikimedia Commons';
+                const fallbackWikiUrl = p.title
+                  ? `https://commons.wikimedia.org/wiki/${encodeURIComponent(p.title)}`
+                  : '';
+                const fileUrl =
+                  safeExternalUrl(info.descriptionurl || p.fullurl || fallbackWikiUrl) ||
+                  buildCommonsSearchUrl(searchQuery);
                 return resolve({
                   thumbUrl,
-                  fileUrl: info.descriptionurl || p.fullurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(p.title)}`,
+                  fileUrl,
                   artist,
                   license
                 });
@@ -11783,10 +12125,15 @@ ${clipped}
       if (tsMatch) return `[${text}]`;
       let finalHref = href;
       if (finalHref.includes('/redirect?q=')) {
-        const u = new URL(finalHref, window.location.origin);
-        finalHref = u.searchParams.get('q') || finalHref;
+        try {
+          const u = new URL(finalHref, window.location.origin);
+          finalHref = u.searchParams.get('q') || '';
+        } catch (_) {
+          finalHref = '';
+        }
       }
-      return `[${text}](${finalHref})`;
+      const safeHref = safeExternalUrl(finalHref, { allowRelativeWatchPath: true });
+      return safeHref ? `[${text}](${safeHref})` : text;
     }
     if (tag === 'tr') {
       const cells = Array.from(el.children).map((c) => domToMarkdown(c).trim());
@@ -12071,15 +12418,16 @@ ${clipped}
 
             // Timeout send ladder
             if (Date.now() - (baselineTime + 1200) > CONFIG.askSendTimeoutMs) {
-              console.warn('Ask: could not send the prompt', {
+              const diag = buildSafeAskSendTimeoutDiagnostic({
                 tried: sentMethod,
                 textareaChars: ta.value.length,
-                send: { disabled: sendBtn?.disabled, ariaDisabled: sendBtn?.getAttribute('aria-disabled') },
-                formFound: Boolean(form),
-                htmlSnippet: doc.querySelector('yt-chat-input-view-model, .chat-input-view')?.outerHTML?.slice(0, 2500)
+                sendDisabled: sendBtn?.disabled,
+                sendAriaDisabled: sendBtn?.getAttribute('aria-disabled'),
+                formFound: Boolean(form)
               });
+              debugWarn('Ask: could not send the prompt', diag);
               const err = new Error(
-                `Ask's Send button never became available (tried: ${sentMethod}). Details were written to the browser console. Try selecting a Gemini model.`
+                `Ask's Send button never became available (tried: ${sentMethod}). Try retrying or selecting a Gemini model in Settings.`
               );
               err.code = 'ASK';
               finish(() => reject(err));
@@ -12199,12 +12547,13 @@ ${clipped}
           const tsText = fullTs.slice(1, -1);
           const parts = tsText.split(':').map(Number);
           const sec = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+          const validTsVid = sanitizeYouTubeVideoId(win.videoId);
           frag.appendChild(
             h(
               'a',
               {
                 className: 'yt-ts-link',
-                href: `/watch?v=${encodeURIComponent(win.videoId)}&t=${sec}s`,
+                href: validTsVid ? `/watch?v=${encodeURIComponent(validTsVid)}&t=${sec}s` : '#yt-seek',
                 title: `Jump to ${tsText}`,
                 onclick: (e) => {
                   if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
@@ -12224,8 +12573,8 @@ ${clipped}
         return frag;
       }
       const formatted = rawFormatted;
-      // Match inline tokens: bold, italic, code, link, timestamp [mm:ss]
-      const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+      // Match inline tokens: bold, italic, code, timestamp [mm:ss], link [text](url)
+      const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]|\[([^\]]+)\]\(((?:https?:\/\/|javascript:|vbscript:|data:|file:|blob:|about:|\/\/)[^\s)]*)\))/gi;
       let lastIdx = 0;
       let match;
 
@@ -12247,12 +12596,13 @@ ${clipped}
           let sec = 0;
           if (parts.length === 3) sec = parts[0] * 3600 + parts[1] * 60 + parts[2];
           else sec = parts[0] * 60 + parts[1];
+          const validTsVid = sanitizeYouTubeVideoId(win.videoId);
 
           const a = h(
             'a',
             {
               className: 'yt-ts-link',
-              href: `/watch?v=${encodeURIComponent(win.videoId)}&t=${sec}s`,
+              href: validTsVid ? `/watch?v=${encodeURIComponent(validTsVid)}&t=${sec}s` : '#yt-seek',
               title: `Jump to ${tsText}`,
               onclick: (e) => {
                 if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
@@ -12265,19 +12615,24 @@ ${clipped}
           );
           frag.appendChild(a);
         } else if (match[5] && match[6]) {
-          // Link [text](url)
-          frag.appendChild(
-            h(
-              'a',
-              {
-                href: match[6],
-                target: '_blank',
-                rel: 'noopener noreferrer',
-                className: 'yt-ext-link'
-              },
-              match[5]
-            )
-          );
+          // Link [text](url) — strictly allow http/https URLs without embedded credentials
+          const safeHref = safeExternalUrl(match[6]);
+          if (safeHref) {
+            frag.appendChild(
+              h(
+                'a',
+                {
+                  href: safeHref,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                  className: 'yt-ext-link'
+                },
+                match[5]
+              )
+            );
+          } else {
+            frag.appendChild(h('span', { className: 'yt-ext-link yt-ext-link-disabled' }, match[5]));
+          }
         }
         lastIdx = tokenRegex.lastIndex;
       }
@@ -12314,9 +12669,10 @@ ${clipped}
             className: 'yt-frame-fallback-img',
             loading: 'lazy',
             onerror: () => {
-              if (fallbackImg && !fallbackImg.dataset.retried) {
+              const validFrameId = sanitizeYouTubeVideoId(win.videoId);
+              if (fallbackImg && !fallbackImg.dataset.retried && validFrameId) {
                 fallbackImg.dataset.retried = '1';
-                fallbackImg.src = `https://i.ytimg.com/vi/${encodeURIComponent(win.videoId)}/hqdefault.jpg`;
+                fallbackImg.src = `https://i.ytimg.com/vi/${encodeURIComponent(validFrameId)}/hqdefault.jpg`;
               }
             }
           });
@@ -12333,9 +12689,11 @@ ${clipped}
         fetchStoryboardSpec(win.videoId).then((cfg) => {
           if (!cfg) return;
           const info = getFrameUrlAndOffset(cfg, sec);
+          const safeStoryboardUrl = safeExternalUrl(info?.url);
+          if (!safeStoryboardUrl) return;
           const probe = new Image();
           probe.onload = () => {
-            previewBox.style.backgroundImage = `url("${info.url}")`;
+            previewBox.style.backgroundImage = `url("${safeStoryboardUrl}")`;
             previewBox.style.backgroundSize = info.bgSize;
             previewBox.style.backgroundPosition = `${info.bgPosX} ${info.bgPosY}`;
             previewBox.style.backgroundRepeat = 'no-repeat';
@@ -12344,7 +12702,7 @@ ${clipped}
               fallbackImg.style.pointerEvents = 'none';
             }
           };
-          probe.src = info.url;
+          probe.src = safeStoryboardUrl;
         });
         return true;
       }
@@ -12354,7 +12712,7 @@ ${clipped}
         visualCount++;
         const terms = marker.terms;
         const caption = marker.caption || terms;
-        const searchPageUrl = `https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(terms)}&title=Special:MediaSearch&type=image`;
+        const searchPageUrl = buildCommonsSearchUrl(terms);
 
         const card = h('div', { className: 'yt-visual-card yt-commons-card' });
         const imgWrap = h('div', { className: 'yt-commons-loading' }, 'Loading reference diagram…');
@@ -12379,19 +12737,21 @@ ${clipped}
         };
 
         searchCommons(terms).then((res) => {
-          if (!res || !res.thumbUrl) {
+          const asset = resolveCommonsVisualAsset(res, terms);
+          if (!asset.ok || !asset.thumbUrl) {
             renderCommonsFallback();
             return;
           }
           clearEl(imgWrap);
           imgWrap.className = 'yt-commons-img-wrap';
           const img = h('img', {
-            src: res.thumbUrl,
+            src: asset.thumbUrl,
             alt: caption,
             className: 'yt-commons-img',
             loading: 'lazy',
+            referrerPolicy: 'no-referrer',
             onerror: () => renderCommonsFallback(),
-            onclick: () => window.open(res.fileUrl, '_blank', 'noopener,noreferrer')
+            onclick: () => openSafeExternalWindow(window, asset.fileUrl)
           });
           imgWrap.appendChild(img);
           clearEl(captionEl);
@@ -12399,8 +12759,8 @@ ${clipped}
           captionEl.appendChild(
             h(
               'a',
-              { href: res.fileUrl, target: '_blank', rel: 'noopener noreferrer', className: 'yt-ext-link' },
-              `${res.artist} (${res.license})`
+              { href: asset.fileUrl, target: '_blank', rel: 'noopener noreferrer', className: 'yt-ext-link' },
+              `${asset.artist} (${asset.license})`
             )
           );
         });
@@ -12411,15 +12771,54 @@ ${clipped}
         const imgData = win.images && win.images['i' + marker.index];
         if (!imgData) return false;
         const caption = marker.caption || imgData.prompt || 'AI-generated illustration';
+        const modelName = CONFIG.imageModelNames[imgData.model] || imgData.model || 'Nano Banana';
+        const preview = resolveImagePreviewState(imgData.url, { caption });
         const card = h('div', { className: 'yt-visual-card yt-ai-image-card' });
+        const renderImageFallback = (msg) => {
+          clearEl(card);
+          card.appendChild(
+            h(
+              'div',
+              { className: 'yt-ai-image-fallback', 'data-ytais-image-fallback': preview.reason || 'error' },
+              msg
+            )
+          );
+          card.appendChild(h('div', { className: 'yt-visual-caption' }, caption));
+        };
+        if (!preview.valid || !preview.src) {
+          renderImageFallback('Generated image preview unavailable (invalid or blocked image source).');
+          container.appendChild(card);
+          return true;
+        }
         const img = h('img', {
-          src: imgData.url,
+          src: preview.src,
           alt: caption,
           className: 'yt-ai-img',
-          onclick: () => window.open(imgData.url, '_blank', 'noopener,noreferrer')
+          referrerPolicy: 'no-referrer',
+          tabIndex: 0,
+          role: 'button',
+          'aria-label': `Open larger preview: ${caption}`,
+          onerror: () => renderImageFallback('Generated image preview could not be loaded.'),
+          onclick: () =>
+            openImageLightbox({
+              src: preview.src,
+              caption,
+              modelLabel: modelName,
+              triggerEl: img
+            }),
+          onkeydown: (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openImageLightbox({
+                src: preview.src,
+                caption,
+                modelLabel: modelName,
+                triggerEl: img
+              });
+            }
+          }
         });
         card.appendChild(img);
-        const modelName = CONFIG.imageModelNames[imgData.model] || imgData.model || 'Nano Banana';
         card.appendChild(h('div', { className: 'yt-visual-caption' }, `${caption} [AI-generated illustration (${modelName}) · may contain inaccuracies]`));
         container.appendChild(card);
         return true;
@@ -12617,9 +13016,7 @@ ${clippedSummary}
         if (err?.shouldCooldownModel !== false && (err?.status === 404 || err?.status === 503 || err?.kind === 'QUOTA_EXHAUSTED')) {
           recordModelCooldown(model, err);
         }
-        if (CONFIG.debug) {
-          console.warn(`[YTAIS] Fact check on ${model} failed, trying next:`, err.message || err);
-        }
+        debugWarn(`[YTAIS] Fact check on ${model} failed, trying next:`, err.message || err);
       }
     }
 
@@ -13427,7 +13824,7 @@ Return JSON with exact placement instructions:
               }
             } catch (coordErr) {
               if (isJobStale() || isAbortError(coordErr)) return;
-              if (CONFIG.debug) console.warn('[YTAIS] Visual coordination failed:', coordErr);
+              debugWarn('[YTAIS] Visual coordination failed:', coordErr);
               win.notes.push(`ℹ Visual coordination skipped: ${coordErr.message || 'model unavailable'}`);
             }
 
@@ -13443,7 +13840,7 @@ Return JSON with exact placement instructions:
                 win.images = aiRes.images;
               } catch (imgErr) {
                 if (isJobStale() || isAbortError(imgErr)) return;
-                if (CONFIG.debug) console.warn('[YTAIS] Image generation failed:', imgErr);
+                debugWarn('[YTAIS] Image generation failed:', imgErr);
                 win.notes.push(`ℹ AI image generation skipped: ${imgErr?.message || 'image pipeline unavailable'}`);
               }
             }
@@ -13775,7 +14172,7 @@ Return JSON with exact placement instructions:
           win.notes.push(`Translated transcript into ${targetLang} (${translatedTx.model}).`);
         } catch (txErr) {
           if (isJobStale() || isAbortError(txErr)) return;
-          if (CONFIG.debug) console.warn('[YTAIS] Transcript translation skipped:', txErr);
+          debugWarn('[YTAIS] Transcript translation skipped:', txErr);
           win.notes.push(`ℹ Transcript translation skipped: ${txErr?.message || 'translation failed'}`);
         }
       }
@@ -13806,7 +14203,7 @@ Return JSON with exact placement instructions:
             }
           } catch (coordErr) {
             if (isJobStale() || isAbortError(coordErr)) return;
-            if (CONFIG.debug) console.warn('[YTAIS] Visual coordinator skipped:', coordErr);
+            debugWarn('[YTAIS] Visual coordinator skipped:', coordErr);
             win.notes.push(`ℹ Visual coordination skipped: ${coordErr?.message || 'model unavailable'}`);
           }
         }
@@ -13826,7 +14223,7 @@ Return JSON with exact placement instructions:
           win.images = aiRes.images;
         } catch (imgErr) {
           if (isJobStale() || isAbortError(imgErr)) return;
-          if (CONFIG.debug) console.warn('[YTAIS] Optional AI image generation failed:', imgErr);
+          debugWarn('[YTAIS] Optional AI image generation failed:', imgErr);
           win.notes.push(`ℹ AI image generation skipped: ${imgErr?.message || 'image pipeline unavailable'}`);
         }
       }
@@ -14329,7 +14726,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         if (this.closed) return;
         this.factStatus = 'error';
         this.factError = err?.message || 'Fact-check request failed across available models.';
-        if (CONFIG.debug) console.warn('[YTAIS] Fact check failed:', err);
+        debugWarn('[YTAIS] Fact check failed:', err);
         this.renderBody();
       }
     }
@@ -14923,11 +15320,11 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       addItem(iconExport(15), 'Export (.txt / .pdf / .json / .md)', () => this.openExportMenu(anchorEl));
       addItem(iconHistory(15), 'Previous summaries (History)', () => openHistoryDialog());
       addItem(iconCopy(15), 'Copy video URL', () => {
-        const videoUrl = `https://www.youtube.com/watch?v=${this.videoId}`;
-        copyTextSafely(videoUrl);
+        const videoUrl = safeWatchUrl(this.videoId);
+        if (videoUrl) copyTextSafely(videoUrl);
       });
       addItem(iconExternal(15), 'Open video in new tab', () => {
-        window.open(`https://www.youtube.com/watch?v=${this.videoId}`, '_blank');
+        openSafeExternalWindow(window, safeWatchUrl(this.videoId));
       });
 
       const rect = anchorEl.getBoundingClientRect();
@@ -15121,17 +15518,27 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       });
       this._lastHeaderDisplayTitle = titleState.displayTitle;
       this.title = titleState.displayTitle;
-      const titleEl = h(
-        'a',
-        {
-          className: 'yt-win-title yt-win-title-link',
-          href: `https://www.youtube.com/watch?v=${this.videoId}`,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          title: `${titleState.displayTitle} (Open video in new tab)`
-        },
-        titleState.displayTitle
-      );
+      const safeTitleWatchUrl = safeWatchUrl(this.videoId);
+      const titleEl = safeTitleWatchUrl
+        ? h(
+            'a',
+            {
+              className: 'yt-win-title yt-win-title-link',
+              href: safeTitleWatchUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title: `${titleState.displayTitle} (Open video in new tab)`
+            },
+            titleState.displayTitle
+          )
+        : h(
+            'span',
+            {
+              className: 'yt-win-title',
+              title: titleState.displayTitle
+            },
+            titleState.displayTitle
+          );
       const titleSwitchBtn = h(
         'button',
         {
@@ -15262,7 +15669,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           className: 'yt-win-btn yt-win-copy-btn yt-win-secondary-btn',
           title: 'Copy video URL',
           onclick: () => {
-            const videoUrl = `https://www.youtube.com/watch?v=${this.videoId}`;
+            const videoUrl = safeWatchUrl(this.videoId);
+            if (!videoUrl) return;
             copyTextSafely(videoUrl);
             copyUrlBtn.classList.add('copied');
             clearEl(copyUrlBtn);
@@ -15285,7 +15693,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           className: 'yt-win-btn yt-win-open-btn yt-win-secondary-btn',
           title: 'Open video in new tab',
           onclick: () => {
-            window.open(`https://www.youtube.com/watch?v=${this.videoId}`, '_blank');
+            openSafeExternalWindow(window, safeWatchUrl(this.videoId));
           }
         },
         iconExternal(18)
@@ -16460,7 +16868,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             audio.onerror = (e) => {
               this._detachTtsAudioHandlers(audio);
               if (!isSessionCurrent({ audioEl: audio, activeAudioEl: this.ttsAudioEl })) return;
-              if (CONFIG.debug) console.warn('[YTAIS] AI Audio playback error:', e);
+              debugWarn('[YTAIS] AI Audio playback error:', e);
               this.clearTranscriptHighlight();
               this.ttsState = 'idle';
               this.ttsAudioEl = null;
@@ -16480,7 +16888,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
                 try { audio.pause(); } catch (_) {}
                 return;
               }
-              if (CONFIG.debug) console.warn('[YTAIS] Audio play rejected:', err);
+              debugWarn('[YTAIS] Audio play rejected:', err);
               try {
                 audio.pause();
                 audio.src = '';
@@ -16507,7 +16915,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             }
             this.ttsState = 'idle';
             this.updateTtsUI();
-            if (CONFIG.debug) console.warn('[YTAIS] AI Studio TTS generation failed, falling back to ranked Web Speech:', aiErr);
+            debugWarn('[YTAIS] AI Studio TTS generation failed, falling back to ranked Web Speech:', aiErr);
             if (!this.notes.some((n) => n.includes('AI Studio TTS'))) {
               this.notes.push(`ℹ AI Studio TTS (${displayLabel}) unavailable (${aiErr.message || 'error'}), using browser voice.`);
               this.renderBody();
@@ -16586,8 +16994,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this._detachTtsUtteranceHandlers(utt);
         if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
         const errDecision = resolveTtsSpeechErrorDisplay({ errorOrEvent: e, isCurrentSession: true });
-        if (!errDecision.isCancellation && CONFIG.debug) {
-          console.warn('TTS error:', e);
+        if (!errDecision.isCancellation) {
+          debugWarn('TTS error:', e);
         }
         this._ttsProgressState = null;
         this.clearTranscriptHighlight();
@@ -17022,8 +17430,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this._detachTtsUtteranceHandlers(utt);
         if (!isSessionCurrent({ utterance: utt, activeUtterance: this.ttsUtterance })) return;
         const errDecision = resolveTtsSpeechErrorDisplay({ errorOrEvent: e, isCurrentSession: true });
-        if (!errDecision.isCancellation && CONFIG.debug) {
-          console.warn('TTS error:', e);
+        if (!errDecision.isCancellation) {
+          debugWarn('TTS error:', e);
         }
         this._ttsProgressState = null;
         this.clearTranscriptHighlight();
@@ -19068,18 +19476,29 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       // Summary page top action bar (Quick video link, Readability toggle, Export & history browser)
       const pageBar = h('div', { className: 'yt-summary-page-bar' });
-      const openVideoPill = h(
-        'a',
-        {
-          className: 'yt-action-pill yt-open-video-pill',
-          href: `https://www.youtube.com/watch?v=${this.videoId}`,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          title: 'Open this YouTube video in a new tab'
-        },
-        iconExternal(13),
-        h('span', {}, 'Open video in new tab')
-      );
+      const safeBarWatchUrl = safeWatchUrl(this.videoId);
+      const openVideoPill = safeBarWatchUrl
+        ? h(
+            'a',
+            {
+              className: 'yt-action-pill yt-open-video-pill',
+              href: safeBarWatchUrl,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title: 'Open this YouTube video in a new tab'
+            },
+            iconExternal(13),
+            h('span', {}, 'Open video in new tab')
+          )
+        : h(
+            'span',
+            {
+              className: 'yt-action-pill yt-open-video-pill yt-ext-link-disabled',
+              title: 'Video link unavailable'
+            },
+            iconExternal(13),
+            h('span', {}, 'Video link unavailable')
+          );
       const readabilityPill = h(
         'button',
         {
@@ -19295,11 +19714,14 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             const srcList = h('div', { className: 'yt-sources-consulted' });
             srcList.appendChild(h('div', { className: 'yt-sources-title' }, 'Sources consulted (Google Search):'));
             for (const s of this.fact.sources) {
+              const safeSourceUri = safeExternalUrl(s?.uri);
               srcList.appendChild(
                 h(
                   'div',
                   { className: 'yt-source-item' },
-                  h('a', { href: s.uri, target: '_blank', rel: 'noopener noreferrer', className: 'yt-ext-link' }, s.title || s.uri)
+                  safeSourceUri
+                    ? h('a', { href: safeSourceUri, target: '_blank', rel: 'noopener noreferrer', className: 'yt-ext-link' }, s.title || safeSourceUri)
+                    : h('span', { className: 'yt-ext-link yt-ext-link-disabled' }, s?.title || 'External source unavailable')
                 )
               );
             }
@@ -20197,7 +20619,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           }
         }
       } catch (err) {
-        if (CONFIG.debug) console.warn('[YTAIS] Gemini podcast part 1 generation fallback:', err);
+        debugWarn('[YTAIS] Gemini podcast part 1 generation fallback:', err);
       }
 
       if (genToken !== this.podcastGenToken || this.closed) return;
@@ -20278,7 +20700,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               partTurns = parsed.turns;
             }
           } catch (err) {
-            if (CONFIG.debug) console.warn(`[YTAIS] Gemini podcast part ${partIdx + 1} fallback:`, err);
+            debugWarn(`[YTAIS] Gemini podcast part ${partIdx + 1} fallback:`, err);
           }
         }
 
@@ -20868,7 +21290,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           }
         }
       } catch (err) {
-        if (CONFIG.debug) console.warn('[YTAIS] Gemini podcast interaction fallback:', err);
+        debugWarn('[YTAIS] Gemini podcast interaction fallback:', err);
       }
 
       if (!result) {
@@ -21706,15 +22128,17 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             fetchStoryboardSpec(this.videoId).then((cfg) => {
               if (!cfg) return;
               const info = getFrameUrlAndOffset(cfg, seg.seconds);
+              const safeStoryboardUrl = safeExternalUrl(info?.url);
+              if (!safeStoryboardUrl) return;
               const probe = new Image();
               probe.onload = () => {
-                previewBox.style.backgroundImage = `url("${info.url}")`;
+                previewBox.style.backgroundImage = `url("${safeStoryboardUrl}")`;
                 previewBox.style.backgroundSize = info.bgSize;
                 previewBox.style.backgroundPosition = `${info.bgPosX} ${info.bgPosY}`;
                 previewBox.style.backgroundRepeat = 'no-repeat';
                 img.style.opacity = '0';
               };
-              probe.src = info.url;
+              probe.src = safeStoryboardUrl;
             });
           }
           previewBox.appendChild(h('div', { className: 'yt-frame-badge' }, `▶ ${seg.tsStr}`));
@@ -21729,15 +22153,54 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           card.appendChild(h('div', { className: 'yt-visual-caption' }, seg.caption));
           content.appendChild(card);
           searchCommons(seg.terms).then((res) => {
-            if (!res?.thumbUrl) return;
+            const asset = resolveCommonsVisualAsset(res, seg.terms);
+            if (!asset.ok || !asset.thumbUrl) return;
             clearEl(wrap);
             wrap.className = 'yt-commons-img-wrap';
-            wrap.appendChild(h('img', { src: res.thumbUrl, alt: seg.caption, className: 'yt-commons-img', loading: 'lazy' }));
+            wrap.appendChild(
+              h('img', {
+                src: asset.thumbUrl,
+                alt: seg.caption,
+                className: 'yt-commons-img',
+                loading: 'lazy',
+                referrerPolicy: 'no-referrer',
+                onerror: () => {
+                  clearEl(wrap);
+                  wrap.className = 'yt-commons-fallback';
+                  wrap.appendChild(buildCommonsSchematicSvg(seg.caption));
+                }
+              })
+            );
           });
         } else if (seg.kind === 'image' && this.images && this.images['i' + seg.index]) {
           const imgData = this.images['i' + seg.index];
+          const preview = resolveImagePreviewState(imgData.url, { caption: seg.caption });
           const card = h('div', { className: 'yt-visual-card yt-ai-image-card yt-readability-visual-card' });
-          card.appendChild(h('img', { src: imgData.url, alt: seg.caption, className: 'yt-ai-img' }));
+          if (preview.valid && preview.src) {
+            const img = h('img', {
+              src: preview.src,
+              alt: seg.caption,
+              className: 'yt-ai-img',
+              referrerPolicy: 'no-referrer',
+              onerror: () => {
+                clearEl(card);
+                card.appendChild(
+                  h('div', { className: 'yt-ai-image-fallback' }, 'Generated image preview could not be loaded.')
+                );
+                card.appendChild(h('div', { className: 'yt-visual-caption' }, seg.caption));
+              },
+              onclick: () => openImageLightbox({ src: preview.src, caption: seg.caption, triggerEl: img })
+            });
+            card.appendChild(img);
+          } else {
+            card.appendChild(
+              h(
+                'div',
+                { className: 'yt-ai-image-fallback', 'data-ytais-image-fallback': preview.reason || 'unsafe-url' },
+                'Generated image preview unavailable (invalid or blocked image source).'
+              )
+            );
+          }
           card.appendChild(h('div', { className: 'yt-visual-caption' }, seg.caption));
           content.appendChild(card);
         }
@@ -21751,11 +22214,14 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           const srcList = h('div', { className: 'yt-sources-consulted' });
           srcList.appendChild(h('div', { className: 'yt-sources-title' }, 'Sources consulted:'));
           for (const s of this.fact.sources) {
+            const safeSourceUri = safeExternalUrl(s?.uri);
             srcList.appendChild(
               h(
                 'div',
                 { className: 'yt-source-item' },
-                h('a', { href: s.uri, target: '_blank', rel: 'noopener noreferrer', className: 'yt-ext-link' }, s.title || s.uri)
+                safeSourceUri
+                  ? h('a', { href: safeSourceUri, target: '_blank', rel: 'noopener noreferrer', className: 'yt-ext-link' }, s.title || safeSourceUri)
+                  : h('span', { className: 'yt-ext-link yt-ext-link-disabled' }, s?.title || 'External source unavailable')
               )
             );
           }
@@ -21990,6 +22456,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     let cleanupInteractions = null;
     function closeDialog() {
+      closeActiveConfirmDialog(false);
       if (cleanupInteractions) cleanupInteractions();
       scrim.remove();
       if (onClose) onClose();
@@ -23524,21 +23991,29 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     histSec.appendChild(settingsRow);
 
     const clearHistRow = h('div', { style: 'display:flex;justify-content:flex-end;' });
-    clearHistRow.appendChild(
-      h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-sec-btn yt-del-btn yt-settings-clear-history-btn',
-          onclick: () => {
-            clearAllCache();
-            updateDockHistoryTab();
-            showGlobalToast('Saved summary history cleared');
-          }
-        },
-        'Clear All Saved History'
-      )
+    const clearHistBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-del-btn yt-settings-clear-history-btn',
+        onclick: async () => {
+          const confirmed = await showShadowConfirmDialog({
+            title: 'Clear All Saved History?',
+            message: 'Clear all cached summaries? Open windows will remain.',
+            confirmLabel: 'Clear All History',
+            cancelLabel: 'Cancel',
+            danger: true,
+            triggerEl: clearHistBtn
+          });
+          if (!confirmed) return;
+          clearAllCache();
+          updateDockHistoryTab();
+          showGlobalToast('Saved summary history cleared');
+        }
+      },
+      'Clear All Saved History'
     );
+    clearHistRow.appendChild(clearHistBtn);
     histSec.appendChild(clearHistRow);
 
     // --- SECTION 7: API KEYS & CUSTOM MODELS ---
@@ -24134,6 +24609,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     let cleanupInteractions = null;
     const closeHistory = () => {
+      closeActiveConfirmDialog(false);
       if (cleanupInteractions) cleanupInteractions();
       scrim.remove();
     };
@@ -24217,13 +24693,23 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     const clearAllBtn = h(
       'button',
       {
-        className: 'yt-sec-btn yt-del-btn',
-        onclick: () => {
-          if (confirm('Clear all cached summaries? (Open windows will remain)')) {
-            clearAllCache();
-            updateDockHistoryTab();
-            renderList();
-          }
+        type: 'button',
+        className: 'yt-sec-btn yt-del-btn yt-history-clear-all-btn',
+        onclick: async () => {
+          const confirmed = await showShadowConfirmDialog({
+            title: 'Clear All History?',
+            message: 'Clear all cached summaries? Open windows will remain.',
+            confirmLabel: 'Clear All History',
+            cancelLabel: 'Cancel',
+            danger: true,
+            triggerEl: clearAllBtn,
+            afterConfirmFocusEl: closeBtn
+          });
+          if (!confirmed) return;
+          clearAllCache();
+          updateDockHistoryTab();
+          renderList(searchInput.value || '');
+          showGlobalToast('Saved summary history cleared');
         }
       },
       'Clear All History'
@@ -24299,17 +24785,27 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
         // Middle: Info & snippet
         const infoCol = h('div', { className: 'yt-history-info' });
-        const itemTitle = h(
-          'a',
-          {
-            className: 'yt-history-item-title',
-            href: `https://www.youtube.com/watch?v=${item.videoId}`,
-            target: '_blank',
-            rel: 'noopener noreferrer',
-            title: `${item.title} (Open video in new tab)`
-          },
-          item.title
-        );
+        const safeHistoryWatchUrl = safeWatchUrl(item.videoId);
+        const itemTitle = safeHistoryWatchUrl
+          ? h(
+              'a',
+              {
+                className: 'yt-history-item-title',
+                href: safeHistoryWatchUrl,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                title: `${item.title} (Open video in new tab)`
+              },
+              item.title
+            )
+          : h(
+              'span',
+              {
+                className: 'yt-history-item-title',
+                title: item.title
+              },
+              item.title
+            );
 
         const metaRow = h('div', { className: 'yt-history-item-meta' });
         metaRow.appendChild(
@@ -24348,18 +24844,28 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           'Open Summary'
         );
 
-        const openVideoBtn = h(
-          'a',
-          {
-            className: 'yt-sec-btn yt-history-video-btn',
-            href: `https://www.youtube.com/watch?v=${item.videoId}`,
-            target: '_blank',
-            rel: 'noopener noreferrer',
-            title: 'Open video in new tab'
-          },
-          iconExternal(12),
-          h('span', {}, 'Watch video')
-        );
+        const openVideoBtn = safeHistoryWatchUrl
+          ? h(
+              'a',
+              {
+                className: 'yt-sec-btn yt-history-video-btn',
+                href: safeHistoryWatchUrl,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                title: 'Open video in new tab'
+              },
+              iconExternal(12),
+              h('span', {}, 'Watch video')
+            )
+          : h(
+              'span',
+              {
+                className: 'yt-sec-btn yt-history-video-btn yt-ext-link-disabled',
+                title: 'Video URL unavailable'
+              },
+              iconExternal(12),
+              h('span', {}, 'Unavailable')
+            );
 
         const delBtn = h(
           'button',
@@ -24531,6 +25037,328 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     scrim.appendChild(box);
     modalsContainer.appendChild(scrim);
+  }
+
+  function closeImageLightbox() {
+    const scrim = modalsContainer?.querySelector('.yt-image-lightbox-scrim');
+    if (!scrim) return false;
+    if (typeof scrim._ytaisClose === 'function') {
+      scrim._ytaisClose();
+    } else {
+      scrim.remove();
+    }
+    return true;
+  }
+
+  function downloadDataUriImageSafely(dataUri, baseName = 'generated-illustration') {
+    const m = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i.exec(String(dataUri || '').trim());
+    if (!m || typeof Blob === 'undefined' || typeof URL?.createObjectURL !== 'function') return false;
+    const subtype = m[1].toLowerCase();
+    const ext = subtype === 'jpeg' ? 'jpg' : subtype;
+    let binStr = '';
+    try {
+      binStr = atob(m[2]);
+    } catch (_) {
+      return false;
+    }
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: `image/${subtype === 'jpg' ? 'jpeg' : subtype}` });
+    const url = URL.createObjectURL(blob);
+    const safeTitle = String(baseName || 'generated-illustration')
+      .replace(/[/\\?%*:|"<>]/g, '-')
+      .slice(0, 48)
+      .trim() || 'generated-illustration';
+    let a = null;
+    try {
+      a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeTitle}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+    } finally {
+      setTimeout(() => {
+        try {
+          if (a && a.parentNode) a.parentNode.removeChild(a);
+        } catch (_) {}
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_) {}
+      }, 500);
+    }
+    return true;
+  }
+
+  function openImageLightbox(options = {}) {
+    const caption = String(options?.caption || 'Generated illustration').trim() || 'Generated illustration';
+    const preview = resolveImagePreviewState(options?.src, { caption });
+    if (!preview.valid || !preview.src) return null;
+    if (!ensureHostAndShadow() || !modalsContainer) return null;
+
+    closeImageLightbox();
+
+    const triggerEl = options?.triggerEl || null;
+    const modelLabel = options?.modelLabel ? String(options.modelLabel) : '';
+    let closed = false;
+
+    const scrim = h('div', {
+      className: 'yt-modal-scrim yt-image-lightbox-scrim',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': `Image preview: ${caption}`
+    });
+
+    const closeLightbox = () => {
+      if (closed) return;
+      closed = true;
+      scrim.remove();
+      if (triggerEl && typeof triggerEl.focus === 'function') {
+        try {
+          triggerEl.focus();
+        } catch (_) {}
+      }
+    };
+    scrim._ytaisClose = closeLightbox;
+    scrim.onclick = (e) => {
+      if (e.target === scrim) closeLightbox();
+    };
+
+    const box = h('div', {
+      className: 'yt-image-lightbox-box',
+      onclick: (e) => e.stopPropagation()
+    });
+
+    const closeBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-win-btn yt-image-lightbox-close-btn',
+        title: 'Close image preview (Escape)',
+        'aria-label': 'Close image preview',
+        onclick: closeLightbox
+      },
+      '✕'
+    );
+
+    const header = h(
+      'div',
+      { className: 'yt-image-lightbox-header' },
+      h('div', { className: 'yt-image-lightbox-title' }, caption),
+      closeBtn
+    );
+
+    const stage = h('div', { className: 'yt-image-lightbox-stage' });
+    const img = h('img', {
+      src: preview.src,
+      alt: caption,
+      className: 'yt-image-lightbox-img',
+      referrerPolicy: 'no-referrer',
+      onerror: () => {
+        clearEl(stage);
+        stage.appendChild(
+          h('div', { className: 'yt-ai-image-fallback' }, 'Image preview could not be loaded.')
+        );
+      }
+    });
+    stage.appendChild(img);
+
+    const footer = h('div', { className: 'yt-image-lightbox-footer' });
+    footer.appendChild(
+      h(
+        'span',
+        { className: 'yt-image-lightbox-meta' },
+        modelLabel ? `AI-generated illustration (${modelLabel})` : 'AI-generated illustration'
+      )
+    );
+
+    const actions = h('div', { className: 'yt-image-lightbox-actions' });
+    if (preview.isDataUri) {
+      actions.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-image-lightbox-download-btn',
+            onclick: () => downloadDataUriImageSafely(preview.src, caption)
+          },
+          'Download PNG/JPG'
+        )
+      );
+    } else {
+      actions.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-image-lightbox-open-btn',
+            onclick: () => openSafeExternalWindow(window, preview.src)
+          },
+          'Open source image'
+        )
+      );
+    }
+    actions.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-primary-btn',
+          onclick: closeLightbox
+        },
+        'Close'
+      )
+    );
+    footer.appendChild(actions);
+
+    box.appendChild(header);
+    box.appendChild(stage);
+    box.appendChild(footer);
+    scrim.appendChild(box);
+    modalsContainer.appendChild(scrim);
+    if (typeof closeBtn.focus === 'function') {
+      try {
+        closeBtn.focus();
+      } catch (_) {}
+    }
+    return scrim;
+  }
+
+  let activeConfirmDialogCloser = null;
+
+  function closeActiveConfirmDialog(confirmed = false) {
+    if (typeof activeConfirmDialogCloser === 'function') {
+      const fn = activeConfirmDialogCloser;
+      fn(Boolean(confirmed));
+      return true;
+    }
+    const existing = modalsContainer?.querySelector('.yt-confirm-dialog-scrim');
+    if (existing) {
+      if (typeof existing._ytaisClose === 'function') {
+        existing._ytaisClose(Boolean(confirmed));
+      } else {
+        existing.remove();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function showShadowConfirmDialog(options = {}) {
+    if (!ensureHostAndShadow() || !modalsContainer) {
+      return Promise.resolve(false);
+    }
+    closeActiveConfirmDialog(false);
+
+    const title = String(options?.title || 'Confirm Action');
+    const message = String(options?.message || 'Are you sure you want to continue?');
+    const confirmLabel = String(options?.confirmLabel || 'Confirm');
+    const cancelLabel = String(options?.cancelLabel || 'Cancel');
+    const danger = options?.danger !== false;
+    const triggerEl = options?.triggerEl || shadowRoot?.activeElement || document.activeElement || null;
+    const afterConfirmFocusEl = options?.afterConfirmFocusEl || triggerEl;
+    const uid = Math.random().toString(36).slice(2, 8);
+    const titleId = `yt-confirm-title-${uid}`;
+    const descId = `yt-confirm-desc-${uid}`;
+
+    return new Promise((resolve) => {
+      let settled = false;
+
+      const cancelBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-sec-btn yt-confirm-cancel-btn'
+        },
+        cancelLabel
+      );
+      const confirmBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: `yt-primary-btn yt-confirm-accept-btn${danger ? ' yt-confirm-danger-btn' : ''}`
+        },
+        confirmLabel
+      );
+
+      const scrim = h('div', {
+        className: 'yt-modal-scrim yt-confirm-dialog-scrim',
+        role: 'alertdialog',
+        'aria-modal': 'true',
+        'aria-labelledby': titleId,
+        'aria-describedby': descId,
+        style: `z-index: ${2147483090 + Math.min(20, ++topWindowZIndex)};`
+      });
+
+      const settle = (confirmed) => {
+        if (settled) return;
+        settled = true;
+        cancelBtn.disabled = true;
+        confirmBtn.disabled = true;
+        if (activeConfirmDialogCloser === settle) {
+          activeConfirmDialogCloser = null;
+        }
+        scrim.remove();
+        const targetFocus = confirmed ? afterConfirmFocusEl : triggerEl;
+        if (targetFocus && targetFocus.isConnected && typeof targetFocus.focus === 'function') {
+          try {
+            targetFocus.focus();
+          } catch (_) {}
+        }
+        resolve(Boolean(confirmed));
+      };
+
+      activeConfirmDialogCloser = settle;
+      scrim._ytaisClose = () => settle(false);
+      scrim.onclick = (e) => {
+        if (e.target === scrim) settle(false);
+      };
+
+      cancelBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        settle(false);
+      });
+      confirmBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        settle(true);
+      });
+
+      const handleTabTrap = (e) => {
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          e.stopPropagation();
+          const active = shadowRoot?.activeElement || document.activeElement;
+          if (active === cancelBtn) {
+            confirmBtn.focus?.();
+          } else {
+            cancelBtn.focus?.();
+          }
+        }
+      };
+      scrim.onkeydown = handleTabTrap;
+
+      const box = h(
+        'div',
+        {
+          className: 'yt-confirm-dialog-box',
+          tabindex: '-1',
+          onclick: (e) => e.stopPropagation(),
+          onkeydown: handleTabTrap
+        },
+        h('div', { id: titleId, className: 'yt-confirm-dialog-title' }, title),
+        h('div', { id: descId, className: 'yt-confirm-dialog-message' }, message),
+        h('div', { className: 'yt-confirm-dialog-actions' }, cancelBtn, confirmBtn)
+      );
+
+      scrim.appendChild(box);
+      modalsContainer.appendChild(scrim);
+      if (typeof cancelBtn.focus === 'function') {
+        try {
+          cancelBtn.focus();
+        } catch (_) {}
+      }
+    });
   }
 
   function ensureTopbarLauncher() {
@@ -25310,9 +26138,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
                 if (apiErr?.status === 429 || apiErr?.status === 503 || apiErr?.status === 404) {
                   recordModelCooldown(candidateModel, apiErr);
                 }
-                if (CONFIG.debug) {
-                  console.warn(`[YTAIS] Alt-title on ${candidateModel} failed, trying next model on ladder:`, errMsg || apiErr);
-                }
+                debugWarn(`[YTAIS] Alt-title on ${candidateModel} failed, trying next model on ladder:`, errMsg || apiErr);
                 break;
               }
             }
@@ -25366,7 +26192,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         if ((altTitleGenSeq.get(videoId) || 0) === genSeq) {
           altTitleFailureReasons.set(videoId, 'api_error');
         }
-        if (CONFIG.debug) console.warn('[YTAIS] Failed to generate alternative title for', videoId, err);
+        debugWarn('[YTAIS] Failed to generate alternative title for', videoId, err);
       } finally {
         if (acquiredLimiterSlot) {
           altTitleLimiter.release();
@@ -30253,6 +31079,126 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     display: block;
     cursor: pointer;
   }
+  .yt-ai-image-fallback {
+    padding: 14px 12px;
+    font-size: 12px;
+    color: var(--yt-spec-text-secondary, #b8c2cc);
+    background: rgba(255,255,255,0.03);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .yt-ext-link-disabled {
+    opacity: 0.72;
+    cursor: default;
+    text-decoration: none;
+  }
+  .yt-image-lightbox-scrim {
+    z-index: 2147483080;
+    padding: 20px;
+  }
+  .yt-image-lightbox-box {
+    width: min(860px, 92vw);
+    max-height: 90vh;
+    background: var(--md-sys-color-surface-container-low, #191c22);
+    color: var(--md-sys-color-on-surface, #e2e2e9);
+    border: 1px solid var(--md-sys-color-outline-variant, #43474e);
+    border-radius: 20px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.62);
+  }
+  .yt-image-lightbox-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant, #43474e);
+  }
+  .yt-image-lightbox-title {
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .yt-image-lightbox-stage {
+    padding: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0.35);
+    overflow: auto;
+    max-height: 70vh;
+  }
+  .yt-image-lightbox-img {
+    max-width: 100%;
+    max-height: 65vh;
+    border-radius: 10px;
+    display: block;
+  }
+  .yt-image-lightbox-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+    border-top: 1px solid var(--md-sys-color-outline-variant, #43474e);
+    font-size: 12px;
+  }
+  .yt-image-lightbox-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .yt-confirm-dialog-scrim {
+    z-index: 2147483090;
+    padding: 20px;
+  }
+  .yt-confirm-dialog-box {
+    width: min(440px, 92vw);
+    background: var(--md-sys-color-surface-container-low, #191c22);
+    color: var(--md-sys-color-on-surface, #e2e2e9);
+    border: 1px solid var(--md-sys-color-outline-variant, #43474e);
+    border-radius: 20px;
+    padding: 20px;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.62);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .yt-confirm-dialog-title {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--md-sys-color-on-surface, #e2e2e9);
+  }
+  .yt-confirm-dialog-message {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--md-sys-color-on-surface-variant, #c4c6d0);
+  }
+  .yt-confirm-dialog-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .yt-confirm-cancel-btn:focus-visible,
+  .yt-confirm-accept-btn:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary, #a3c9ff);
+    outline-offset: 2px;
+  }
+  .yt-confirm-danger-btn {
+    background: var(--md-sys-color-error-container, #93000a);
+    color: var(--md-sys-color-on-error-container, #ffdad6);
+    border: 1px solid rgba(255, 180, 171, 0.35);
+  }
+  .yt-confirm-danger-btn:hover {
+    filter: brightness(1.08);
+  }
   .yt-fact-box {
     margin-top: 16px;
     background: rgba(129,199,132,0.06);
@@ -32094,21 +33040,35 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         const host = document.getElementById('yt-ai-summary-host');
         const inHost = host && path.includes(host);
 
+        const confirmDialog = modalsContainer?.querySelector('.yt-confirm-dialog-scrim');
+        const imageLightbox = modalsContainer?.querySelector('.yt-image-lightbox-scrim');
         const keyDialog = modalsContainer?.querySelector('.yt-key-dialog-scrim');
         const historyDialog = modalsContainer?.querySelector('.yt-history-dialog-scrim');
         const quickMenuDialog = modalsContainer?.querySelector('.yt-quick-menu-scrim');
-        const hasActiveModal = keyDialog || historyDialog || quickMenuDialog || maximizedWindow;
+        const hasActiveModal = confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog || maximizedWindow;
 
         if (inHost || hasActiveModal) {
           if (inHost) {
             e.stopImmediatePropagation();
           }
 
-          // Escape key handler: close dialog if open, else minimize window
+          // Escape key handler: close top-most modal dialog first, else minimize window
           if (e.key === 'Escape') {
+            if (confirmDialog) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              closeActiveConfirmDialog(false);
+              return;
+            }
+            if (imageLightbox) {
+              e.stopImmediatePropagation();
+              closeImageLightbox();
+              return;
+            }
             if (keyDialog) {
               e.stopImmediatePropagation();
-              keyDialog.remove();
+              if (typeof keyDialog._ytaisClose === 'function') keyDialog._ytaisClose();
+              else keyDialog.remove();
               return;
             }
             if (quickMenuDialog) {
@@ -32144,7 +33104,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
           }
 
           // Global Media Keyboard Shortcuts for Active Summary Window (isolated by window mode)
-          if (maximizedWindow) {
+          if (maximizedWindow && !confirmDialog) {
             const activeEl = shadowRoot?.activeElement || document.activeElement;
             const isEditable = activeEl && (
               activeEl.tagName === 'INPUT' ||
@@ -32163,7 +33123,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
               code: e.code,
               isEditable: Boolean(isEditable),
               isWindowHandleFocused,
-              hasOpenDialog: Boolean(keyDialog || historyDialog || quickMenuDialog),
+              hasOpenDialog: Boolean(confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog),
               ctrlKey: Boolean(e.ctrlKey),
               metaKey: Boolean(e.metaKey),
               altKey: Boolean(e.altKey),
@@ -32602,11 +33562,12 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
   });
 
-  // Expose test helper if window.__yt_summariser_test_hook is requested
-  window.__yt_summariser_test = {
-    openForVideo,
-    activeWindows,
-    getActiveWindows: () => activeWindows,
+  // Expose internal test harness strictly when bound via isolated test harness capability.
+  if (hasGenuineHarnessBinding) {
+    window.__yt_summariser_test = {
+      openForVideo,
+      activeWindows,
+      getActiveWindows: () => activeWindows,
     getOpenWindows,
     getTopZIndex: () => topWindowZIndex,
     CONFIG,
@@ -33016,12 +33977,35 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     activeWindows,
     isAbortError,
     createAbortError,
-    TEST_BOOTSTRAP_CONFIG_ALLOWLIST,
-    resolveTestBootstrapConfig,
-    appliedTestConfig: Object.freeze({
-      appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),
-      rejectedKeys: Object.freeze([...appliedTestBootstrap.rejectedKeys]),
-      overrides: Object.freeze({ ...appliedTestBootstrap.overrides })
-    })
-  };
+    sanitizeYouTubeVideoId,
+    safeWatchUrl,
+    safeExternalUrl,
+    isSafeHttpUrl,
+    isSafeLocalSchematicDataUri,
+    isSafeGeneratedImageUrl,
+    buildCommonsSearchUrl,
+    resolveCommonsVisualAsset,
+    resolveImagePreviewState,
+    openSafeExternalWindow,
+    openImageLightbox,
+    closeImageLightbox,
+    showShadowConfirmDialog,
+    closeActiveConfirmDialog,
+    renderMarkdownToDom,
+    domToMarkdown,
+      TEST_BOOTSTRAP_CONFIG_ALLOWLIST,
+      resolveTestBootstrapConfig,
+      redactSensitiveLogText,
+      sanitizeLogArg,
+      buildSafeAskSendTimeoutDiagnostic,
+      isDebugLoggingEnabled,
+      debugWarn,
+      hasGenuineHarnessBinding: () => hasGenuineHarnessBinding,
+      appliedTestConfig: Object.freeze({
+        appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),
+        rejectedKeys: Object.freeze([...appliedTestBootstrap.rejectedKeys]),
+        overrides: Object.freeze({ ...appliedTestBootstrap.overrides })
+      })
+    };
+  }
 })();

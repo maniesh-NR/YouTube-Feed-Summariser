@@ -21,6 +21,7 @@ import { TimestampText } from './TimestampText';
 import {
   SUMMARY_PERSONA_PRESETS,
   ensureFallbackVisualMarkers,
+  safeExternalUrl,
   type EffectiveTheme,
   type SummaryPersona
 } from '../utils/userscript-helpers';
@@ -469,19 +470,28 @@ export const ReadabilityModal: React.FC<ReadabilityModalProps> = ({
             {showSources && video.factCheck.sources.length > 0 && (
               <div className={`pt-2 border-t text-xs space-y-1 ${themeBorderColor}`}>
                 <div className={`font-semibold ${themeHeadingColor}`}>Sources consulted:</div>
-                {video.factCheck.sources.map((s, idx) => (
-                  <div key={idx}>
-                    <a
-                      href={s.uri}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={`inline-flex items-center gap-1 hover:underline ${themeAccentText}`}
-                    >
-                      <span>{s.title}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                ))}
+                {video.factCheck.sources.map((s, idx) => {
+                  const safeUri = safeExternalUrl(s.uri);
+                  return (
+                    <div key={idx}>
+                      {safeUri ? (
+                        <a
+                          href={safeUri}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`inline-flex items-center gap-1 hover:underline ${themeAccentText}`}
+                        >
+                          <span>{s.title}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className={`inline-flex items-center gap-1 opacity-75 ${themeMutedText}`}>
+                          <span>{s.title || 'External source unavailable'}</span>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

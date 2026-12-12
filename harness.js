@@ -51,12 +51,17 @@ export async function createHarness({ headless = true, cspHeader = null, configO
     ...(configOverrides && typeof configOverrides === 'object' ? configOverrides : {})
   };
 
-  // Inject bootstrap, shim, and unmodified script in top frames only
+  // Inject lexical capability binding, shim, and unmodified script in top frames only
   await context.addInitScript(`
     if (window.top === window) {
-      window.__yt_summariser_test_bootstrap = ${JSON.stringify(mergedOverrides)};
-      ${shimContent}
-      ${scriptContent}
+      (function () {
+        const __YTAIS_TEST_HARNESS_CAPABILITY__ = Object.freeze({
+          authorized: true,
+          bootstrapConfig: ${JSON.stringify(mergedOverrides)}
+        });
+        ${shimContent}
+        ${scriptContent}
+      })();
     }
   `);
 

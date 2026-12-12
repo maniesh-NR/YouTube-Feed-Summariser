@@ -1,7 +1,7 @@
-# Execution 4B Design Spec — `M-01` Non-Blocking In-Shadow Cache-Clear Confirmation Dialog
+# Execution 4B / 4B-R2 Spec — `M-01` Non-Blocking In-Shadow & React Cache-Clear Confirmation Dialog
 
 - **Finding:** `M-01` (Medium)
-- **Status:** Design complete; implementation **BLOCKED AT PREFLIGHT** pending Execution 4A-R2 publication & green remote CI.
+- **Status:** **IMPLEMENTED & LOCALLY VERIFIED (Execution 4B-R2)** — Publication pending AI Studio GitHub push; implemented across both Userscript and Simulator History/Settings clear flows.
 
 ---
 

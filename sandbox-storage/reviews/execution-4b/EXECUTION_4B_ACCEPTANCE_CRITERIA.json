@@ -1,62 +1,54 @@
 {
   "schemaVersion": "1.0.0",
-  "executionId": "execution-4b-security-and-production-hardening",
+  "executionId": "execution-4b-r2-local-baseline-and-security-remediation",
+  "supersedes": "execution-4b-security-and-production-hardening",
   "repository": "maniesh-NR/YouTube-Feed-Summariser",
   "branch": "main",
   "version": "2.12.0",
-  "status": "blocked-in-preflight-awaiting-4a-r2-publication",
+  "status": "locally-verified-publication-pending",
   "publishedBaseline": {
     "remoteMainHead": "96d7d9d656e093f5e921202d89164b4861def19a",
     "remoteMainMessage": "chore: advance to execution-3e-tts-findings",
     "remoteCiRunId": "48043809781",
     "remoteCiConclusion": "success",
-    "containsExecution4aR2Artifacts": false,
-    "containsRetainedFeatures": false
+    "localBaselineAdopted": "snap-20261210-105451-prompt-end-4b-blocked-preflight",
+    "preExecutionCheckpoint": "snap-20261210-141333-pre-4b-r2",
+    "remotePublicationStatus": "pending-aistudio-github-push"
   },
-  "preflightPolicyRuling": "Section 2 mandates halting code remediation against an unresolved/unpublished baseline, completing non-destructive investigation/planning/documentation/audit-corrections, and returning a verified recovery checkpoint with the exact blocker.",
-  "completedInPreflight": [
-    "Verified remote main HEAD and GitHub Actions CI run 48043809781 via GitHub API",
-    "Verified pre-existing checkpoints (snap-20261208-103124-prompt-end, snap-20261210-092303-pre-4a-r2, snap-20261210-093521-prompt-end-4a-r2)",
-    "Created and verified pre-4B checkpoint snap-20261210-104838-pre-4b",
-    "Applied Section 9 historical Execution 4A audit corrections under sandbox-storage/reviews/execution-4a/",
-    "Completed H-01 source-to-sink URL inventory & trust policy spec",
-    "Completed H-02 CONFIG.debug/logging/test-surface lockdown audit & spec",
-    "Completed M-01 non-blocking in-shadow confirmation dialog spec",
-    "Completed WC-OBS-01 Playwright E2E coverage gap analysis and 4B test plan",
-    "Updated governance records honestly and generated verified recovery checkpoint"
-  ],
-  "blockedCriteriaAwaitingPostPublicationResume": [
+  "criteria": [
     {
       "id": "H-01",
-      "description": "Shared safeExternalUrl/isSafeGeneratedImageUrl/sanitizeYouTubeVideoId guards across userscript & Simulator, safe image lightbox replacing window.open(data:...), and consistent noopener noreferrer + encoded videoId",
-      "status": "designed-not-implemented-blocked-by-preflight"
+      "description": "Shared safeExternalUrl/isSafeGeneratedImageUrl/sanitizeYouTubeVideoId/safeWatchUrl/resolveImagePreviewState/resolveCommonsVisualAsset guards across userscript & Simulator, safe in-app image lightbox replacing window.open(data:...), and consistent rel=\"noopener noreferrer\" + encoded videoId",
+      "status": "implemented-and-locally-verified"
     },
     {
       "id": "H-02",
-      "description": "CONFIG.debug=false production default, removal of outerHTML DOM dump, ?key= redacting logger, and window.__yt_summariser_test attachment gated to authorized test bootstrap",
-      "status": "designed-not-implemented-blocked-by-preflight"
+      "description": "CONFIG.debug=false production default, removal of Ask timeout outerHTML dump and browser-console user directive, centralized ?key=/AIza log redaction, gated debugWarn helper, and lexical __YTAIS_TEST_HARNESS_CAPABILITY__ test hook lockdown verified in unbootstrapped Chromium",
+      "status": "implemented-and-locally-verified"
     },
     {
       "id": "M-01",
-      "description": "Accessible non-blocking in-shadow confirmation dialog replacing window.confirm() in userscript History cache clear",
-      "status": "designed-not-implemented-blocked-by-preflight"
+      "description": "Accessible non-blocking role=\"alertdialog\" confirmation dialog replacing all window.confirm() calls across Userscript and Simulator History/Settings clear flows with Cancel default focus, Tab trap, Escape priority, single-settlement lock, trigger focus restore, and zero interruption to active windows or TTS",
+      "status": "implemented-and-locally-verified"
     },
     {
       "id": "WC-OBS-01",
-      "description": "Targeted Playwright E2E coverage for header translated-TTS progress bar (§8.1) and minimize background audio edge cases (§8.2) across Simulator and Userscript",
-      "status": "planned-not-implemented-blocked-by-preflight"
-    },
-    {
-      "id": "INDEPENDENT_CODE_REVIEW_AND_GATE",
-      "description": "Independent adversarial consensus evaluation + full syntax/unit/lint/build/E2E verification + npm run harness:gate on post-remediation workspace",
-      "status": "blocked-by-preflight"
+      "description": "Dedicated Playwright E2E regression tests covering header translated-transcript TTS progress bar (§8.1) and minimize background audio edge cases (§8.2) in both Simulator (test_simulator_ui.js) and Userscript (test_menu_and_ui.js)",
+      "status": "implemented-and-locally-verified"
     }
   ],
+  "localVerification": {
+    "userscriptSyntax": "passed",
+    "unitAndContractTests": "143/143 passed",
+    "typecheckLint": "passed",
+    "productionBuild": "passed",
+    "playwrightE2e": "1213/1213 passed across 5/5 suites (Suite 1: 792/792, Suite 2: 17/17, Suite 3: 40/40, Suite 4: 41/41, Suite 5: 323/323)",
+    "liveChromiumInspection": "passed (http://localhost:3000 at 1440x900, zero console errors)"
+  },
   "invariantsVerified": {
-    "applicationSourceUnmodified": true,
-    "testSuitesUnmodified": true,
-    "ciWorkflowsUnmodified": true,
     "versionLockedAt2_12_0": true,
-    "stage5HistoryPreserved": true
+    "stage5HistoryPreserved": true,
+    "ciWorkflowsUnmodified": true,
+    "noNativeConfirmOrAlertInRuntime": true
   }
 }

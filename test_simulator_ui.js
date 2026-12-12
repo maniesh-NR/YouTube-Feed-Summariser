@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 
 export async function runSimulatorUiTests() {
   console.log('\n--- Running Test Suite 5: React Simulator Parity, Accessibility & Mobile Stress ---');
-  const EXPECTED_TOTAL = 303;
+  const EXPECTED_TOTAL = 323;
   let passed = 0;
   let server;
   let browser;
@@ -2131,6 +2131,7 @@ export async function runSimulatorUiTests() {
 
       await ttPage.addInitScript(() => {
         window.__simTtViolations = [];
+        window.__simPrintIframesSeen = 0;
         document.addEventListener('securitypolicyviolation', (ev) => {
           window.__simTtViolations.push({
             effectiveDirective: ev.effectiveDirective,
@@ -2138,6 +2139,22 @@ export async function runSimulatorUiTests() {
             blockedURI: ev.blockedURI
           });
         });
+        const obs = new MutationObserver((muts) => {
+          for (const m of muts) {
+            for (const n of m.addedNodes) {
+              if (n && n.nodeName === 'IFRAME') {
+                window.__simPrintIframesSeen += 1;
+              }
+            }
+          }
+        });
+        if (document.documentElement) {
+          obs.observe(document.documentElement, { childList: true, subtree: true });
+        } else {
+          document.addEventListener('DOMContentLoaded', () => {
+            obs.observe(document.documentElement, { childList: true, subtree: true });
+          }, { once: true });
+        }
       });
 
       await ttPage.goto(baseUrl, { waitUntil: 'networkidle' });
@@ -2147,19 +2164,17 @@ export async function runSimulatorUiTests() {
       await ttWin.waitFor({ state: 'visible' });
       await ttWin.locator('.yt-win-export-btn').click();
       await ttWin.getByRole('button', { name: /Export as PDF/i }).click();
-      await ttPage.waitForSelector('iframe', { state: 'attached' });
-      const ttIframeRemaining = await ttPage.evaluate(async () => {
-        const iframe = document.querySelector('iframe');
-        if (!iframe) return -1;
-        iframe.contentWindow.print = () => {
-          setTimeout(() => iframe.contentWindow?.dispatchEvent(new Event('afterprint')), 10);
-        };
-        await new Promise((r) => setTimeout(r, 340));
-        return document.querySelectorAll('iframe').length;
-      });
+      await ttPage.waitForFunction(
+        () => (window.__simPrintIframesSeen || 0) >= 1 && document.querySelectorAll('iframe').length === 0,
+        { timeout: 10000 }
+      );
+      const ttState24 = await ttPage.evaluate(() => ({
+        seen: window.__simPrintIframesSeen || 0,
+        remaining: document.querySelectorAll('iframe').length
+      }));
       const ttViolations24 = await ttPage.evaluate(() => window.__simTtViolations || []);
       assert.equal(
-        ttIframeRemaining === 0 && ttViolations24.length === 0,
+        ttState24.seen >= 1 && ttState24.remaining === 0 && ttViolations24.length === 0,
         true,
         `Sim Section 24: React Simulator & handleExportPdf pass zero Trusted Types violations (${JSON.stringify(ttViolations24)})`
       );
@@ -2263,6 +2278,374 @@ export async function runSimulatorUiTests() {
     });
     await win25.locator('button[aria-label="Close window"]').click();
     passed += 5;
+
+    // 26. Execution 4B-R2 (WC-OBS-01 §8.1/§8.2, H-01 & M-01): Translated Header TTS Progress, Minimize Audio Edge Cases, Safe Media & Non-Blocking Confirm
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: 'networkidle' });
+
+    // Install deterministic SpeechSynthesis stub + window.open spy for Section 26
+    await page.evaluate(() => {
+      window.__s26Utterances = [];
+      window.__s26OpenCalls = [];
+      window.__s26OrigOpen = window.open;
+      window.open = (...args) => {
+        window.__s26OpenCalls.push(args.map((x) => String(x)));
+        return null;
+      };
+      window.__s26OrigUtteranceCtor = window.SpeechSynthesisUtterance;
+      window.SpeechSynthesisUtterance = class MockSim26Utterance {
+        constructor(text = '') {
+          this.text = String(text);
+          this.rate = 1;
+          this.pitch = 1;
+          this.volume = 1;
+          this.voice = null;
+          this.onend = null;
+          this.onerror = null;
+          this.onboundary = null;
+        }
+      };
+      window.__s26OrigSpeechSynth = {
+        speak: window.speechSynthesis.speak.bind(window.speechSynthesis),
+        cancel: window.speechSynthesis.cancel.bind(window.speechSynthesis),
+        pause: window.speechSynthesis.pause.bind(window.speechSynthesis),
+        resume: window.speechSynthesis.resume.bind(window.speechSynthesis),
+        getVoices: window.speechSynthesis.getVoices.bind(window.speechSynthesis)
+      };
+      Object.defineProperty(window.speechSynthesis, 'getVoices', {
+        configurable: true,
+        value: () => [{ name: 'Google US English', lang: 'en-US', localService: false, voiceURI: 'Google US English' }]
+      });
+      Object.defineProperty(window.speechSynthesis, 'speak', {
+        configurable: true,
+        value: (utt) => {
+          window.__s26Utterances.push(utt);
+        }
+      });
+      Object.defineProperty(window.speechSynthesis, 'cancel', {
+        configurable: true,
+        value: () => {}
+      });
+      Object.defineProperty(window.speechSynthesis, 'pause', {
+        configurable: true,
+        value: () => {}
+      });
+      Object.defineProperty(window.speechSynthesis, 'resume', {
+        configurable: true,
+        value: () => {}
+      });
+      window.speechSynthesis.onvoiceschanged?.(new Event('voiceschanged'));
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win26 = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+    await win26.waitFor({ state: 'visible' });
+
+    // 26a) WC-OBS-01 §8.1: Header Translated-Transcript TTS Progress Bar
+    const hdrProg26 = win26.locator('[data-testid="header-translated-tts-progress"]');
+    assert.equal(await hdrProg26.count(), 0, 'Sim Section 26 (§8.1): Header TTS progress hidden in idle summary mode');
+
+    // Podcast playback does not render translated-transcript header progress
+    await win26.locator('button[data-mode="podcast"]').click();
+    await win26.locator('.yt-podcast-generate-btn').click();
+    await win26.locator('.yt-podcast-play-btn').waitFor({ state: 'visible' });
+    await win26.locator('.yt-podcast-play-btn').click();
+    await win26.locator('.yt-podcast-play-btn:has-text("Pause")').waitFor({ state: 'visible' });
+    assert.equal(await hdrProg26.count(), 0, 'Sim Section 26 (§8.1): Header TTS progress stays hidden during podcast playback');
+    await win26.locator('.yt-podcast-play-btn').click();
+
+    // Non-translated Summary TTS does not render header translated progress
+    await win26.locator('button[data-mode="summary"]').click();
+    const ttsToggle26 = win26.locator('.yt-tts-control-bar button').filter({ hasText: /Listen|Pause|Resume/ }).first();
+    await ttsToggle26.click();
+    await win26.locator('.yt-tts-control-bar button:has-text("Pause")').waitFor({ state: 'visible' });
+    assert.equal(await hdrProg26.count(), 0, 'Sim Section 26 (§8.1): Header TTS progress stays hidden for untranslated summary TTS');
+    await win26.locator('button[aria-label="Stop speech"]').click();
+
+    // Switch to transcript & translate -> visible at 0% idle state before TTS starts
+    await win26.locator('button[data-mode="transcript"]').click();
+    await win26.locator('[data-testid="translate-action-btn"]').click();
+    await win26.locator('[data-testid="translation-toggle-btn"]').waitFor({ state: 'visible', timeout: 3000 });
+    assert.equal(
+      (await hdrProg26.count()) === 1 &&
+        (await hdrProg26.getAttribute('data-tts-status')) === 'idle' &&
+        (await hdrProg26.getAttribute('data-progress-percent')) === '0' &&
+        (await hdrProg26.getAttribute('data-current-segment')) === '0',
+      true,
+      'Sim Section 26 (§8.1): Header TTS progress initializes at 0% idle in translated transcript view before TTS starts'
+    );
+
+    // Start TTS -> progress visible, advancing, rewinding, pausing, persisting across minimize/focus
+    await ttsToggle26.click();
+    await hdrProg26.waitFor({ state: 'visible' });
+    const pStart26 = Number(await hdrProg26.getAttribute('data-progress-percent'));
+    const segStart26 = Number(await hdrProg26.getAttribute('data-current-segment'));
+    const totalSegs26 = Number(await hdrProg26.getAttribute('data-total-segments'));
+    assert.ok(
+      (await hdrProg26.getAttribute('data-tts-status')) === 'playing' && segStart26 === 1 && totalSegs26 >= 2 && pStart26 > 0 && pStart26 < 100,
+      `Sim Section 26 (§8.1): Translated transcript TTS progress initializes cleanly (${segStart26}/${totalSegs26}, ${pStart26}%)`
+    );
+
+    await win26.locator('.yt-tts-skip-btn').click();
+    await page.waitForTimeout(80);
+    const segAfterSkip26 = Number(await hdrProg26.getAttribute('data-current-segment'));
+    const pAfterSkip26 = Number(await hdrProg26.getAttribute('data-progress-percent'));
+    await win26.locator('.yt-tts-rewind-btn').click();
+    await page.waitForTimeout(80);
+    const segAfterRew26 = Number(await hdrProg26.getAttribute('data-current-segment'));
+    assert.ok(
+      segAfterSkip26 > segStart26 && pAfterSkip26 > pStart26 && segAfterRew26 < segAfterSkip26,
+      `Sim Section 26 (§8.1): Progress advances on skip (${segAfterSkip26}/${totalSegs26}) and steps back on rewind (${segAfterRew26})`
+    );
+
+    await win26.locator('.yt-tts-skip-btn').click();
+    await page.waitForTimeout(60);
+    await ttsToggle26.click();
+    await win26.locator('.yt-tts-control-bar button:has-text("Resume")').waitFor({ state: 'visible' });
+    const pausedPct26 = await hdrProg26.getAttribute('data-progress-percent');
+    const pausedAria26 = (await hdrProg26.locator('[role="progressbar"]').getAttribute('aria-label')) || '';
+    await win26.locator('button[aria-label="Minimize window"]').click();
+    await page.locator('[data-card-video-id="D_space_webb"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win26Sib = page.locator('.yt-window-box[data-video-id="D_space_webb"]');
+    await win26Sib.waitFor({ state: 'visible' });
+    await page.locator('.yt-dock-tab[data-dock-video-id="D_clickbait_chip"] button[title="Restore window"]').click();
+    await win26.waitFor({ state: 'visible' });
+    assert.ok(
+      (await hdrProg26.getAttribute('data-tts-status')) === 'paused' &&
+        (await hdrProg26.getAttribute('data-progress-percent')) === pausedPct26 &&
+        pausedAria26.includes('Paused TTS') &&
+        (await win26Sib.locator('[data-testid="header-translated-tts-progress"]').count()) === 0,
+      'Sim Section 26 (§8.1): Paused header progress survives minimize/restore and isolates from sibling windows'
+    );
+
+    await win26.locator('button[aria-label="Stop speech"]').click();
+    await win26.locator('[data-testid="translation-toggle-btn"]').click();
+    const hiddenAfterOriginalToggle = await hdrProg26.count();
+    await win26.locator('[data-testid="translation-toggle-btn"]').click();
+    assert.equal(
+      (await hdrProg26.getAttribute('data-tts-status')) === 'idle' &&
+        (await hdrProg26.getAttribute('data-progress-percent')) === '0' &&
+        hiddenAfterOriginalToggle === 0,
+      true,
+      'Sim Section 26 (§8.1): Stop speech resets header progress to 0% idle and switching to original hides it'
+    );
+    passed += 8;
+
+    // 26b) WC-OBS-01 §8.2: Continue Audio When Minimized Edge Cases
+    await page.locator('.yt-dock-tab[data-dock-video-id="D_space_webb"] button[aria-label="Close docked window"]').click();
+    await win26.locator('button[data-mode="summary"]').click();
+    await ttsToggle26.click();
+    await win26.locator('.yt-tts-control-bar button:has-text("Pause")').waitFor({ state: 'visible' });
+    await win26.locator('button[aria-label="Minimize window"]').click();
+    const dockTab26 = page.locator('.yt-dock-tab[data-dock-video-id="D_clickbait_chip"]');
+    const dockBadge26 = page.locator('[data-testid="dock-audio-badge-D_clickbait_chip"]');
+    await dockBadge26.waitFor({ state: 'visible' });
+    assert.equal(await win26.isVisible(), false, 'Sim Section 26 (§8.2): Window minimizes while TTS badge shows playing in dock');
+    await dockTab26.locator('[data-action="dock-audio-toggle"]').click();
+    await page.waitForTimeout(80);
+    assert.equal(
+      ((await dockBadge26.textContent()) || '').trim() === 'TTS Paused' && (await win26.isVisible()) === false,
+      true,
+      'Sim Section 26 (§8.2): Dock toggle pauses minimized TTS without restoring window'
+    );
+
+    // Toggle setting OFF while ALREADY minimized & paused -> immediately stops & clears badge
+    await page.locator('.yt-topbar-launcher-btn[data-ytais-launcher="true"]').click();
+    await page.locator('.yt-quick-menu-box .yt-quick-open-settings-btn').click();
+    const sDlg26 = page.locator('.yt-settings-dialog-box');
+    await sDlg26.waitFor({ state: 'visible' });
+    const contCb26 = sDlg26.locator('[data-setting="continue-audio-on-minimize"]');
+    await contCb26.uncheck();
+    await sDlg26.locator('button[aria-label="Close settings"]').click();
+    await page.waitForTimeout(80);
+    assert.equal(
+      (await dockBadge26.count()) === 0 && (await dockTab26.getAttribute('data-dock-audio-state')) === 'idle',
+      true,
+      'Sim Section 26 (§8.2): Toggling setting OFF while minimized stops audio immediately and clears dock badge'
+    );
+
+    // Toggling back ON does NOT auto-resume stopped playback
+    await page.locator('.yt-topbar-launcher-btn[data-ytais-launcher="true"]').click();
+    await page.locator('.yt-quick-menu-box .yt-quick-open-settings-btn').click();
+    await sDlg26.waitFor({ state: 'visible' });
+    await sDlg26.locator('[data-setting="continue-audio-on-minimize"]').check();
+    await page.waitForTimeout(60);
+    assert.equal(await dockTab26.getAttribute('data-dock-audio-state'), 'idle', 'Sim Section 26 (§8.2): Re-enabling setting does not auto-resume stopped audio');
+
+    // Persistence check across page.reload() when set to false, then restored true
+    await sDlg26.locator('[data-setting="continue-audio-on-minimize"]').uncheck();
+    await sDlg26.locator('button[aria-label="Close settings"]').click();
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.evaluate(() => {
+      window.__s26Utterances = [];
+      window.SpeechSynthesisUtterance = class MockSim26UtteranceReload {
+        constructor(text = '') {
+          this.text = String(text);
+          this.rate = 1;
+          this.pitch = 1;
+          this.volume = 1;
+          this.voice = null;
+          this.onend = null;
+          this.onerror = null;
+          this.onboundary = null;
+        }
+      };
+      Object.defineProperty(window.speechSynthesis, 'getVoices', {
+        configurable: true,
+        value: () => [{ name: 'Google US English', lang: 'en-US', localService: false, voiceURI: 'Google US English' }]
+      });
+      Object.defineProperty(window.speechSynthesis, 'speak', {
+        configurable: true,
+        value: (utt) => {
+          window.__s26Utterances.push(utt);
+        }
+      });
+      Object.defineProperty(window.speechSynthesis, 'cancel', { configurable: true, value: () => {} });
+      Object.defineProperty(window.speechSynthesis, 'pause', { configurable: true, value: () => {} });
+      Object.defineProperty(window.speechSynthesis, 'resume', { configurable: true, value: () => {} });
+      window.speechSynthesis.onvoiceschanged?.(new Event('voiceschanged'));
+    });
+    await page.locator('.yt-topbar-launcher-btn[data-ytais-launcher="true"]').click();
+    await page.locator('.yt-quick-menu-box .yt-quick-open-settings-btn').click();
+    await sDlg26.waitFor({ state: 'visible' });
+    assert.equal(
+      await sDlg26.locator('[data-setting="continue-audio-on-minimize"]').isChecked(),
+      false,
+      'Sim Section 26 (§8.2): continueAudioOnMinimize=false persists across page reload'
+    );
+    await sDlg26.locator('[data-setting="continue-audio-on-minimize"]').check();
+    await sDlg26.locator('button[aria-label="Close settings"]').click();
+
+    // Cross-window exclusivity on minimized podcast + closing docked tab clears state
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    await win26.waitFor({ state: 'visible' });
+    await win26.locator('button[data-mode="podcast"]').click();
+    await win26.locator('.yt-podcast-generate-btn').click();
+    await win26.locator('.yt-podcast-play-btn').waitFor({ state: 'visible' });
+    await win26.locator('.yt-podcast-play-btn').click();
+    await win26.locator('.yt-podcast-play-btn:has-text("Pause")').waitFor({ state: 'visible' });
+    await win26.locator('button[aria-label="Minimize window"]').click();
+    await dockBadge26.waitFor({ state: 'visible' });
+    await page.locator('[data-card-video-id="D_space_webb"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    await win26Sib.waitFor({ state: 'visible' });
+    await win26Sib.locator('.yt-tts-control-bar button').filter({ hasText: /Listen|Pause|Resume/ }).first().click();
+    await page.waitForTimeout(80);
+    assert.equal(await dockBadge26.count(), 0, 'Sim Section 26 (§8.2): Cross-window TTS stops minimized sibling podcast');
+
+    await dockTab26.locator('button[aria-label="Close docked window"]').click();
+    await page.waitForTimeout(80);
+    assert.equal(await dockTab26.count(), 0, 'Sim Section 26 (§8.2): Closing minimized dock tab removes dock entry cleanly');
+    passed += 6;
+
+    // 26c) H-01 & M-01 Simulator E2E: Safe links/lightbox + Non-blocking alertdialog confirmation
+    await win26Sib.locator('button[aria-label="Close window"]').click(); // moves D_space_webb to History
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    await win26.waitFor({ state: 'visible' });
+
+    const headerWatchLink26 = win26.locator('a[href*="youtube.com/watch?v=D_clickbait_chip"]').first();
+    assert.equal(
+      (await headerWatchLink26.getAttribute('rel')) || '',
+      'noopener noreferrer',
+      'Sim Section 26 (H-01): External watch link enforces rel="noopener noreferrer"'
+    );
+
+    // Follow-up AI diagram image -> click opens lightbox (not window.open), Escape closes only lightbox
+    await page.evaluate(() => {
+      window.__s26OpenCalls = [];
+      window.open = (...args) => {
+        window.__s26OpenCalls.push(args);
+        return null;
+      };
+    });
+    await win26.locator('.yt-composer-textarea').fill('Draw an architecture diagram');
+    await win26.locator('.yt-composer-send-btn').click();
+    await win26.locator('.yt-ai-img').first().waitFor({ state: 'visible', timeout: 4000 });
+    await win26.locator('.yt-ai-img').first().click();
+    const lightbox26 = page.locator('.yt-image-lightbox-scrim');
+    await lightbox26.waitFor({ state: 'visible' });
+    assert.equal(
+      await page.evaluate(() => (window.__s26OpenCalls || []).length),
+      0,
+      'Sim Section 26 (H-01): Generated image click opens in-app lightbox without calling window.open'
+    );
+    await page.keyboard.press('Escape');
+    await lightbox26.waitFor({ state: 'detached' });
+    assert.equal(await win26.isVisible(), true, 'Sim Section 26 (H-01): Escape closes image lightbox without closing summary window');
+
+    // Start TTS on open win26 so M-01 verifies active audio/window preservation
+    await win26.locator('.yt-tts-control-bar button').filter({ hasText: /Listen|Pause|Resume/ }).first().click();
+    await win26.locator('.yt-tts-control-bar button:has-text("Pause")').waitFor({ state: 'visible' });
+
+    // History -> Clear All History opens accessible alertdialog, default focus Cancel, Tab traps focus
+    await page.locator('[data-testid="sim-history-dock-tab"]').click();
+    const histClearBtn26 = page.locator('.yt-history-clear-all-btn');
+    await histClearBtn26.waitFor({ state: 'visible' });
+    await histClearBtn26.click();
+    const simConfirm26 = page.locator('[data-testid="sim-confirm-dialog-scrim"]');
+    await simConfirm26.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => document.activeElement?.classList.contains('yt-confirm-cancel-btn'));
+    assert.equal(
+      (await simConfirm26.getAttribute('role')) === 'alertdialog' &&
+        (await simConfirm26.getAttribute('aria-modal')) === 'true' &&
+        (await page.evaluate(() => document.activeElement?.classList.contains('yt-confirm-cancel-btn'))) === true &&
+        dialogTriggered === false,
+      true,
+      'Sim Section 26 (M-01): Clear All History opens accessible alertdialog with Cancel focus and zero native confirm()'
+    );
+
+    // Tab moves to Confirm, Escape closes ONLY confirm dialog keeping History open, cache preserved, TTS active
+    await page.keyboard.press('Tab');
+    const focusMovedConfirm26 = await page.evaluate(() => document.activeElement?.classList.contains('yt-confirm-accept-btn'));
+    await page.keyboard.press('Escape');
+    await simConfirm26.waitFor({ state: 'detached' });
+    assert.equal(
+      focusMovedConfirm26 &&
+        (await histClearBtn26.isVisible()) &&
+        (await win26.isVisible()) &&
+        (await win26.locator('.yt-tts-control-bar button:has-text("Pause")').count()) === 1,
+      true,
+      'Sim Section 26 (M-01): Escape closes only confirm dialog, preserves History modal, cache, open window & active TTS'
+    );
+
+    // Confirm clears history while leaving open window & active TTS running
+    await histClearBtn26.click();
+    await simConfirm26.waitFor({ state: 'visible' });
+    await simConfirm26.locator('.yt-confirm-accept-btn').click();
+    await simConfirm26.waitFor({ state: 'detached' });
+    assert.equal(
+      (await histClearBtn26.isDisabled()) &&
+        ((await page.locator('.yt-history-dialog-box').textContent()) || '').includes('0 saved summar') &&
+        (await page.locator('[data-testid="sim-history-dock-tab"]').count()) === 0 &&
+        (await win26.isVisible()) &&
+        (await win26.locator('.yt-tts-control-bar button:has-text("Pause")').count()) === 1,
+      true,
+      'Sim Section 26 (M-01): Confirming Clear All History clears cache while leaving open window & TTS running'
+    );
+
+    // Close History & open window (moves D_clickbait_chip to History), then test Settings Clear All History
+    await page.locator('.yt-history-footer button:has-text("Close")').click();
+    await win26.locator('button[aria-label="Close window"]').click();
+    await page.locator('.yt-topbar-launcher-btn[data-ytais-launcher="true"]').click();
+    await page.locator('.yt-quick-menu-box .yt-quick-open-settings-btn').click();
+    await sDlg26.waitFor({ state: 'visible' });
+    const sClearBtn26 = sDlg26.locator('.yt-settings-clear-history-btn');
+    await sClearBtn26.click();
+    await simConfirm26.waitFor({ state: 'visible' });
+    await simConfirm26.locator('.yt-confirm-accept-btn').click();
+    await simConfirm26.waitFor({ state: 'detached' });
+    assert.equal(
+      (await sClearBtn26.isDisabled()) && dialogTriggered === false,
+      true,
+      'Sim Section 26 (M-01): Settings Clear All History uses alertdialog cleanly and never triggers native confirm()'
+    );
+    await sDlg26.locator('button[aria-label="Close settings"]').click();
+    passed += 6;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
     const total = passed + notExecuted;

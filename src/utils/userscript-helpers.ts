@@ -486,7 +486,7 @@ export function formatSummaryExportJson(data: {
       videoId: data.videoId,
       videoTitle: data.videoTitle || data.videoId || 'Untitled Video',
       channel: data.channel || 'YouTube Creator',
-      videoUrl: `https://www.youtube.com/watch?v=${data.videoId}`,
+      videoUrl: safeWatchUrl(data.videoId) || '',
       mode: data.mode || 'summary',
       source: data.source || 'video',
       processingMode: data.processingMode || 'fast',
@@ -1802,7 +1802,8 @@ export function buildChunkReducePrompt(
 // --- FEAT-06: Offline Obsidian / Markdown Bundle Export ---
 function linkifyTimestampsForObsidian(text: string, videoId: string): string {
   if (!text) return '';
-  const baseUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const baseUrl = safeWatchUrl(videoId);
+  if (!baseUrl) return text;
   return text.replace(/\[((?:\d{1,2}:)?\d{1,2}:\d{2})\](?!\()/g, (_m, ts) => {
     const sec = parseTimestampToSeconds(ts);
     return `[${ts}](${baseUrl}&t=${sec}s)`;
@@ -1839,7 +1840,7 @@ export function formatSummaryExportMarkdown(data: {
   const videoId = data.videoId || 'unknown';
   const title = data.videoTitle || videoId || 'Untitled Video';
   const channel = data.channel || 'YouTube Creator';
-  const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const videoUrl = safeWatchUrl(videoId) || '';
   const mode = data.mode || 'summary';
   const source = data.source || 'video';
   const processingMode = data.processingMode || 'fast';
@@ -1868,7 +1869,7 @@ export function formatSummaryExportMarkdown(data: {
     '',
     `# ${title}`,
     '',
-    `> **Channel:** ${channel} | **Source:** [Watch on YouTube](${videoUrl}) | **Persona:** ${SUMMARY_PERSONA_PRESETS[persona].label} | **Model:** \`${model}\``,
+    `> **Channel:** ${channel} | **Source:** ${videoUrl ? `[Watch on YouTube](${videoUrl})` : 'YouTube'} | **Persona:** ${SUMMARY_PERSONA_PRESETS[persona].label} | **Model:** \`${model}\``,
     ''
   ];
 
@@ -1888,7 +1889,11 @@ export function formatSummaryExportMarkdown(data: {
     lines.push('## Chapters', '');
     for (const ch of chapters) {
       const cleanTs = ch.tsStr.replace(/[\[\]]/g, '');
-      lines.push(`- [${cleanTs}](${videoUrl}&t=${ch.startSec}s) — ${formatMathSymbolsInText(ch.title)}`);
+      lines.push(
+        videoUrl
+          ? `- [${cleanTs}](${videoUrl}&t=${ch.startSec}s) — ${formatMathSymbolsInText(ch.title)}`
+          : `- ${cleanTs} — ${formatMathSymbolsInText(ch.title)}`
+      );
     }
     lines.push('');
   }
@@ -1906,7 +1911,8 @@ export function formatSummaryExportMarkdown(data: {
     lines.push('## Sources & Citations', '');
     for (const c of data.citations) {
       const label = (c.title || c.uri).replace(/[\[\]]/g, '');
-      lines.push(`- [${label}](${c.uri})`);
+      const safeHref = safeExternalUrl(c.uri);
+      lines.push(safeHref ? `- [${label}](${safeHref})` : `- ${label}`);
     }
     lines.push('');
   }
@@ -1920,12 +1926,19 @@ export function formatSummaryExportMarkdown(data: {
       }
       lines.push(linkifyTimestampsForObsidian(formatMathSymbolsInText(turn.answer), videoId), '');
       if (turn.imageUri) {
-        lines.push(`![Generated Diagram](${turn.imageUri})`, '');
+        const preview = resolveImagePreviewState(turn.imageUri, { allowSafeSvgDiagram: true });
+        if (preview.valid && preview.src) {
+          lines.push(`![Generated Diagram](${preview.src})`, '');
+        } else if (/^data:image\/svg\+xml;charset=utf-8,[A-Za-z0-9_.~%-]+$/i.test(String(turn.imageUri).trim())) {
+          lines.push(`![Generated Diagram](${String(turn.imageUri).trim()})`, '');
+        }
       }
       if (turn.sources && turn.sources.length > 0) {
         lines.push('**Grounded Sources:**');
         for (const s of turn.sources) {
-          lines.push(`- [${(s.title || s.uri).replace(/[\[\]]/g, '')}](${s.uri})`);
+          const label = (s.title || s.uri).replace(/[\[\]]/g, '');
+          const safeHref = safeExternalUrl(s.uri);
+          lines.push(safeHref ? `- [${label}](${safeHref})` : `- ${label}`);
         }
         lines.push('');
       }
@@ -4344,8 +4357,9 @@ export function getVideoThumbnailFallbackUrl(
   seconds = 0,
   durationSeconds = 0
 ): string {
-  const cleanId = encodeURIComponent(String(videoId || '').trim());
-  if (!cleanId) return '';
+  const validId = sanitizeYouTubeVideoId(videoId);
+  if (!validId) return '';
+  const cleanId = encodeURIComponent(validId);
   const safeSec = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
   let slot = 2;
   if (durationSeconds > 0) {
@@ -7550,6 +7564,345 @@ export function computeTranslatedTranscriptTtsProgress(options: {
     targetLanguage,
     ariaLabel,
     summaryText
+  };
+}
+
+// --- H-01: External URL Validation, Watch ID Sanitization & Safe Image Preview Helpers ---
+
+export interface SafeExternalUrlOptions {
+  allowRelativeWatchPath?: boolean;
+  allowEmbeddedCredentials?: boolean;
+}
+
+export function sanitizeYouTubeVideoId(rawId: unknown): string | null {
+  if (typeof rawId !== 'string') return null;
+  const trimmed = rawId.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+export function safeWatchUrl(
+  rawId: unknown,
+  options: { tSec?: number | null } = {}
+): string | null {
+  const validId = sanitizeYouTubeVideoId(rawId);
+  if (!validId) return null;
+  const base = `https://www.youtube.com/watch?v=${encodeURIComponent(validId)}`;
+  if (typeof options?.tSec === 'number' && Number.isFinite(options.tSec) && options.tSec > 0) {
+    return `${base}&t=${Math.floor(options.tSec)}s`;
+  }
+  return base;
+}
+
+export function safeExternalUrl(
+  rawUrl: unknown,
+  options: SafeExternalUrlOptions = {}
+): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  if (trimmed.startsWith('//') || trimmed.startsWith('\\')) return null;
+
+  if (options?.allowRelativeWatchPath === true && trimmed.startsWith('/watch?')) {
+    try {
+      const rel = new URL(trimmed, 'https://www.youtube.com');
+      if (rel.pathname !== '/watch') return null;
+      const vid = rel.searchParams.get('v');
+      if (vid !== null && !sanitizeYouTubeVideoId(vid)) return null;
+      return `/watch${rel.search}${rel.hash}`;
+    } catch {
+      return null;
+    }
+  }
+
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+
+  if (!options?.allowEmbeddedCredentials) {
+    const afterScheme = trimmed.replace(/^https?:\/\//i, '');
+    const authority = afterScheme.split(/[/?#\\]/)[0] || '';
+    if (!authority || authority.includes('@')) return null;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!options?.allowEmbeddedCredentials && (parsed.username || parsed.password)) return null;
+    if (!parsed.hostname) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function isSafeHttpUrl(
+  rawUrl: unknown,
+  options: SafeExternalUrlOptions = {}
+): boolean {
+  return safeExternalUrl(rawUrl, options) !== null;
+}
+
+export function isSafeLocalSchematicDataUri(rawUrl: unknown): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+  if (!/^data:image\/svg\+xml;charset=utf-8,/i.test(trimmed)) return false;
+  const payloadRaw = trimmed.slice('data:image/svg+xml;charset=utf-8,'.length);
+  if (!payloadRaw) return false;
+  try {
+    const decoded = decodeURIComponent(payloadRaw).trim();
+    if (!decoded.startsWith('<svg') || !decoded.endsWith('</svg>')) return false;
+    if (/<\s*(?:script|foreignObject|iframe|object|embed)\b/i.test(decoded)) return false;
+    if (/\bon[a-z]+\s*=/i.test(decoded)) return false;
+    if (/(?:javascript:|vbscript:|data:text\/html)/i.test(decoded)) return false;
+    if (/\b(?:xlink:)?href\s*=/i.test(decoded)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeGeneratedImageUrl(
+  rawUrl: unknown,
+  options: { allowSafeSvgDiagram?: boolean } = {}
+): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+  if (/^data:/i.test(trimmed)) {
+    if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(trimmed)) {
+      return true;
+    }
+    if (options?.allowSafeSvgDiagram === true && isSafeLocalSchematicDataUri(trimmed)) {
+      return true;
+    }
+    return false;
+  }
+  return safeExternalUrl(trimmed) !== null;
+}
+
+export function buildCommonsSearchUrl(terms: unknown): string {
+  const clean = typeof terms === 'string' && terms.trim() ? terms.trim() : 'diagram';
+  return `https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(clean)}&title=Special:MediaSearch&type=image`;
+}
+
+export interface ResolvedCommonsVisualAsset {
+  ok: boolean;
+  useFallback: boolean;
+  thumbUrl: string | null;
+  fileUrl: string;
+  searchPageUrl: string;
+  artist: string;
+  license: string;
+}
+
+export function resolveCommonsVisualAsset(
+  rawAsset: { thumbUrl?: unknown; fileUrl?: unknown; artist?: unknown; license?: unknown } | null | undefined,
+  terms?: unknown
+): ResolvedCommonsVisualAsset {
+  const searchPageUrl = buildCommonsSearchUrl(terms);
+  const safeThumb = safeExternalUrl(rawAsset?.thumbUrl);
+  if (!safeThumb) {
+    return {
+      ok: false,
+      useFallback: true,
+      thumbUrl: null,
+      fileUrl: searchPageUrl,
+      searchPageUrl,
+      artist: '',
+      license: ''
+    };
+  }
+  const safeFile = safeExternalUrl(rawAsset?.fileUrl) || searchPageUrl;
+  const artist =
+    typeof rawAsset?.artist === 'string' && rawAsset.artist.trim()
+      ? rawAsset.artist.trim()
+      : 'Wikimedia Commons';
+  const license =
+    typeof rawAsset?.license === 'string' && rawAsset.license.trim()
+      ? rawAsset.license.trim()
+      : 'CC';
+  return {
+    ok: true,
+    useFallback: false,
+    thumbUrl: safeThumb,
+    fileUrl: safeFile,
+    searchPageUrl,
+    artist,
+    license
+  };
+}
+
+export interface ImagePreviewState {
+  valid: boolean;
+  src: string | null;
+  canOpenLightbox: boolean;
+  isDataUri: boolean;
+  reason: 'ok' | 'empty' | 'unsafe-url';
+  caption: string;
+}
+
+export function resolveImagePreviewState(
+  rawUrl: unknown,
+  options: { caption?: unknown; allowSafeSvgDiagram?: boolean } = {}
+): ImagePreviewState {
+  const caption =
+    typeof options?.caption === 'string' && options.caption.trim()
+      ? options.caption.trim()
+      : 'Generated illustration';
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return {
+      valid: false,
+      src: null,
+      canOpenLightbox: false,
+      isDataUri: false,
+      reason: 'empty',
+      caption
+    };
+  }
+  const trimmed = rawUrl.trim();
+  if (!isSafeGeneratedImageUrl(trimmed, { allowSafeSvgDiagram: Boolean(options?.allowSafeSvgDiagram) })) {
+    return {
+      valid: false,
+      src: null,
+      canOpenLightbox: false,
+      isDataUri: false,
+      reason: 'unsafe-url',
+      caption
+    };
+  }
+  return {
+    valid: true,
+    src: trimmed,
+    canOpenLightbox: true,
+    isDataUri: /^data:/i.test(trimmed),
+    reason: 'ok',
+    caption
+  };
+}
+
+export function openSafeExternalWindow(
+  winObj: { open?: (url: string, target?: string, features?: string) => any } | null | undefined,
+  rawUrl: unknown,
+  options: SafeExternalUrlOptions = {}
+): { opened: boolean; url: string | null; popup: any; reason: 'ok' | 'invalid-url' | 'no-opener' } {
+  const safeUrl = safeExternalUrl(rawUrl, options);
+  if (!safeUrl) {
+    return { opened: false, url: null, popup: null, reason: 'invalid-url' };
+  }
+  if (!winObj || typeof winObj.open !== 'function') {
+    return { opened: false, url: safeUrl, popup: null, reason: 'no-opener' };
+  }
+  const popup = winObj.open(safeUrl, '_blank', 'noopener,noreferrer');
+  if (popup && typeof popup === 'object') {
+    try {
+      popup.opener = null;
+    } catch {
+      // Cross-origin popup proxies may block opener assignment
+    }
+  }
+  return { opened: true, url: safeUrl, popup: popup || null, reason: 'ok' };
+}
+
+// --- H-02: Log Redaction, Production Debug Hygiene & Safe Diagnostic Helpers ---
+
+const SENSITIVE_OBJECT_KEYS = new Set([
+  'outerhtml',
+  'innerhtml',
+  'htmlsnippet',
+  'key',
+  'apikey',
+  'api_key',
+  'token',
+  'access_token',
+  'authorization',
+  'x-goog-api-key',
+  'secret'
+]);
+
+export function redactSensitiveLogText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  let text = '';
+  if (value instanceof Error) {
+    text = value.message || value.name || 'Error';
+  } else if (typeof value === 'string') {
+    text = value;
+  } else {
+    try {
+      text = String(value);
+    } catch {
+      return '[Unserializable]';
+    }
+  }
+  if (!text) return '';
+  return text
+    .replace(/([?&](?:key|api_key|apikey|token|access_token|secret)=)([^&\s"'`<>)\]]+)/gi, '$1[REDACTED]')
+    .replace(/\bAIza[0-9A-Za-z_-]{16,}\b/g, '[REDACTED_KEY]')
+    .replace(
+      /((?:Authorization|x-goog-api-key)\s*[:=]\s*)(?:Bearer\s+)?([^\s"',;}\]]+)/gi,
+      '$1[REDACTED]'
+    );
+}
+
+export function sanitizeLogArg(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') return redactSensitiveLogText(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (value instanceof Error) {
+    const name = value.name || 'Error';
+    const msg = redactSensitiveLogText(value.message || '');
+    return msg ? `${name}: ${msg}` : name;
+  }
+  if (depth >= 3) return '[Object]';
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map((item) => sanitizeLogArg(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      const lowerKey = k.toLowerCase();
+      if (SENSITIVE_OBJECT_KEYS.has(lowerKey)) {
+        out[k] = lowerKey.includes('html') ? '[OMITTED_HTML]' : '[REDACTED]';
+        continue;
+      }
+      out[k] = sanitizeLogArg(v, depth + 1);
+    }
+    return out;
+  }
+  return redactSensitiveLogText(value);
+}
+
+export function buildSafeAskSendTimeoutDiagnostic(options: {
+  tried?: unknown;
+  textareaChars?: unknown;
+  sendDisabled?: unknown;
+  sendAriaDisabled?: unknown;
+  formFound?: unknown;
+} = {}): {
+  tried: string;
+  textareaChars: number;
+  send: { disabled: boolean | null; ariaDisabled: string | null };
+  formFound: boolean;
+  domDumpSuppressed: true;
+} {
+  const charsNum =
+    typeof options?.textareaChars === 'number' && Number.isFinite(options.textareaChars)
+      ? Math.max(0, Math.floor(options.textareaChars))
+      : 0;
+  return {
+    tried: typeof options?.tried === 'string' && options.tried ? options.tried : 'none',
+    textareaChars: charsNum,
+    send: {
+      disabled: typeof options?.sendDisabled === 'boolean' ? options.sendDisabled : null,
+      ariaDisabled:
+        options?.sendAriaDisabled !== undefined && options?.sendAriaDisabled !== null
+          ? redactSensitiveLogText(options.sendAriaDisabled)
+          : null
+    },
+    formFound: Boolean(options?.formFound),
+    domDumpSuppressed: true
   };
 }
 

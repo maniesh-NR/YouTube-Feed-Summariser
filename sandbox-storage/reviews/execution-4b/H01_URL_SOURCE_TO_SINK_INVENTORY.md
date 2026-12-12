@@ -1,7 +1,7 @@
-# Execution 4B Design Spec — `H-01` External URL Source-to-Sink Inventory & Sanitization Policy
+# Execution 4B / 4B-R2 Spec — `H-01` External URL Source-to-Sink Inventory & Sanitization Policy
 
 - **Finding:** `H-01` (High)
-- **Status:** Design complete; implementation **BLOCKED AT PREFLIGHT** pending Execution 4A-R2 publication & green remote CI.
+- **Status:** **IMPLEMENTED & LOCALLY VERIFIED (Execution 4B-R2)** — Publication pending AI Studio GitHub push; superseded earlier 4B preflight halt notice.
 
 ---
 

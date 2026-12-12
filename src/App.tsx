@@ -112,6 +112,7 @@ import {
   resolveWindowKeyboardShortcut,
   computeTtsSentenceOffsets,
   findSentenceIndexForCharOffset,
+  safeWatchUrl,
   type TranscriptCue,
   type HistoryTabVisibility,
   type HistoryPageScope,
@@ -727,7 +728,7 @@ export default function App() {
           }
         ],
         sources: [
-          { uri: 'https://www.youtube.com/watch?v=' + videoId, title: `${video?.title || 'Video'} Reference` }
+          { uri: safeWatchUrl(videoId) || 'https://www.youtube.com/', title: `${video?.title || 'Video'} Reference` }
         ]
       };
       setFactCheckResults((prev) => ({
@@ -1831,7 +1832,11 @@ export default function App() {
 
   const [copiedVideoId, setCopiedVideoId] = useState<string | null>(null);
   const copyVideoUrl = async (videoId: string) => {
-    const url = `https://www.youtube.com/watch?v=${videoId}`;
+    const url = safeWatchUrl(videoId);
+    if (!url) {
+      announceLive('Invalid video URL');
+      return;
+    }
     const res = await copyTextWithFallback(url);
     if (res.ok) {
       setCopiedVideoId(videoId);
@@ -1952,6 +1957,12 @@ export default function App() {
   };
 
   const [historyOpen, setHistoryOpen] = useState(false);
+  useEffect(() => {
+    if (historyOpen) {
+      topZCounterRef.current += 1;
+      setHistoryZIndex(topZCounterRef.current);
+    }
+  }, [historyOpen]);
   const [historySearch, setHistorySearch] = useState('');
   const [closedSummaries, setClosedSummaries] = useState<HistoryItem[]>([
     {
@@ -2090,7 +2101,7 @@ export default function App() {
     out += `Title:       ${video.title}\n`;
     out += `Channel:     ${video.channel}\n`;
     out += `Video ID:    ${video.id}\n`;
-    out += `Video URL:   https://www.youtube.com/watch?v=${video.id}\n`;
+    out += `Video URL:   ${safeWatchUrl(video.id) || ''}\n`;
     out += `Persona:     ${persona}\n`;
     out += `Export Type: ${isTx ? 'Full Transcript' : 'Video Summary'}\n`;
     out += `Exported:    ${new Date().toLocaleString()}\n\n`;
@@ -2140,7 +2151,7 @@ export default function App() {
       model: windowModels[video.id] || composerModel[video.id] || 'gemini-3.8-flash',
       text: content,
       formattedText: content,
-      citations: [{ uri: 'https://youtube.com/watch?v=' + video.id, title: `${video.title} [YouTube]` }],
+      citations: [{ uri: safeWatchUrl(video.id) || 'https://www.youtube.com/', title: `${video.title} [YouTube]` }],
       followUpQuestions: (conversationTurns[video.id] || []).map((t) => {
         const activeVer = getActiveFollowUpVersion(t);
         return {
@@ -2206,7 +2217,7 @@ export default function App() {
       text: content,
       chapters,
       factCheck: isTx ? null : 'Verified against peer-reviewed specifications and primary references.',
-      citations: [{ uri: 'https://youtube.com/watch?v=' + video.id, title: `${video.title} [YouTube]` }],
+      citations: [{ uri: safeWatchUrl(video.id) || 'https://www.youtube.com/', title: `${video.title} [YouTube]` }],
       followUpQuestions: (conversationTurns[video.id] || []).map((t) => {
         const activeVer = getActiveFollowUpVersion(t);
         return {
@@ -3319,7 +3330,7 @@ export default function App() {
         title: 'Google Search Grounding Verification'
       });
       collectedSources.push({
-        uri: 'https://youtube.com/watch?v=' + videoId,
+        uri: safeWatchUrl(videoId) || 'https://www.youtube.com/',
         title: 'Video Timestamp Citation [02:15]'
       });
     }
@@ -3945,9 +3956,76 @@ export default function App() {
     }
   };
 
+  // Top-layer accessible confirmation modal state (Escape closes confirmation without closing parent modal)
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    cancelLabel: string;
+    danger?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
+  const confirmTriggerElRef = useRef<HTMLElement | null>(null);
+  const confirmCancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const confirmAcceptBtnRef = useRef<HTMLButtonElement | null>(null);
+  const confirmSettledRef = useRef<boolean>(false);
+
+  const closeConfirmDialog = (confirmed = false) => {
+    if (!confirmDialog || confirmSettledRef.current) return;
+    confirmSettledRef.current = true;
+    const activeDialog = confirmDialog;
+    const triggerEl = confirmTriggerElRef.current;
+    setConfirmDialog(null);
+    if (confirmed) {
+      activeDialog.onConfirm();
+    } else if (triggerEl && triggerEl.isConnected) {
+      requestAnimationFrame(() => {
+        try {
+          triggerEl.focus();
+        } catch {}
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!confirmDialog) return;
+    confirmSettledRef.current = false;
+    const raf = requestAnimationFrame(() => {
+      try {
+        confirmCancelBtnRef.current?.focus();
+      } catch {}
+    });
+    const onConfirmKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        closeConfirmDialog(false);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const cancelEl = confirmCancelBtnRef.current;
+        const acceptEl = confirmAcceptBtnRef.current;
+        if (!cancelEl || !acceptEl) return;
+        e.preventDefault();
+        if (document.activeElement === cancelEl) {
+          acceptEl.focus();
+        } else {
+          cancelEl.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onConfirmKeyDown, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onConfirmKeyDown, true);
+    };
+  }, [confirmDialog]);
+
   // Global keyboard shortcuts for active summary window TTS controls & Escape minimize
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (confirmDialog) return;
       const openEntries = Object.entries(openWindows).filter(([, win]) => !win.minimized);
       if (openEntries.length === 0) return;
 
@@ -4141,8 +4219,21 @@ export default function App() {
     setClosedSummaries((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const clearAllHistory = () => {
-    setClosedSummaries([]);
+  const clearAllHistory = (triggerEl?: HTMLElement | null) => {
+    if (confirmDialog || closedSummaries.length === 0) return;
+    confirmTriggerElRef.current =
+      triggerEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setConfirmDialog({
+      title: 'Clear All History?',
+      message: 'Clear all cached summaries? Open windows will remain.',
+      confirmLabel: 'Clear All History',
+      cancelLabel: 'Cancel',
+      danger: true,
+      onConfirm: () => {
+        setClosedSummaries([]);
+        announceLive('Cleared all cached summaries');
+      }
+    });
   };
 
   const minimizeWindow = (id: string) => {
@@ -5372,6 +5463,60 @@ export default function App() {
         onBuildExportPayload={handleBuildSettingsExportPayload}
         onImportSettingsJson={handleImportSettingsJson}
       />
+
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-[140] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4 yt-confirm-dialog-scrim"
+          data-testid="sim-confirm-dialog-scrim"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="sim-confirm-dialog-title"
+          aria-describedby="sim-confirm-dialog-desc"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeConfirmDialog(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] shadow-2xl p-5 space-y-3 yt-confirm-dialog-box"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              id="sim-confirm-dialog-title"
+              className="text-base font-semibold text-[var(--md-sys-color-on-surface)] yt-confirm-dialog-title"
+            >
+              {confirmDialog.title}
+            </h3>
+            <p
+              id="sim-confirm-dialog-desc"
+              className="text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)] yt-confirm-dialog-message"
+            >
+              {confirmDialog.message}
+            </p>
+            <div className="pt-2 flex items-center justify-end gap-2.5 yt-confirm-dialog-actions">
+              <button
+                ref={confirmCancelBtnRef}
+                type="button"
+                onClick={() => closeConfirmDialog(false)}
+                className="px-4 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-highest)] text-xs font-medium text-[var(--md-sys-color-on-surface)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] cursor-pointer yt-confirm-cancel-btn"
+              >
+                {confirmDialog.cancelLabel}
+              </button>
+              <button
+                ref={confirmAcceptBtnRef}
+                type="button"
+                onClick={() => closeConfirmDialog(true)}
+                className={`px-4 py-1.5 rounded-full text-xs font-semibold focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] cursor-pointer yt-confirm-accept-btn ${
+                  confirmDialog.danger
+                    ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] border border-[var(--md-sys-color-error)]/40 hover:opacity-90 yt-confirm-danger-btn'
+                    : 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90'
+                }`}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

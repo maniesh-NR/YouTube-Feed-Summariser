@@ -1,7 +1,7 @@
-# Execution 4B Design Spec — `H-02` Production Debug Hygiene, Log Redaction & Test Surface Lockdown
+# Execution 4B / 4B-R2 Spec — `H-02` Production Debug Hygiene, Log Redaction & Test Surface Lockdown
 
 - **Finding:** `H-02` (High)
-- **Status:** Investigation & design complete; implementation **BLOCKED AT PREFLIGHT** pending Execution 4A-R2 publication & green remote CI.
+- **Status:** **IMPLEMENTED & LOCALLY VERIFIED (Execution 4B-R2)** — Publication pending AI Studio GitHub push; superseded earlier 4B preflight halt notice.
 
 ---
 

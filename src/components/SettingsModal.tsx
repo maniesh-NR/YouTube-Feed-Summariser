@@ -177,7 +177,7 @@ interface SettingsModalProps {
   currentSimPage: string;
   onSetCurrentSimPage: (path: string) => void;
   closedSummariesCount: number;
-  onClearAllHistory: () => void;
+  onClearAllHistory: (triggerEl?: HTMLElement | null) => void;
   // Keys & Models
   apiKeys: StoredApiKeyEntry[];
   onAddApiKey: (name: string, key: string) => void;
@@ -2119,7 +2119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <button
                     type="button"
-                    onClick={onClearAllHistory}
+                    onClick={(e) => onClearAllHistory(e.currentTarget)}
                     disabled={closedSummariesCount === 0}
                     className="px-3 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)] disabled:opacity-40 cursor-pointer yt-settings-clear-history-btn"
                   >

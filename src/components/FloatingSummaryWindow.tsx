@@ -58,6 +58,10 @@ import {
   getActiveFollowUpVersion,
   resolveVoiceInputCapability,
   computeTranslatedTranscriptTtsProgress,
+  safeExternalUrl,
+  safeWatchUrl,
+  resolveImagePreviewState,
+  buildCommonsSearchUrl,
   SUMMARY_PERSONA_PRESETS,
   FREE_TEXT_MODELS,
   FREE_LIVE_MODELS,
@@ -526,6 +530,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   onTogglePodcastVoiceQuestion
 }) => {
   const videoId = video.id;
+  const safeVideoWatchUrl = safeWatchUrl(videoId);
   const hasSpeechRecognition =
     typeof window !== 'undefined' &&
     Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
@@ -541,6 +546,20 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   const effectiveSystemInstruction = resolveSummaryPersonaInstruction(persona, transcriptMode);
   const [editingTurnIdx, setEditingTurnIdx] = React.useState<number | null>(null);
   const [editingQuestionDraft, setEditingQuestionDraft] = React.useState('');
+  const [lightboxImage, setLightboxImage] = React.useState<{ src: string; caption: string } | null>(null);
+  const [failedPreviewUrls, setFailedPreviewUrls] = React.useState<Record<string, boolean>>({});
+
+  React.useEffect(() => {
+    if (!lightboxImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setLightboxImage(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [lightboxImage]);
 
   const resolvedAiTitle = video.aiTitle
     ? applyAiMadePrefix(video.aiTitle, Boolean(video.isAiGenerated))
@@ -675,17 +694,28 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
 
         <div className="min-w-0 pr-2 flex-1">
           <div className="flex items-center gap-1.5 min-w-0 yt-win-title-row">
-            <a
-              href={`https://www.youtube.com/watch?v=${videoId}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`font-semibold ${
-                adaptive.isCompact ? 'text-sm' : 'text-base'
-              } text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-primary)] transition-colors truncate inline-block min-w-0 max-w-full yt-win-title-link`}
-              title={`${headerTitleState.displayTitle} (Open video in new tab)`}
-            >
-              {headerTitleState.displayTitle}
-            </a>
+            {safeVideoWatchUrl ? (
+              <a
+                href={safeVideoWatchUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`font-semibold ${
+                  adaptive.isCompact ? 'text-sm' : 'text-base'
+                } text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-primary)] transition-colors truncate inline-block min-w-0 max-w-full yt-win-title-link`}
+                title={`${headerTitleState.displayTitle} (Open video in new tab)`}
+              >
+                {headerTitleState.displayTitle}
+              </a>
+            ) : (
+              <span
+                className={`font-semibold ${
+                  adaptive.isCompact ? 'text-sm' : 'text-base'
+                } text-[var(--md-sys-color-on-surface)] truncate inline-block min-w-0 max-w-full`}
+                title={headerTitleState.displayTitle}
+              >
+                {headerTitleState.displayTitle}
+              </span>
+            )}
             <button
               type="button"
               onClick={(e) => {
@@ -920,16 +950,18 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
               >
                 {copiedVideoUrl ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
               </button>
-              <a
-                href={`https://www.youtube.com/watch?v=${videoId}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors yt-win-open-btn"
-                title="Open video in new tab"
-                aria-label="Open video in new tab"
-              >
-                <ExternalLink className="w-4 h-4" />
-              </a>
+              {safeVideoWatchUrl && (
+                <a
+                  href={safeVideoWatchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors yt-win-open-btn"
+                  title="Open video in new tab"
+                  aria-label="Open video in new tab"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
             </>
           ) : (
             <div className="relative">
@@ -1018,16 +1050,18 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                     <Copy className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)]" />
                     <span>Copy video URL</span>
                   </button>
-                  <a
-                    href={`https://www.youtube.com/watch?v=${videoId}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={onCloseHeaderOverflow}
-                    className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)]" />
-                    <span>Open video in new tab</span>
-                  </a>
+                  {safeVideoWatchUrl && (
+                    <a
+                      href={safeVideoWatchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={onCloseHeaderOverflow}
+                      className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)]" />
+                      <span>Open video in new tab</span>
+                    </a>
+                  )}
                 </div>
               )}
             </div>
@@ -1380,16 +1414,18 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
               <>
                 {/* Quick Window Action Bar */}
                 <div className="flex items-center gap-2 p-2.5 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl text-xs flex-wrap yt-summary-page-bar">
-                  <a
-                    href={`https://www.youtube.com/watch?v=${videoId}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-primary-container)] hover:opacity-90 text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-primary)]/30 transition-opacity font-medium yt-open-video-pill"
-                    title="Open this YouTube video in a new tab"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Open video in new tab</span>
-                  </a>
+                  {safeVideoWatchUrl && (
+                    <a
+                      href={safeVideoWatchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-primary-container)] hover:opacity-90 text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-primary)]/30 transition-opacity font-medium yt-open-video-pill"
+                      title="Open this YouTube video in a new tab"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open video in new tab</span>
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={onToggleReadabilityMode}
@@ -1736,7 +1772,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                           );
                         }
                         if (seg.kind === 'img') {
-                          const searchUrl = `https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(seg.terms)}&title=Special:MediaSearch&type=image`;
+                          const searchUrl = buildCommonsSearchUrl(seg.terms);
                           return (
                             <div
                               key={idx}
@@ -1854,19 +1890,28 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                             <div className="yt-sources-title text-[11px] font-semibold text-[var(--md-sys-color-on-surface)]">
                               Sources consulted (Google Search):
                             </div>
-                            {activeFactCheck.sources.map((src, sIdx) => (
-                              <div key={sIdx} className="yt-source-item text-[11px] truncate">
-                                <a
-                                  href={src.uri}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[var(--md-sys-color-primary)] hover:underline"
-                                >
-                                  <span>{src.title}</span>
-                                  <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                                </a>
-                              </div>
-                            ))}
+                            {activeFactCheck.sources.map((src, sIdx) => {
+                              const safeSrcUri = safeExternalUrl(src.uri);
+                              return (
+                                <div key={sIdx} className="yt-source-item text-[11px] truncate">
+                                  {safeSrcUri ? (
+                                    <a
+                                      href={safeSrcUri}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[var(--md-sys-color-primary)] hover:underline"
+                                    >
+                                      <span>{src.title}</span>
+                                      <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                                    </a>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 text-[var(--md-sys-color-on-surface-variant)] opacity-75">
+                                      <span>{src.title || 'External source unavailable'}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </>
@@ -2361,34 +2406,77 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                               />
                             </div>
                           )}
-                          {turn.imageUri && (
-                            <div className="mt-2 rounded-xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]">
-                              <img
-                                src={turn.imageUri}
-                                referrerPolicy="no-referrer"
-                                alt="Generated Structural Diagram"
-                                className="w-full h-36 object-cover"
-                              />
-                              <div className="p-1.5 bg-[var(--md-sys-color-surface-container-high)] text-[10px] text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1 font-mono">
-                                <ImageIcon className="w-3 h-3 text-[var(--md-sys-color-tertiary)]" />
-                                <span>{IMAGE_MODEL_DISPLAY_NAMES['gemini-3.1-flash-lite-image']} (gemini-3.1-flash-lite-image) &middot; Structural Diagram</span>
+                          {turn.imageUri && (() => {
+                            const turnImgKey = `${tIdx}:${turn.imageUri}`;
+                            const imgPreview = resolveImagePreviewState(turn.imageUri, {
+                              caption: 'Generated Structural Diagram',
+                              allowSafeSvgDiagram: true
+                            });
+                            const showFallback = !imgPreview.valid || !imgPreview.src || failedPreviewUrls[turnImgKey];
+                            return (
+                              <div className="mt-2 rounded-xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] yt-ai-image-card">
+                                {showFallback ? (
+                                  <div
+                                    data-ytais-image-fallback={imgPreview.reason}
+                                    className="px-3 py-4 text-xs text-[var(--md-sys-color-on-surface-variant)] bg-[var(--md-sys-color-surface-container)] yt-ai-image-fallback"
+                                  >
+                                    Generated image preview unavailable (invalid or blocked image source).
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        src: imgPreview.src!,
+                                        caption: `${IMAGE_MODEL_DISPLAY_NAMES['gemini-3.1-flash-lite-image']} · Structural Diagram`
+                                      })
+                                    }
+                                    className="w-full block text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)]"
+                                    title="Open larger preview"
+                                    aria-label="Open larger preview of Generated Structural Diagram"
+                                  >
+                                    <img
+                                      src={imgPreview.src!}
+                                      referrerPolicy="no-referrer"
+                                      alt="Generated Structural Diagram"
+                                      onError={() =>
+                                        setFailedPreviewUrls((prev) => ({ ...prev, [turnImgKey]: true }))
+                                      }
+                                      className="w-full h-36 object-cover yt-ai-img"
+                                    />
+                                  </button>
+                                )}
+                                <div className="p-1.5 bg-[var(--md-sys-color-surface-container-high)] text-[10px] text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1 font-mono">
+                                  <ImageIcon className="w-3 h-3 text-[var(--md-sys-color-tertiary)]" />
+                                  <span>{IMAGE_MODEL_DISPLAY_NAMES['gemini-3.1-flash-lite-image']} (gemini-3.1-flash-lite-image) &middot; Structural Diagram</span>
+                                </div>
                               </div>
-                            </div>
-                          )}
+                            );
+                          })()}
                           {turn.sources && turn.sources.length > 0 && (
                             <div className="pt-1 border-t border-[var(--md-sys-color-outline-variant)] flex flex-wrap gap-1.5">
-                              {turn.sources.map((s, sIdx) => (
-                                <a
-                                  key={sIdx}
-                                  href={s.uri}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-[10px] text-[var(--md-sys-color-on-primary-container)] hover:underline bg-[var(--md-sys-color-primary-container)] px-2.5 py-0.5 rounded-full border border-[var(--md-sys-color-primary)]/25 truncate max-w-full inline-flex items-center gap-1"
-                                >
-                                  <ExternalLink className="w-2.5 h-2.5 flex-shrink-0" />
-                                  <span className="truncate">{s.title}</span>
-                                </a>
-                              ))}
+                              {turn.sources.map((s, sIdx) => {
+                                const safeSourceHref = safeExternalUrl(s.uri);
+                                return safeSourceHref ? (
+                                  <a
+                                    key={sIdx}
+                                    href={safeSourceHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[10px] text-[var(--md-sys-color-on-primary-container)] hover:underline bg-[var(--md-sys-color-primary-container)] px-2.5 py-0.5 rounded-full border border-[var(--md-sys-color-primary)]/25 truncate max-w-full inline-flex items-center gap-1"
+                                  >
+                                    <ExternalLink className="w-2.5 h-2.5 flex-shrink-0" />
+                                    <span className="truncate">{s.title}</span>
+                                  </a>
+                                ) : (
+                                  <span
+                                    key={sIdx}
+                                    className="text-[10px] text-[var(--md-sys-color-on-surface-variant)] bg-[var(--md-sys-color-surface-container-high)] px-2.5 py-0.5 rounded-full border border-[var(--md-sys-color-outline-variant)] truncate max-w-full inline-flex items-center gap-1 opacity-75"
+                                  >
+                                    <span className="truncate">{s.title || 'External source unavailable'}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
 
@@ -2750,6 +2838,42 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
             </div>
           )}
         </>
+      )}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Image preview: ${lightboxImage.caption}`}
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 yt-image-lightbox-scrim"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl overflow-hidden shadow-2xl yt-image-lightbox-box"
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)]">
+              <span className="text-xs font-semibold text-[var(--md-sys-color-on-surface)] truncate">
+                {lightboxImage.caption}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                aria-label="Close image preview"
+                className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 flex items-center justify-center bg-black/30 max-h-[70vh] overflow-auto">
+              <img
+                src={lightboxImage.src}
+                alt={lightboxImage.caption}
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[60vh] rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
-# Execution 4B — Test Plan (`H-01`, `H-02`, `M-01`, and `WC-OBS-01`)
+# Execution 4B / 4B-R2 — Test Plan (`H-01`, `H-02`, `M-01`, and `WC-OBS-01`)
 
-- **Status:** Test plan designed and verified against existing suites; implementation **BLOCKED AT PREFLIGHT** awaiting Execution 4A-R2 publication and green remote CI.
+- **Status:** **IMPLEMENTED & LOCALLY VERIFIED (Execution 4B-R2)** — Unit/VM & contract tests: **143/143 PASS**; Playwright E2E: **1213/1213 PASS across 5/5 suites** (Suite 1: `792/792`, Suite 2: `17/17`, Suite 3: `40/40`, Suite 4: `41/41`, Suite 5: `323/323`). Publication pending AI Studio GitHub push.
 
 ---
 

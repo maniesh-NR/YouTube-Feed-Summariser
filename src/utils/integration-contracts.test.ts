@@ -23,13 +23,19 @@ import {
 
 function loadUserscriptVm(options: {
   bootstrapConfig?: unknown;
+  authorizeTestHarness?: boolean;
+  windowBootstrapConfig?: unknown;
   fetchImpl?: (url: string, init?: any) => Promise<any>;
   gmXhrImpl?: (opts: any) => any;
   webSocketCtor?: any;
   onAudioPlay?: (audio: any) => Promise<void>;
 } = {}) {
   const userscriptPath = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
-  const source = fs.readFileSync(userscriptPath, 'utf8');
+  const rawSource = fs.readFileSync(userscriptPath, 'utf8');
+  const authorizeTestHarness = options.authorizeTestHarness !== false;
+  const source = authorizeTestHarness
+    ? `(function () {\nconst __YTAIS_TEST_HARNESS_CAPABILITY__ = Object.freeze({\n  authorized: true,\n  bootstrapConfig: ${JSON.stringify(options.bootstrapConfig ?? null)}\n});\n${rawSource}\n})();`
+    : rawSource;
 
   const gmStore = new Map<string, any>();
   const appendedBodyNodes: any[] = [];
@@ -266,8 +272,8 @@ function loadUserscriptVm(options: {
     speechSynthesis: { getVoices: () => [], cancel: () => {} },
     document: mockDocument
   };
-  if (options.bootstrapConfig !== undefined) {
-    mockWindow.__yt_summariser_test_bootstrap = options.bootstrapConfig;
+  if (options.windowBootstrapConfig !== undefined) {
+    mockWindow.__yt_summariser_test_bootstrap = options.windowBootstrapConfig;
   }
   mockWindow.window = mockWindow;
 
@@ -418,7 +424,7 @@ test('F-10A.1: resolveTestBootstrapConfig enforces strict numeric allowlist, bou
   assert.ok(hRes.rejectedKeys.includes('constructor'));
 });
 
-test('F-10A.2: Userscript consumes one-shot bootstrap before AskSemaphore construction & harness.js performs zero .replace patching', () => {
+test('F-10A.2: Userscript consumes lexical capability bootstrap before AskSemaphore construction, defaults debug=false, and locks out window globals', () => {
   const bootstrap = {
     heartbeatMs: 250,
     staleMs: 1200,
@@ -426,21 +432,32 @@ test('F-10A.2: Userscript consumes one-shot bootstrap before AskSemaphore constr
     askSendEventsMs: 180,
     askSendTimeoutMs: 1900,
     version: 'hacked',
-    debug: false
+    debug: true
   };
-  const { u, mockWindow } = loadUserscriptVm({ bootstrapConfig: bootstrap });
+  const { u, mockWindow } = loadUserscriptVm({
+    bootstrapConfig: bootstrap,
+    windowBootstrapConfig: { heartbeatMs: 99 }
+  });
 
-  assert.equal('__yt_summariser_test_bootstrap' in mockWindow, false, 'One-shot bootstrap deleted from window after init');
+  assert.equal('__yt_summariser_test_bootstrap' in mockWindow, false, 'Untrusted window bootstrap scrubbed after init');
   assert.equal(Object.isFrozen(u.appliedTestConfig), true, 'appliedTestConfig metadata is frozen');
-  assert.equal(u.CONFIG.heartbeatMs, 250);
+  assert.equal(u.CONFIG.heartbeatMs, 250, 'Lexical capability overrides applied rather than untrusted window bootstrap');
   assert.equal(u.CONFIG.staleMs, 1200);
   assert.equal(u.CONFIG.askConcurrency, 1);
   assert.equal(u.CONFIG.askSendEventsMs, 180);
   assert.equal(u.CONFIG.askSendTimeoutMs, 1900);
   assert.equal(u.CONFIG.version, '2.12.0', 'Non-allowlisted CONFIG fields remain immutable against bootstrap');
-  assert.equal(u.CONFIG.debug, true);
+  assert.equal(u.CONFIG.debug, false, 'H-02: Production CONFIG.debug defaults false even if bootstrap attempts debug=true');
   assert.equal(u.askLimiter.max, 1, 'askLimiter instantiated with bootstrapped CONFIG.askConcurrency');
   assert.deepEqual(Array.from(u.appliedTestConfig.rejectedKeys).sort(), ['debug', 'version']);
+
+  // H-02: Unbootstrapped execution does NOT expose window.__yt_summariser_test even with poisoned window properties
+  const unbootstrapped = loadUserscriptVm({
+    authorizeTestHarness: false,
+    windowBootstrapConfig: { heartbeatMs: 120 }
+  });
+  assert.equal(unbootstrapped.u, undefined, 'Unbootstrapped execution never exposes window.__yt_summariser_test');
+  assert.equal('__yt_summariser_test' in unbootstrapped.mockWindow, false);
 
   const harnessSrc = fs.readFileSync(path.resolve(process.cwd(), 'harness.js'), 'utf8');
   assert.equal(/scriptContent\s*\.replace\s*\(/.test(harnessSrc), false, 'harness.js performs zero .replace() mutations on userscript source');

@@ -1,6 +1,48 @@
 {
-  "updatedAt": "2026-12-10T10:54:53.592Z",
+  "updatedAt": "2026-12-11T10:01:29.915Z",
   "backups": [
+    {
+      "id": "snap-20261211-100128-prompt-end-4b-r2",
+      "createdAt": "2026-12-11T10:01:29.915Z",
+      "trigger": "prompt-end",
+      "label": "prompt-end-4b-r2",
+      "stageId": "execution-4b-r2",
+      "fileCount": 207,
+      "archivedEntryCount": 207,
+      "bytes": 14479353,
+      "workspaceDigest": "f7d8d501f6d6938ce5667e9254cf044be11bc58fcf2cd12d0f85f31788907644",
+      "archiveSha256": "de128e1439e9f180099b6aa0d6319edb275dc49af9251a8fe1e387ac8a7dec19",
+      "archivePath": "sandbox-storage/backups/snap-20261211-100128-prompt-end-4b-r2.tar.gz",
+      "verified": true
+    },
+    {
+      "id": "snap-20261210-141333-pre-4b-r2",
+      "createdAt": "2026-12-10T14:13:34.517Z",
+      "trigger": "prompt-end",
+      "label": "pre-4b-r2",
+      "stageId": "execution-4b-r2",
+      "fileCount": 204,
+      "archivedEntryCount": 204,
+      "bytes": 14285354,
+      "workspaceDigest": "2851360e59273efe132274651cfdba62a7f89dff9d8adc1adb358d04e62ce8df",
+      "archiveSha256": "ab0305f954f9ffd5c1c9f906615bc5e0d1b5152f3dc4c574aac4a95c3b4fc5bd",
+      "archivePath": "sandbox-storage/backups/snap-20261210-141333-pre-4b-r2.tar.gz",
+      "verified": true
+    },
+    {
+      "id": "snap-20261210-135437-pre-h01-hardening",
+      "createdAt": "2026-12-10T13:54:38.799Z",
+      "trigger": "prompt-end",
+      "label": "pre-h01-hardening",
+      "stageId": "execution-4b-h01",
+      "fileCount": 204,
+      "archivedEntryCount": 204,
+      "bytes": 14270483,
+      "workspaceDigest": "5bedc36a6faa00b88baa3cc50e8abd35238c490c60e1619848f9d2acba216fd4",
+      "archiveSha256": "e2c09823a23ac31cc2a7edae1f7d4b780c9dd87e85d17e5636677b9b16ec64a6",
+      "archivePath": "sandbox-storage/backups/snap-20261210-135437-pre-h01-hardening.tar.gz",
+      "verified": true
+    },
     {
       "id": "snap-20261210-105451-prompt-end-4b-blocked-preflight",
       "createdAt": "2026-12-10T10:54:53.592Z",
@@ -377,48 +419,6 @@
       "workspaceDigest": "87c34c00101d898b2a062191e8a75985fa94a031a74b939aa94c3ffdc1f83fd5",
       "archiveSha256": "f7d163602377db88eb1957f10cae61302e3bf14b93d1c13770a6e9f5e509f3ca",
       "archivePath": "sandbox-storage/backups/snap-20261120-155728-prompt-end-material-you-theme.tar.gz",
-      "verified": true
-    },
-    {
-      "id": "snap-20261120-151413-prompt-end-alt-title-yt-fix",
-      "createdAt": "2026-11-20T15:14:14.968Z",
-      "trigger": "prompt-end",
-      "label": "prompt-end-alt-title-yt-fix",
-      "stageId": "stage-7-page-load-perf",
-      "fileCount": 114,
-      "archivedEntryCount": 114,
-      "bytes": 6783384,
-      "workspaceDigest": "27d8b90ec3170105a66a5a4a2e783e705f8bfab371abb562ce29c39b3e5bfb30",
-      "archiveSha256": "151db4071596b276a13cc276b72b07eec61b36089eae9deba2a3178c432e5eb3",
-      "archivePath": "sandbox-storage/backups/snap-20261120-151413-prompt-end-alt-title-yt-fix.tar.gz",
-      "verified": true
-    },
-    {
-      "id": "snap-20261119-134135-prompt-end-clipboard-fix",
-      "createdAt": "2026-11-19T13:41:36.345Z",
-      "trigger": "prompt-end",
-      "label": "prompt-end-clipboard-fix",
-      "stageId": "stage-7-page-load-perf",
-      "fileCount": 115,
-      "archivedEntryCount": 115,
-      "bytes": 6773718,
-      "workspaceDigest": "003e5652b496aafb80cfbc099702976ba24fe411226598238d24ce6cd83cdc58",
-      "archiveSha256": "3170ad8ffdaf496e7d3f05ad8f3cb0a201d480737b21736effd4631069956a0d",
-      "archivePath": "sandbox-storage/backups/snap-20261119-134135-prompt-end-clipboard-fix.tar.gz",
-      "verified": true
-    },
-    {
-      "id": "snap-20261119-130808-prompt-end-alt-title-ladder",
-      "createdAt": "2026-11-19T13:08:09.608Z",
-      "trigger": "prompt-end",
-      "label": "prompt-end-alt-title-ladder",
-      "stageId": "stage-7-page-load-perf",
-      "fileCount": 112,
-      "archivedEntryCount": 112,
-      "bytes": 6578980,
-      "workspaceDigest": "d55eda35fd348a633ec772639472b5cd78ba0b24a3569e1b7728233aa63302eb",
-      "archiveSha256": "3fa44de75965b71b0aed86f4ca80a07a7513856c341fea0ef35216dfcdb53244",
-      "archivePath": "sandbox-storage/backups/snap-20261119-130808-prompt-end-alt-title-ladder.tar.gz",
       "verified": true
     }
   ]

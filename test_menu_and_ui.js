@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createHarness } from './harness.js';
 
 export async function runMenuAndUiTests() {
   console.log('\n--- Running Test Suite 1: Menu Integration & UI Mechanics ---');
-  const EXPECTED_TOTAL = 773;
+  const EXPECTED_TOTAL = 792;
   let passed = 0;
   let harness = null;
 
@@ -7612,6 +7614,404 @@ export async function runMenuAndUiTests() {
     assert.equal(check68.summaryTtsUntouchedInPodcast, true, 'Check 68 (3C-R1-AUD-03): Global shortcuts in podcast mode leave summary TTS idle and unmodified');
     assert.equal(check68.podcastRespondedToKeys, true, 'Check 68 (3C-R1-AUD-03): Podcast mode keyboard dispatch executes cleanly');
     passed += 6;
+
+    // Check 69: H-01 Userscript E2E — External URL validation, Wikimedia Commons fallback & in-shadow lightbox
+    const check69 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      for (const [, w] of Array.from(api.activeWindows.entries())) w.close();
+      const origGmxhr69 = window.GM_xmlhttpRequest;
+      const origOpen69 = window.open;
+      const openCalls69 = [];
+      window.open = (...args) => {
+        openCalls69.push(args.map((a) => String(a)));
+        return { opener: window };
+      };
+      window.GM_setValue('textRich', true);
+
+      let commonsMode = 'unsafe_thumb';
+      window.GM_xmlhttpRequest = function (opts) {
+        const u = String(opts?.url || '');
+        if (u.includes('commons.wikimedia.org')) {
+          setTimeout(() => {
+            const payload =
+              commonsMode === 'unsafe_thumb'
+                ? { query: { pages: { '1': { title: 'File:Bad.png', imageinfo: [{ thumburl: 'javascript:alert(1)', descriptionurl: 'javascript:evil()', width: 320 }] } } } }
+                : { query: { pages: { '2': { title: 'File:Ok.png', imageinfo: [{ thumburl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Ok.png', descriptionurl: 'https://user:pass@evil.org/file', width: 320 }] } } } };
+            opts.onload?.({ status: 200, responseText: JSON.stringify(payload) });
+          }, 5);
+          return { abort: () => {} };
+        }
+        setTimeout(() => opts.onload?.({ status: 200, responseText: '{}' }), 2);
+        return { abort: () => {} };
+      };
+
+      const win69 = new api.SummaryWindow('vid69_safe', 'H-01 Link & Media Safety');
+      win69.status = 'done';
+      win69.opts = { img: true, gen: true };
+      win69.images = {
+        i1: { url: 'data:text/html,<script>alert(1)</script>', model: 'gemini-3.1-flash-lite-image', prompt: 'Bad payload' },
+        i2: { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', model: 'gemini-3.1-flash-lite-image', prompt: 'Good raster' }
+      };
+      win69.text = [
+        'Check [Spec](https://example.org/spec), [Creds](https://u:p@evil.org), and [JS](javascript:alert(1)).',
+        '[[IMG plasma loop | Plasma Diagram]]',
+        '[[IMAGE 1 | Blocked SVG/HTML]]',
+        '[[IMAGE 2 | Safe Raster Diagram]]'
+      ].join('\n');
+      win69.showModal();
+      win69.renderAll();
+
+      await new Promise((r) => setTimeout(r, 80));
+      const root = document.getElementById('yt-ai-summary-host')?.shadowRoot;
+      const safeSpecAnchor = win69.bodyEl.querySelector('a[href="https://example.org/spec"]');
+      const disabledSpans = win69.bodyEl.querySelectorAll('.yt-ext-link-disabled').length;
+      const unsafeCommonsFallback = Boolean(win69.bodyEl.querySelector('.yt-commons-fallback'));
+      const aiCards = win69.bodyEl.querySelectorAll('.yt-ai-image-card');
+      const unsafeAiNoImg = Boolean(aiCards[0]?.querySelector('.yt-ai-image-fallback')) && !aiCards[0]?.querySelector('img');
+
+      commonsMode = 'unsafe_file';
+      const cardFrag2 = api.renderMarkdownToDom('[[IMG clean loop | Safe Commons]]', { videoId: 'vid69_safe2', opts: { img: true } }, () => {});
+      win69.bodyEl.appendChild(cardFrag2);
+      await new Promise((r) => setTimeout(r, 80));
+      const safeCommonsLink = win69.bodyEl.querySelector('.yt-commons-card a.yt-ext-link')?.getAttribute('href') || '';
+
+      const safeAiImg = aiCards[1]?.querySelector('img.yt-ai-img');
+      safeAiImg?.click();
+      await new Promise((r) => setTimeout(r, 20));
+      const lightboxOpen = Boolean(root?.querySelector('.yt-image-lightbox-scrim'));
+      const openCountOnLightbox = openCalls69.length;
+
+      window.__yt_test_allow_untrusted_events = true;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 20));
+      const lightboxClosed = !root?.querySelector('.yt-image-lightbox-scrim');
+      const windowRemainedOpen = !win69.closed && win69.isOpen;
+
+      win69.close();
+      window.GM_xmlhttpRequest = origGmxhr69;
+      window.open = origOpen69;
+
+      return {
+        specRel: safeSpecAnchor?.getAttribute('rel') || '',
+        disabledSpans,
+        unsafeCommonsFallback,
+        safeCommonsLink,
+        unsafeAiNoImg,
+        lightboxOpen,
+        openCountOnLightbox,
+        lightboxClosed,
+        windowRemainedOpen
+      };
+    });
+
+    assert.equal(check69.specRel, 'noopener noreferrer', 'Check 69 (H-01): External markdown link includes rel="noopener noreferrer"');
+    assert.equal(check69.disabledSpans, 2, 'Check 69 (H-01): Credentialed & javascript: markdown links degrade to disabled spans');
+    assert.equal(check69.unsafeCommonsFallback, true, 'Check 69 (H-01): Unsafe Commons thumbUrl renders schematic fallback');
+    assert.ok(check69.safeCommonsLink.startsWith('https://commons.wikimedia.org/w/index.php?search='), 'Check 69 (H-01): Unsafe Commons descriptionurl falls back to safe search URL');
+    assert.equal(check69.unsafeAiNoImg && check69.lightboxOpen && check69.openCountOnLightbox === 0, true, 'Check 69 (H-01): Unsafe AI image blocked and valid image opens in-shadow lightbox without window.open');
+    assert.equal(check69.lightboxClosed && check69.windowRemainedOpen, true, 'Check 69 (H-01): Escape closes lightbox without closing SummaryWindow');
+    passed += 6;
+
+    // Check 70: H-02 Production debug=false, Secret/DOM redaction, and real UNBOOTSTRAPPED Chromium test hook rejection
+    const check70Harness = await page.evaluate(() => {
+      const api = window.__yt_summariser_test;
+      const scrubbed = api.redactSensitiveLogText('POST https://generativelanguage.googleapis.com/v1beta?key=AIzaSyPlaywrightSecret123456&alt=json');
+      const safeDiag = api.buildSafeAskSendTimeoutDiagnostic({ tried: 'chips', textareaChars: 24, sendDisabled: false, formFound: true });
+      return {
+        debugDefault: api.CONFIG.debug,
+        debugEnabled: api.isDebugLoggingEnabled(),
+        scrubbed,
+        safeDiag,
+        srcHasConsoleInstruction: /Details were written to the browser console\./.test(String(api.runYouTubeAsk))
+      };
+    });
+    assert.equal(check70Harness.debugDefault === false && check70Harness.debugEnabled === false, true, 'Check 70 (H-02): Userscript CONFIG.debug defaults to false in runtime');
+    assert.equal(
+      !check70Harness.scrubbed.includes('AIzaSyPlaywrightSecret') &&
+        check70Harness.safeDiag.domDumpSuppressed === true &&
+        !('htmlSnippet' in check70Harness.safeDiag) &&
+        check70Harness.srcHasConsoleInstruction === false,
+      true,
+      'Check 70 (H-02): Secret redaction, domDumpSuppressed Ask timeout diagnostics, and cleaned error message hold'
+    );
+
+    const rawCtx = await harness.browser.newContext({ viewport: { width: 1280, height: 800 } });
+    let unbootstrappedState = null;
+    try {
+      const shimSrc = fs.readFileSync(path.resolve('./shim.js'), 'utf-8');
+      const userSrc = fs.readFileSync(path.resolve('./youtube-feed-summariser.user.js'), 'utf-8');
+      await rawCtx.route('**/*', async (route) => {
+        if (route.request().url().startsWith('https://www.youtube.com/')) {
+          return route.fulfill({
+            status: 200,
+            contentType: 'text/html',
+            body: '<html><body><h1>Unbootstrapped Watch</h1></body></html>'
+          });
+        }
+        return route.fulfill({ status: 200, contentType: 'text/plain', body: '' });
+      });
+      await rawCtx.addInitScript(`
+        window.__yt_summariser_test_bootstrap = { heartbeatMs: 100, debug: true };
+        window.__yt_summariser_test_hook = true;
+        window.__YTAIS_TEST_HARNESS_CAPABILITY__ = { authorized: true, bootstrapConfig: { heartbeatMs: 100 } };
+        ${shimSrc}
+        ${userSrc}
+      `);
+      const rawPage = await rawCtx.newPage();
+      await rawPage.goto('https://www.youtube.com/watch?v=unboot70&yt_test=1&debug=true', { waitUntil: 'domcontentloaded' });
+      await rawPage.waitForTimeout(150);
+      unbootstrappedState = await rawPage.evaluate(() => ({
+        hasTestHookExport: typeof window.__yt_summariser_test !== 'undefined',
+        hasBootstrapGlobal: '__yt_summariser_test_bootstrap' in window && window.__yt_summariser_test_bootstrap !== undefined,
+        hasLegacyHookGlobal: '__yt_summariser_test_hook' in window && window.__yt_summariser_test_hook !== undefined
+      }));
+    } finally {
+      await rawCtx.close().catch(() => {});
+    }
+    assert.deepEqual(
+      unbootstrappedState,
+      { hasTestHookExport: false, hasBootstrapGlobal: false, hasLegacyHookGlobal: false },
+      'Check 70 (H-02): Unbootstrapped Chromium page refuses poisoned window hooks & ?yt_test=1&debug=true and leaves __yt_summariser_test undefined'
+    );
+    passed += 3;
+
+    // Check 71: M-01 Userscript Non-Blocking In-Shadow Confirm Dialog (History & Settings, Escape priority, Tab trap, zero native confirm)
+    let nativeDialogCount71 = 0;
+    const onDialog71 = async (d) => {
+      nativeDialogCount71 += 1;
+      await d.dismiss().catch(() => {});
+    };
+    page.on('dialog', onDialog71);
+    const check71 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      for (const [, w] of Array.from(api.activeWindows.entries())) w.close();
+      let winConfirmCalls71 = 0;
+      const origConfirm71 = window.confirm;
+      window.confirm = () => {
+        winConfirmCalls71 += 1;
+        return true;
+      };
+      window.__yt_test_allow_untrusted_events = true;
+
+      // Seed cached summaries & keep one open window with active TTS
+      window.GM_setValue('sum:vid71_cached_a', { videoId: 'vid71_cached_a', title: 'Cached A', text: 'Alpha cached', ts: Date.now() });
+      window.GM_setValue('sum:vid71_cached_b', { videoId: 'vid71_cached_b', title: 'Cached B', text: 'Beta cached', ts: Date.now() - 1000 });
+      const activeWin71 = new api.SummaryWindow('vid71_open', 'Active Window 71');
+      activeWin71.status = 'done';
+      activeWin71.text = 'Active window summary keeps speaking during history clear.';
+      activeWin71.showModal();
+      activeWin71.isSpeaking = true;
+
+      api.openHistoryDialog();
+      const root = document.getElementById('yt-ai-summary-host')?.shadowRoot;
+      const historyScrim = root?.querySelector('.yt-history-dialog-scrim');
+      const clearBtn = historyScrim?.querySelector('.yt-history-clear-all-btn');
+      clearBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const confirmScrim1 = root?.querySelector('.yt-confirm-dialog-scrim');
+      const cancelBtn1 = confirmScrim1?.querySelector('.yt-confirm-cancel-btn');
+      const acceptBtn1 = confirmScrim1?.querySelector('.yt-confirm-accept-btn');
+      const role1 = confirmScrim1?.getAttribute('role');
+      const modal1 = confirmScrim1?.getAttribute('aria-modal');
+      const defaultFocusCancel = root?.activeElement === cancelBtn1;
+
+      const cBox1 = confirmScrim1?.querySelector('.yt-confirm-dialog-box');
+      cBox1?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      const tabToAccept = root?.activeElement === acceptBtn1;
+      cBox1?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      const tabBackToCancel = root?.activeElement === cancelBtn1;
+
+      // Dispatch Escape from host -> closes confirm ONLY, keeps History open, restores trigger focus, preserves cache & active TTS
+      confirmScrim1?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true }));
+      await new Promise((r) => setTimeout(r, 30));
+      const escapedClosedConfirmOnly = !root?.querySelector('.yt-confirm-dialog-scrim') && Boolean(root?.querySelector('.yt-history-dialog-scrim'));
+      const cacheCountAfterEscape = api.getAllCachedSummaries().length;
+      const focusRestoredOnEscape = root?.activeElement === clearBtn;
+      const openAndSpeakingAfterEscape = !activeWin71.closed && activeWin71.isSpeaking === true;
+
+      // Confirm clear all history -> cache cleared while open window & TTS continue
+      clearBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      root?.querySelector('.yt-confirm-dialog-scrim .yt-confirm-accept-btn')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const remainingCachedAfterConfirm = api.getAllCachedSummaries().filter((it) => it.videoId.startsWith('vid71_cached_')).length;
+      const openAndSpeakingAfterConfirm = !activeWin71.closed && activeWin71.isSpeaking === true;
+      historyScrim?._ytaisClose?.();
+
+      // Settings Clear All Saved History button opens confirm scrim and respects cancel without native confirm
+      window.GM_setValue('sum:vid71_cached_c', { videoId: 'vid71_cached_c', title: 'Cached C', text: 'Gamma', ts: Date.now() });
+      api.openSettingsDialog();
+      const settingsScrim = root?.querySelector('.yt-settings-dialog-scrim');
+      const settingsClearBtn = settingsScrim?.querySelector('.yt-settings-clear-history-btn');
+      settingsClearBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const settingsConfirmOpened = Boolean(root?.querySelector('.yt-confirm-dialog-scrim'));
+      root?.querySelector('.yt-confirm-dialog-scrim .yt-confirm-cancel-btn')?.click();
+      await new Promise((r) => setTimeout(r, 20));
+      const settingsKeptCacheOnCancel = api.getAllCachedSummaries().some((it) => it.videoId === 'vid71_cached_c');
+      settingsScrim?._ytaisClose?.();
+
+      activeWin71.close();
+      window.confirm = origConfirm71;
+      window.GM_deleteValue?.('sum:vid71_cached_c');
+
+      return {
+        winConfirmCalls71,
+        role1,
+        modal1,
+        defaultFocusCancel,
+        tabToAccept,
+        tabBackToCancel,
+        escapedClosedConfirmOnly,
+        cacheCountAfterEscape,
+        focusRestoredOnEscape,
+        openAndSpeakingAfterEscape,
+        remainingCachedAfterConfirm,
+        openAndSpeakingAfterConfirm,
+        settingsConfirmOpened,
+        settingsKeptCacheOnCancel
+      };
+    });
+    page.off('dialog', onDialog71);
+
+    assert.equal(
+      nativeDialogCount71 === 0 &&
+        check71.winConfirmCalls71 === 0 &&
+        check71.role1 === 'alertdialog' &&
+        check71.modal1 === 'true' &&
+        check71.defaultFocusCancel === true,
+      true,
+      'Check 71 (M-01): History Clear All opens in-shadow alertdialog with Cancel focus and zero native confirm()'
+    );
+    assert.equal(check71.tabToAccept && check71.tabBackToCancel, true, 'Check 71 (M-01): Tab cycles focus cleanly inside alertdialog');
+    assert.equal(
+      check71.escapedClosedConfirmOnly && check71.cacheCountAfterEscape >= 2 && check71.focusRestoredOnEscape && check71.openAndSpeakingAfterEscape,
+      true,
+      'Check 71 (M-01): Escape closes only confirm dialog, restores focus, preserves cache & active window/TTS'
+    );
+    assert.equal(
+      check71.remainingCachedAfterConfirm === 0 && check71.openAndSpeakingAfterConfirm,
+      true,
+      'Check 71 (M-01): Confirming Clear All History removes cached entries while open window & TTS continue'
+    );
+    assert.equal(
+      check71.settingsConfirmOpened && check71.settingsKeptCacheOnCancel,
+      true,
+      'Check 71 (M-01): Settings Clear All Saved History uses non-blocking confirm dialog and preserves cache on Cancel'
+    );
+    passed += 5;
+
+    // Check 72: WC-OBS-01 Userscript Header Translated-Transcript TTS Progress Bar & Continue Audio When Minimized Edge Cases
+    const check72 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      for (const [, w] of Array.from(api.activeWindows.entries())) w.close();
+      const origUtt72 = window.SpeechSynthesisUtterance;
+      const origSynth72 = window.speechSynthesis;
+      const origVoice72 = window.GM_getValue('lastTtsVoice', undefined);
+      const origCont72 = api.getContinueAudioOnMinimize();
+
+      window.SpeechSynthesisUtterance = class MockUtt72 {
+        constructor(t) { this.text = t; this.rate = 1; this.volume = 1; this.pitch = 1; }
+      };
+      try {
+        Object.defineProperty(window, 'speechSynthesis', {
+          configurable: true,
+          value: {
+            getVoices: () => [{ name: 'Google US English', lang: 'en-US', localService: false }],
+            speak: () => {},
+            cancel: () => {},
+            pause: () => {},
+            resume: () => {}
+          }
+        });
+      } catch (_) {}
+      window.GM_setValue('lastTtsVoice', 'browser:Google US English');
+      api.setContinueAudioOnMinimize(true);
+
+      const w72 = new api.SummaryWindow('vid72_obs', 'WC-OBS-01 Userscript Window');
+      w72.status = 'done';
+      w72.mode = 'transcript';
+      w72.text = '[00:00] English segment one.\n[00:15] English segment two.\n[00:30] English segment three.';
+      w72.translatedText = '[00:00] Segmento uno traducido.\n[00:15] Segmento dos traducido.\n[00:30] Segmento tres traducido.';
+      w72.translationActive = true;
+      w72.showModal();
+      w72.renderAll();
+
+      const getBar = () => w72.windowBox?.querySelector('[data-testid="header-translated-tts-progress"]');
+      const idleBeforePlay =
+        getBar()?.style?.display === 'flex' &&
+        getBar()?.getAttribute('data-tts-status') === 'idle' &&
+        getBar()?.getAttribute('data-progress-percent') === '0';
+
+      await w72.startTts();
+      const barPlaying = getBar();
+      const visibleOnPlay = barPlaying?.style?.display !== 'none' && barPlaying?.classList.contains('playing');
+      const pctPlay1 = parseFloat(barPlaying?.querySelector('.yt-header-tts-progress-fill')?.style?.width || '0');
+
+      w72.skipTts(5);
+      const pctPlay2 = parseFloat(getBar()?.querySelector('.yt-header-tts-progress-fill')?.style?.width || '0');
+
+      w72.pauseTts();
+      const barPaused = getBar();
+      const hasPausedClass = Boolean(barPaused?.classList.contains('paused'));
+      const pausedWidth = barPaused?.querySelector('.yt-header-tts-progress-fill')?.style?.width || '';
+
+      // Minimize with continueAudioOnMinimize=true -> audio stays paused/active & progress persists on restore
+      w72.minimize();
+      const keptAudioWhileMinimized = w72.ttsState === 'paused' && !w72.isOpen;
+      w72.maximize();
+      const barRestored = getBar();
+      const widthAfterRestore = barRestored?.querySelector('.yt-header-tts-progress-fill')?.style?.width || '';
+
+      w72.stopTts();
+      const resetOnStop = getBar()?.getAttribute('data-tts-status') === 'idle' && getBar()?.getAttribute('data-progress-percent') === '0';
+      w72.translationActive = false;
+      w72.renderAll();
+      const hiddenOnOriginal = getBar()?.style?.display === 'none';
+      w72.translationActive = true;
+      w72.renderAll();
+
+      // Edge Case: Minimize while playing -> stays playing; then setContinueAudioOnMinimize(false) while ALREADY minimized stops immediately
+      await w72.startTts();
+      w72.minimize();
+      const playingWhileMin = w72.ttsState === 'playing';
+      api.setContinueAudioOnMinimize(false);
+      const stoppedOnToggleOffWhileMin = w72.ttsState === 'idle';
+      api.setContinueAudioOnMinimize(true);
+      const didNotAutoResume = w72.ttsState === 'idle';
+      const persistedAfterToggle = api.getContinueAudioOnMinimize() === true;
+
+      w72.close();
+      api.setContinueAudioOnMinimize(origCont72);
+      if (origVoice72 !== undefined) window.GM_setValue('lastTtsVoice', origVoice72);
+      try {
+        Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: origSynth72 });
+      } catch (_) {}
+      window.SpeechSynthesisUtterance = origUtt72;
+
+      return {
+        idleBeforePlay,
+        visibleOnPlay,
+        pctAdvanced: pctPlay2 > pctPlay1 && pctPlay1 > 0,
+        hasPausedClass,
+        preservedAcrossMinRestore: pausedWidth.length > 0 && pausedWidth === widthAfterRestore,
+        resetOnStop,
+        hiddenOnOriginal,
+        keptAudioWhileMinimized,
+        playingWhileMin,
+        stoppedOnToggleOffWhileMin,
+        didNotAutoResume,
+        persistedAfterToggle
+      };
+    });
+
+    assert.equal(check72.idleBeforePlay && check72.visibleOnPlay, true, 'Check 72 (WC-OBS-01): Userscript header TTS progress initializes at 0% idle in translated transcript and enters playing state on TTS start');
+    assert.equal(check72.pctAdvanced && check72.hasPausedClass && check72.preservedAcrossMinRestore && check72.resetOnStop && check72.hiddenOnOriginal, true, 'Check 72 (WC-OBS-01): Header progress advances, pauses, persists across minimize/restore, resets on stop, and hides in original transcript');
+    assert.equal(check72.keptAudioWhileMinimized && check72.playingWhileMin, true, 'Check 72 (WC-OBS-01): Minimizing keeps TTS state intact when continueAudioOnMinimize is ON');
+    assert.equal(check72.stoppedOnToggleOffWhileMin, true, 'Check 72 (WC-OBS-01): Disabling continueAudioOnMinimize while already minimized stops playback immediately');
+    assert.equal(check72.didNotAutoResume && check72.persistedAfterToggle, true, 'Check 72 (WC-OBS-01): Re-enabling does not auto-resume stopped playback and persists state cleanly');
+    passed += 5;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
     const total = passed + notExecuted;
