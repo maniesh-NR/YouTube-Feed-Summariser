@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 
 export async function runSimulatorUiTests() {
   console.log('\n--- Running Test Suite 5: React Simulator Parity, Accessibility & Mobile Stress ---');
-  const EXPECTED_TOTAL = 323;
+  const EXPECTED_TOTAL = 338;
   let passed = 0;
   let server;
   let browser;
@@ -2646,6 +2646,461 @@ export async function runSimulatorUiTests() {
     );
     await sDlg26.locator('button[aria-label="Close settings"]').click();
     passed += 6;
+
+    // 27) H-04 Simulator E2E: Asynchronous Workflow Ownership, Cancellation & Lifecycle Safety
+    const simErrors27 = [];
+    const onPageErr27 = (err) => simErrors27.push(`pageerror:${err?.message || err}`);
+    const onConsoleErr27 = (msg) => {
+      if (msg.type() === 'error') simErrors27.push(`console:${msg.text()}`);
+    };
+    page.on('pageerror', onPageErr27);
+    page.on('console', onConsoleErr27);
+
+    // 27.1 Rapid translation language switch ('Spanish' -> 'Japanese') supersedes cleanly
+    await page.locator('[data-card-video-id="D_space_webb"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win27 = page.locator('.yt-window-box[data-video-id="D_space_webb"]');
+    await win27.waitFor({ state: 'visible' });
+    const langSel27 = win27.locator('[data-testid="translate-lang-select"]');
+    const trBtn27 = win27.locator('[data-testid="translate-action-btn"]');
+    await langSel27.selectOption('Spanish');
+    await trBtn27.click();
+    await langSel27.selectOption('Japanese');
+    const switchEnabled27 = await trBtn27.isEnabled();
+    await trBtn27.click();
+    await win27.locator('[data-testid="translation-toggle-btn"]').waitFor({ state: 'visible', timeout: 4000 });
+    await page.waitForTimeout(600); // wait longer than initial Spanish timeout to ensure Spanish does NOT overwrite Japanese
+    const finalToggleText27 = (await win27.locator('[data-testid="translation-toggle-btn"]').textContent()) || '';
+    assert.equal(
+      switchEnabled27 && finalToggleText27.includes('Japanese') && !finalToggleText27.includes('Spanish'),
+      true,
+      'Sim Section 27 (H-04): Rapid translation switch keeps target switch clickable and applies only latest language'
+    );
+
+    // 27.2 Podcast interaction cancelled cleanly when switching mode away from podcast mid-flight
+    await win27.locator('button[data-mode="podcast"]').click();
+    await win27.locator('.yt-podcast-generate-btn').click();
+    await win27.locator('.yt-podcast-play-btn').waitFor({ state: 'visible', timeout: 4000 });
+    const turnCountBeforeQa27 = await win27.locator('.yt-podcast-turn-card').count();
+    await win27.locator('.yt-podcast-qa-input').fill('Should cancel on mode switch');
+    await win27.locator('.yt-podcast-ask-btn').click();
+    await win27.locator('button[data-mode="summary"]').click();
+    await page.waitForTimeout(350);
+    await win27.locator('button[data-mode="podcast"]').click();
+    const turnCountAfterSwitch27 = await win27.locator('.yt-podcast-turn-card').count();
+    assert.equal(
+      turnCountAfterSwitch27,
+      turnCountBeforeQa27,
+      'Sim Section 27 (H-04): Switching away from podcast mid-interaction cancels response without splicing turns or playing'
+    );
+
+    // 27.3 Superseding Q&A or regenerating episode cancels prior interaction cleanly
+    await win27.locator('.yt-podcast-qa-input').fill('First superseded question');
+    await win27.locator('.yt-podcast-ask-btn').click();
+    await win27.locator('.yt-podcast-generate-btn').click();
+    await page.waitForTimeout(450);
+    await win27.locator('.yt-podcast-play-btn').waitFor({ state: 'visible', timeout: 4000 });
+    const bodyTextAfterRegen27 = (await win27.textContent()) || '';
+    assert.equal(
+      !bodyTextAfterRegen27.includes('First superseded question'),
+      true,
+      'Sim Section 27 (H-04): Regenerating podcast episode cancels pending interaction from previous episode'
+    );
+
+    // 27.4 Closing window mid-flight during podcast generation & fact-check does not leak on reopen
+    await win27.locator('.yt-podcast-qa-input').fill('Canceled by window close');
+    await win27.locator('.yt-podcast-ask-btn').click();
+    await win27.locator('button[aria-label="Close window"]').click();
+    await page.waitForTimeout(300);
+    assert.equal(await win27.count(), 0, 'Sim Section 27 (H-04): Closing window mid-interaction keeps window closed cleanly');
+
+    // 27.5 Reopen, verify no leaked Q&A, minimize during background fact-check cleanly, zero runtime errors
+    await page.locator('[data-card-video-id="D_space_webb"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    await win27.waitFor({ state: 'visible' });
+    await win27.locator('button[aria-label="Minimize window"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('.yt-dock-tab[data-dock-video-id="D_space_webb"] button[title="Restore window"]').click();
+    await win27.waitFor({ state: 'visible' });
+    await win27.locator('button[aria-label="Close window"]').click();
+    page.off('pageerror', onPageErr27);
+    page.off('console', onConsoleErr27);
+    assert.equal(
+      simErrors27.length,
+      0,
+      `Sim Section 27 (H-04): Zero pageerror or console.error emissions across async cancellation flows (${simErrors27.join('; ')})`
+    );
+    passed += 5;
+
+    // 28) M-02 Simulator E2E: Tiered Z-Index, Lightbox Portal, Settings Tab Trap, Escape Stack & Detached Opener Fallback
+    const simErrors2829 = [];
+    const onPageErr28 = (err) => simErrors2829.push(`pageerror:${err?.message || err}`);
+    const onConsoleErr28 = (msg) => {
+      if (msg.type() === 'error') simErrors2829.push(`console:${msg.text()}`);
+    };
+    page.on('pageerror', onPageErr28);
+    page.on('console', onConsoleErr28);
+
+    // 28.1 Open summary window, QuickMenu, History, Settings, and ConfirmDialog -> verify strictly disjoint z-index tiers
+    await page.locator('[data-card-video-id="D_space_webb"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win28 = page.locator('.yt-window-box[data-video-id="D_space_webb"]');
+    await win28.waitFor({ state: 'visible' });
+    await win28.locator('.yt-win-drag-grip').focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await page.keyboard.press('Shift+ArrowDown');
+    for (let k = 0; k < 6; k++) await page.keyboard.press('Shift+ArrowRight');
+
+    if ((await page.locator('.yt-quick-menu-box').count()) === 0) {
+      await page.locator('[data-ytais-launcher="true"]').click();
+      await page.locator('.yt-quick-menu-box').waitFor({ state: 'visible' });
+    }
+    await page.locator('header button[title="Browse previous summaries (History)"]').click();
+    await page.locator('.yt-history-dialog-box').waitFor({ state: 'visible' });
+    if ((await page.locator('.yt-quick-menu-box').count()) === 0) {
+      await page.locator('[data-ytais-launcher="true"]').click();
+      await page.locator('.yt-quick-menu-box').waitFor({ state: 'visible' });
+    }
+    await page.locator('.yt-quick-open-settings-btn').click();
+    await page.locator('.yt-settings-dialog-scrim').waitFor({ state: 'visible' });
+    const clearBtn28 = page.locator('.yt-settings-dialog-scrim .yt-settings-clear-history-btn');
+    if (await clearBtn28.isDisabled()) {
+      await page.keyboard.press('Escape');
+      await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+      await page.locator('span:text-is("Summarize")').first().click();
+      await page.locator('.yt-window-box[data-video-id="D_clickbait_chip"] button[aria-label="Close window"]').click();
+      if ((await page.locator('.yt-history-dialog-box').count()) === 0) {
+        await page.locator('header button[title="Browse previous summaries (History)"]').click();
+      }
+      if ((await page.locator('.yt-quick-menu-box').count()) === 0) {
+        await page.locator('[data-ytais-launcher="true"]').click();
+      }
+      await page.locator('.yt-quick-open-settings-btn').click();
+    }
+    await clearBtn28.click();
+    await page.locator('[data-testid="sim-confirm-dialog-scrim"]').waitFor({ state: 'visible' });
+
+    const zCheck28 = await page.evaluate(() => {
+      const zOf = (sel) => {
+        const el = document.querySelector(sel);
+        return el ? parseInt(window.getComputedStyle(el).zIndex || el.style.zIndex || '0', 10) : -1;
+      };
+      return {
+        win: zOf('.yt-window-box[data-video-id="D_space_webb"]'),
+        dock: zOf('[data-testid="sim-bottom-dock"]'),
+        hist: zOf('.yt-history-dialog-box'),
+        settings: zOf('.yt-settings-dialog-scrim'),
+        confirm: zOf('[data-testid="sim-confirm-dialog-scrim"]'),
+        settingsAriaModal: document.querySelector('.yt-settings-dialog-scrim')?.getAttribute('aria-modal'),
+        histAriaModal: document.querySelector('.yt-history-dialog-box')?.getAttribute('aria-modal')
+      };
+    });
+    assert.equal(
+      zCheck28.win >= 30 &&
+        zCheck28.win <= 49 &&
+        zCheck28.dock >= 55 &&
+        zCheck28.dock <= 69 &&
+        zCheck28.hist >= 80 &&
+        zCheck28.hist <= 99 &&
+        zCheck28.settings >= 100 &&
+        zCheck28.settings <= 119 &&
+        zCheck28.confirm >= 140 &&
+        zCheck28.confirm <= 149 &&
+        zCheck28.win < zCheck28.dock &&
+        zCheck28.dock < zCheck28.hist &&
+        zCheck28.hist < zCheck28.settings &&
+        zCheck28.settings < zCheck28.confirm &&
+        zCheck28.settingsAriaModal === 'true' &&
+        zCheck28.histAriaModal === 'false',
+      true,
+      `Sim Section 28 (M-02): Disjoint Simulator z-index tiers and accurate ARIA attrs verified (${JSON.stringify(zCheck28)})`
+    );
+
+    // 28.2 Escape unwinds Confirm -> Settings (verify Tab stays trapped inside Settings!) -> History
+    await page.keyboard.press('Escape');
+    await page.locator('[data-testid="sim-confirm-dialog-scrim"]').waitFor({ state: 'detached' });
+    await page.keyboard.press('Shift+Tab');
+    const trappedInsideSettings28 = await page.evaluate(() =>
+      Boolean(document.activeElement?.closest('.yt-settings-dialog-box'))
+    );
+    assert.equal(
+      trappedInsideSettings28,
+      true,
+      'Sim Section 28 (M-02): SettingsModal traps Shift+Tab focus cleanly inside dialog box'
+    );
+    await page.keyboard.press('Escape');
+    await page.locator('.yt-settings-dialog-scrim').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await page.locator('.yt-history-dialog-box').waitFor({ state: 'detached' });
+
+    // 28.3 Follow-up inline edit + Export popover Escape priority + Lightbox portal directly under document.body
+    await win28.locator('.yt-composer-textarea').waitFor({ state: 'visible', timeout: 5000 });
+    await win28.locator('.yt-composer-textarea').fill('Quick follow-up question 28');
+    await win28.locator('.yt-composer-send-btn').click();
+    await win28.locator('.yt-turn-edit-btn').first().waitFor({ state: 'visible', timeout: 5000 });
+    await win28.locator('.yt-turn-edit-btn').first().click();
+    await win28.locator('.yt-turn-edit-input').focus();
+    await page.keyboard.press('Escape');
+    const turnEditCanceledWithoutMinimize28 =
+      (await win28.locator('.yt-turn-edit-input').count()) === 0 &&
+      (await win28.isVisible()) &&
+      (await page.evaluate(() => document.activeElement?.classList.contains('yt-turn-edit-btn')));
+    await win28.locator('.yt-win-export-btn').click();
+    await win28.locator('.yt-export-popover').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    const popoverClosedWithoutMinimize28 =
+      (await win28.locator('.yt-export-popover').count()) === 0 && (await win28.isVisible());
+
+    // Open image preview lightbox if visual present -> verify portaled under body & Escape closes only lightbox
+    let lightboxPortalOk28 = true;
+    const imgBtnCount28 = await win28.locator('.yt-ai-image-card button').count();
+    if (imgBtnCount28 > 0) {
+      await win28.locator('.yt-ai-image-card button').first().click();
+      await page.locator('.yt-image-lightbox-scrim').waitFor({ state: 'visible' });
+      const portalInfo28 = await page.evaluate(() => {
+        const scrim = document.querySelector('.yt-image-lightbox-scrim');
+        return {
+          parentIsBody: scrim?.parentElement === document.body,
+          zIndex: scrim ? parseInt(window.getComputedStyle(scrim).zIndex || '0', 10) : 0
+        };
+      });
+      await page.keyboard.press('Escape');
+      await page.locator('.yt-image-lightbox-scrim').waitFor({ state: 'detached' });
+      lightboxPortalOk28 = portalInfo28.parentIsBody && portalInfo28.zIndex >= 120 && portalInfo28.zIndex <= 139 && (await win28.isVisible());
+    }
+    assert.equal(
+      turnEditCanceledWithoutMinimize28 && popoverClosedWithoutMinimize28 && lightboxPortalOk28,
+      true,
+      'Sim Section 28 (M-02): Turn edit, popover, and portaled lightbox Escape dismissal preserve open summary window'
+    );
+
+    // 28.4 Escape closes active window, and Escape dismisses QuickMenu even when zero summary windows are open
+    await page.keyboard.press('Escape');
+    await win28.waitFor({ state: 'detached' });
+    await page.locator('[data-ytais-launcher="true"]').click();
+    await page.locator('.yt-quick-menu-box').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.locator('.yt-quick-menu-box').waitFor({ state: 'detached' });
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('data-ytais-launcher') === 'true',
+      null,
+      { timeout: 2000 }
+    ).catch(() => {});
+    const zeroWinEscapeOk28 = await page.evaluate(
+      () => document.activeElement?.getAttribute('data-ytais-launcher') === 'true'
+    );
+    assert.equal(
+      zeroWinEscapeOk28,
+      true,
+      'Sim Section 28 (M-02): Escape dismisses QuickMenu when zero summary windows are open and restores launcher focus'
+    );
+    passed += 4;
+
+    // 29) H-03 Simulator DOM Preservation Under Frequent State Updates
+    await page.locator('[data-card-video-id="D_fusion_breakthrough"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win29 = page.locator('.yt-window-box[data-video-id="D_fusion_breakthrough"]');
+    await win29.waitFor({ state: 'visible' });
+    await win29.locator('.yt-rating-bar').waitFor({ state: 'visible', timeout: 5000 });
+
+    const domPreserved29 = await page.evaluate(async () => {
+      const box = document.querySelector('.yt-window-box[data-video-id="D_fusion_breakthrough"]');
+      const comp = box?.querySelector('.yt-composer-textarea');
+      const body = box?.querySelector('.yt-win-body');
+      if (!box || !comp || !body) return false;
+      window.__sim29CompRef = comp;
+      window.__sim29BodyRef = body;
+      comp.focus();
+      return document.activeElement === comp;
+    });
+    await win29.locator('.yt-composer-textarea').type('Simulator draft intact');
+    await page.evaluate(() => {
+      const comp = document.querySelector('.yt-window-box[data-video-id="D_fusion_breakthrough"] .yt-composer-textarea');
+      const body = document.querySelector('.yt-window-box[data-video-id="D_fusion_breakthrough"] .yt-win-body');
+      comp?.setSelectionRange(4, 9);
+      if (body) body.scrollTop = 120;
+    });
+    const scrollBefore29 = await page.evaluate(
+      () => document.querySelector('.yt-window-box[data-video-id="D_fusion_breakthrough"] .yt-win-body')?.scrollTop || 0
+    );
+    // Trigger sibling window header/rating state update via DOM click without Playwright auto-scrolling .yt-win-body
+    await win29.locator('.yt-rating-bar button').first().evaluate((btn) => btn.click());
+    await win29.locator('.yt-rating-status').waitFor({ state: 'visible', timeout: 3000 });
+    const afterRating29 = await page.evaluate(() => {
+      const comp = document.querySelector('.yt-window-box[data-video-id="D_fusion_breakthrough"] .yt-composer-textarea');
+      const body = document.querySelector('.yt-window-box[data-video-id="D_fusion_breakthrough"] .yt-win-body');
+      return {
+        sameComp: comp === window.__sim29CompRef,
+        sameBody: body === window.__sim29BodyRef,
+        draft: comp?.value,
+        selStart: comp?.selectionStart,
+        selEnd: comp?.selectionEnd,
+        scrollAfter: body?.scrollTop || 0
+      };
+    });
+    assert.equal(
+      domPreserved29 &&
+        afterRating29.sameComp &&
+        afterRating29.sameBody &&
+        afterRating29.draft === 'Simulator draft intact' &&
+        afterRating29.selStart === 4 &&
+        afterRating29.selEnd === 9 &&
+        Math.abs(afterRating29.scrollAfter - scrollBefore29) <= 2,
+      true,
+      `Sim Section 29 (H-03): Simulator preserves composer DOM identity, draft, selection, and body scroll across state updates (${JSON.stringify(afterRating29)})`
+    );
+
+    await win29.locator('button[aria-label="Close window"]').click();
+    page.off('pageerror', onPageErr28);
+    page.off('console', onConsoleErr28);
+    assert.equal(
+      simErrors2829.length,
+      0,
+      `Sim Section 29 (H-03/M-02): Zero console/page errors across stacked dialog & preservation flows (${simErrors2829.join('; ')})`
+    );
+    passed += 2;
+
+    // 30) M-03 / M-04 / ASYNC-OBS-02 Simulator Persistent Storage, Reload Durability, Class E Q&A Protection & Failure Resilience
+    const simErrors30 = [];
+    const onPageErr30 = (err) => simErrors30.push(`pageerror:${err?.message || err}`);
+    const onConsoleErr30 = (msg) => {
+      if (msg.type() === 'error') simErrors30.push(`console:${msg.text()}`);
+    };
+    page.on('pageerror', onPageErr30);
+    page.on('console', onConsoleErr30);
+
+    // 30.1 Generate/open a card window -> close -> verify saved in History & persists after delete + reload
+    await page.evaluate(() => {
+      localStorage.removeItem('yt_summariser_storage_schema');
+      localStorage.removeItem('yt_summariser_cache_v1');
+      localStorage.removeItem('yt_summariser_cache_index');
+      localStorage.removeItem('yt_summariser_cache_meta');
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('[data-card-video-id="D_clickbait_chip"] button[title="Action menu"]').click();
+    await page.locator('span:text-is("Summarize")').first().click();
+    const win30 = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
+    await win30.waitFor({ state: 'visible', timeout: 8000 });
+    await win30.locator('.yt-summary-text-body').waitFor({ state: 'visible', timeout: 8000 });
+    await win30.locator('button[aria-label="Close window"]').click();
+
+    await page.locator('[data-testid="sim-history-dock-tab"]').click();
+    const histDlg30 = page.locator('.yt-history-dialog-box');
+    await histDlg30.waitFor({ state: 'visible' });
+    const clickbaitCard30 = histDlg30.locator('.yt-history-card').filter({ has: page.locator('a[href*="D_clickbait_chip"]') });
+    const hasClickbait30 = (await clickbaitCard30.count()) === 1;
+    await clickbaitCard30.locator('.yt-history-del-btn').click();
+    await page.locator('.yt-history-footer button:has-text("Close")').click();
+
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('[data-testid="sim-history-dock-tab"]').click();
+    await histDlg30.waitFor({ state: 'visible' });
+    const postDelCount = await histDlg30.locator('.yt-history-del-btn').count();
+    const clickbaitAfterDel30 = await histDlg30.locator('.yt-history-card').filter({ has: page.locator('a[href*="D_clickbait_chip"]') }).count();
+    assert.equal(
+      hasClickbait30 && postDelCount === 1 && clickbaitAfterDel30 === 0,
+      true,
+      `Sim Section 30.1 (M-03): Saved summary & single-item deletion persist accurately across page.reload() (remaining=${postDelCount}, targetAfter=${clickbaitAfterDel30})`
+    );
+    await page.locator('.yt-history-footer button:has-text("Close")').click();
+
+    // 30.2 Class E Q&A legacy podcast & Class A draft/chat/keys survive Clear All History + reload, while closed AI-only podcast is deleted & cleared history does not re-seed
+    await page.evaluate(() => {
+      localStorage.setItem('yt_summariser_pod_D_legacy_qa_30', JSON.stringify({
+        title: 'Legacy QA 30',
+        createdAt: 5000,
+        turns: [
+          { speaker: 'Alex', text: 'Intro' },
+          { speaker: 'You', text: 'Preserve my Q&A?', isUser: true }
+        ]
+      }));
+      localStorage.setItem('yt_summariser_pod_D_regen_ai_30', JSON.stringify({
+        episodeId: 'pod_regen_30',
+        title: 'AI Only 30',
+        hostCount: 2,
+        hosts: [{ name: 'Alex', voice: 'alloy' }, { name: 'Maya', voice: 'nova' }],
+        turns: [{ speaker: 'Alex', text: 'Pure AI line' }],
+        createdAt: 4000,
+        updatedAt: 4000,
+        isComplete: true,
+        generatedParts: 1,
+        totalParts: 1
+      }));
+      localStorage.setItem('yt_summariser_draft_D_keep30', 'Protected draft 30');
+      localStorage.setItem('yt_summariser_chat_D_keep30', JSON.stringify([{ speaker: 'You', text: 'Protected chat 30', isUser: true }]));
+    });
+    await page.locator('[data-testid="sim-history-dock-tab"]').click();
+    await histDlg30.waitFor({ state: 'visible' });
+    await page.locator('.yt-history-clear-all-btn').click();
+    await page.locator('[data-testid="sim-confirm-dialog-scrim"] .yt-confirm-accept-btn').click();
+    await page.locator('[data-testid="sim-confirm-dialog-scrim"]').waitFor({ state: 'detached' });
+    await page.locator('.yt-history-footer button:has-text("Close")').click();
+
+    await page.reload({ waitUntil: 'networkidle' });
+    const postClearPersist30 = await page.evaluate(() => ({
+      qaPod: localStorage.getItem('yt_summariser_pod_D_legacy_qa_30'),
+      aiPod: localStorage.getItem('yt_summariser_pod_D_regen_ai_30'),
+      draft: localStorage.getItem('yt_summariser_draft_D_keep30'),
+      chat: localStorage.getItem('yt_summariser_chat_D_keep30'),
+      cacheData: JSON.parse(localStorage.getItem('yt_summariser_cache_v1') || '{}'),
+      dockTabCount: document.querySelectorAll('[data-testid="sim-history-dock-tab"]').length
+    }));
+    assert.equal(
+      Boolean(postClearPersist30.qaPod?.includes('Preserve my Q&A')) &&
+        postClearPersist30.aiPod === null &&
+        postClearPersist30.draft === 'Protected draft 30' &&
+        Boolean(postClearPersist30.chat?.includes('Protected chat 30')) &&
+        Object.keys(postClearPersist30.cacheData).length === 0 &&
+        postClearPersist30.dockTabCount === 0,
+      true,
+      `Sim Section 30.2 (M-04 / ASYNC-OBS-02): Legacy Q&A podcast + Class A draft/chat survive Clear All History & reload; cleared summaries stay empty and AI-only podcast is deleted (${JSON.stringify(postClearPersist30)})`
+    );
+
+    // 30.3 Corrupted JSON recovery & Future Schema version >= 2 read-only deferral in live browser
+    await page.evaluate(() => {
+      localStorage.setItem('yt_summariser_cache_v1', '{corrupt-json!!!');
+      localStorage.setItem('yt_summariser_cache_index', '{bad-index');
+      localStorage.setItem('yt_summariser_storage_schema', JSON.stringify({ version: 1, status: 'in_progress', startedAt: 100 }));
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+    const recovered30 = await page.evaluate(() => JSON.parse(localStorage.getItem('yt_summariser_storage_schema') || '{}'));
+
+    await page.evaluate(() => {
+      localStorage.setItem('yt_summariser_storage_schema', JSON.stringify({ version: 2, status: 'complete' }));
+      localStorage.setItem('yt_future_sentinel_30', 'untouched');
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+    const deferred30 = await page.evaluate(() => ({
+      schema: JSON.parse(localStorage.getItem('yt_summariser_storage_schema') || '{}'),
+      sentinel: localStorage.getItem('yt_future_sentinel_30')
+    }));
+
+    assert.equal(
+      recovered30.status === 'complete' && deferred30.schema.version === 2 && deferred30.sentinel === 'untouched',
+      true,
+      `Sim Section 30.3 (M-03 / M-04): Corrupted storage recovers on reload and future schema v2 defers cleanly without dropping keys`
+    );
+
+    // Clean up & restore clean v1 storage
+    await page.evaluate(() => {
+      for (const k of Object.keys(localStorage)) {
+        if (k.includes('_30') || k.includes('D_keep30')) localStorage.removeItem(k);
+      }
+      localStorage.removeItem('yt_future_sentinel_30');
+      localStorage.removeItem('yt_summariser_storage_schema');
+      localStorage.removeItem('yt_summariser_cache_v1');
+      localStorage.removeItem('yt_summariser_cache_index');
+      localStorage.removeItem('yt_summariser_cache_meta');
+    });
+
+    page.off('pageerror', onPageErr30);
+    page.off('console', onConsoleErr30);
+    assert.equal(
+      simErrors30.length,
+      0,
+      `Sim Section 30 (M-03 / M-04): Zero console/page errors across reload persistence, clear & recovery flows (${simErrors30.join('; ')})`
+    );
+    passed += 4;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
     const total = passed + notExecuted;

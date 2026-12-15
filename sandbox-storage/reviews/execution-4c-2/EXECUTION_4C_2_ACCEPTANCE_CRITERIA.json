@@ -1,0 +1,73 @@
+{
+  "execution": "execution-4c-2-rendering-and-dialog-lifecycle",
+  "version": "2.12.0",
+  "scope": ["H-03", "M-02"],
+  "baselineSnapshot": "snap-20261213-042545-prompt-end-4c-1",
+  "preExecutionSnapshot": "snap-20261213-053932-pre-4c-2",
+  "criteria": [
+    {
+      "id": "AC-4C2-01",
+      "finding": "H-03",
+      "title": "Measured H-03 burst renderAll() benchmark eliminates full-window destruction",
+      "description": "Running 20 rapid background win.renderAll() calls preserves the exact connected modalScrim, windowBox, composerTa, and embedded player iframe nodes, preserves unsubmitted composer draft, focus, selection range, and body scrollTop, and drastically reduces childList mutations.",
+      "status": "passed",
+      "evidence": "Post-fix 20-burst benchmark: 30.9 ms (vs 146.1 ms baseline), 2 childList mutations (vs 442), 0 removed modalScrims, 0 removed player iframes, draft/focus/selection[6,12]/scrollTop(180) all preserved."
+    },
+    {
+      "id": "AC-4C2-02",
+      "finding": "H-03",
+      "title": "Preservation of inline editing, search, podcast Q&A, rating note, and closed/minimized guards",
+      "description": "Background/cross-tab state updates never resurrect closed or minimized windows, never wipe active inline turn edit text/focus/selection, transcript search input, podcast Q&A draft, or rating note draft.",
+      "status": "passed",
+      "evidence": "Suite 1 Checks 74-75 (805/805), Suite 2 (17/17), Suite 5 Section 29 (334/334), Contract tests F-10B and F-10D.7 (152/152)."
+    },
+    {
+      "id": "AC-4C2-03",
+      "finding": "M-02",
+      "title": "Unified overlay stack, canonical teardown, and detached-DOM resilience",
+      "description": "All userscript dialogs/overlays register in activeOverlayStack, close idempotently via _ytaisClose without leaking document click listeners/timers, and ignore externally .remove()d scrims.",
+      "status": "passed",
+      "evidence": "registerOverlayDialog, activeOverlayStack pruning, _ytaisClose idempotency verified in integration-contracts.test.ts F-10D.8 and Suite 1 Check 75."
+    },
+    {
+      "id": "AC-4C2-04",
+      "finding": "M-02",
+      "title": "Non-overlapping tiered z-index ladder across userscript and React simulator",
+      "description": "Strict monotonic ordering floating_window < dock < quick_menu < history < settings_modal < lightbox < confirm_dialog < toast holds across CSS rules and runtime JS/React z-index allocations (including React portal lightbox above transformed window).",
+      "status": "passed",
+      "evidence": "DIALOG_Z_INDEX_TIERS & computeTieredOverlayZIndex AUD-08 mirrored (Test 127-128); Simulator z-[25] header + createPortal lightbox on document.body verified in Suite 5 Section 28 and live browser screenshots."
+    },
+    {
+      "id": "AC-4C2-05",
+      "finding": "M-02",
+      "title": "Hardened Escape and keyboard routing parity",
+      "description": "Escape respects defaultPrevented, isComposing, native <select>, inline turn edit / transcript search / rating note isolation, dismisses header/export popovers before overlays/windows, closes strictly top-most overlay first, and minimizes focused summary window only when top-most.",
+      "status": "passed",
+      "evidence": "resolveEscapeDismissTarget verified across Test 127, F-10D.8, Suite 1 Check 75, Suite 5 Section 28, and live playwright-cli Escape unwind."
+    },
+    {
+      "id": "AC-4C2-06",
+      "finding": "M-02",
+      "title": "ARIA modal semantics, Tab focus traps, and opener focus restoration with detached fallback",
+      "description": "Blocking modals (Confirm, Lightbox, React Settings) enforce role/aria-modal='true' and Tab/Shift+Tab trapping; modeless utility dialogs declare aria-modal='false'; closing restores focus to opener or safe connected fallback when opener is detached.",
+      "status": "passed",
+      "evidence": "Suite 1 Check 75, Suite 5 Section 28 (Settings Shift+Tab trap & aria-modal attrs), F-10D.8, and live playwright-cli console/focus check."
+    },
+    {
+      "id": "AC-4C2-07",
+      "finding": "H-03,M-02",
+      "title": "Shared helpers mirrored verbatim (AUD-08) and full verification suites pass",
+      "description": "All new pure helpers in src/utils/userscript-helpers.ts mirror 1:1 into youtube-feed-summariser.user.js; unit, integration, VM, userscript Playwright, simulator Playwright, build, lint, harness gate, and live playwright-cli desktop/mobile checks all pass with 0 console/page errors.",
+      "status": "passed",
+      "evidence": "152/152 unit/VM/contract tests, 1237/1237 E2E checks across 5/5 suites, tsc --noEmit, vite build, playwright-cli desktop(1440x900) & mobile(390x844) with 0 console errors."
+    },
+    {
+      "id": "AC-4C2-08",
+      "finding": "H-03,M-02",
+      "title": "Strict version lock (2.12.0), clean temporary artifacts, and backup verified",
+      "description": "Version remains 2.12.0 across package.json, userscript, and metadata; .playwright-cli/ removed; single-agent ADVERSARIAL_REVIEW.md written with any defects resolved; prompt-end-4c-2 backup created and verified.",
+      "status": "passed",
+      "evidence": "Version 2.12.0 confirmed across package.json/metadata.json/youtube-feed-summariser.user.js; .playwright-cli/ cleaned; harness:gate passed (152/152 unit, 1237/1237 E2E); prompt-end-4c-2 backup triggered and verified at closeout."
+    }
+  ]
+}

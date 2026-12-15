@@ -846,6 +846,218 @@
         "WC-OBS-01"
       ],
       "harnessGate": "passed"
+    },
+    "execution-4c-1-async-workflow-lifecycle": {
+      "executionId": "execution-4c-1-async-workflow-lifecycle",
+      "evaluatedAt": "2026-12-13T04:25:02.162Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
+      "consensusReached": true,
+      "missingRoles": [],
+      "nonApproved": [],
+      "openCriticalFindings": [],
+      "rolesEvaluated": [],
+      "requiredChecks": {
+        "declared": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": [],
+        "notExecuted": []
+      },
+      "automatedChecks": {
+        "syntax": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 194
+        },
+        "unit": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 10774,
+          "summary": "passed (148/148)"
+        },
+        "lint": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 3068
+        },
+        "build": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 1988
+        },
+        "e2e": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 225898,
+          "summary": "passed (1223/1223 across 5/5 suites)"
+        }
+      },
+      "baselineCommit": "snap-20261211-100128-prompt-end-4b-r2",
+      "scope": [
+        "H-04"
+      ],
+      "harnessGate": "passed"
+    },
+    "execution-4c-2-rendering-and-dialog-lifecycle": {
+      "executionId": "execution-4c-2-rendering-and-dialog-lifecycle",
+      "evaluatedAt": "2026-12-13T10:54:42.302Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
+      "consensusReached": true,
+      "missingRoles": [],
+      "nonApproved": [],
+      "openCriticalFindings": [],
+      "rolesEvaluated": [],
+      "requiredChecks": {
+        "declared": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": [],
+        "notExecuted": []
+      },
+      "automatedChecks": {
+        "syntax": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 216
+        },
+        "unit": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 11079,
+          "summary": "passed (152/152)"
+        },
+        "lint": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 3544
+        },
+        "build": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 2060
+        },
+        "e2e": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 230027,
+          "summary": "passed (1237/1237 across 5/5 suites)"
+        }
+      },
+      "baselineCommit": "snap-20261213-042545-prompt-end-4c-1",
+      "scope": [
+        "H-03",
+        "M-02"
+      ],
+      "harnessGate": "passed"
+    },
+    "execution-4c-3-storage-integrity-and-retention": {
+      "executionId": "execution-4c-3-storage-integrity-and-retention",
+      "evaluatedAt": "2026-12-14T20:09:58.657Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
+      "consensusReached": true,
+      "missingRoles": [],
+      "nonApproved": [],
+      "openCriticalFindings": [],
+      "rolesEvaluated": [],
+      "requiredChecks": {
+        "declared": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": [],
+        "notExecuted": []
+      },
+      "automatedChecks": {
+        "syntax": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 178
+        },
+        "unit": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 10470,
+          "summary": "passed (156/156)"
+        },
+        "lint": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 3179
+        },
+        "build": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 1828
+        },
+        "e2e": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 226743,
+          "summary": "passed (1246/1246 across 5/5 suites)"
+        }
+      },
+      "baselineCommit": "snap-20261213-105502-prompt-end-4c-2",
+      "scope": [
+        "M-03",
+        "M-04"
+      ],
+      "harnessGate": "passed"
     }
   }
 }

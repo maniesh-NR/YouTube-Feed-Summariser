@@ -207,8 +207,71 @@ import {
   openSafeExternalWindow,
   redactSensitiveLogText,
   sanitizeLogArg,
-  buildSafeAskSendTimeoutDiagnostic
+  buildSafeAskSendTimeoutDiagnostic,
+  createPodcastEpisodeId,
+  isAsyncContextMatch,
+  shouldSuppressAsyncWorkflowError,
+  canPodcastInteractionPlayOnCompletion,
+  DIALOG_Z_INDEX_TIERS,
+  computeTieredOverlayZIndex,
+  getOverlayTierPriority,
+  resolveOverlayAriaAttrs,
+  sortOverlayStackByPriority,
+  getTopmostConnectedOverlay,
+  resolveEscapeDismissTarget,
+  resolveFocusTrapStep,
+  resolveRenderAllAction,
+  resolvePreserveBodyScrollTop,
+  STORAGE_SCHEMA_VERSION,
+  CACHE_MAX_BYTES,
+  MAX_CACHE_ENTRY_BYTES,
+  MAX_PODCAST_CACHE,
+  PODCAST_MAX_BYTES,
+  MAX_PODCAST_ENTRY_BYTES,
+  MAX_AI_MADE_CACHE,
+  MAX_MODELS_CACHE_KEYS,
+  classifyStorageNamespace,
+  estimateSerializedBytes,
+  normalizeIndexMap,
+  hasPodcastUserInteractions,
+  classifyPodcastRetention,
+  normalizeLegacyPodcastEpisode,
+  isActiveWindowRecordForProtection,
+  compactOversizedCacheEntry,
+  planBoundedEviction,
+  reconcileCacheIndexSnapshot,
+  planCacheClear,
+  pruneModelsCacheMap,
+  evaluateStorageMigrationState
 } from './userscript-helpers';
+import {
+  SIM_STORAGE_SCHEMA_KEY,
+  SIM_CACHE_DATA_KEY,
+  SIM_CACHE_INDEX_KEY,
+  SIM_CACHE_META_KEY,
+  SIM_POD_PREFIX,
+  SIM_POD_INDEX_KEY,
+  SIM_CHAT_PREFIX,
+  SIM_CHAT_INDEX_KEY,
+  SIM_DRAFT_PREFIX,
+  SIM_DRAFT_INDEX_KEY,
+  SIM_AI_MADE_INDEX_KEY,
+  MAX_SIM_SUMMARY_CACHE,
+  runSimStorageMigration,
+  loadSimClosedSummaries,
+  saveSimClosedSummary,
+  deleteSimCachedVideo,
+  clearSimHistoryCache,
+  loadSimPodcastEpisode,
+  loadAllSimPodcasts,
+  saveSimPodcastEpisode,
+  saveSimChatTurns,
+  saveSimDraft,
+  recordSimAiMadeVideo,
+  captureSimCacheAsyncToken,
+  isSimCacheWriteSuppressed,
+  type SimStorageLike
+} from './simulator-storage';
 
 function wrapAuthorizedUserscriptSource(rawSource: string, bootstrapConfig: unknown = null): string {
   return `(function () {\nconst __YTAIS_TEST_HARNESS_CAPABILITY__ = Object.freeze({\n  authorized: true,\n  bootstrapConfig: ${JSON.stringify(bootstrapConfig)}\n});\n${rawSource}\n})();`;
@@ -9831,14 +9894,14 @@ test('124. M-01 Userscript non-blocking confirm dialog (Escape priority, focus t
   const cancelBtn = confirmScrim.querySelector('.yt-confirm-cancel-btn');
   const acceptBtn = confirmScrim.querySelector('.yt-confirm-accept-btn');
   assert.ok(cancelBtn && acceptBtn);
-  assert.equal(shadow.activeElement, cancelBtn, 'Cancel button receives default focus');
+  assert.equal(shadow.activeElement === cancelBtn, true, 'Cancel button receives default focus');
 
   // Tab trap toggles between Cancel and Confirm
   const box = confirmScrim.querySelector('.yt-confirm-dialog-box');
   box.dispatchEvent({ type: 'keydown', key: 'Tab', preventDefault() {}, stopPropagation() {} });
-  assert.equal(shadow.activeElement, acceptBtn, 'Tab moves focus from Cancel to Confirm');
+  assert.equal(shadow.activeElement === acceptBtn, true, 'Tab moves focus from Cancel to Confirm');
   box.dispatchEvent({ type: 'keydown', key: 'Tab', preventDefault() {}, stopPropagation() {} });
-  assert.equal(shadow.activeElement, cancelBtn, 'Tab wraps focus from Confirm back to Cancel');
+  assert.equal(shadow.activeElement === cancelBtn, true, 'Tab wraps focus from Confirm back to Cancel');
 
   // Pressing Escape closes ONLY the confirm dialog, keeps History open, preserves cache & active TTS
   const hostEl = ctx.document.getElementById('yt-ai-summary-host');
@@ -9858,7 +9921,7 @@ test('124. M-01 Userscript non-blocking confirm dialog (Escape priority, focus t
   assert.ok(shadow.querySelector('.yt-history-dialog-scrim'), 'History dialog remained open on Escape');
   assert.equal(u.getAllCachedSummaries().length, 2, 'Escape/cancel preserves cached summaries');
   assert.equal(openWin.isSpeaking, true, 'Active TTS remains uninterrupted');
-  assert.equal(shadow.activeElement, clearAllBtn, 'Focus restores to trigger button on cancel');
+  assert.equal(shadow.activeElement === clearAllBtn, true, 'Focus restores to trigger button on cancel');
 
   // Programmatic double-settlement lock check via showShadowConfirmDialog
   const directPromise = u.showShadowConfirmDialog({
@@ -9922,5 +9985,634 @@ test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with
   assert.ok(historyDock.includes('onClearAllHistory(e.currentTarget)'));
   assert.ok(settingsModal.includes('onClearAllHistory(e.currentTarget)'));
 });
+
+test('126. H-04 async workflow ownership, error suppression, episodeId, and podcast playback eligibility + AUD-08 parity', () => {
+  const vmEnv = loadUserscriptVmHarness();
+  const { u } = vmEnv;
+
+  // 1. createPodcastEpisodeId deterministic prefix + sequence + parity
+  const idTs = 1735689600000;
+  const expectedId = createPodcastEpisodeId(4, idTs);
+  assert.equal(expectedId, `pod_ep_4_${idTs.toString(36)}`);
+  assert.equal(u.createPodcastEpisodeId(4, idTs), expectedId, 'AUD-08 parity for createPodcastEpisodeId');
+  assert.equal(createPodcastEpisodeId(-3, idTs), `pod_ep_0_${idTs.toString(36)}`);
+  assert.equal(u.createPodcastEpisodeId(-3, idTs), createPodcastEpisodeId(-3, idTs));
+
+  // 2. isAsyncContextMatch ownership and staleness checks
+  const baseExpected = {
+    opSeq: 2,
+    genToken: 7,
+    videoId: 'vid_4c1',
+    mode: 'summary',
+    source: 'transcript',
+    sourceText: 'Summary v1',
+    persona: 'default',
+    targetLang: 'Japanese',
+    episodeId: expectedId
+  };
+  const matchingCurrent = { ...baseExpected, closed: false, aborted: false };
+  assert.equal(isAsyncContextMatch(baseExpected, matchingCurrent), true);
+  assert.equal(u.isAsyncContextMatch(baseExpected, matchingCurrent), true, 'AUD-08 parity for matching context');
+
+  const mismatchCases: Array<[string, Record<string, unknown>]> = [
+    ['closed', { ...matchingCurrent, closed: true }],
+    ['aborted', { ...matchingCurrent, aborted: true }],
+    ['opSeq', { ...matchingCurrent, opSeq: 3 }],
+    ['genToken', { ...matchingCurrent, genToken: 8 }],
+    ['videoId', { ...matchingCurrent, videoId: 'vid_other' }],
+    ['mode', { ...matchingCurrent, mode: 'podcast' }],
+    ['source', { ...matchingCurrent, source: 'video' }],
+    ['sourceText', { ...matchingCurrent, sourceText: 'Summary v2' }],
+    ['persona', { ...matchingCurrent, persona: 'technical' }],
+    ['targetLang', { ...matchingCurrent, targetLang: 'Spanish' }],
+    ['episodeId empty', { ...matchingCurrent, episodeId: '' }],
+    ['episodeId replaced', { ...matchingCurrent, episodeId: 'pod_ep_9_xyz' }]
+  ];
+  for (const [label, current] of mismatchCases) {
+    assert.equal(isAsyncContextMatch(baseExpected, current), false, `TS helper rejects ${label}`);
+    assert.equal(u.isAsyncContextMatch(baseExpected, current), false, `Userscript parity rejects ${label}`);
+  }
+  assert.equal(isAsyncContextMatch(null, matchingCurrent), false);
+  assert.equal(u.isAsyncContextMatch(null, matchingCurrent), false);
+
+  // 3. shouldSuppressAsyncWorkflowError behavior
+  const abortErr = Object.assign(new Error('Aborted'), { name: 'AbortError' });
+  const canceledErr = Object.assign(new Error('Cancelled'), { code: 'ERR_CANCELED' });
+  const networkErr = new Error('HTTP 500 timeout');
+  assert.equal(shouldSuppressAsyncWorkflowError(networkErr, false), true, 'Stale owner suppresses any error');
+  assert.equal(u.shouldSuppressAsyncWorkflowError(networkErr, false), true);
+  assert.equal(shouldSuppressAsyncWorkflowError(abortErr, true), true, 'AbortError suppressed even if owner still matches');
+  assert.equal(u.shouldSuppressAsyncWorkflowError(abortErr, true), true);
+  assert.equal(shouldSuppressAsyncWorkflowError(canceledErr, true), true);
+  assert.equal(u.shouldSuppressAsyncWorkflowError(canceledErr, true), true);
+  assert.equal(shouldSuppressAsyncWorkflowError(networkErr, true), false, 'Real network error surfaces when owner active');
+  assert.equal(u.shouldSuppressAsyncWorkflowError(networkErr, true), false);
+
+  // 4. canPodcastInteractionPlayOnCompletion behavior
+  const playCases: Array<[Record<string, unknown>, boolean]> = [
+    [{ closed: false, mode: 'podcast', isOpen: true, continueAudioOnMinimize: false }, true],
+    [{ closed: false, mode: 'podcast', isOpen: false, continueAudioOnMinimize: true }, true],
+    [{ closed: false, mode: 'podcast', isOpen: false, continueAudioOnMinimize: false }, false],
+    [{ closed: true, mode: 'podcast', isOpen: true, continueAudioOnMinimize: true }, false],
+    [{ closed: false, mode: 'summary', isOpen: true, continueAudioOnMinimize: true }, false],
+    [{ closed: false, mode: 'transcript', isOpen: true, continueAudioOnMinimize: true }, false]
+  ];
+  for (const [state, expected] of playCases) {
+    assert.equal(canPodcastInteractionPlayOnCompletion(state), expected);
+    assert.equal(u.canPodcastInteractionPlayOnCompletion(state), expected, `AUD-08 parity for play=${expected}`);
+  }
+});
+
+test('127. H-03 / M-02 shared helpers, disjoint z-index tiers, Escape ladder, focus trap, renderAll action, and AUD-08 parity', () => {
+  const vmEnv = loadUserscriptVmHarness();
+  const { u } = vmEnv;
+  const clonePlain = (v: unknown) => JSON.parse(JSON.stringify(v));
+
+  // 1. DIALOG_Z_INDEX_TIERS strictly disjoint & monotonic on both platforms
+  const orderedTiers = [
+    'floating_window',
+    'dock',
+    'quick_menu',
+    'history',
+    'settings_modal',
+    'lightbox',
+    'confirm_dialog',
+    'global_toast'
+  ] as const;
+
+  for (const plat of ['userscript', 'simulator'] as const) {
+    let prevMax = -1;
+    for (const tier of orderedTiers) {
+      const spec = DIALOG_Z_INDEX_TIERS[plat][tier];
+      assert.ok(spec.base <= spec.max, `${plat}.${tier} has valid bounds`);
+      assert.ok(spec.base > prevMax, `${plat}.${tier} base (${spec.base}) strictly above previous tier max (${prevMax})`);
+      prevMax = spec.max;
+      assert.equal(
+        computeTieredOverlayZIndex(tier, -10, plat),
+        spec.base,
+        `${plat}.${tier} negative offset clamps to base`
+      );
+      assert.equal(
+        computeTieredOverlayZIndex(tier, 999999, plat),
+        spec.max,
+        `${plat}.${tier} large offset clamps to max`
+      );
+      assert.equal(
+        u.computeTieredOverlayZIndex(tier, 3, plat),
+        computeTieredOverlayZIndex(tier, 3, plat),
+        `AUD-08 parity computeTieredOverlayZIndex(${plat}.${tier})`
+      );
+    }
+  }
+  assert.deepEqual(
+    clonePlain(u.DIALOG_Z_INDEX_TIERS),
+    clonePlain(DIALOG_Z_INDEX_TIERS),
+    'AUD-08 parity DIALOG_Z_INDEX_TIERS'
+  );
+
+  // 2. getOverlayTierPriority & resolveOverlayAriaAttrs parity
+  const priorityValues = orderedTiers.slice(1, 7).map((t) => getOverlayTierPriority(t));
+  for (let i = 1; i < priorityValues.length; i++) {
+    assert.ok(priorityValues[i] > priorityValues[i - 1], 'Tier priority monotonically increases toward blocking overlays');
+  }
+  for (const t of orderedTiers) {
+    assert.equal(u.getOverlayTierPriority(t), getOverlayTierPriority(t));
+  }
+  assert.deepEqual(resolveOverlayAriaAttrs('confirm_dialog', 'userscript'), { role: 'alertdialog', ariaModal: 'true' });
+  assert.deepEqual(resolveOverlayAriaAttrs('lightbox', 'simulator'), { role: 'dialog', ariaModal: 'true' });
+  assert.deepEqual(resolveOverlayAriaAttrs('settings_modal', 'simulator'), { role: 'dialog', ariaModal: 'true' });
+  assert.deepEqual(resolveOverlayAriaAttrs('settings_modal', 'userscript'), { role: 'dialog', ariaModal: 'false' });
+  assert.deepEqual(resolveOverlayAriaAttrs('history', 'simulator'), { role: 'dialog', ariaModal: 'false' });
+  assert.deepEqual(resolveOverlayAriaAttrs('quick_menu', 'userscript'), { role: 'dialog', ariaModal: 'false' });
+  for (const kind of ['confirm_dialog', 'lightbox', 'settings_modal', 'history', 'quick_menu'] as const) {
+    for (const plat of ['userscript', 'simulator'] as const) {
+      assert.deepEqual(clonePlain(u.resolveOverlayAriaAttrs(kind, plat)), resolveOverlayAriaAttrs(kind, plat));
+    }
+  }
+
+  // 3. sortOverlayStackByPriority & getTopmostConnectedOverlay ignore disconnected entries
+  const stackInput = [
+    { id: 'quick', tier: 'quick_menu', zIndex: 2147482101, seq: 1, connected: true },
+    { id: 'stale_confirm', tier: 'confirm_dialog', zIndex: 2147482901, seq: 9, connected: false },
+    { id: 'hist', tier: 'history', zIndex: 2147482201, seq: 2, connected: true },
+    { id: 'settings', tier: 'settings_modal', zIndex: 2147482401, seq: 3, connected: true }
+  ];
+  const sorted = sortOverlayStackByPriority(stackInput);
+  assert.deepEqual(sorted.map((s) => s.id), ['settings', 'hist', 'quick']);
+  assert.equal(getTopmostConnectedOverlay(stackInput)?.id, 'settings');
+  assert.equal(getTopmostConnectedOverlay([{ id: 'ghost', tier: 'lightbox', connected: false }]), null);
+  assert.equal(u.getTopmostConnectedOverlay(stackInput)?.id, 'settings');
+  assert.deepEqual(
+    clonePlain(u.sortOverlayStackByPriority(stackInput)).map((s: any) => s.id),
+    ['settings', 'hist', 'quick']
+  );
+
+  // 4. resolveEscapeDismissTarget full priority ladder
+  assert.equal(resolveEscapeDismissTarget({ isComposing: true, hasActiveWindow: true }).action, 'ignore');
+  assert.equal(resolveEscapeDismissTarget({ activeTagName: 'SELECT', hasActiveWindow: true }).action, 'ignore');
+  const escBlocking = resolveEscapeDismissTarget({
+    openOverlays: [{ id: 'cf1', tier: 'confirm_dialog', connected: true }, { id: 's1', tier: 'settings_modal', connected: true }],
+    openPopoverKind: 'export',
+    inInlineTurnEdit: true,
+    hasActiveWindow: true
+  });
+  assert.equal(escBlocking.action, 'close_overlay');
+  assert.equal(escBlocking.overlayId, 'cf1');
+  assert.equal(escBlocking.reason, 'blocking_overlay');
+
+  assert.equal(
+    resolveEscapeDismissTarget({
+      openOverlays: [{ id: 's1', tier: 'settings_modal', connected: true }],
+      openPopoverKind: 'overflow',
+      inInlineTurnEdit: true,
+      hasActiveWindow: true
+    }).action,
+    'close_popover'
+  );
+  assert.equal(
+    resolveEscapeDismissTarget({
+      openOverlays: [{ id: 's1', tier: 'settings_modal', connected: true }],
+      inInlineTurnEdit: true,
+      inTranscriptSearch: true,
+      hasTranscriptSearchQuery: true,
+      hasActiveWindow: true
+    }).action,
+    'cancel_turn_edit'
+  );
+  assert.equal(
+    resolveEscapeDismissTarget({
+      openOverlays: [{ id: 'h1', tier: 'history', connected: true }],
+      inTranscriptSearch: true,
+      hasTranscriptSearchQuery: true,
+      hasActiveWindow: true
+    }).action,
+    'clear_transcript_search'
+  );
+  assert.equal(
+    resolveEscapeDismissTarget({
+      openOverlays: [{ id: 'h1', tier: 'history', connected: true }],
+      inTranscriptSearch: true,
+      hasTranscriptSearchQuery: false,
+      inRatingNote: true,
+      hasActiveWindow: true
+    }).action,
+    'close_rating_note'
+  );
+  assert.equal(
+    resolveEscapeDismissTarget({
+      openOverlays: [{ id: 'h1', tier: 'history', connected: true }],
+      inReadabilityMode: true,
+      hasActiveWindow: true
+    }).action,
+    'close_overlay'
+  );
+  assert.equal(
+    resolveEscapeDismissTarget({ inReadabilityMode: true, hasActiveWindow: true }).action,
+    'exit_readability'
+  );
+  assert.equal(resolveEscapeDismissTarget({ hasActiveWindow: true }).action, 'minimize_window');
+  assert.equal(resolveEscapeDismissTarget({ hasActiveWindow: false }).action, 'ignore');
+  assert.deepEqual(
+    clonePlain(
+      u.resolveEscapeDismissTarget({
+        openOverlays: [{ id: 's1', tier: 'settings_modal', connected: true }],
+        inReadabilityMode: true,
+        hasActiveWindow: true
+      })
+    ),
+    resolveEscapeDismissTarget({
+      openOverlays: [{ id: 's1', tier: 'settings_modal', connected: true }],
+      inReadabilityMode: true,
+      hasActiveWindow: true
+    })
+  );
+
+  // 5. resolveFocusTrapStep
+  assert.deepEqual(resolveFocusTrapStep({ totalFocusable: 0, activeIndex: -1, shiftKey: false }), { shouldTrap: true, targetIndex: -1 });
+  assert.deepEqual(resolveFocusTrapStep({ totalFocusable: 3, activeIndex: -1, shiftKey: false }), { shouldTrap: true, targetIndex: 0 });
+  assert.deepEqual(resolveFocusTrapStep({ totalFocusable: 3, activeIndex: -1, shiftKey: true }), { shouldTrap: true, targetIndex: 2 });
+  assert.deepEqual(resolveFocusTrapStep({ totalFocusable: 3, activeIndex: 2, shiftKey: false }), { shouldTrap: true, targetIndex: 0 });
+  assert.deepEqual(resolveFocusTrapStep({ totalFocusable: 3, activeIndex: 0, shiftKey: true }), { shouldTrap: true, targetIndex: 2 });
+  assert.deepEqual(resolveFocusTrapStep({ totalFocusable: 3, activeIndex: 1, shiftKey: false }), { shouldTrap: false, targetIndex: -1 });
+  assert.deepEqual(
+    clonePlain(u.resolveFocusTrapStep({ totalFocusable: 3, activeIndex: 2, shiftKey: false })),
+    { shouldTrap: true, targetIndex: 0 }
+  );
+
+  // 6. resolveRenderAllAction & resolvePreserveBodyScrollTop
+  assert.equal(resolveRenderAllAction({ closed: true, isOpen: true, hasMountedDom: true }), 'skip_closed');
+  assert.equal(resolveRenderAllAction({ closed: false, isOpen: false, isMaximized: false, hasMountedDom: true }), 'dock_only');
+  assert.equal(resolveRenderAllAction({ closed: false, isOpen: true, hasMountedDom: false }), 'mount_modal');
+  assert.equal(resolveRenderAllAction({ closed: false, isOpen: true, hasMountedDom: true, forceRebuild: true }), 'mount_modal');
+  assert.equal(resolveRenderAllAction({ closed: false, isOpen: true, hasMountedDom: true }), 'update_incremental');
+  assert.equal(u.resolveRenderAllAction({ closed: false, isOpen: true, hasMountedDom: true }), 'update_incremental');
+
+  assert.equal(resolvePreserveBodyScrollTop({ prevScrollTop: 245 }), 245);
+  assert.equal(resolvePreserveBodyScrollTop({ prevScrollTop: 245, resetScroll: true }), 0);
+  assert.equal(resolvePreserveBodyScrollTop({ prevScrollTop: 245, scrollToBottom: true }), null);
+  assert.equal(u.resolvePreserveBodyScrollTop({ prevScrollTop: 245 }), 245);
+});
+
+test('128. H-03 / M-02 architectural wiring across userscript and Simulator components', () => {
+  const userscript = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const winSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8');
+  const historySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDock.tsx'), 'utf8');
+  const quickSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/QuickMenuWindow.tsx'), 'utf8');
+
+  assert.ok(userscript.includes('updateHeaderIncremental'));
+  assert.ok(userscript.includes('updateToolbarIncremental'));
+  assert.ok(userscript.includes('updateComposerIncremental'));
+  assert.ok(userscript.includes('registerOverlayDialog'));
+  assert.ok(userscript.includes('pruneDisconnectedOverlays'));
+  assert.ok(userscript.includes('if (win.closed) return;'));
+
+  assert.ok(winSrc.includes('createPortal('), 'Simulator lightbox portals to document.body');
+  assert.ok(winSrc.includes("computeTieredOverlayZIndex('lightbox'"));
+  assert.ok(appSrc.includes('resolveEscapeDismissTarget'));
+  assert.ok(appSrc.includes('resolveFocusTrapStep'));
+  assert.ok(settingsSrc.includes('resolveFocusTrapStep'));
+  assert.ok(historySrc.includes("computeTieredOverlayZIndex('dock'"));
+  assert.ok(quickSrc.includes("resolveOverlayAriaAttrs('quick_menu', 'simulator')"));
+});
+
+test('129. M-03 / M-04 / ASYNC-OBS-02 pure helpers and AUD-08 VM parity with userscript', () => {
+  const vmEnv = loadUserscriptVmHarness();
+  const { u } = vmEnv;
+  const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+  // 1. classifyStorageNamespace parity across A..E & unknown
+  for (const key of [
+    'keys',
+    'chat:v1',
+    'draft:v1',
+    'response_ratings',
+    'opts',
+    'ytais_storage_schema',
+    'win:v1',
+    'sum:v1',
+    'pod:v1',
+    'ai_made:v1',
+    'models_cache',
+    'custom_plugin_unknown_key'
+  ]) {
+    assert.deepEqual(clone(u.classifyStorageNamespace(key)), classifyStorageNamespace(key), `classifyStorageNamespace(${key}) parity`);
+  }
+  assert.equal(classifyStorageNamespace('keys').retentionClass, 'A');
+  assert.equal(classifyStorageNamespace('opts').retentionClass, 'B');
+  assert.equal(classifyStorageNamespace('win:abc').retentionClass, 'C');
+  assert.equal(classifyStorageNamespace('sum:abc').retentionClass, 'D');
+  assert.equal(classifyStorageNamespace('pod:abc').retentionClass, 'E');
+  assert.equal(classifyStorageNamespace('third_party_key').retentionClass, 'unknown');
+
+  // 2. hasPodcastUserInteractions & classifyPodcastRetention + ASYNC-OBS-02 normalizeLegacyPodcastEpisode
+  const aiOnlyPod = { title: 'AI Only', turns: [{ speaker: 'Host A', text: 'Intro' }], createdAt: 1000 };
+  const qaPod = {
+    title: 'Q&A Pod',
+    turns: [{ speaker: 'Host A', text: 'Intro' }, { speaker: 'You', text: 'Question?', isUser: true }],
+    createdAt: 2000
+  };
+  assert.equal(hasPodcastUserInteractions(aiOnlyPod), false);
+  assert.equal(hasPodcastUserInteractions(qaPod), true);
+  assert.equal(classifyPodcastRetention(aiOnlyPod, false), 'regenerable');
+  assert.equal(classifyPodcastRetention(aiOnlyPod, true), 'active_protected');
+  assert.equal(classifyPodcastRetention(qaPod, false), 'user_content_protected');
+
+  const legA = normalizeLegacyPodcastEpisode(aiOnlyPod, 'VID_LEG');
+  const legB = normalizeLegacyPodcastEpisode(aiOnlyPod, 'VID_LEG');
+  assert.equal(legA.migrated, true);
+  assert.ok(legA.episode?.episodeId.startsWith('pod_legacy_'));
+  assert.equal(legA.episode?.episodeId, legB.episode?.episodeId, 'Legacy episodeId deterministic across reads');
+  assert.equal(legA.episode?.updatedAt, 1000);
+  assert.deepEqual(clone(u.normalizeLegacyPodcastEpisode(aiOnlyPod, 'VID_LEG')), legA, 'AUD-08 normalizeLegacyPodcastEpisode parity');
+
+  // 3. planBoundedEviction deterministic tie-break + all_protected safeguard
+  const evRes = planBoundedEviction({
+    index: { b: 100, a: 100, c: 200, openWin: 50, qaPod: 10 },
+    entryBytes: { a: 500, b: 500, c: 500, openWin: 500, qaPod: 500 },
+    maxEntries: 3,
+    maxBytes: 1800,
+    protectedKeys: ['openWin', 'qaPod']
+  });
+  assert.deepEqual(evRes.evicted, ['a', 'b'], 'Equal timestamps tie-break deterministically via localeCompare, protected skipped');
+  assert.equal(evRes.status, 'evicted');
+
+  const allProt = planBoundedEviction({
+    index: { p1: 10, p2: 20, p3: 30 },
+    entryBytes: { p1: 1000, p2: 1000, p3: 1000 },
+    maxEntries: 1,
+    maxBytes: 500,
+    protectedKeys: ['p1', 'p2', 'p3']
+  });
+  assert.equal(allProt.status, 'all_protected');
+  assert.equal(allProt.evicted.length, 0, 'Protected entries never deleted even when over cap');
+  assert.deepEqual(
+    clone(u.planBoundedEviction({ index: { b: 100, a: 100, c: 200 }, maxEntries: 1 })),
+    planBoundedEviction({ index: { b: 100, a: 100, c: 200 }, maxEntries: 1 })
+  );
+
+  // 4. compactOversizedCacheEntry compacts heavy embedded images before skipping
+  const bigImgEntry = {
+    videoId: 'vBig',
+    text: 'Summary text',
+    images: { img1: 'data:image/png;base64,' + 'A'.repeat(MAX_CACHE_ENTRY_BYTES + 1024) },
+    notes: []
+  };
+  const compRes = compactOversizedCacheEntry(bigImgEntry, MAX_CACHE_ENTRY_BYTES, 'sum:vBig');
+  assert.equal(compRes.compacted, true);
+  assert.equal(compRes.fits, true);
+  assert.equal(compRes.entry.images, null);
+  assert.ok(Array.isArray(compRes.entry.notes) && compRes.entry.notes.length === 1);
+
+  // 5. reconcileCacheIndexSnapshot & planCacheClear & pruneModelsCacheMap & evaluateStorageMigrationState + stale win TTL
+  const storeVals: Record<string, any> = {
+    'sum:closed1': { videoId: 'closed1', text: 'Alpha', ts: 100 },
+    'sum:open1': { videoId: 'open1', text: 'OpenBeta', ts: 200 },
+    'sum:corrupt': { bad: true },
+    'pod:closedAi': aiOnlyPod,
+    'pod:closedQa': qaPod
+  };
+  const rec = reconcileCacheIndexSnapshot({
+    rawIndex: { 'sum:dangling': 999, 'sum:corrupt': 888 },
+    allStorageKeys: Object.keys(storeVals),
+    readValue: (k) => storeVals[k] ?? null,
+    openWindowIds: ['open1'],
+    nowMs: 5000
+  });
+  assert.deepEqual(rec.pruned.sort(), ['sum:corrupt', 'sum:dangling']);
+  assert.deepEqual(rec.adopted.sort(), ['sum:closed1', 'sum:open1']);
+  assert.equal(rec.openProtectedCount, 1);
+
+  const clr = planCacheClear({
+    allStorageKeys: Object.keys(storeVals),
+    rawIndex: rec.index,
+    rawEntryBytes: rec.entryBytes,
+    readValue: (k) => storeVals[k] ?? null,
+    openWindowIds: ['open1'],
+    prevInvalidationSeq: 4,
+    nowMs: 6000
+  });
+  assert.deepEqual(clr.preservedCacheKeys, ['sum:open1']);
+  assert.ok(clr.deleteCacheKeys.includes('sum:closed1'));
+  assert.deepEqual(clr.deletePodKeys, ['pod:closedAi']);
+  assert.deepEqual(clr.preservedPodKeys, ['pod:closedQa']);
+  assert.equal(clr.nextInvalidationSeq, 5);
+
+  const prunedModels = pruneModelsCacheMap(
+    {
+      kValid: { ts: 10_000_000, ids: ['gemini-3-flash'] },
+      kOld: { ts: 100, ids: ['gemini-2'] },
+      kOrphan: { ts: 10_000_000, ids: ['gemini-3-flash'] }
+    },
+    ['kValid'],
+    MAX_MODELS_CACHE_KEYS,
+    10_000_500
+  );
+  assert.deepEqual(Object.keys(prunedModels.cache), ['kValid']);
+  assert.equal(prunedModels.prunedCount, 2);
+
+  assert.equal(evaluateStorageMigrationState(null, STORAGE_SCHEMA_VERSION).action, 'run_fresh');
+  assert.equal(evaluateStorageMigrationState({ version: 1, status: 'in_progress' }, STORAGE_SCHEMA_VERSION).action, 'recover_interrupted');
+  assert.equal(evaluateStorageMigrationState({ version: 1, status: 'complete' }, STORAGE_SCHEMA_VERSION).action, 'noop_current');
+  assert.equal(evaluateStorageMigrationState({ version: 2, status: 'complete' }, STORAGE_SCHEMA_VERSION).action, 'defer_future');
+  assert.deepEqual(
+    clone(u.evaluateStorageMigrationState({ version: 2, status: 'complete' })),
+    evaluateStorageMigrationState({ version: 2, status: 'complete' })
+  );
+
+  const now = 20_000_000_000;
+  assert.equal(isActiveWindowRecordForProtection({ busy: false, hb: now - 8 * 86400_000 }, now), false);
+  assert.equal(isActiveWindowRecordForProtection({ busy: true, hb: now - 10 * 86400_000 }, now), true);
+  assert.equal(estimateSerializedBytes('k', { a: 1 }), 8);
+  assert.deepEqual(normalizeIndexMap({ a: 12, bad: 'x', __proto__: 9 } as any), { a: 12, bad: 0 });
+  assert.equal(MAX_AI_MADE_CACHE, 500);
+  assert.equal(MAX_PODCAST_CACHE, 40);
+  assert.equal(PODCAST_MAX_BYTES, 2 * 1024 * 1024);
+  assert.equal(MAX_PODCAST_ENTRY_BYTES, 256 * 1024);
+});
+
+test('130. simulator-storage engine enforces M-03, M-04, ASYNC-OBS-02, quota recovery, corruption tolerance & future schema deferral', () => {
+  const createMemStorage = (opts: { throwQuotaOnPrefix?: string } = {}): SimStorageLike & { map: Map<string, string>; calls: { set: number } } => {
+    const map = new Map<string, string>();
+    let failedOnce = false;
+    return {
+      map,
+      calls: { set: 0 },
+      get length() {
+        return map.size;
+      },
+      key(i: number) {
+        return Array.from(map.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return map.has(k) ? map.get(k)! : null;
+      },
+      setItem(k: string, v: string) {
+        this.calls.set++;
+        if (opts.throwQuotaOnPrefix && k.startsWith(opts.throwQuotaOnPrefix) && !failedOnce) {
+          failedOnce = true;
+          const e: any = new Error('Quota exceeded');
+          e.name = 'QuotaExceededError';
+          throw e;
+        }
+        map.set(k, String(v));
+      },
+      removeItem(k: string) {
+        map.delete(k);
+      }
+    };
+  };
+
+  const makeHist = (id: string, timestamp: number, summary = `Summary ${id}`) => ({
+    id,
+    title: `Video ${id}`,
+    channel: 'Test Channel',
+    views: '10K views',
+    duration: '10:00',
+    mode: 'summary' as const,
+    model: 'gemini-3-flash',
+    persona: 'executive' as const,
+    summary,
+    transcript: '[00:00] Transcript',
+    timestamp
+  });
+
+  const makePod = (id: string, ts: number) => ({
+    episodeId: `pod_${id}`,
+    title: `Podcast ${id}`,
+    hostCount: 2,
+    hosts: [
+      { id: 'h1', name: 'Alex', role: 'Host', voiceName: 'Puck' as const, pitch: 1, style: 'Warm', color: '#38bdf8' },
+      { id: 'h2', name: 'Maya', role: 'Analyst', voiceName: 'Kore' as const, pitch: 1, style: 'Crisp', color: '#f472b6' }
+    ],
+    turns: [{ id: `t_${id}_1`, speaker: 'Alex', role: 'Host', voiceName: 'Puck', pitch: 1, text: `Line ${id}` }],
+    createdAt: ts,
+    updatedAt: ts,
+    isComplete: true,
+    generatedParts: 1,
+    totalParts: 1
+  });
+
+  // 1. Fresh initialization seeds default item ONLY once; reload is idempotent; cleared stays empty
+  const s1 = createMemStorage();
+  const seed = makeHist('D_seed_1', 1000, 'Seed summary');
+  const m1 = runSimStorageMigration(s1, [], seed);
+  assert.equal(m1.action, 'run_fresh');
+  assert.equal(loadSimClosedSummaries(s1).items.length, 1);
+
+  const clearRes = clearSimHistoryCache(s1, []);
+  assert.equal(clearRes.ok, true);
+  assert.equal(clearRes.deletedCacheCount, 1);
+  // Simulate second mount after clear + reload (schema already complete -> noop, does NOT re-seed!)
+  const m2 = runSimStorageMigration(s1, [], seed);
+  assert.equal(m2.action, 'noop_current');
+  assert.equal(loadSimClosedSummaries(s1).items.length, 0, 'Cleared history never re-seeds on reload');
+
+  // 2. Bounded closed summary cap (100) + open-window protection + image compaction (>750 KiB)
+  const s2 = createMemStorage();
+  runSimStorageMigration(s2, []);
+  for (let i = 0; i < MAX_SIM_SUMMARY_CACHE + 5; i++) {
+    saveSimClosedSummary(s2, makeHist(`vid_${i}`, 1000 + i), ['vid_0']); // pin vid_0 as open window
+  }
+  const cacheMap2 = JSON.parse(s2.getItem(SIM_CACHE_DATA_KEY) || '{}');
+  assert.equal(Object.keys(cacheMap2).length, MAX_SIM_SUMMARY_CACHE);
+  assert.ok('vid_0' in cacheMap2, 'Open window summary preserved across LRU eviction');
+
+  const imgComp = saveSimClosedSummary(
+    s2,
+    {
+      ...makeHist('vid_big_img', 999999, 'Summary body'),
+      images: { i1: 'data:image/png;base64,' + 'Z'.repeat(MAX_CACHE_ENTRY_BYTES + 2048) }
+    } as any,
+    []
+  );
+  assert.equal(imgComp.ok, true);
+  assert.equal(imgComp.compacted, true);
+
+  const imgImpossible = saveSimClosedSummary(
+    s2,
+    makeHist('vid_huge_text', 999999, 'X'.repeat(MAX_CACHE_ENTRY_BYTES + 10_000)),
+    []
+  );
+  assert.equal(imgImpossible.ok, false);
+  assert.equal(imgImpossible.reason, 'oversized_entry');
+
+  // 3. Podcast Class E Q&A protection, 40-entry cap & legacy lazy normalization + Class A preservation on clear & quota retry
+  const s3 = createMemStorage({ throwQuotaOnPrefix: SIM_POD_PREFIX + 'vid_quota_trigger' });
+  // Legacy podcast missing episodeId/updatedAt present BEFORE v1 migration
+  s3.setItem(SIM_POD_PREFIX + 'vid_legacy_qa', JSON.stringify({ title: 'Legacy QA', createdAt: 1234, turns: [{ speaker: 'You', text: 'Wait why?', isUser: true }] }));
+  runSimStorageMigration(s3, []);
+  s3.setItem('yt_sim_api_keys', JSON.stringify([{ id: 'k1', name: 'Key', key: 'AIza123' }]));
+  saveSimChatTurns(s3, 'vid_closed_a', [{ q: 'Follow up question', a: 'Answer', model: 'gemini-3-flash' }]);
+  saveSimDraft(s3, 'vid_closed_a', 'Unsent draft text');
+  saveSimClosedSummary(s3, makeHist('vid_closed_a', 500, 'Alpha'), []);
+
+  const legRead = loadSimPodcastEpisode(s3, 'vid_legacy_qa');
+  assert.ok(legRead.episode?.episodeId.startsWith('pod_legacy_'));
+  assert.equal(legRead.episode?.updatedAt, 1234);
+
+  // Trigger QuotaExceededError on podcast write -> frees closed regenerable summary while preserving Class A + Q&A
+  const quotaRes = saveSimPodcastEpisode(s3, 'vid_quota_trigger', makePod('qt_1', 2000), []);
+  assert.equal(quotaRes.ok, true);
+  assert.equal(quotaRes.quotaRecovered, true);
+  assert.ok(s3.getItem('yt_sim_api_keys')?.includes('AIza123'), 'Class A API keys survive quota recovery');
+  assert.ok(s3.getItem(SIM_CHAT_PREFIX + 'vid_closed_a')?.includes('Follow up'), 'Class A chat turns survive quota recovery & clear');
+  assert.equal(s3.getItem(SIM_DRAFT_PREFIX + 'vid_closed_a'), 'Unsent draft text', 'Class A draft survives quota recovery');
+  assert.ok(s3.getItem(SIM_POD_PREFIX + 'vid_legacy_qa'), 'Class E user Q&A podcast survives clear/quota recovery');
+
+  // Exceed 40 podcast entries -> Q&A episode kept, oldest non-Q&A evicted
+  for (let i = 0; i < MAX_PODCAST_CACHE + 3; i++) {
+    saveSimPodcastEpisode(s3, `pod_bulk_${i}`, makePod(`b_${i}`, 3000 + i), []);
+  }
+  assert.equal(Object.keys(loadAllSimPodcasts(s3).episodes).length, MAX_PODCAST_CACHE);
+  assert.ok(s3.getItem(SIM_POD_PREFIX + 'vid_legacy_qa'), 'Q&A podcast remains protected during 40-cap eviction');
+
+  // 4. Async epoch invalidation + deleteSimCachedVideo monotonicity + corrupted JSON + interrupted/future schema
+  const s4 = createMemStorage();
+  runSimStorageMigration(s4, []);
+  const tokenBeforeClear = captureSimCacheAsyncToken(s4, 'vid_stale_async');
+  saveSimClosedSummary(s4, makeHist('vid_stale_async', 10, 'T'), []);
+  clearSimHistoryCache(s4, []);
+  assert.equal(isSimCacheWriteSuppressed(s4, 'vid_stale_async', tokenBeforeClear.cacheEpoch, tokenBeforeClear.videoEpoch, []), true);
+  const blockedWrite = saveSimClosedSummary(s4, makeHist('vid_stale_async', 11, 'T'), [], tokenBeforeClear);
+  assert.equal(blockedWrite.ok, false);
+  assert.equal(blockedWrite.reason, 'invalidated_during_flight');
+
+  // Monotonic single-video delete suppression
+  const tokDel = captureSimCacheAsyncToken(s4, 'vid_del_1');
+  const delRes = deleteSimCachedVideo(s4, 'vid_del_1');
+  assert.ok(delRes.videoEpoch > tokDel.videoEpoch);
+  assert.equal(isSimCacheWriteSuppressed(s4, 'vid_del_1', tokDel.cacheEpoch, tokDel.videoEpoch, ['vid_del_1']), true);
+
+  // Corrupted JSON + interrupted recovery
+  s4.setItem(SIM_STORAGE_SCHEMA_KEY, JSON.stringify({ version: 1, status: 'in_progress', startedAt: 555 }));
+  s4.setItem(SIM_CACHE_DATA_KEY, '{corrupt json!!!');
+  s4.setItem(SIM_CACHE_INDEX_KEY, '{bad index');
+  s4.setItem(SIM_POD_PREFIX + 'vid_corrupt_pod', '{broken pod');
+  const rec4 = runSimStorageMigration(s4, []);
+  assert.equal(rec4.action, 'recover_interrupted');
+  assert.equal(rec4.corruptedDetected, true);
+  assert.equal(s4.getItem(SIM_POD_PREFIX + 'vid_corrupt_pod'), null, 'Corrupted podcast cleaned safely');
+  assert.equal(JSON.parse(s4.getItem(SIM_STORAGE_SCHEMA_KEY) || '{}').status, 'complete');
+
+  // Future schema version > 1 defers writes & deletes conservatively
+  s4.setItem(SIM_STORAGE_SCHEMA_KEY, JSON.stringify({ version: 2, status: 'complete' }));
+  s4.setItem('unknown_future_v2_key', 'keep_me');
+  const futMig = runSimStorageMigration(s4, []);
+  assert.equal(futMig.action, 'defer_future');
+  assert.equal(futMig.deferred, true);
+  const futSave = saveSimClosedSummary(s4, makeHist('vid_fut', 1, 'F'), []);
+  assert.equal(futSave.ok, false);
+  assert.equal(futSave.reason, 'future_schema_deferred');
+  assert.equal(s4.getItem('unknown_future_v2_key'), 'keep_me');
+
+  // Verify ai_made_index / chat_index / draft_index keys bounded clean
+  recordSimAiMadeVideo(s2, 'ai1', true);
+  assert.ok(JSON.parse(s2.getItem(SIM_AI_MADE_INDEX_KEY) || '{}').ai1 > 0);
+  assert.ok(SIM_CACHE_META_KEY && SIM_POD_INDEX_KEY && SIM_CHAT_INDEX_KEY && SIM_DRAFT_INDEX_KEY);
+});
+
+
 
 

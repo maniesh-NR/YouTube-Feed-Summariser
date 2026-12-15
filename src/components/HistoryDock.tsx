@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Clock, Search, X, ExternalLink, Maximize2, GripVertical, SlidersHorizontal, Play, Pause, Square } from 'lucide-react';
 import {
   shouldShowHistoryTab,
   safeWatchUrl,
+  computeTieredOverlayZIndex,
+  resolveOverlayAriaAttrs,
   type HistoryPageScope,
   type HistoryTabVisibility,
   type ResizeDirection,
@@ -109,21 +111,78 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
       )
     : closedSummaries;
 
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const openerElRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (historyOpen && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      openerElRef.current =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      const raf = requestAnimationFrame(() => {
+        try {
+          searchInputRef.current?.focus();
+        } catch {}
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    if (!historyOpen && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const opener = openerElRef.current;
+      openerElRef.current = null;
+      requestAnimationFrame(() => {
+        if (
+          document.querySelector(
+            '.yt-settings-dialog-scrim, [data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim'
+          )
+        ) {
+          return;
+        }
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && activeEl !== document.body && activeEl.closest('.yt-floating-window')) {
+          return;
+        }
+        if (opener && opener.isConnected && typeof opener.focus === 'function') {
+          try {
+            opener.focus();
+            return;
+          } catch {}
+        }
+        const fallback = document.querySelector(
+          '.yt-window-focused, .yt-floating-window, .yt-dock-history-tab, [data-ytais-launcher="true"]'
+        ) as HTMLElement | null;
+        if (fallback && fallback.isConnected && typeof fallback.focus === 'function') {
+          try {
+            fallback.focus();
+          } catch {}
+        }
+      });
+    }
+  }, [historyOpen]);
+
+  const tieredHistoryZ = computeTieredOverlayZIndex('history', Math.max(0, historyZIndex - 80), 'simulator');
+  const historyAria = resolveOverlayAriaAttrs('history', 'simulator');
+
   return (
     <>
       {historyOpen && (
         <div
+          tabIndex={-1}
           style={{
             left: `${historyBounds.left}px`,
             top: `${historyBounds.top}px`,
             width: `${historyBounds.width}px`,
             height: `${historyBounds.height}px`,
-            zIndex: historyZIndex,
+            zIndex: tieredHistoryZ,
             fontFamily: 'var(--yt-ui-font, var(--font-sans))',
             fontSize: 'var(--yt-ui-font-size, 14px)'
           }}
           onMouseDown={onFocusHistory}
-          role="dialog"
+          role={historyAria.role}
+          aria-modal={historyAria.ariaModal}
           aria-label="Previous Summaries"
           className="fixed bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/40 rounded-[24px] shadow-2xl flex flex-col overflow-hidden text-[var(--md-sys-color-on-surface)] yt-history-dialog-box yt-floating-window"
         >
@@ -196,6 +255,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
             <div className="relative flex items-center">
               <Search className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] absolute left-3.5 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
@@ -346,7 +406,8 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
       {!isFullscreen && (
       <div
         data-testid="sim-bottom-dock"
-        className="fixed bottom-0 left-2 right-2 sm:left-auto sm:right-6 z-40 flex items-end justify-start sm:justify-end gap-2 max-w-[calc(100vw-16px)] overflow-x-auto pointer-events-auto yt-dock"
+        style={{ zIndex: computeTieredOverlayZIndex('dock', 0, 'simulator') }}
+        className="fixed bottom-0 left-2 right-2 sm:left-auto sm:right-6 flex items-end justify-start sm:justify-end gap-2 max-w-[calc(100vw-16px)] overflow-x-auto pointer-events-auto yt-dock"
       >
         {shouldShowHistoryTab({
           visibility: historyTabVisibility,

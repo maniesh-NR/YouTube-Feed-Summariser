@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Sun,
@@ -48,6 +48,9 @@ import {
   hslToHex,
   colorWheelPointToHex,
   hexToColorWheelPoint,
+  computeTieredOverlayZIndex,
+  resolveFocusTrapStep,
+  resolveOverlayAriaAttrs,
   type AltTitleGenerationMode,
   type AppThemeMode,
   type ChannelTitleRule,
@@ -389,6 +392,93 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const transferCardRef = useRef<HTMLDivElement | null>(null);
+  const modalBoxRef = useRef<HTMLDivElement | null>(null);
+  const openerElRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      openerElRef.current =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      const raf = requestAnimationFrame(() => {
+        const box = modalBoxRef.current;
+        if (!box) return;
+        const firstFocusable = box.querySelector(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) as HTMLElement | null;
+        try {
+          (firstFocusable || box).focus();
+        } catch {}
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const opener = openerElRef.current;
+      openerElRef.current = null;
+      requestAnimationFrame(() => {
+        if (document.querySelector('[data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim')) {
+          return;
+        }
+        if (opener && opener.isConnected && typeof opener.focus === 'function') {
+          try {
+            opener.focus();
+            return;
+          } catch {}
+        }
+        const fallback = document.querySelector(
+          '.yt-window-focused, .yt-floating-window, .yt-history-dialog-box, [data-ytais-launcher="true"]'
+        ) as HTMLElement | null;
+        if (fallback && fallback.isConnected && typeof fallback.focus === 'function') {
+          try {
+            fallback.focus();
+          } catch {}
+        }
+      });
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onSettingsKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      if (document.querySelector('[data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim')) {
+        return;
+      }
+      const box = modalBoxRef.current;
+      if (!box) return;
+      const focusables = Array.from(
+        box.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.isConnected && (el.offsetParent !== null || el.getClientRects().length > 0));
+      if (focusables.length === 0) {
+        e.preventDefault();
+        box.focus();
+        return;
+      }
+      const activeIdx = focusables.indexOf(document.activeElement as HTMLElement);
+      const step = resolveFocusTrapStep({
+        totalFocusable: focusables.length,
+        activeIndex: activeIdx,
+        shiftKey: e.shiftKey
+      });
+      if (step.shouldTrap) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (step.targetIndex >= 0) {
+          focusables[step.targetIndex]?.focus();
+        } else {
+          box.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onSettingsKeyDown, true);
+    return () => document.removeEventListener('keydown', onSettingsKeyDown, true);
+  }, [open]);
 
   const rankedBrowserVoices = React.useMemo(
     () => rankBrowserSpeechVoices(browserVoices),
@@ -492,16 +582,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const allSummaryModels = Array.from(new Set([...BUILTIN_SUMMARY_MODELS, ...customModels, defaultSummaryModel]));
   const isVideoPage = currentSimPage.startsWith('/watch') || currentSimPage.startsWith('/shorts') || currentSimPage.startsWith('/live');
 
+  const tieredSettingsZ = computeTieredOverlayZIndex('settings_modal', Math.max(0, zIndex - 100), 'simulator');
+  const settingsAria = resolveOverlayAriaAttrs('settings_modal', 'simulator');
+
   return (
     <div
       className="fixed inset-0 bg-black/45 backdrop-blur-[1px] yt-key-dialog-scrim yt-settings-dialog-scrim"
-      style={{ zIndex: Math.max(100, zIndex) }}
+      style={{ zIndex: tieredSettingsZ }}
       onClick={onClose}
-      role="dialog"
-      aria-modal="true"
+      role={settingsAria.role}
+      aria-modal={settingsAria.ariaModal}
       aria-label="Settings & Control Center"
     >
       <div
+        ref={modalBoxRef}
+        tabIndex={-1}
         onMouseDown={onFocus}
         onClick={(e) => e.stopPropagation()}
         style={{
@@ -509,7 +604,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           top: `${bounds.top}px`,
           width: `${bounds.width}px`,
           height: `${bounds.height}px`,
-          zIndex,
+          zIndex: tieredSettingsZ,
           fontFamily: 'var(--yt-ui-font, var(--font-sans))',
           fontSize: 'var(--yt-ui-font-size, 14px)'
         }}

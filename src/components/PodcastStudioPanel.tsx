@@ -247,7 +247,17 @@ export const PodcastStudioPanel: React.FC<PodcastStudioPanelProps> = ({
         </div>
       </div>
 
-      {!episode ? (
+      {isGenerating ? (
+        <div className="bg-[var(--md-sys-color-surface-container-low)] border border-dashed border-[var(--md-sys-color-outline-variant)] rounded-2xl p-6 text-center space-y-2 yt-loading-view">
+          <RefreshCw className="w-5 h-5 text-[var(--md-sys-color-primary)] animate-spin mx-auto" />
+          <div className="text-xs font-semibold text-[var(--md-sys-color-on-surface)] yt-loading-text">
+            Composing {hostCount}-host podcast script&hellip;
+          </div>
+          <p className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] max-w-md mx-auto">
+            Preparing speaker turns and audio voices for &ldquo;{videoTitle}&rdquo;.
+          </p>
+        </div>
+      ) : !episode ? (
         <div className="bg-[var(--md-sys-color-surface-container-low)] border border-dashed border-[var(--md-sys-color-outline-variant)] rounded-2xl p-6 text-center space-y-2 yt-podcast-empty">
           <div className="text-xs font-semibold text-[var(--md-sys-color-on-surface)]">
             Ready to turn &ldquo;{videoTitle}&rdquo; into a {hostCount}-host interactive podcast

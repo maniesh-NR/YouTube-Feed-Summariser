@@ -7,15 +7,15 @@
   "workflowMode": "adversarial-consensus-gated",
   "backupMode": "prompt-end-only",
   "lastBackup": {
-    "id": "snap-20261211-100128-prompt-end-4b-r2",
-    "createdAt": "2026-12-11T10:01:29.915Z",
+    "id": "snap-20261214-201004-prompt-end-4c-3",
+    "createdAt": "2026-12-14T20:10:06.400Z",
     "trigger": "prompt-end",
-    "stageId": "execution-4b-r2",
-    "archivePath": "sandbox-storage/backups/snap-20261211-100128-prompt-end-4b-r2.tar.gz",
-    "archiveSha256": "de128e1439e9f180099b6aa0d6319edb275dc49af9251a8fe1e387ac8a7dec19",
-    "workspaceDigest": "f7d8d501f6d6938ce5667e9254cf044be11bc58fcf2cd12d0f85f31788907644",
-    "fileCount": 207,
-    "bytes": 14479353
+    "stageId": "execution-4c-3",
+    "archivePath": "sandbox-storage/backups/snap-20261214-201004-prompt-end-4c-3.tar.gz",
+    "archiveSha256": "a2838913c726deea1d935f598ad7decb3a394f2a275b88d5a1e2ee945e1e225c",
+    "workspaceDigest": "7702b0095e731f53914b65504e8c3a07bdf072e99d6ce04c888836bf2aa72d1d",
+    "fileCount": 248,
+    "bytes": 15621381
   },
   "lastVerification": {
     "unitTests": "passed (83/83)",
@@ -27,21 +27,19 @@
     "fullyVerified": true,
     "syntaxCheck": "passed"
   },
-  "updatedAt": "2026-12-11T10:01:29.915Z",
+  "updatedAt": "2026-12-14T20:10:06.400Z",
   "latestExecution": {
-    "executionId": "execution-4b-r2-local-baseline-and-security-remediation",
-    "baselineCommit": "snap-20261210-105451-prompt-end-4b-blocked-preflight",
+    "executionId": "execution-4c-3-storage-integrity-and-retention",
+    "baselineCommit": "snap-20261213-105502-prompt-end-4c-2",
     "scope": [
-      "H-01",
-      "H-02",
-      "M-01",
-      "WC-OBS-01"
+      "M-03",
+      "M-04"
     ],
-    "evaluatedAt": "2026-12-11T10:01:21.369Z",
+    "evaluatedAt": "2026-12-14T20:09:58.657Z",
     "consensusReached": true,
     "verification": {
-      "unitTests": "passed (143/143)",
-      "e2eTests": "passed (1213/1213 across 5/5 suites)",
+      "unitTests": "passed (156/156)",
+      "e2eTests": "passed (1246/1246 across 5/5 suites)",
       "build": "passed",
       "lint": "passed",
       "syntaxCheck": "passed",
@@ -238,6 +236,65 @@
       "verification": {
         "unitTests": "passed (143/143)",
         "e2eTests": "passed (1213/1213 across 5/5 suites)",
+        "build": "passed",
+        "lint": "passed",
+        "syntaxCheck": "passed",
+        "harnessGate": "passed",
+        "verificationMode": "full",
+        "fullyVerified": true
+      }
+    },
+    "execution-4c-1-async-workflow-lifecycle": {
+      "executionId": "execution-4c-1-async-workflow-lifecycle",
+      "baselineCommit": "snap-20261211-100128-prompt-end-4b-r2",
+      "scope": [
+        "H-04"
+      ],
+      "evaluatedAt": "2026-12-13T04:25:02.162Z",
+      "consensusReached": true,
+      "verification": {
+        "unitTests": "passed (148/148)",
+        "e2eTests": "passed (1223/1223 across 5/5 suites)",
+        "build": "passed",
+        "lint": "passed",
+        "syntaxCheck": "passed",
+        "harnessGate": "passed",
+        "verificationMode": "full",
+        "fullyVerified": true
+      }
+    },
+    "execution-4c-2-rendering-and-dialog-lifecycle": {
+      "executionId": "execution-4c-2-rendering-and-dialog-lifecycle",
+      "baselineCommit": "snap-20261213-042545-prompt-end-4c-1",
+      "scope": [
+        "H-03",
+        "M-02"
+      ],
+      "evaluatedAt": "2026-12-13T10:54:42.302Z",
+      "consensusReached": true,
+      "verification": {
+        "unitTests": "passed (152/152)",
+        "e2eTests": "passed (1237/1237 across 5/5 suites)",
+        "build": "passed",
+        "lint": "passed",
+        "syntaxCheck": "passed",
+        "harnessGate": "passed",
+        "verificationMode": "full",
+        "fullyVerified": true
+      }
+    },
+    "execution-4c-3-storage-integrity-and-retention": {
+      "executionId": "execution-4c-3-storage-integrity-and-retention",
+      "baselineCommit": "snap-20261213-105502-prompt-end-4c-2",
+      "scope": [
+        "M-03",
+        "M-04"
+      ],
+      "evaluatedAt": "2026-12-14T20:09:58.657Z",
+      "consensusReached": true,
+      "verification": {
+        "unitTests": "passed (156/156)",
+        "e2eTests": "passed (1246/1246 across 5/5 suites)",
         "build": "passed",
         "lint": "passed",
         "syntaxCheck": "passed",

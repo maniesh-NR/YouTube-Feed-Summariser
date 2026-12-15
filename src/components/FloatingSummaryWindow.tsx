@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   Sparkles,
   CheckCircle2,
@@ -68,6 +69,9 @@ import {
   TRANSLATE_TARGET_LANGUAGES,
   IMAGE_MODEL_DISPLAY_NAMES,
   DECISION_COORDINATOR_MODEL,
+  computeTieredOverlayZIndex,
+  resolveFocusTrapStep,
+  resolveOverlayAriaAttrs,
   type AdaptiveWindowFlags,
   type CustomVoiceProfile,
   type EffectiveTheme,
@@ -257,6 +261,7 @@ interface FloatingSummaryWindowProps {
   onChangeTranslateTargetLang?: (lang: string) => void;
   translationEntry?: TranslationCacheEntry | null;
   isTranslating?: boolean;
+  translatingTargetLang?: string;
   onTranslateActive?: () => void;
   onToggleTranslationView?: () => void;
   translatedTranscriptEnabled?: boolean;
@@ -500,6 +505,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   onChangeTranslateTargetLang,
   translationEntry = null,
   isTranslating = false,
+  translatingTargetLang = '',
   onTranslateActive,
   onToggleTranslationView,
   translatedTranscriptEnabled = false,
@@ -548,18 +554,94 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   const [editingQuestionDraft, setEditingQuestionDraft] = React.useState('');
   const [lightboxImage, setLightboxImage] = React.useState<{ src: string; caption: string } | null>(null);
   const [failedPreviewUrls, setFailedPreviewUrls] = React.useState<Record<string, boolean>>({});
+  const lightboxTriggerRef = React.useRef<HTMLElement | null>(null);
+  const lightboxBoxRef = React.useRef<HTMLDivElement | null>(null);
+
+  const openLightbox = React.useCallback((payload: { src: string; caption: string }) => {
+    lightboxTriggerRef.current =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setLightboxImage(payload);
+  }, []);
+
+  const closeLightbox = React.useCallback((restoreFocus = true) => {
+    setLightboxImage(null);
+    if (!restoreFocus) return;
+    const triggerEl = lightboxTriggerRef.current;
+    lightboxTriggerRef.current = null;
+    requestAnimationFrame(() => {
+      if (triggerEl && triggerEl.isConnected && typeof triggerEl.focus === 'function') {
+        try {
+          triggerEl.focus();
+          return;
+        } catch {}
+      }
+      const fallback = document.querySelector(
+        '.yt-window-focused, .yt-floating-window, [data-ytais-launcher="true"]'
+      ) as HTMLElement | null;
+      if (fallback && fallback.isConnected && typeof fallback.focus === 'function') {
+        try {
+          fallback.focus();
+        } catch {}
+      }
+    });
+  }, []);
 
   React.useEffect(() => {
     if (!lightboxImage) return;
+    const raf = requestAnimationFrame(() => {
+      const box = lightboxBoxRef.current;
+      if (!box) return;
+      const closeBtn = box.querySelector('button[aria-label="Close image preview"]') as HTMLElement | null;
+      try {
+        (closeBtn || box).focus();
+      } catch {}
+    });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
-        setLightboxImage(null);
+        e.stopImmediatePropagation();
+        closeLightbox(true);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const box = lightboxBoxRef.current;
+        if (!box) return;
+        const focusables = Array.from(
+          box.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.isConnected && (el.offsetParent !== null || el.getClientRects().length > 0));
+        if (focusables.length === 0) {
+          e.preventDefault();
+          box.focus();
+          return;
+        }
+        const activeIdx = focusables.indexOf(document.activeElement as HTMLElement);
+        const step = resolveFocusTrapStep({
+          totalFocusable: focusables.length,
+          activeIndex: activeIdx,
+          shiftKey: e.shiftKey
+        });
+        if (step.shouldTrap) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (step.targetIndex >= 0) {
+            focusables[step.targetIndex]?.focus();
+          } else {
+            box.focus();
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [lightboxImage]);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [lightboxImage, closeLightbox]);
 
   const resolvedAiTitle = video.aiTitle
     ? applyAiMadePrefix(video.aiTitle, Boolean(video.isAiGenerated))
@@ -621,6 +703,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   return (
     <div
       ref={setContainerRef}
+      tabIndex={-1}
       style={{
         left: `${bounds.left}px`,
         top: `${bounds.top}px`,
@@ -1481,15 +1564,19 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                     <button
                       type="button"
                       data-testid="translate-action-btn"
-                      disabled={isTranslating}
+                      disabled={Boolean(
+                        isTranslating && (!translatingTargetLang || translatingTargetLang === translateTargetLang)
+                      )}
                       onClick={onTranslateActive}
                       className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer yt-translate-btn"
                     >
-                      {isTranslating ? (
+                      {isTranslating && (!translatingTargetLang || translatingTargetLang === translateTargetLang) ? (
                         <>
                           <RefreshCw className="w-3 h-3 animate-spin" />
                           <span>Translating&hellip;</span>
                         </>
+                      ) : isTranslating ? (
+                        <span>Translate &rarr; {translateTargetLang}</span>
                       ) : (
                         <span>Translate {winState.mode === 'transcript' ? 'Transcript' : 'Summary'}</span>
                       )}
@@ -2038,7 +2125,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                               }
                             }}
                             placeholder="Search transcript (press Enter for next)..."
-                            className="w-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full pl-8 pr-7 py-1 text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
+                            className="w-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full pl-8 pr-7 py-1 text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-transcript-search-input"
                           />
                           {query && (
                             <button
@@ -2302,7 +2389,17 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                                   }
                                 } else if (e.key === 'Escape') {
                                   e.preventDefault();
+                                  e.stopPropagation();
+                                  const turnContainer = (e.currentTarget as HTMLElement).closest('.yt-turn-block');
                                   setEditingTurnIdx(null);
+                                  requestAnimationFrame(() => {
+                                    const editBtn = turnContainer?.querySelector('.yt-turn-edit-btn') as HTMLElement | null;
+                                    if (editBtn && editBtn.isConnected) {
+                                      try {
+                                        editBtn.focus();
+                                      } catch {}
+                                    }
+                                  });
                                 }
                               }}
                               className="w-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-3 py-1.5 text-xs text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-turn-edit-input"
@@ -2310,7 +2407,18 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                             <div className="flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => setEditingTurnIdx(null)}
+                                onClick={(e) => {
+                                  const turnContainer = (e.currentTarget as HTMLElement).closest('.yt-turn-block');
+                                  setEditingTurnIdx(null);
+                                  requestAnimationFrame(() => {
+                                    const editBtn = turnContainer?.querySelector('.yt-turn-edit-btn') as HTMLElement | null;
+                                    if (editBtn && editBtn.isConnected) {
+                                      try {
+                                        editBtn.focus();
+                                      } catch {}
+                                    }
+                                  });
+                                }}
                                 className="px-2.5 py-1 rounded-full border border-[var(--md-sys-color-outline-variant)] text-[11px] text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container)] cursor-pointer yt-turn-edit-cancel-btn"
                               >
                                 Cancel
@@ -2426,7 +2534,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      setLightboxImage({
+                                      openLightbox({
                                         src: imgPreview.src!,
                                         caption: `${IMAGE_MODEL_DISPLAY_NAMES['gemini-3.1-flash-lite-image']} · Structural Diagram`
                                       })
@@ -2839,42 +2947,51 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
           )}
         </>
       )}
-      {lightboxImage && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Image preview: ${lightboxImage.caption}`}
-          onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 yt-image-lightbox-scrim"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl overflow-hidden shadow-2xl yt-image-lightbox-box"
-          >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)]">
-              <span className="text-xs font-semibold text-[var(--md-sys-color-on-surface)] truncate">
-                {lightboxImage.caption}
-              </span>
-              <button
-                type="button"
-                onClick={() => setLightboxImage(null)}
-                aria-label="Close image preview"
-                className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] cursor-pointer"
+      {lightboxImage &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const lightboxAria = resolveOverlayAriaAttrs('lightbox', 'simulator');
+          return createPortal(
+            <div
+              role={lightboxAria.role}
+              aria-modal={lightboxAria.ariaModal}
+              aria-label={`Image preview: ${lightboxImage.caption}`}
+              onClick={() => closeLightbox(true)}
+              style={{ zIndex: computeTieredOverlayZIndex('lightbox', 0, 'simulator') }}
+              className="fixed inset-0 bg-black/75 flex items-center justify-center p-4 yt-image-lightbox-scrim"
+            >
+              <div
+                ref={lightboxBoxRef}
+                tabIndex={-1}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl overflow-hidden shadow-2xl yt-image-lightbox-box"
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 flex items-center justify-center bg-black/30 max-h-[70vh] overflow-auto">
-              <img
-                src={lightboxImage.src}
-                alt={lightboxImage.caption}
-                referrerPolicy="no-referrer"
-                className="max-w-full max-h-[60vh] rounded-lg"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+                <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)]">
+                  <span className="text-xs font-semibold text-[var(--md-sys-color-on-surface)] truncate">
+                    {lightboxImage.caption}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => closeLightbox(true)}
+                    aria-label="Close image preview"
+                    className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="p-4 flex items-center justify-center bg-black/30 max-h-[70vh] overflow-auto">
+                  <img
+                    src={lightboxImage.src}
+                    alt={lightboxImage.caption}
+                    referrerPolicy="no-referrer"
+                    className="max-w-full max-h-[60vh] rounded-lg"
+                  />
+                </div>
+              </div>
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 };

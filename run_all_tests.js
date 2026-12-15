@@ -9,13 +9,13 @@ export const DEFAULT_E2E_SUITES = [
   {
     id: 'suite-1-menu-and-ui',
     name: 'Menu Integration & UI Mechanics',
-    expectedTotal: 792,
+    expectedTotal: 808,
     run: runMenuAndUiTests
   },
   {
     id: 'suite-2-cache-and-tabs',
     name: 'Caching & Cross-Tab Synchronization',
-    expectedTotal: 17,
+    expectedTotal: 19,
     run: runCacheAndTabsTests
   },
   {
@@ -33,7 +33,7 @@ export const DEFAULT_E2E_SUITES = [
   {
     id: 'suite-5-simulator-ui',
     name: 'React Simulator Parity, Accessibility & Mobile Stress',
-    expectedTotal: 323,
+    expectedTotal: 338,
     run: runSimulatorUiTests
   }
 ];

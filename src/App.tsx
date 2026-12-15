@@ -113,6 +113,14 @@ import {
   computeTtsSentenceOffsets,
   findSentenceIndexForCharOffset,
   safeWatchUrl,
+  createPodcastEpisodeId,
+  isAsyncContextMatch,
+  canPodcastInteractionPlayOnCompletion,
+  DIALOG_Z_INDEX_TIERS,
+  computeTieredOverlayZIndex,
+  resolveEscapeDismissTarget,
+  resolveFocusTrapStep,
+  hasPodcastUserInteractions,
   type TranscriptCue,
   type HistoryTabVisibility,
   type HistoryPageScope,
@@ -154,12 +162,47 @@ import { SettingsDocsTabs } from './components/SettingsDocsTabs';
 import { SettingsModal, type SummaryDefaultOpts, type StoredApiKeyEntry } from './components/SettingsModal';
 import { QuickMenuWindow } from './components/QuickMenuWindow';
 import { copyTextWithFallback } from './utils/clipboard';
+import {
+  SIM_CACHE_DATA_KEY,
+  SIM_CACHE_INDEX_KEY,
+  SIM_POD_INDEX_KEY,
+  SIM_POD_PREFIX,
+  SIM_STORAGE_SCHEMA_KEY,
+  captureSimCacheAsyncToken,
+  clearSimHistoryCache,
+  deleteSimCachedVideo,
+  getBrowserLocalStorage,
+  isSimCacheWriteSuppressed,
+  loadAllSimPodcasts,
+  loadSimClosedSummaries,
+  loadSimPodcastEpisode,
+  recordSimAiMadeVideo,
+  runSimStorageMigration,
+  saveSimChatTurns,
+  saveSimClosedSummary,
+  saveSimDraft,
+  saveSimPodcastEpisode
+} from './utils/simulator-storage';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'simulator' | 'code' | 'tests' | 'docs'>('simulator');
   const [openWindows, setOpenWindows] = useState<{
     [id: string]: { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' };
   }>({});
+  const openWindowsRef = useRef(openWindows);
+  openWindowsRef.current = openWindows;
+  const isMountedRef = useRef(true);
+  const factCheckSeqRef = useRef<Record<string, number>>({});
+  const factCheckTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const translateSeqRef = useRef<Record<string, number>>({});
+  const translateTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const followUpSeqRef = useRef<Record<string, number>>({});
+  const followUpTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const podcastGenSeqRef = useRef<Record<string, number>>({});
+  const podcastGenTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const podcastInteractSeqRef = useRef<Record<string, number>>({});
+  const podcastInteractTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const miscTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const [windowBounds, setWindowBounds] = useState<Record<string, WindowBounds>>({});
   const [windowZIndices, setWindowZIndices] = useState<Record<string, number>>({});
   const [focusedVideoId, setFocusedVideoId] = useState<string | null>(null);
@@ -249,7 +292,11 @@ export default function App() {
       cardNodes.forEach((cardEl) => {
         const vid = cardEl.getAttribute('data-card-video-id');
         if (!vid) return;
-        nextMap[vid] = hasAiMadeBadgeInRoot(cardEl);
+        const hasAi = hasAiMadeBadgeInRoot(cardEl);
+        nextMap[vid] = hasAi;
+        if (hasAi) {
+          recordSimAiMadeVideo(getBrowserLocalStorage(), vid, true);
+        }
       });
       setAiBadgeDetectedMap((prev) => {
         const prevKeys = Object.keys(prev);
@@ -548,11 +595,24 @@ export default function App() {
       200
     );
   });
-  const [historyZIndex, setHistoryZIndex] = useState(65);
-  const [quickMenuZIndex, setQuickMenuZIndex] = useState(70);
-  const [settingsZIndex, setSettingsZIndex] = useState(85);
+  const [historyZIndex, setHistoryZIndex] = useState(() => computeTieredOverlayZIndex('history', 0, 'simulator'));
+  const [quickMenuZIndex, setQuickMenuZIndex] = useState(() => computeTieredOverlayZIndex('quick_menu', 0, 'simulator'));
+  const [settingsZIndex, setSettingsZIndex] = useState(() => computeTieredOverlayZIndex('settings_modal', 0, 'simulator'));
 
-  const topZCounterRef = useRef(88);
+  const windowZOffsetRef = useRef(0);
+  const overlayZOffsetRef = useRef(0);
+  const bumpQuickMenuZIndex = () => {
+    overlayZOffsetRef.current = (overlayZOffsetRef.current + 1) % 10;
+    setQuickMenuZIndex(computeTieredOverlayZIndex('quick_menu', overlayZOffsetRef.current, 'simulator'));
+  };
+  const bumpHistoryZIndex = () => {
+    overlayZOffsetRef.current = (overlayZOffsetRef.current + 1) % 20;
+    setHistoryZIndex(computeTieredOverlayZIndex('history', overlayZOffsetRef.current, 'simulator'));
+  };
+  const bumpSettingsZIndex = () => {
+    overlayZOffsetRef.current = (overlayZOffsetRef.current + 1) % 20;
+    setSettingsZIndex(computeTieredOverlayZIndex('settings_modal', overlayZOffsetRef.current, 'simulator'));
+  };
   const windowContainerRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const dragResizeRef = useRef<{
     targetKind: 'video' | 'history' | 'quickMenu' | 'settings';
@@ -697,9 +757,103 @@ export default function App() {
 
   const FACT_CHECK_LADDER = [...FREE_FACT_CHECK_MODELS];
 
+  const clearTimerMapKey = (mapObj: Record<string, ReturnType<typeof setTimeout>>, key: string) => {
+    if (mapObj[key]) {
+      clearTimeout(mapObj[key]);
+      delete mapObj[key];
+    }
+  };
+
+  const scheduleTrackedMiscTimer = (fn: () => void, ms: number) => {
+    const timer = setTimeout(() => {
+      miscTimersRef.current.delete(timer);
+      if (isMountedRef.current) fn();
+    }, ms);
+    miscTimersRef.current.add(timer);
+    return timer;
+  };
+
+  const cancelWindowFactCheck = (videoId: string) => {
+    factCheckSeqRef.current[videoId] = (factCheckSeqRef.current[videoId] || 0) + 1;
+    clearTimerMapKey(factCheckTimersRef.current, videoId);
+    setFactCheckingMap((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
+  };
+
+  const cancelWindowTranslations = (videoId: string, clearResults = false) => {
+    for (const m of ['summary', 'transcript'] as const) {
+      const key = `${videoId}::${m}`;
+      translateSeqRef.current[key] = (translateSeqRef.current[key] || 0) + 1;
+      clearTimerMapKey(translateTimersRef.current, key);
+    }
+    setTranslatingMap((prev) => {
+      const kSum = `${videoId}::summary`;
+      const kTx = `${videoId}::transcript`;
+      if (!prev[kSum] && !prev[kTx]) return prev;
+      return { ...prev, [kSum]: false, [kTx]: false };
+    });
+    setTranslatingLangMap((prev) => {
+      const kSum = `${videoId}::summary`;
+      const kTx = `${videoId}::transcript`;
+      if (!prev[kSum] && !prev[kTx]) return prev;
+      const next = { ...prev };
+      delete next[kSum];
+      delete next[kTx];
+      return next;
+    });
+    if (clearResults) {
+      setTranslationsMap((prev) => {
+        const kSum = `${videoId}::summary`;
+        const kTx = `${videoId}::transcript`;
+        if (!prev[kSum] && !prev[kTx]) return prev;
+        const next = { ...prev };
+        delete next[kSum];
+        delete next[kTx];
+        return next;
+      });
+    }
+  };
+
+  const cancelWindowPodcastGeneration = (videoId: string) => {
+    podcastGenSeqRef.current[videoId] = (podcastGenSeqRef.current[videoId] || 0) + 1;
+    clearTimerMapKey(podcastGenTimersRef.current, videoId);
+    setPodcastGenerating((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
+  };
+
+  const cancelWindowPodcastInteraction = (videoId: string) => {
+    podcastInteractSeqRef.current[videoId] = (podcastInteractSeqRef.current[videoId] || 0) + 1;
+    clearTimerMapKey(podcastInteractTimersRef.current, videoId);
+    setPodcastInteracting((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
+  };
+
+  const cancelWindowFollowUpRequests = (videoId: string) => {
+    followUpSeqRef.current[videoId] = (followUpSeqRef.current[videoId] || 0) + 1;
+    clearTimerMapKey(followUpTimersRef.current, videoId);
+    clearTimerMapKey(followUpTimersRef.current, `${videoId}::regen`);
+    followUpInFlightRef.current[videoId] = false;
+    setIsAnsweringFollowUp((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
+    setRegeneratingTurnIdx((prev) => (prev[videoId] !== null && prev[videoId] !== undefined ? { ...prev, [videoId]: null } : prev));
+  };
+
+  const cancelAllWindowAsyncWorkflows = (videoId: string, clearTranslationResults = true) => {
+    cancelWindowFactCheck(videoId);
+    cancelWindowTranslations(videoId, clearTranslationResults);
+    cancelWindowPodcastGeneration(videoId);
+    cancelWindowPodcastInteraction(videoId);
+    cancelWindowFollowUpRequests(videoId);
+  };
+
   const handleRerunFactCheck = (videoId: string) => {
+    if (!openWindowsRef.current[videoId]) return;
     const video = effectiveVideos.find((v) => v.id === videoId);
+    const activeWinMode = openWindowsRef.current[videoId]?.mode || 'summary';
+    const activeWinSource = openWindowsRef.current[videoId]?.source || 'video';
+    const expectedPersona = windowPersonas[videoId] || summaryPersona;
+
+    clearTimerMapKey(factCheckTimersRef.current, videoId);
+    const opSeq = (factCheckSeqRef.current[videoId] = (factCheckSeqRef.current[videoId] || 0) + 1);
+    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), videoId);
     setFactCheckingMap((prev) => ({ ...prev, [videoId]: true }));
+
     const preferredModel = summaryDefaults.factModel || windowModels[videoId] || defaultSummaryModel || 'gemini-3.8-flash';
     const candidates = buildFactCheckModelCandidates({
       factModel: summaryDefaults.factModel,
@@ -715,7 +869,36 @@ export default function App() {
       : requestedModel;
     const fallbackFrom = simulateUnavailable && effectiveModel !== requestedModel ? requestedModel : undefined;
 
-    setTimeout(() => {
+    factCheckTimersRef.current[videoId] = setTimeout(() => {
+      delete factCheckTimersRef.current[videoId];
+      const liveWin = openWindowsRef.current[videoId];
+      if (
+        !isMountedRef.current ||
+        isSimCacheWriteSuppressed(
+          getBrowserLocalStorage(),
+          videoId,
+          cacheAsyncToken.cacheEpoch,
+          cacheAsyncToken.videoEpoch,
+          Object.keys(openWindowsRef.current)
+        ) ||
+        !isAsyncContextMatch(
+          {
+            opSeq,
+            videoId,
+            mode: activeWinMode,
+            source: activeWinSource
+          },
+          {
+            closed: !liveWin,
+            opSeq: factCheckSeqRef.current[videoId],
+            videoId,
+            mode: liveWin?.mode,
+            source: liveWin?.source
+          }
+        )
+      ) {
+        return;
+      }
       const baseFact = video?.factCheck || {
         model: effectiveModel,
         summary: 'Verified primary claims against authoritative documentation and technical specifications.',
@@ -724,7 +907,7 @@ export default function App() {
             timestamp: '[00:15]',
             claim: 'Primary technical assertion matches published reference data.',
             verdict: 'supported' as const,
-            evidence: 'Cross-checked via Google Search grounding sources.'
+            evidence: `Cross-checked via Google Search grounding sources (${expectedPersona}).`
           }
         ],
         sources: [
@@ -1526,9 +1709,27 @@ export default function App() {
   }, [openWindowIdsKey]);
 
   const focusWindow = (id: string) => {
-    topZCounterRef.current += 1;
-    const nextZ = topZCounterRef.current;
-    setWindowZIndices((prev) => ({ ...prev, [id]: nextZ }));
+    const winBounds = DIALOG_Z_INDEX_TIERS.simulator.floating_window;
+    const maxOffset = winBounds.max - winBounds.base;
+    setWindowZIndices((prev) => {
+      if (windowZOffsetRef.current < maxOffset) {
+        windowZOffsetRef.current += 1;
+        return {
+          ...prev,
+          [id]: computeTieredOverlayZIndex('floating_window', windowZOffsetRef.current, 'simulator')
+        };
+      }
+      const openKeys = Object.keys(prev).filter((k) => k !== id && openWindowsRef.current[k]);
+      openKeys.sort((a, b) => (prev[a] || 0) - (prev[b] || 0));
+      const renormalized: Record<string, number> = {};
+      openKeys.forEach((k, idx) => {
+        renormalized[k] = computeTieredOverlayZIndex('floating_window', idx, 'simulator');
+      });
+      const nextOffset = Math.min(maxOffset, openKeys.length);
+      windowZOffsetRef.current = nextOffset;
+      renormalized[id] = computeTieredOverlayZIndex('floating_window', nextOffset, 'simulator');
+      return renormalized;
+    });
     setFocusedVideoId(id);
     setFocusAnimatingVideoId(id);
     if (focusAnimTimerRef.current !== null) {
@@ -1605,6 +1806,12 @@ export default function App() {
         const parsedChat = JSON.parse(savedChat);
         if (Array.isArray(parsedChat)) {
           setConversationTurns((prev) => ({ ...prev, [video.id]: parsedChat }));
+        }
+      }
+      if (!podcastEpisodesRef.current[video.id]) {
+        const savedPod = loadSimPodcastEpisode(getBrowserLocalStorage(), video.id);
+        if (savedPod.episode) {
+          setPodcastEpisodes((prev) => ({ ...prev, [video.id]: savedPod.episode }));
         }
       }
     } catch {}
@@ -1841,7 +2048,7 @@ export default function App() {
     if (res.ok) {
       setCopiedVideoId(videoId);
       announceLive('Copied video URL to clipboard');
-      setTimeout(() => setCopiedVideoId((curr) => (curr === videoId ? null : curr)), 2000);
+      scheduleTrackedMiscTimer(() => setCopiedVideoId((curr) => (curr === videoId ? null : curr)), 2000);
     } else {
       announceLive('Clipboard write permission denied by browser');
     }
@@ -1880,8 +2087,6 @@ export default function App() {
   const ttsDelayTimerRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const ttsStateRef = useRef(ttsState);
   ttsStateRef.current = ttsState;
-  const openWindowsRef = useRef(openWindows);
-  openWindowsRef.current = openWindows;
   const ttsProgressStateRef = useRef<
     Record<
       string,
@@ -1959,13 +2164,13 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   useEffect(() => {
     if (historyOpen) {
-      topZCounterRef.current += 1;
-      setHistoryZIndex(topZCounterRef.current);
+      bumpHistoryZIndex();
     }
   }, [historyOpen]);
   const [historySearch, setHistorySearch] = useState('');
-  const [closedSummaries, setClosedSummaries] = useState<HistoryItem[]>([
-    {
+  const storageBootResultRef = useRef<ReturnType<typeof runSimStorageMigration> | null>(null);
+  if (storageBootResultRef.current === null) {
+    const defaultSeedItem: HistoryItem = {
       id: 'D_fusion_breakthrough',
       title: 'Solid-State Sodium Batteries: Replacing Lithium at Scale',
       channel: 'Energy Frontiers',
@@ -1977,8 +2182,30 @@ export default function App() {
       summary: MOCK_VIDEOS[4].summary,
       transcript: MOCK_VIDEOS[4].transcript,
       timestamp: Date.now() - 3600000 * 4
+    };
+    storageBootResultRef.current = runSimStorageMigration(getBrowserLocalStorage(), [], defaultSeedItem);
+  }
+  const [closedSummaries, setClosedSummaries] = useState<HistoryItem[]>(() => {
+    const storage = getBrowserLocalStorage();
+    if (!storage) {
+      return [
+        {
+          id: 'D_fusion_breakthrough',
+          title: 'Solid-State Sodium Batteries: Replacing Lithium at Scale',
+          channel: 'Energy Frontiers',
+          views: '890K views • 1 week ago',
+          duration: '14:05',
+          mode: 'summary',
+          model: 'gemini-3.8-flash',
+          persona: 'executive',
+          summary: MOCK_VIDEOS[4].summary,
+          transcript: MOCK_VIDEOS[4].transcript,
+          timestamp: Date.now() - 3600000 * 4
+        }
+      ];
     }
-  ]);
+    return loadSimClosedSummaries(storage, [], { reconcile: false }).items;
+  });
 
   const [readabilityMode, setReadabilityMode] = useState<{ [id: string]: boolean }>({});
   const [readabilityFont, setReadabilityFont] = useState<{ [id: string]: 'serif' | 'sans' }>({});
@@ -2017,9 +2244,16 @@ export default function App() {
   });
 
   const persistChatTurns = (videoId: string, nextTurns: ChatTurn[]) => {
-    try {
-      localStorage.setItem('yt_summariser_chat_' + videoId, JSON.stringify(nextTurns));
-    } catch {}
+    const res = saveSimChatTurns(
+      getBrowserLocalStorage(),
+      videoId,
+      nextTurns,
+      Object.keys(openWindowsRef.current)
+    );
+    if (!res.ok && res.reason === 'quota_exceeded') {
+      showTtsToast('Browser storage full — chat kept in open window only.', videoId);
+      announceLive('Browser storage full while saving follow-up chat');
+    }
   };
 
   const [composerText, setComposerText] = useState<{ [id: string]: string }>({});
@@ -2036,6 +2270,7 @@ export default function App() {
   const [windowTranslateTargetLang, setWindowTranslateTargetLang] = useState<Record<string, string>>({});
   const [translationsMap, setTranslationsMap] = useState<Record<string, TranslationCacheEntry>>({});
   const [translatingMap, setTranslatingMap] = useState<Record<string, boolean>>({});
+  const [translatingLangMap, setTranslatingLangMap] = useState<Record<string, string>>({});
   const [composerGSearch, setComposerGSearch] = useState<{ [id: string]: boolean }>({});
   const [composerGMaps, setComposerGMaps] = useState<{ [id: string]: boolean }>({});
   const [isRecordingVoice, setIsRecordingVoice] = useState<{ [id: string]: boolean }>({});
@@ -2046,7 +2281,10 @@ export default function App() {
   // FEAT-07 Multi-Host Podcast State
   const [podcastHostCount, setPodcastHostCount] = useState<Record<string, number>>({});
   const [podcastHostsMap, setPodcastHostsMap] = useState<Record<string, PodcastHost[]>>({});
-  const [podcastEpisodes, setPodcastEpisodes] = useState<Record<string, PodcastEpisode | null>>({});
+  const [podcastEpisodes, setPodcastEpisodes] = useState<Record<string, PodcastEpisode | null>>(() => {
+    const loaded = loadAllSimPodcasts(getBrowserLocalStorage());
+    return loaded.episodes;
+  });
   const [podcastGenerating, setPodcastGenerating] = useState<Record<string, boolean>>({});
   const [podcastInteracting, setPodcastInteracting] = useState<Record<string, boolean>>({});
   const [podcastListeningVoice, setPodcastListeningVoice] = useState<Record<string, boolean>>({});
@@ -2057,7 +2295,6 @@ export default function App() {
   const [podcastRate, setPodcastRate] = useState<Record<string, number>>({});
   const [podcastQaDraft, setPodcastQaDraft] = useState<Record<string, string>>({});
   const podcastRunSeqRef = useRef<Record<string, number>>({});
-  const podcastGenSeqRef = useRef<Record<string, number>>({});
   const podcastEpisodesRef = useRef<Record<string, PodcastEpisode | null>>({});
   const podcastFallbackTimerRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const podcastRateRef = useRef<Record<string, number>>({});
@@ -2068,6 +2305,53 @@ export default function App() {
   podcastEpisodesRef.current = podcastEpisodes;
   podcastStatusRef.current = podcastPlaybackStatus;
   translationsMapRef.current = translationsMap;
+
+  // Startup migration feedback & cross-tab storage synchronization (never writes back on storage events)
+  useEffect(() => {
+    const boot = storageBootResultRef.current;
+    if (boot?.deferred) {
+      announceLive(
+        `Storage created by a newer schema (v${boot.schemaVersion}); persistent writes safely deferred.`
+      );
+    } else if (boot?.corruptedDetected) {
+      announceLive('Recovered simulator storage from corrupted cache entries.');
+    }
+    if (typeof window === 'undefined') return;
+    const onStorageSync = (evt: StorageEvent) => {
+      if (evt.storageArea !== window.localStorage) return;
+      const k = evt.key;
+      if (
+        k === null ||
+        k === SIM_CACHE_DATA_KEY ||
+        k === SIM_CACHE_INDEX_KEY ||
+        k === SIM_STORAGE_SCHEMA_KEY
+      ) {
+        const refreshed = loadSimClosedSummaries(getBrowserLocalStorage(), Object.keys(openWindowsRef.current), {
+          reconcile: false
+        });
+        setClosedSummaries(refreshed.items);
+      }
+      if (k === null || k === SIM_POD_INDEX_KEY || k.startsWith(SIM_POD_PREFIX)) {
+        const remotePods = loadAllSimPodcasts(getBrowserLocalStorage()).episodes;
+        setPodcastEpisodes((prev) => {
+          const next: Record<string, PodcastEpisode | null> = {};
+          for (const [vid, ep] of Object.entries(prev)) {
+            if (openWindowsRef.current[vid]) {
+              next[vid] = ep;
+            }
+          }
+          for (const [vid, ep] of Object.entries(remotePods)) {
+            if (!openWindowsRef.current[vid] || !next[vid]) {
+              next[vid] = ep;
+            }
+          }
+          return next;
+        });
+      }
+    };
+    window.addEventListener('storage', onStorageSync);
+    return () => window.removeEventListener('storage', onStorageSync);
+  }, []);
 
   useEffect(() => {
     setReadabilityTheme((prev) => {
@@ -2518,7 +2802,37 @@ export default function App() {
   };
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      Object.values(factCheckTimersRef.current).forEach((t) => clearTimeout(t));
+      factCheckTimersRef.current = {};
+      Object.keys(factCheckSeqRef.current).forEach((vid) => {
+        factCheckSeqRef.current[vid] = (factCheckSeqRef.current[vid] || 0) + 1;
+      });
+      Object.values(translateTimersRef.current).forEach((t) => clearTimeout(t));
+      translateTimersRef.current = {};
+      Object.keys(translateSeqRef.current).forEach((k) => {
+        translateSeqRef.current[k] = (translateSeqRef.current[k] || 0) + 1;
+      });
+      Object.values(followUpTimersRef.current).forEach((t) => clearTimeout(t));
+      followUpTimersRef.current = {};
+      Object.keys(followUpSeqRef.current).forEach((vid) => {
+        followUpSeqRef.current[vid] = (followUpSeqRef.current[vid] || 0) + 1;
+      });
+      Object.values(podcastGenTimersRef.current).forEach((t) => clearTimeout(t));
+      podcastGenTimersRef.current = {};
+      Object.keys(podcastGenSeqRef.current).forEach((vid) => {
+        podcastGenSeqRef.current[vid] = (podcastGenSeqRef.current[vid] || 0) + 1;
+      });
+      Object.values(podcastInteractTimersRef.current).forEach((t) => clearTimeout(t));
+      podcastInteractTimersRef.current = {};
+      Object.keys(podcastInteractSeqRef.current).forEach((vid) => {
+        podcastInteractSeqRef.current[vid] = (podcastInteractSeqRef.current[vid] || 0) + 1;
+      });
+      Array.from(miscTimersRef.current).forEach((t) => clearTimeout(t));
+      miscTimersRef.current.clear();
+
       Object.keys(ttsDelayTimerRef.current).forEach((vid) => {
         clearTimeout(ttsDelayTimerRef.current[vid]);
       });
@@ -3360,11 +3674,29 @@ export default function App() {
       (activeMode === 'live' ? liveFollowUpModel : windowModels[videoId] || 'gemini-3.8-flash');
 
     const simErrKind = simFollowUpErrorKind[videoId] || 'none';
+    clearTimerMapKey(followUpTimersRef.current, videoId);
+    const opSeq = (followUpSeqRef.current[videoId] = (followUpSeqRef.current[videoId] || 0) + 1);
+    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), videoId);
     followUpInFlightRef.current[videoId] = true;
     setFollowUpErrorState((prev) => ({ ...prev, [videoId]: null }));
     setIsAnsweringFollowUp((prev) => ({ ...prev, [videoId]: true }));
 
-    setTimeout(() => {
+    followUpTimersRef.current[videoId] = setTimeout(() => {
+      delete followUpTimersRef.current[videoId];
+      if (
+        !isMountedRef.current ||
+        followUpSeqRef.current[videoId] !== opSeq ||
+        !openWindowsRef.current[videoId] ||
+        isSimCacheWriteSuppressed(
+          getBrowserLocalStorage(),
+          videoId,
+          cacheAsyncToken.cacheEpoch,
+          cacheAsyncToken.videoEpoch,
+          Object.keys(openWindowsRef.current)
+        )
+      ) {
+        return;
+      }
       if (simErrKind === 'rate_limit' || simErrKind === 'quota_exhausted') {
         const classified = classifyGeminiApiError(
           429,
@@ -3393,9 +3725,7 @@ export default function App() {
       }
 
       // Auto-clear draft once request succeeds (even if tool_limit triggered auto-retry without tools)
-      try {
-        localStorage.removeItem('yt_summariser_draft_' + videoId);
-      } catch {}
+      saveSimDraft(getBrowserLocalStorage(), videoId, '', Object.keys(openWindowsRef.current));
       setComposerText((prev) => ({ ...prev, [videoId]: '' }));
 
       const outcome = buildSimulatedFollowUpOutcome(videoId, q, selectedModel, activeMode);
@@ -3443,11 +3773,30 @@ export default function App() {
 
   const handleEditAndRegenerateTurn = (videoId: string, turnIdx: number, editedQuestion: string) => {
     const cleanQ = editedQuestion.trim();
-    if (!cleanQ) return;
+    if (!cleanQ || !openWindowsRef.current[videoId]) return;
+    const regenKey = `${videoId}::regen`;
+    clearTimerMapKey(followUpTimersRef.current, regenKey);
+    const opSeq = (followUpSeqRef.current[videoId] = (followUpSeqRef.current[videoId] || 0) + 1);
+    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), videoId);
     setRegeneratingTurnIdx((prev) => ({ ...prev, [videoId]: turnIdx }));
     const chosenModel = composerModel[videoId] || windowModels[videoId] || 'gemini-3.8-flash';
 
-    setTimeout(() => {
+    followUpTimersRef.current[regenKey] = setTimeout(() => {
+      delete followUpTimersRef.current[regenKey];
+      if (
+        !isMountedRef.current ||
+        followUpSeqRef.current[videoId] !== opSeq ||
+        !openWindowsRef.current[videoId] ||
+        isSimCacheWriteSuppressed(
+          getBrowserLocalStorage(),
+          videoId,
+          cacheAsyncToken.cacheEpoch,
+          cacheAsyncToken.videoEpoch,
+          Object.keys(openWindowsRef.current)
+        )
+      ) {
+        return;
+      }
       const outcome = buildSimulatedFollowUpOutcome(videoId, cleanQ, chosenModel);
       setConversationTurns((prev) => {
         const list = [...(prev[videoId] || [])];
@@ -3516,16 +3865,56 @@ export default function App() {
   const handleTranslateActive = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
     if (mode === 'podcast') return;
     const videoId = video.id;
+    const activeWin = openWindowsRef.current[videoId];
+    if (!activeWin) return;
     const key = `${videoId}::${mode}`;
     const lang = windowTranslateTargetLang[videoId] || translateTargetLang || 'Spanish';
     const rawText = mode === 'transcript' ? video.transcript : video.summary;
+    const expectedSource = activeWin.source || 'video';
     const chosenModel =
       mode === 'transcript'
         ? FREE_TRANSCRIBE_MODELS[2] // gemini-3.5-live-translate-preview
         : translateModel || FREE_TRANSLATE_MODELS[0];
 
+    clearTimerMapKey(translateTimersRef.current, key);
+    const opSeq = (translateSeqRef.current[key] = (translateSeqRef.current[key] || 0) + 1);
+    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), videoId);
     setTranslatingMap((prev) => ({ ...prev, [key]: true }));
-    setTimeout(() => {
+    setTranslatingLangMap((prev) => ({ ...prev, [key]: lang }));
+
+    translateTimersRef.current[key] = setTimeout(() => {
+      delete translateTimersRef.current[key];
+      const liveWin = openWindowsRef.current[videoId];
+      if (
+        !isMountedRef.current ||
+        isSimCacheWriteSuppressed(
+          getBrowserLocalStorage(),
+          videoId,
+          cacheAsyncToken.cacheEpoch,
+          cacheAsyncToken.videoEpoch,
+          Object.keys(openWindowsRef.current)
+        ) ||
+        !isAsyncContextMatch(
+          {
+            opSeq,
+            videoId,
+            mode,
+            source: expectedSource,
+            targetLang: lang
+          },
+          {
+            closed: !liveWin,
+            opSeq: translateSeqRef.current[key],
+            videoId,
+            mode: liveWin?.mode,
+            source: liveWin?.source,
+            targetLang: lang
+          }
+        )
+      ) {
+        return;
+      }
+
       const translatedLines = rawText
         .split('\n')
         .map((line) => {
@@ -3552,6 +3941,11 @@ export default function App() {
         }
       }));
       setTranslatingMap((prev) => ({ ...prev, [key]: false }));
+      setTranslatingLangMap((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       showTtsToast(`Translated ${mode} to ${lang} (${chosenModel})`, videoId);
       announceLive(`Translated ${mode} into ${lang}`);
     }, 180);
@@ -3711,17 +4105,36 @@ export default function App() {
   };
 
   const handleGeneratePodcast = (video: MockVideo) => {
+    if (!openWindowsRef.current[video.id]) return;
     stopPodcastPlayback(video.id);
+    cancelWindowPodcastInteraction(video.id);
+    clearTimerMapKey(podcastGenTimersRef.current, video.id);
     const genSeq = (podcastGenSeqRef.current[video.id] || 0) + 1;
     podcastGenSeqRef.current[video.id] = genSeq;
+    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), video.id);
+    const expectedEpisodeId = createPodcastEpisodeId(genSeq);
     const hosts = getPodcastHostsForVideo(video.id);
     setPodcastGenerating((prev) => ({ ...prev, [video.id]: true }));
 
     const sections = splitSummaryIntoPodcastSections(video.summary, 680);
     const totalParts = Math.max(1, sections.length);
 
-    setTimeout(() => {
-      if (podcastGenSeqRef.current[video.id] !== genSeq) return;
+    podcastGenTimersRef.current[video.id] = setTimeout(() => {
+      delete podcastGenTimersRef.current[video.id];
+      if (
+        !isMountedRef.current ||
+        podcastGenSeqRef.current[video.id] !== genSeq ||
+        !openWindowsRef.current[video.id] ||
+        isSimCacheWriteSuppressed(
+          getBrowserLocalStorage(),
+          video.id,
+          cacheAsyncToken.cacheEpoch,
+          cacheAsyncToken.videoEpoch,
+          Object.keys(openWindowsRef.current)
+        )
+      ) {
+        return;
+      }
       const part1 = buildDeterministicPodcastEpisodePart({
         videoTitle: video.title,
         sectionText: sections[0] || video.summary,
@@ -3765,6 +4178,7 @@ export default function App() {
       }
 
       const initialEp: PodcastEpisode = {
+        episodeId: expectedEpisodeId,
         title: part1.title,
         hostCount: hosts.length,
         hosts,
@@ -3775,15 +4189,26 @@ export default function App() {
         totalParts
       };
       setPodcastEpisodes((prev) => ({ ...prev, [video.id]: initialEp }));
+      const podSaveRes = saveSimPodcastEpisode(
+        getBrowserLocalStorage(),
+        video.id,
+        initialEp,
+        Object.keys(openWindowsRef.current),
+        cacheAsyncToken
+      );
       setPodcastGenerating((prev) => ({ ...prev, [video.id]: false }));
       setPodcastActiveTurnIdx((prev) => ({ ...prev, [video.id]: 0 }));
       setPodcastPlaybackStatus((prev) => ({ ...prev, [video.id]: 'idle' }));
-      showTtsToast(
-        totalParts > 1
-          ? `Podcast Part 1/${totalParts} ready (${initialEp.turns.length} turns) — composing rest live…`
-          : `Podcast ready (${initialEp.hostCount} hosts · ${initialEp.turns.length} turns)`,
-        video.id
-      );
+      if (!podSaveRes.ok && (podSaveRes.reason === 'quota_exceeded' || podSaveRes.reason === 'oversized_entry')) {
+        showTtsToast('Podcast kept in open window (persistent storage full or limit reached).', video.id);
+      } else {
+        showTtsToast(
+          totalParts > 1
+            ? `Podcast Part 1/${totalParts} ready (${initialEp.turns.length} turns) — composing rest live…`
+            : `Podcast ready (${initialEp.hostCount} hosts · ${initialEp.turns.length} turns)`,
+          video.id
+        );
+      }
       announceLive(
         totalParts > 1
           ? `Podcast part 1 of ${totalParts} ready with ${initialEp.hostCount} hosts`
@@ -3793,9 +4218,44 @@ export default function App() {
       // Stream remaining summary parts progressively so full summary is covered without blocking initial playback
       if (totalParts > 1) {
         const appendRemaining = (partIdx: number, curStartSeq: number) => {
-          if (partIdx >= totalParts || podcastGenSeqRef.current[video.id] !== genSeq) return;
-          setTimeout(() => {
-            if (podcastGenSeqRef.current[video.id] !== genSeq) return;
+          if (
+            partIdx >= totalParts ||
+            !isMountedRef.current ||
+            podcastGenSeqRef.current[video.id] !== genSeq ||
+            !openWindowsRef.current[video.id]
+          ) {
+            return;
+          }
+          clearTimerMapKey(podcastGenTimersRef.current, video.id);
+          podcastGenTimersRef.current[video.id] = setTimeout(() => {
+            delete podcastGenTimersRef.current[video.id];
+            const liveWin = openWindowsRef.current[video.id];
+            const curEpLive = podcastEpisodesRef.current[video.id];
+            if (
+              !isMountedRef.current ||
+              isSimCacheWriteSuppressed(
+                getBrowserLocalStorage(),
+                video.id,
+                cacheAsyncToken.cacheEpoch,
+                cacheAsyncToken.videoEpoch,
+                Object.keys(openWindowsRef.current)
+              ) ||
+              !isAsyncContextMatch(
+                {
+                  genToken: genSeq,
+                  videoId: video.id,
+                  episodeId: expectedEpisodeId
+                },
+                {
+                  closed: !liveWin,
+                  genToken: podcastGenSeqRef.current[video.id],
+                  videoId: video.id,
+                  episodeId: curEpLive?.episodeId
+                }
+              )
+            ) {
+              return;
+            }
             const nextPart = buildDeterministicPodcastEpisodePart({
               videoTitle: video.title,
               sectionText: sections[partIdx],
@@ -3804,16 +4264,29 @@ export default function App() {
               hosts,
               startTurnNumber: curStartSeq + 1
             });
+            let nextUpdatedEp: PodcastEpisode | null = null;
             setPodcastEpisodes((prev) => {
               const curEp = prev[video.id];
-              if (!curEp) return prev;
-              const updated = appendPodcastEpisodeTurns(curEp, nextPart.turns, {
-                generatedParts: partIdx + 1,
-                totalParts,
-                isComplete: partIdx + 1 >= totalParts
-              });
-              return { ...prev, [video.id]: updated };
+              if (!curEp || curEp.episodeId !== expectedEpisodeId) return prev;
+              nextUpdatedEp = {
+                ...appendPodcastEpisodeTurns(curEp, nextPart.turns, {
+                  generatedParts: partIdx + 1,
+                  totalParts,
+                  isComplete: partIdx + 1 >= totalParts
+                }),
+                episodeId: expectedEpisodeId
+              };
+              return { ...prev, [video.id]: nextUpdatedEp };
             });
+            if (nextUpdatedEp) {
+              saveSimPodcastEpisode(
+                getBrowserLocalStorage(),
+                video.id,
+                nextUpdatedEp,
+                Object.keys(openWindowsRef.current),
+                cacheAsyncToken
+              );
+            }
             if (partIdx + 1 >= totalParts) {
               showTtsToast(`Full podcast script ready (${totalParts} parts)`, video.id);
               announceLive('Full multi-part podcast script completed');
@@ -3833,16 +4306,58 @@ export default function App() {
     isVoice = false
   ) => {
     const ep = podcastEpisodes[video.id];
-    if (!ep || podcastInteracting[video.id]) return;
+    const startWin = openWindowsRef.current[video.id];
+    if (!ep || !startWin || startWin.mode !== 'podcast') return;
     const rawQuery = (queryOverride ?? podcastQaDraft[video.id] ?? '').trim();
     if (!rawQuery) return;
+
+    clearTimerMapKey(podcastInteractTimersRef.current, video.id);
+    const opSeq = (podcastInteractSeqRef.current[video.id] =
+      (podcastInteractSeqRef.current[video.id] || 0) + 1);
+    const expectedGenSeq = podcastGenSeqRef.current[video.id] || 0;
+    const expectedEpisodeId = ep.episodeId || '';
+    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), video.id);
 
     pausePodcastPlayback(video.id);
     setPodcastQaDraft((prev) => ({ ...prev, [video.id]: '' }));
     setPodcastInteracting((prev) => ({ ...prev, [video.id]: true }));
 
-    setTimeout(() => {
-      const hosts = ep.hosts.length >= 2 ? ep.hosts : getPodcastHostsForVideo(video.id);
+    podcastInteractTimersRef.current[video.id] = setTimeout(() => {
+      delete podcastInteractTimersRef.current[video.id];
+      const liveWin = openWindowsRef.current[video.id];
+      const curEp = podcastEpisodesRef.current[video.id];
+      if (
+        !isMountedRef.current ||
+        !curEp ||
+        isSimCacheWriteSuppressed(
+          getBrowserLocalStorage(),
+          video.id,
+          cacheAsyncToken.cacheEpoch,
+          cacheAsyncToken.videoEpoch,
+          Object.keys(openWindowsRef.current)
+        ) ||
+        !isAsyncContextMatch(
+          {
+            opSeq,
+            genToken: expectedGenSeq,
+            videoId: video.id,
+            mode: 'podcast',
+            episodeId: expectedEpisodeId || undefined
+          },
+          {
+            closed: !liveWin,
+            opSeq: podcastInteractSeqRef.current[video.id],
+            genToken: podcastGenSeqRef.current[video.id] || 0,
+            videoId: video.id,
+            mode: liveWin?.mode,
+            episodeId: curEp.episodeId || ''
+          }
+        )
+      ) {
+        return;
+      }
+
+      const hosts = curEp.hosts.length >= 2 ? curEp.hosts : getPodcastHostsForVideo(video.id);
       const { userTurn, responseTurns } = buildDeterministicPodcastInteractionResponse({
         videoTitle: video.title,
         summaryText: video.summary,
@@ -3851,14 +4366,34 @@ export default function App() {
         isVoice
       });
       const curIdx = podcastActiveTurnIdx[video.id] ?? 0;
-      const spliced = splicePodcastInteractionTurns(ep.turns, curIdx, userTurn, responseTurns);
-      const updatedEp: PodcastEpisode = { ...ep, turns: spliced.nextTurns };
+      const spliced = splicePodcastInteractionTurns(curEp.turns, curIdx, userTurn, responseTurns);
+      const updatedEp: PodcastEpisode = { ...curEp, turns: spliced.nextTurns, updatedAt: Date.now() };
       setPodcastEpisodes((prev) => ({ ...prev, [video.id]: updatedEp }));
+      const qaSaveRes = saveSimPodcastEpisode(
+        getBrowserLocalStorage(),
+        video.id,
+        updatedEp,
+        Object.keys(openWindowsRef.current),
+        cacheAsyncToken
+      );
       setPodcastInteracting((prev) => ({ ...prev, [video.id]: false }));
       setPodcastActiveTurnIdx((prev) => ({ ...prev, [video.id]: spliced.firstResponseIndex }));
-      showTtsToast('Hosts are answering your question', video.id);
+      if (!qaSaveRes.ok && qaSaveRes.reason === 'quota_exceeded') {
+        showTtsToast('Hosts answered (browser storage full — kept in open window).', video.id);
+      } else {
+        showTtsToast('Hosts are answering your question', video.id);
+      }
       announceLive('Podcast hosts responded to your question');
-      playPodcastTurns(video.id, updatedEp, spliced.firstResponseIndex);
+      if (
+        canPodcastInteractionPlayOnCompletion({
+          closed: !liveWin,
+          mode: liveWin.mode,
+          isOpen: !liveWin.minimized,
+          continueAudioOnMinimize
+        })
+      ) {
+        playPodcastTurns(video.id, updatedEp, spliced.firstResponseIndex);
+      }
     }, 180);
   };
 
@@ -4007,11 +4542,18 @@ export default function App() {
         const cancelEl = confirmCancelBtnRef.current;
         const acceptEl = confirmAcceptBtnRef.current;
         if (!cancelEl || !acceptEl) return;
-        e.preventDefault();
-        if (document.activeElement === cancelEl) {
-          acceptEl.focus();
-        } else {
-          cancelEl.focus();
+        const activeIndex =
+          document.activeElement === cancelEl ? 0 : document.activeElement === acceptEl ? 1 : -1;
+        const step = resolveFocusTrapStep({
+          totalFocusable: 2,
+          activeIndex,
+          shiftKey: e.shiftKey
+        });
+        if (step.shouldTrap) {
+          e.preventDefault();
+          if (step.targetIndex >= 0) {
+            (step.targetIndex === 0 ? cancelEl : acceptEl).focus();
+          }
         }
       }
     };
@@ -4022,27 +4564,148 @@ export default function App() {
     };
   }, [confirmDialog]);
 
-  // Global keyboard shortcuts for active summary window TTS controls & Escape minimize
+  // Global keyboard shortcuts & unified M-02 Escape dismissal arbitration
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (confirmDialog) return;
       const openEntries = Object.entries(openWindows).filter(([, win]) => !win.minimized);
-      if (openEntries.length === 0) return;
-
       let activeEntry = openEntries.find(([id]) => id === focusedVideoId);
-      if (!activeEntry) {
+      if (!activeEntry && openEntries.length > 0) {
         activeEntry = [...openEntries].sort(
           ([aId], [bId]) => (windowZIndices[bId] || 0) - (windowZIndices[aId] || 0)
         )[0];
       }
-      if (!activeEntry) return;
-      const [activeVideoId, activeWinState] = activeEntry;
+      const activeVideoId = activeEntry?.[0] || null;
+      const activeWinState = activeEntry?.[1] || null;
+      const lightboxEl = document.querySelector('.yt-image-lightbox-scrim') as HTMLElement | null;
 
       if (e.key === 'Escape') {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const openOverlays = [];
+        if (confirmDialog) {
+          openOverlays.push({
+            id: 'confirm_dialog',
+            tier: 'confirm_dialog' as const,
+            zIndex: computeTieredOverlayZIndex('confirm_dialog', 0, 'simulator'),
+            connected: true
+          });
+        }
+        if (lightboxEl) {
+          openOverlays.push({
+            id: 'lightbox',
+            tier: 'lightbox' as const,
+            zIndex: computeTieredOverlayZIndex('lightbox', 0, 'simulator'),
+            connected: true
+          });
+        }
+        if (settingsOpen) {
+          openOverlays.push({
+            id: 'settings',
+            tier: 'settings_modal' as const,
+            zIndex: settingsZIndex,
+            connected: true
+          });
+        }
+        if (historyOpen) {
+          openOverlays.push({
+            id: 'history',
+            tier: 'history' as const,
+            zIndex: historyZIndex,
+            connected: true
+          });
+        }
+        if (quickMenuOpen) {
+          openOverlays.push({
+            id: 'quick_menu',
+            tier: 'quick_menu' as const,
+            zIndex: quickMenuZIndex,
+            connected: true
+          });
+        }
+
+        const activeReadability = Boolean(activeVideoId && readabilityMode[activeVideoId]);
+        const modalBlockingUnderlay = Boolean(confirmDialog || lightboxEl || settingsOpen);
+        const openPopoverKind =
+          !modalBlockingUnderlay && activeVideoId && exportMenuOpen[activeVideoId]
+            ? ('export' as const)
+            : !modalBlockingUnderlay && activeVideoId && headerOverflowOpen[activeVideoId]
+            ? ('overflow' as const)
+            : null;
+        const activeTurnEditBox = !modalBlockingUnderlay
+          ? (activeEl?.closest?.('.yt-turn-edit-box') as HTMLElement | null)
+          : null;
+        const activeTranscriptSearchEl = !modalBlockingUnderlay
+          ? (activeEl?.closest?.('.yt-transcript-search-input') as HTMLInputElement | null)
+          : null;
+        const transcriptQuery = activeVideoId ? transcriptSearch[activeVideoId] || '' : '';
+        const inRatingNote = Boolean(
+          !modalBlockingUnderlay &&
+            openRatingNoteKey &&
+            (activeEl?.closest?.('.yt-rating-note-input') || activeEl?.closest?.('.yt-rating-bar'))
+        );
+
+        const escAction = resolveEscapeDismissTarget({
+          isComposing: Boolean((e as any).isComposing) || e.keyCode === 229,
+          activeTagName: activeEl?.tagName || '',
+          openOverlays,
+          openPopoverKind,
+          inInlineTurnEdit: Boolean(activeTurnEditBox),
+          inTranscriptSearch: Boolean(activeTranscriptSearchEl),
+          hasTranscriptSearchQuery: transcriptQuery.length > 0,
+          inRatingNote,
+          hasOpenRatingNote: false,
+          inReadabilityMode: activeReadability,
+          hasActiveWindow: Boolean(activeVideoId)
+        });
+
+        if (escAction.action === 'ignore') return;
         e.preventDefault();
-        minimizeWindow(activeVideoId);
+        if (escAction.action === 'close_overlay') {
+          if (escAction.overlayId === 'confirm_dialog') {
+            closeConfirmDialog(false);
+          } else if (escAction.overlayId === 'lightbox') {
+            const closeBtn = lightboxEl?.querySelector('button[aria-label="Close image preview"]') as HTMLButtonElement | null;
+            closeBtn?.click();
+          } else if (escAction.overlayId === 'settings') {
+            setSettingsOpen(false);
+          } else if (escAction.overlayId === 'history') {
+            setHistoryOpen(false);
+          } else if (escAction.overlayId === 'quick_menu') {
+            setQuickMenuOpen(false);
+          }
+          return;
+        }
+        if (escAction.action === 'close_popover' && activeVideoId) {
+          setExportMenuOpen((prev) => ({ ...prev, [activeVideoId]: false }));
+          setHeaderOverflowOpen((prev) => ({ ...prev, [activeVideoId]: false }));
+          return;
+        }
+        if (escAction.action === 'cancel_turn_edit') {
+          const cancelBtn = activeTurnEditBox?.querySelector('.yt-turn-edit-cancel-btn') as HTMLButtonElement | null;
+          cancelBtn?.click();
+          return;
+        }
+        if (escAction.action === 'clear_transcript_search' && activeVideoId) {
+          setTranscriptSearch((prev) => ({ ...prev, [activeVideoId]: '' }));
+          setActiveMatchIndex((prev) => ({ ...prev, [activeVideoId]: 0 }));
+          return;
+        }
+        if (escAction.action === 'close_rating_note') {
+          setOpenRatingNoteKey(null);
+          return;
+        }
+        if (escAction.action === 'exit_readability' && activeVideoId) {
+          setReadabilityMode((prev) => ({ ...prev, [activeVideoId]: false }));
+          return;
+        }
+        if (escAction.action === 'minimize_window' && activeVideoId) {
+          minimizeWindow(activeVideoId);
+          return;
+        }
         return;
       }
+
+      if (!activeVideoId || !activeWinState) return;
+      if (confirmDialog || settingsOpen || historyOpen || quickMenuOpen || lightboxEl) return;
 
       const target = e.target as HTMLElement | null;
       const isEditable =
@@ -4130,6 +4793,18 @@ export default function App() {
     openWindows,
     focusedVideoId,
     windowZIndices,
+    confirmDialog,
+    settingsOpen,
+    settingsZIndex,
+    historyOpen,
+    historyZIndex,
+    quickMenuOpen,
+    quickMenuZIndex,
+    exportMenuOpen,
+    headerOverflowOpen,
+    transcriptSearch,
+    openRatingNoteKey,
+    readabilityMode,
     ttsState,
     ttsVolume,
     ttsPitch,
@@ -4145,7 +4820,7 @@ export default function App() {
     stopPodcastPlayback(id);
     stopVoiceRecognition(id);
     stopPodcastVoiceRecognition(id);
-    podcastGenSeqRef.current[id] = (podcastGenSeqRef.current[id] || 0) + 1;
+    cancelAllWindowAsyncWorkflows(id, true);
     if (ttsToastTimersRef.current[id]) {
       clearTimeout(ttsToastTimersRef.current[id]);
       delete ttsToastTimersRef.current[id];
@@ -4158,26 +4833,34 @@ export default function App() {
     });
     const video = effectiveVideos.find((v) => v.id === id);
     const win = openWindows[id];
+    const remainingOpenIds = Object.keys(openWindowsRef.current).filter((k) => k !== id);
     if (video) {
-      setClosedSummaries((prev) => {
-        const filtered = prev.filter((item) => item.id !== id);
-        return [
-          {
-            id: video.id,
-            title: video.title,
-            channel: video.channel,
-            views: video.views,
-            duration: video.duration,
-            mode: win?.mode || 'summary',
-            model: windowModels[id] || 'gemini-3.8-flash',
-            persona: windowPersonas[id] || summaryPersona,
-            summary: video.summary,
-            transcript: video.transcript,
-            timestamp: Date.now()
-          },
-          ...filtered
-        ];
-      });
+      const nextHistoryItem: HistoryItem = {
+        id: video.id,
+        title: video.title,
+        channel: video.channel,
+        views: video.views,
+        duration: video.duration,
+        mode: win?.mode || 'summary',
+        model: windowModels[id] || 'gemini-3.8-flash',
+        persona: windowPersonas[id] || summaryPersona,
+        summary: video.summary,
+        transcript: video.transcript,
+        timestamp: Date.now()
+      };
+      const storage = getBrowserLocalStorage();
+      const saveRes = saveSimClosedSummary(storage, nextHistoryItem, remainingOpenIds);
+      if (saveRes.ok && storage) {
+        setClosedSummaries(loadSimClosedSummaries(storage, remainingOpenIds, { reconcile: false }).items);
+      } else {
+        setClosedSummaries((prev) => {
+          const filtered = prev.filter((item) => item.id !== id);
+          return [nextHistoryItem, ...filtered];
+        });
+        if (saveRes.reason === 'quota_exceeded' || saveRes.reason === 'oversized_entry') {
+          announceLive('History entry kept for current session (browser storage full or limit reached)');
+        }
+      }
     }
     setOpenWindows((prev) => {
       const next = { ...prev };
@@ -4210,13 +4893,40 @@ export default function App() {
       if (savedDraft) {
         setComposerText((prev) => ({ ...prev, [item.id]: savedDraft }));
       }
+      if (!podcastEpisodesRef.current[item.id]) {
+        const savedPod = loadSimPodcastEpisode(getBrowserLocalStorage(), item.id);
+        if (savedPod.episode) {
+          setPodcastEpisodes((prev) => ({ ...prev, [item.id]: savedPod.episode }));
+        }
+      }
     } catch {}
     focusWindow(item.id);
     setHistoryOpen(false);
   };
 
   const deleteFromHistory = (id: string) => {
+    deleteSimCachedVideo(getBrowserLocalStorage(), id);
     setClosedSummaries((prev) => prev.filter((item) => item.id !== id));
+    if (!openWindowsRef.current[id]) {
+      setPodcastEpisodes((prev) => {
+        if (!prev[id]) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setConversationTurns((prev) => {
+        if (!prev[id]) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setComposerText((prev) => {
+        if (!prev[id]) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
   };
 
   const clearAllHistory = (triggerEl?: HTMLElement | null) => {
@@ -4230,8 +4940,26 @@ export default function App() {
       cancelLabel: 'Cancel',
       danger: true,
       onConfirm: () => {
+        const openIds = Object.keys(openWindowsRef.current);
+        const clearRes = clearSimHistoryCache(getBrowserLocalStorage(), openIds);
         setClosedSummaries([]);
-        announceLive('Cleared all cached summaries');
+        setPodcastEpisodes((prev) => {
+          const next: Record<string, PodcastEpisode | null> = {};
+          for (const [vid, ep] of Object.entries(prev)) {
+            if (!ep) continue;
+            if (openWindowsRef.current[vid] || hasPodcastUserInteractions(ep)) {
+              next[vid] = ep;
+            }
+          }
+          return next;
+        });
+        if (clearRes.preservedProtectedPodCount > 0 || clearRes.preservedOpenCount > 0) {
+          announceLive(
+            `Cleared closed cached summaries (kept ${clearRes.preservedOpenCount} open window item(s) and ${clearRes.preservedProtectedPodCount} Q&A podcast(s))`
+          );
+        } else {
+          announceLive('Cleared all cached summaries');
+        }
       }
     });
   };
@@ -4294,7 +5022,7 @@ export default function App() {
       if (result.ok) {
         setCopied(true);
         announceLive('Copied userscript to clipboard');
-        setTimeout(() => setCopied(false), 2500);
+        scheduleTrackedMiscTimer(() => setCopied(false), 2500);
       } else {
         announceLive('Clipboard write permission denied by browser');
       }
@@ -4308,18 +5036,25 @@ export default function App() {
     setTestOutput('Simulating 5-suite verification overview...\n');
     try {
       await new Promise((r) => setTimeout(r, 400));
+      if (!isMountedRef.current) return;
       setTestOutput((prev) => prev + 'Suite 1: Menu Integration, UI Mechanics, TTS Voices, Timestamp Jump & Personas\n');
       await new Promise((r) => setTimeout(r, 400));
+      if (!isMountedRef.current) return;
       setTestOutput((prev) => prev + 'Suite 2: Caching & Cross-Tab Synchronization\n');
       await new Promise((r) => setTimeout(r, 400));
+      if (!isMountedRef.current) return;
       setTestOutput((prev) => prev + 'Suite 3: Gemini API Pipeline, Options, & Transcripts\n');
       await new Promise((r) => setTimeout(r, 400));
+      if (!isMountedRef.current) return;
       setTestOutput((prev) => prev + 'Suite 4: YouTube Ask Provider & Image Pipeline\n');
       await new Promise((r) => setTimeout(r, 400));
+      if (!isMountedRef.current) return;
       setTestOutput((prev) => prev + 'Suite 5 + Node Unit Tests: React Simulator Parity, Zero-Drift Userscript Check & Mobile 375px\n\n');
       setTestOutput((prev) => prev + 'Run `npm run test:all` in terminal for live syntax, unit, and Playwright Chromium assertions.');
     } finally {
-      setTestRunning(false);
+      if (isMountedRef.current) {
+        setTestRunning(false);
+      }
     }
   };
 
@@ -4336,7 +5071,7 @@ export default function App() {
       </div>
 
       {/* Top Navbar (3-Zone Top Bar Contract + Quick Menu Launcher next to Logo) */}
-      <header className="border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] sticky top-0 z-50 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-4 lg:gap-8">
+      <header className="border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] sticky top-0 z-[25] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-4 lg:gap-8">
         <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
           <span className="font-display font-bold text-base sm:text-lg tracking-tight text-[var(--md-sys-color-on-surface)] whitespace-nowrap shrink-0 flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center flex-shrink-0">
@@ -4348,8 +5083,7 @@ export default function App() {
             type="button"
             data-ytais-launcher="true"
             onClick={() => {
-              topZCounterRef.current += 1;
-              setQuickMenuZIndex(topZCounterRef.current);
+              bumpQuickMenuZIndex();
               setQuickMenuOpen((prev) => !prev);
             }}
             aria-expanded={quickMenuOpen}
@@ -4417,8 +5151,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              topZCounterRef.current += 1;
-              setHistoryZIndex(topZCounterRef.current);
+              bumpHistoryZIndex();
               setHistoryOpen(true);
             }}
             className="px-3.5 py-2 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] whitespace-nowrap shrink-0 cursor-pointer"
@@ -4491,7 +5224,7 @@ export default function App() {
               const effectiveHeight = liveSize?.height ? Math.min(liveSize.height, bounds.height) : bounds.height;
               const adaptive = getAdaptiveWindowFlags(effectiveWidth, effectiveHeight);
               const showOptionsRow = !adaptive.collapseOptionsRow || Boolean(compactOptionsExpanded[videoId]);
-              const zIndex = windowZIndices[videoId] || 60;
+              const zIndex = windowZIndices[videoId] || computeTieredOverlayZIndex('floating_window', 0, 'simulator');
               const isFocused = focusedVideoId === videoId;
               const persona = windowPersonas[videoId] || summaryPersona;
 
@@ -4624,13 +5357,11 @@ export default function App() {
                   copiedVideoUrl={copiedVideoId === videoId}
                   onCopyVideoUrl={() => copyVideoUrl(videoId)}
                   onOpenHistory={() => {
-                    topZCounterRef.current += 1;
-                    setHistoryZIndex(topZCounterRef.current);
+                    bumpHistoryZIndex();
                     setHistoryOpen(true);
                   }}
                   onOpenSettings={() => {
-                    topZCounterRef.current += 1;
-                    setSettingsZIndex(topZCounterRef.current);
+                    bumpSettingsZIndex();
                     setSettingsOpen(true);
                   }}
                   genFormatting={genFormatting}
@@ -4657,8 +5388,13 @@ export default function App() {
                       stopTts(videoId);
                       stopVoiceRecognition(videoId);
                       stopPodcastVoiceRecognition(videoId);
+                      cancelWindowFactCheck(videoId);
+                      cancelWindowTranslations(videoId, false);
                     }
-                    if (m !== 'podcast') stopPodcastPlayback(videoId, false);
+                    if (m !== 'podcast') {
+                      stopPodcastPlayback(videoId, false);
+                      cancelWindowPodcastInteraction(videoId);
+                    }
                     setOpenWindows((prev) => ({ ...prev, [videoId]: { ...prev[videoId], mode: m } }));
                   }}
                   onChangeWinSource={(s) => {
@@ -4667,6 +5403,9 @@ export default function App() {
                       stopPodcastPlayback(videoId, false);
                       stopVoiceRecognition(videoId);
                       stopPodcastVoiceRecognition(videoId);
+                      cancelWindowFactCheck(videoId);
+                      cancelWindowTranslations(videoId, false);
+                      cancelWindowPodcastInteraction(videoId);
                     }
                     setOpenWindows((prev) => ({ ...prev, [videoId]: { ...prev[videoId], source: s } }));
                   }}
@@ -4681,6 +5420,9 @@ export default function App() {
                   }
                   fallbackNote={windowFallbackNote[videoId] || null}
                   onRegenerate={() => {
+                    stopTts(videoId);
+                    stopPodcastPlayback(videoId);
+                    cancelAllWindowAsyncWorkflows(videoId, true);
                     const selectedModel = windowModels[videoId] || 'gemini-3.8-flash';
                     if (selectedModel === 'Ask' && simAskFailure[videoId]) {
                       const decision = resolveAskFallbackPlan({
@@ -4885,6 +5627,7 @@ export default function App() {
                   }
                   translationEntry={translationsMap[`${videoId}::${winState.mode}`] || null}
                   isTranslating={Boolean(translatingMap[`${videoId}::${winState.mode}`])}
+                  translatingTargetLang={translatingLangMap[`${videoId}::${winState.mode}`] || ''}
                   onTranslateActive={() => handleTranslateActive(video, winState.mode)}
                   onToggleTranslationView={() => {
                     const key = `${videoId}::${winState.mode}`;
@@ -4918,13 +5661,12 @@ export default function App() {
                   composerText={composerText[videoId] || ''}
                   onChangeComposerText={(text) => {
                     setComposerText((prev) => ({ ...prev, [videoId]: text }));
-                    try {
-                      if (text.trim()) {
-                        localStorage.setItem('yt_summariser_draft_' + videoId, text);
-                      } else {
-                        localStorage.removeItem('yt_summariser_draft_' + videoId);
-                      }
-                    } catch {}
+                    saveSimDraft(
+                      getBrowserLocalStorage(),
+                      videoId,
+                      text,
+                      Object.keys(openWindowsRef.current)
+                    );
                   }}
                   composerModel={composerModel[videoId] || 'gemini-3.8-flash'}
                   onSelectComposerModel={(mId) => {
@@ -5037,16 +5779,12 @@ export default function App() {
               setHistoryOpen={setHistoryOpen}
               historyBounds={clampWindowBounds(historyBounds, viewportSize)}
               historyZIndex={historyZIndex}
-              onFocusHistory={() => {
-                topZCounterRef.current += 1;
-                setHistoryZIndex(topZCounterRef.current);
-              }}
+              onFocusHistory={bumpHistoryZIndex}
               onStartHistoryDrag={(e) => {
                 if (e.button !== 0) return;
                 if ((e.target as HTMLElement).closest('button, a, input, select')) return;
                 e.preventDefault();
-                topZCounterRef.current += 1;
-                setHistoryZIndex(topZCounterRef.current);
+                bumpHistoryZIndex();
                 dragResizeRef.current = {
                   targetKind: 'history',
                   type: 'drag',
@@ -5059,8 +5797,7 @@ export default function App() {
                 if (e.button !== 0) return;
                 e.preventDefault();
                 e.stopPropagation();
-                topZCounterRef.current += 1;
-                setHistoryZIndex(topZCounterRef.current);
+                bumpHistoryZIndex();
                 dragResizeRef.current = {
                   targetKind: 'history',
                   type: 'resize',
@@ -5099,8 +5836,7 @@ export default function App() {
                 setHistoryBounds(adj.bounds);
               }}
               onOpenSettings={() => {
-                topZCounterRef.current += 1;
-                setSettingsZIndex(topZCounterRef.current);
+                bumpSettingsZIndex();
                 setSettingsOpen(true);
               }}
               historySearch={historySearch}
@@ -5157,16 +5893,12 @@ export default function App() {
         zIndex={quickMenuZIndex}
         closedSummariesCount={closedSummaries.length}
         onClose={() => setQuickMenuOpen(false)}
-        onFocus={() => {
-          topZCounterRef.current += 1;
-          setQuickMenuZIndex(topZCounterRef.current);
-        }}
+        onFocus={bumpQuickMenuZIndex}
         onStartDrag={(e) => {
           if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest('button, a, input, select')) return;
           e.preventDefault();
-          topZCounterRef.current += 1;
-          setQuickMenuZIndex(topZCounterRef.current);
+          bumpQuickMenuZIndex();
           dragResizeRef.current = {
             targetKind: 'quickMenu',
             type: 'drag',
@@ -5179,8 +5911,7 @@ export default function App() {
           if (e.button !== 0) return;
           e.preventDefault();
           e.stopPropagation();
-          topZCounterRef.current += 1;
-          setQuickMenuZIndex(topZCounterRef.current);
+          bumpQuickMenuZIndex();
           dragResizeRef.current = {
             targetKind: 'quickMenu',
             type: 'resize',
@@ -5223,13 +5954,11 @@ export default function App() {
           setQuickMenuBounds(adj.bounds);
         }}
         onOpenHistory={() => {
-          topZCounterRef.current += 1;
-          setHistoryZIndex(topZCounterRef.current);
+          bumpHistoryZIndex();
           setHistoryOpen(true);
         }}
         onOpenSettings={() => {
-          topZCounterRef.current += 1;
-          setSettingsZIndex(topZCounterRef.current);
+          bumpSettingsZIndex();
           setSettingsOpen(true);
         }}
       />
@@ -5239,16 +5968,12 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         bounds={clampWindowBounds(settingsBounds, viewportSize, 360, 340)}
         zIndex={settingsZIndex}
-        onFocus={() => {
-          topZCounterRef.current += 1;
-          setSettingsZIndex(topZCounterRef.current);
-        }}
+        onFocus={bumpSettingsZIndex}
         onStartDrag={(e) => {
           if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest('button, a, input, select')) return;
           e.preventDefault();
-          topZCounterRef.current += 1;
-          setSettingsZIndex(topZCounterRef.current);
+          bumpSettingsZIndex();
           dragResizeRef.current = {
             targetKind: 'settings',
             type: 'drag',
@@ -5261,8 +5986,7 @@ export default function App() {
           if (e.button !== 0) return;
           e.preventDefault();
           e.stopPropagation();
-          topZCounterRef.current += 1;
-          setSettingsZIndex(topZCounterRef.current);
+          bumpSettingsZIndex();
           dragResizeRef.current = {
             targetKind: 'settings',
             type: 'resize',
@@ -5466,7 +6190,8 @@ export default function App() {
 
       {confirmDialog && (
         <div
-          className="fixed inset-0 z-[140] bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4 yt-confirm-dialog-scrim"
+          className="fixed inset-0 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4 yt-confirm-dialog-scrim"
+          style={{ zIndex: computeTieredOverlayZIndex('confirm_dialog', 0, 'simulator') }}
           data-testid="sim-confirm-dialog-scrim"
           role="alertdialog"
           aria-modal="true"

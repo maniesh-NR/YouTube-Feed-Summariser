@@ -1,6 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Clock, GripVertical, SlidersHorizontal, Sparkles, X } from 'lucide-react';
-import type { ResizeDirection, WindowBounds } from '../utils/userscript-helpers';
+import {
+  computeTieredOverlayZIndex,
+  resolveOverlayAriaAttrs,
+  type ResizeDirection,
+  type WindowBounds
+} from '../utils/userscript-helpers';
 
 interface QuickMenuWindowProps {
   open: boolean;
@@ -47,21 +52,74 @@ export const QuickMenuWindow: React.FC<QuickMenuWindowProps> = ({
   onOpenHistory,
   onOpenSettings
 }) => {
+  const firstActionRef = useRef<HTMLButtonElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const openerElRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      openerElRef.current =
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      const raf = requestAnimationFrame(() => {
+        try {
+          firstActionRef.current?.focus();
+        } catch {}
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const opener = openerElRef.current;
+      openerElRef.current = null;
+      requestAnimationFrame(() => {
+        if (
+          document.querySelector(
+            '.yt-settings-dialog-scrim, .yt-history-dialog-box, [data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim'
+          )
+        ) {
+          return;
+        }
+        if (opener && opener.isConnected && typeof opener.focus === 'function') {
+          try {
+            opener.focus();
+            return;
+          } catch {}
+        }
+        const fallback = document.querySelector(
+          '[data-ytais-launcher="true"], .yt-window-focused, .yt-floating-window'
+        ) as HTMLElement | null;
+        if (fallback && fallback.isConnected && typeof fallback.focus === 'function') {
+          try {
+            fallback.focus();
+          } catch {}
+        }
+      });
+    }
+  }, [open]);
+
   if (!open) return null;
+
+  const tieredQuickMenuZ = computeTieredOverlayZIndex('quick_menu', Math.max(0, zIndex - 70), 'simulator');
+  const quickMenuAria = resolveOverlayAriaAttrs('quick_menu', 'simulator');
 
   return (
     <div
+      tabIndex={-1}
       style={{
         left: `${bounds.left}px`,
         top: `${bounds.top}px`,
         width: `${bounds.width}px`,
         height: `${bounds.height}px`,
-        zIndex,
+        zIndex: tieredQuickMenuZ,
         fontFamily: 'var(--yt-ui-font, var(--font-sans))',
         fontSize: 'var(--yt-ui-font-size, 14px)'
       }}
       onMouseDown={onFocus}
-      role="dialog"
+      role={quickMenuAria.role}
+      aria-modal={quickMenuAria.ariaModal}
       aria-label="YouTube Summariser Quick Menu"
       className="fixed bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-[22px] shadow-2xl flex flex-col overflow-hidden text-[var(--md-sys-color-on-surface)] yt-quick-menu-box yt-floating-window"
     >
@@ -114,6 +172,7 @@ export const QuickMenuWindow: React.FC<QuickMenuWindowProps> = ({
       {/* Menu Actions */}
       <div className="p-3.5 overflow-y-auto space-y-2.5 flex-1">
         <button
+          ref={firstActionRef}
           type="button"
           onClick={() => {
             onClose();

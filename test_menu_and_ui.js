@@ -5,7 +5,7 @@ import { createHarness } from './harness.js';
 
 export async function runMenuAndUiTests() {
   console.log('\n--- Running Test Suite 1: Menu Integration & UI Mechanics ---');
-  const EXPECTED_TOTAL = 792;
+  const EXPECTED_TOTAL = 808;
   let passed = 0;
   let harness = null;
 
@@ -8012,6 +8012,564 @@ export async function runMenuAndUiTests() {
     assert.equal(check72.stoppedOnToggleOffWhileMin, true, 'Check 72 (WC-OBS-01): Disabling continueAudioOnMinimize while already minimized stops playback immediately');
     assert.equal(check72.didNotAutoResume && check72.persistedAfterToggle, true, 'Check 72 (WC-OBS-01): Re-enabling does not auto-resume stopped playback and persists state cleanly');
     passed += 5;
+
+    // Check 73: H-04 Userscript Asynchronous Workflow Ownership, Cancellation & Lifecycle Safety
+    const check73 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      for (const [, w] of Array.from(api.activeWindows.entries())) w.close();
+      const origReq73 = window.GM_xmlhttpRequest;
+      const origKeys73 = window.GM_getValue?.('keys', undefined);
+      const origCont73 = api.getContinueAudioOnMinimize();
+      const pendingCalls = [];
+
+      window.GM_setValue?.('keys', [{ id: 'k73', name: 'Key 73', key: 'AIzaTestKey73000' }]);
+      window.GM_xmlhttpRequest = (opts) => {
+        const url = String(opts.url || '');
+        if (url.includes('/models?')) {
+          setTimeout(() => opts.onload?.({ status: 200, responseText: JSON.stringify({ models: [{ name: 'models/gemini-2.5-flash' }] }) }), 0);
+          return { abort: () => {} };
+        }
+        if (url.includes('/v1beta/decisions')) {
+          setTimeout(() => opts.onload?.({ status: 404, responseText: '{}' }), 0);
+          return { abort: () => {} };
+        }
+        const rec = {
+          url,
+          body: String(opts.data || ''),
+          aborted: false,
+          resolveText: (txt) => opts.onload?.({
+            status: 200,
+            responseText: JSON.stringify({ candidates: [{ content: { parts: [{ text: txt }] } }] })
+          })
+        };
+        pendingCalls.push(rec);
+        return {
+          abort: () => {
+            rec.aborted = true;
+            opts.onabort?.();
+          }
+        };
+      };
+
+      const flush = async (n = 6) => {
+        for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 8));
+      };
+
+      try {
+        // 1. Rapid translation switch ('Spanish' -> 'Japanese') cancels Spanish & keeps selector/action unlocked
+        const wTr = new api.SummaryWindow('vid73_tr', 'H-04 Translation Window');
+        wTr.opts = { ...wTr.opts, fallback: false };
+        wTr.status = 'done';
+        wTr.mode = 'summary';
+        wTr.source = 'transcript';
+        wTr.text = 'Original summary text for H-04 check.';
+        wTr.showModal();
+        wTr.renderAll();
+
+        const pEs = wTr.translateCurrentContent('Spanish');
+        await flush();
+        const selectEl = wTr.bodyEl?.querySelector('.yt-translate-lang-select');
+        const selectStillEnabledDuringFlight = Boolean(selectEl && !selectEl.disabled);
+        if (selectEl) {
+          selectEl.value = 'Japanese';
+          selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        const btnAfterEl = wTr.bodyEl?.querySelector('.yt-translate-btn');
+        const btnLabelDifferentLang = btnAfterEl?.textContent || '';
+        const btnEnabledDifferentLang = Boolean(btnAfterEl && !btnAfterEl.disabled);
+        const pJa = wTr.translateCurrentContent('Japanese');
+        await flush();
+        const esAborted = Boolean(pendingCalls[0]?.aborted);
+        pendingCalls[0]?.resolveText('Texto tarde en espanol');
+        await pEs;
+        pendingCalls[1]?.resolveText('Nihongo hon-yaku kanryo');
+        await pJa;
+        const trOk =
+          selectStillEnabledDuringFlight &&
+          esAborted &&
+          btnEnabledDifferentLang &&
+          btnLabelDifferentLang.includes('Translate') &&
+          wTr.translatedLang === 'Japanese' &&
+          wTr.translatedText === 'Nihongo hon-yaku kanryo' &&
+          !wTr.translating &&
+          wTr.translateError === '';
+        wTr.close();
+
+        // 2. Fact-check abort on close -> no error banner, no cache leak; minimized -> completes & caches
+        const wFcClose = new api.SummaryWindow('vid73_fc_close', 'H-04 Fact-Check Close');
+        wFcClose.opts = { ...wFcClose.opts, fallback: false, fc: true, src: false, factModel: 'gemini-2.5-flash' };
+        wFcClose.status = 'done';
+        wFcClose.mode = 'summary';
+        wFcClose.source = 'transcript';
+        wFcClose.text = 'Fact check close test summary.';
+        const pFcClose = wFcClose.runFactCheck();
+        await flush();
+        const fcCallIdx = pendingCalls.length - 1;
+        wFcClose.close();
+        await pFcClose;
+        const fcCloseAborted = Boolean(pendingCalls[fcCallIdx]?.aborted);
+        const fcNoErrorOnAbort = wFcClose.factStatus !== 'error';
+        const fcNoCacheOnAbort = !window.GM_getValue?.('sum:vid73_fc_close:transcript', null);
+
+        const wFcMin = new api.SummaryWindow('vid73_fc_min', 'H-04 Fact-Check Minimized');
+        wFcMin.opts = { ...wFcMin.opts, fallback: false, fc: true, src: false, factModel: 'gemini-2.5-flash' };
+        wFcMin.status = 'done';
+        wFcMin.mode = 'summary';
+        wFcMin.source = 'transcript';
+        wFcMin.text = 'Fact check minimized test summary.';
+        const pFcMin = wFcMin.runFactCheck();
+        await flush();
+        const fcMinIdx = pendingCalls.length - 1;
+        wFcMin.minimize();
+        const fcMinStayedAlive = !pendingCalls[fcMinIdx]?.aborted && !wFcMin.isOpen;
+        pendingCalls[fcMinIdx]?.resolveText('## Fact-check\nVerified in background');
+        await pFcMin;
+        const fcMinDone = wFcMin.factStatus === 'done' && String(wFcMin.fact?.text || '').includes('Verified in background');
+        wFcMin.close();
+
+        // 3. Podcast generation + Part 2 continuation + prefetch abort on regeneration/close
+        const wPod = new api.SummaryWindow('vid73_pod', 'H-04 Podcast Safety');
+        wPod.mode = 'podcast';
+        wPod.status = 'done';
+        wPod.text = `${'Part one overview on systems reliability. '.repeat(25)}\n\n${'Part two deep dive on cancellation tokens. '.repeat(25)}`;
+        wPod.podcastSummaryText = wPod.text;
+        const pPod1 = wPod.generatePodcastFromSummary();
+        await flush();
+        const gen1Idx = pendingCalls.length - 1;
+        pendingCalls[gen1Idx]?.resolveText('TITLE: H-04 Show\nHOST_1 (Maya): Welcome.\nHOST_2 (Leo): Let us verify.');
+        await pPod1;
+        await flush();
+        const ep1Id = wPod.podcastEpisode?.episodeId || '';
+        const contCallIdx = pendingCalls.findIndex((c, idx) => idx > gen1Idx && !c.body.includes('"AUDIO"'));
+        const pPodRegen = wPod.generatePodcastFromSummary();
+        await flush();
+        const part2Aborted = contCallIdx >= 0 && Boolean(pendingCalls[contCallIdx]?.aborted);
+        const regenCallIdx = pendingCalls.length - 1;
+        wPod.close();
+        await pPodRegen;
+        const regenAbortedOnClose = Boolean(pendingCalls[regenCallIdx]?.aborted);
+
+        // 4 & 5. Podcast Q&A mode-switch abort + minimized continueAudioOnMinimize gating
+        const makeQnaPod = (id) => {
+          const w = new api.SummaryWindow(id, `H-04 QA ${id}`);
+          w.mode = 'podcast';
+          w.status = 'done';
+          w.text = 'QA podcast source.';
+          w.podcastSummaryText = w.text;
+          w.podcastHosts = [
+            { name: 'Maya', voiceName: 'Kore', pitch: 1.0, role: 'Host' },
+            { name: 'Leo', voiceName: 'Puck', pitch: 1.0, role: 'Analyst' }
+          ];
+          w.podcastEpisode = {
+            episodeId: api.createPodcastEpisodeId(w.podcastGenToken, Date.now()),
+            title: 'QA Ep',
+            hostCount: 2,
+            hosts: w.podcastHosts,
+            turns: [
+              { id: 't1', speaker: 'Maya', role: 'Host', voiceName: 'Kore', pitch: 1.0, text: 'Opening turn.' },
+              { id: 't2', speaker: 'Leo', role: 'Analyst', voiceName: 'Puck', pitch: 1.0, text: 'Second turn.' }
+            ],
+            createdAt: Date.now(),
+            isComplete: true,
+            generatedParts: 1,
+            totalParts: 1
+          };
+          return w;
+        };
+
+        const wQaMode = makeQnaPod('vid73_qa_mode');
+        const pQaMode = wQaMode.submitPodcastInteraction('Question interrupted by mode switch');
+        await flush();
+        const qaModeIdx = pendingCalls.length - 1;
+        wQaMode.mode = 'summary';
+        wQaMode.onModeOrSourceChanged();
+        await pQaMode;
+        const qaAbortedOnMode = Boolean(pendingCalls[qaModeIdx]?.aborted) && wQaMode.podcastEpisode.turns.length === 2;
+        wQaMode.close();
+
+        api.setContinueAudioOnMinimize(false);
+        const wQaQuiet = makeQnaPod('vid73_qa_quiet');
+        let quietPlayed = false;
+        wQaQuiet.playPodcastFromTurn = () => { quietPlayed = true; };
+        wQaQuiet.minimize();
+        const pQaQuiet = wQaQuiet.submitPodcastInteraction('Silent background answer');
+        await flush();
+        pendingCalls[pendingCalls.length - 1]?.resolveText('HOST_1 (Maya): Saved without playing.');
+        await pQaQuiet;
+        const quietRespected = wQaQuiet.podcastEpisode.turns.length === 4 && !quietPlayed;
+        wQaQuiet.close();
+
+        api.setContinueAudioOnMinimize(true);
+        const wQaPlay = makeQnaPod('vid73_qa_play');
+        let bgPlayed = false;
+        wQaPlay.playPodcastFromTurn = () => { bgPlayed = true; };
+        wQaPlay.minimize();
+        const pQaPlay = wQaPlay.submitPodcastInteraction('Play background answer');
+        await flush();
+        pendingCalls[pendingCalls.length - 1]?.resolveText('HOST_1 (Maya): Playing in background.');
+        await pQaPlay;
+        const bgPlayRespected = wQaPlay.podcastEpisode.turns.length === 4 && bgPlayed;
+        wQaPlay.close();
+
+        return {
+          trOk,
+          fcOk: fcCloseAborted && fcNoErrorOnAbort && fcNoCacheOnAbort && fcMinStayedAlive && fcMinDone,
+          podOk: Boolean(ep1Id) && part2Aborted && regenAbortedOnClose,
+          qaModeOk: qaAbortedOnMode,
+          minPlayOk: quietRespected && bgPlayRespected
+        };
+      } finally {
+        api.setContinueAudioOnMinimize(origCont73);
+        if (origKeys73 !== undefined) window.GM_setValue?.('keys', origKeys73);
+        else window.GM_deleteValue?.('keys');
+        window.GM_xmlhttpRequest = origReq73;
+      }
+    });
+
+    assert.equal(check73.trOk, true, 'Check 73 (H-04): Rapid translation switch aborts superseded request cleanly and applies latest target language');
+    assert.equal(check73.fcOk, true, 'Check 73 (H-04): Fact-check aborts cleanly on close without error/cache leak and completes cleanly when minimized');
+    assert.equal(check73.podOk, true, 'Check 73 (H-04): Multi-part podcast continuation aborts cleanly on regeneration and window close');
+    assert.equal(check73.qaModeOk, true, 'Check 73 (H-04): Podcast interaction aborts on mode switch without fallback or stale turn splicing');
+    assert.equal(check73.minPlayOk, true, 'Check 73 (H-04): Minimized podcast Q&A respects continueAudioOnMinimize playback policy');
+    passed += 5;
+
+    // Check 74: H-03 Incremental DOM Preservation (20-burst renderAll, composer/edit/search/QA/rating focus & cursor, scrollTop, iframe, closed/minimized non-resurrection)
+    const check74 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      const root = document.getElementById('yt-ai-summary-host')?.shadowRoot;
+      const w = new api.SummaryWindow('vid74_h03', 'H-03 Incremental Render Video');
+      w.opts = { ...w.opts, fallback: false };
+      w.status = 'done';
+      w.mode = 'summary';
+      w.source = 'transcript';
+      w.text = 'Section one summary paragraph.\n\nSection two details.\n\n' + 'Long body padding line for realistic scroll area.\n'.repeat(35);
+      w.turns = [{ q: 'Initial question', a: 'Initial answer for inline turn edit and rating note checks.' }];
+      w.showModal();
+      w.renderAll();
+
+      // Inject player iframe inside .yt-player-slot and verify node identity survival
+      const wrap = w.windowBox?.querySelector('.yt-player-slot');
+      if (wrap) wrap.style.display = 'block';
+      const playerFrame = document.createElement('iframe');
+      playerFrame.className = 'yt-player-iframe';
+      playerFrame.src = 'about:blank';
+      if (wrap) wrap.appendChild(playerFrame);
+
+      const scrimBefore = w.modalScrim;
+      const boxBefore = w.windowBox;
+      const composerBefore = w.windowBox?.querySelector('.yt-composer-textarea');
+      composerBefore.value = 'My unsent question draft';
+      composerBefore.focus();
+      composerBefore.setSelectionRange(3, 9);
+      w.bodyEl.scrollTop = 180;
+      const scrollBefore = w.bodyEl.scrollTop;
+
+      const mutationCounts = [];
+      const observer = new MutationObserver((recs) => {
+        mutationCounts.push(recs.filter((r) => r.type === 'childList').length);
+      });
+      if (root) observer.observe(root, { childList: true, subtree: true });
+
+      for (let i = 0; i < 20; i++) {
+        w.text = (i % 2 === 0 ? 'Updated paragraph A ' : 'Updated paragraph B ') + `${i}\n\n` + 'Scroll line.\n'.repeat(35);
+        w.renderAll();
+      }
+      observer.disconnect();
+
+      const scrimAfter = w.modalScrim;
+      const boxAfter = w.windowBox;
+      const composerAfter = w.windowBox?.querySelector('.yt-composer-textarea');
+      const iframeStillInDom = w.windowBox?.querySelector('.yt-player-iframe') === playerFrame && playerFrame.isConnected;
+      const burstPreserved =
+        scrimAfter === scrimBefore &&
+        boxAfter === boxBefore &&
+        composerAfter === composerBefore &&
+        composerAfter?.value === 'My unsent question draft' &&
+        root?.activeElement === composerAfter &&
+        composerAfter?.selectionStart === 3 &&
+        composerAfter?.selectionEnd === 9 &&
+        Math.abs((w.bodyEl?.scrollTop || 0) - scrollBefore) <= 4 &&
+        iframeStillInDom;
+
+      // Inline turn edit, rating note, and transcript search preservation across renderBody()
+      const editBtn = w.bodyEl?.querySelector('.yt-turn-edit-btn');
+      editBtn?.click();
+      const turnEditEl = w.bodyEl?.querySelector('.yt-turn-edit-input');
+      turnEditEl.value = 'Edited turn draft';
+      turnEditEl.focus();
+      turnEditEl.setSelectionRange(2, 6);
+      w.renderBody();
+      const turnEditElAfter = w.bodyEl?.querySelector('.yt-turn-edit-input');
+      const turnEditPreserved =
+        turnEditElAfter?.value === 'Edited turn draft' &&
+        root?.activeElement === turnEditElAfter &&
+        turnEditElAfter?.selectionStart === 2 &&
+        turnEditElAfter?.selectionEnd === 6;
+      w.bodyEl?.querySelector('.yt-turn-edit-cancel-btn')?.click();
+
+      const downBtn = w.bodyEl?.querySelector('.yt-rating-down-btn');
+      downBtn?.click();
+      const noteInput = w.bodyEl?.querySelector('.yt-rating-note-input');
+      noteInput.value = 'Rating feedback note';
+      noteInput.focus();
+      noteInput.setSelectionRange(1, 7);
+      w.renderBody();
+      const noteInputAfter = w.bodyEl?.querySelector('.yt-rating-note-input');
+      const ratingNotePreserved =
+        noteInputAfter?.value === 'Rating feedback note' &&
+        root?.activeElement === noteInputAfter &&
+        noteInputAfter?.selectionStart === 1 &&
+        noteInputAfter?.selectionEnd === 7;
+
+      // Switch to transcript & preserve search query/focus across renderBody
+      w.mode = 'transcript';
+      w.transcriptText = '[00:05] Hello alpha beta\n[00:12] Alpha second line';
+      w.renderAll();
+      const txSearchEl = w.bodyEl?.querySelector('.yt-transcript-search-input');
+      txSearchEl.value = 'alpha';
+      txSearchEl.focus();
+      txSearchEl.setSelectionRange(1, 4);
+      w.renderBody();
+      const txSearchAfter = w.bodyEl?.querySelector('.yt-transcript-search-input');
+      const txSearchPreserved =
+        txSearchAfter?.value === 'alpha' &&
+        root?.activeElement === txSearchAfter &&
+        txSearchAfter?.selectionStart === 1 &&
+        txSearchAfter?.selectionEnd === 4;
+
+      // Minimized window must stay minimized on renderAll / syncFromStorage; closed window must not resurrect
+      w.minimize();
+      const minStaysMinRender = (w.renderAll(), !w.isOpen && !w.closed);
+      w.close();
+      const closedBeforeSync = w.closed === true && !w.isOpen;
+      window.GM_setValue?.('sum:vid74_h03:transcript', { videoId: 'vid74_h03', text: 'cross-tab sync write', ts: Date.now() });
+      window.dispatchEvent(new StorageEvent('storage', { key: 'ytais_sync_ping' }));
+      w.renderAll();
+      const closedNoResurrect = closedBeforeSync && w.closed === true && !w.isOpen && !w.modalScrim?.isConnected;
+      window.GM_deleteValue?.('sum:vid74_h03:transcript');
+
+      return {
+        burstPreserved,
+        turnEditPreserved,
+        ratingNotePreserved,
+        txSearchPreserved,
+        minStaysMinRender,
+        closedNoResurrect,
+        iframeStillInDom
+      };
+    });
+
+    assert.equal(check74.burstPreserved, true, 'Check 74 (H-03): 20-burst renderAll preserves scrim/box/composer/iframe instances, draft, focus, cursor selection, and scrollTop');
+    assert.equal(check74.turnEditPreserved && check74.ratingNotePreserved && check74.txSearchPreserved, true, 'Check 74 (H-03): renderBody preserves inline turn edit, rating note, and transcript search state & focus');
+    assert.equal(check74.minStaysMinRender, true, 'Check 74 (H-03): Minimized window does not pop open on incremental renderAll');
+    assert.equal(check74.closedNoResurrect, true, 'Check 74 (H-03): Closed window does not resurrect on renderAll or storage sync');
+    passed += 4;
+
+    // Check 75: M-02 Disjoint Tiered Z-Index, Disconnected Overlay Pruning, Escape Priority Ladder, Focus Traps & Fallback Restoration
+    const check75 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      const root = document.getElementById('yt-ai-summary-host')?.shadowRoot;
+      const tiers = api.DIALOG_Z_INDEX_TIERS.userscript;
+
+      // Open a window + quickMenu + history + settings and verify strictly disjoint z-index bands
+      const w75 = new api.SummaryWindow('vid75_m02', 'M-02 Stack Test');
+      w75.status = 'done';
+      w75.text = 'Turn content\n\n- Point A\n\n[AI IMAGE: Diagram | https://commons.wikimedia.org/wiki/Special:FilePath/Example.jpg]';
+      w75.turns = [{ q: 'Q1', a: 'A1' }];
+      w75.showModal();
+      w75.renderAll();
+
+      api.openQuickMenuWindow();
+      api.openHistoryDialog();
+      api.openSettingsDialog();
+
+      const zWin = parseInt(w75.modalScrim?.style.zIndex || '0', 10);
+      const zQuick = parseInt(root?.querySelector('.yt-quick-menu-scrim')?.style.zIndex || '0', 10);
+      const zHist = parseInt(root?.querySelector('.yt-history-dialog-scrim')?.style.zIndex || '0', 10);
+      const zSettings = parseInt(root?.querySelector('.yt-settings-dialog-scrim')?.style.zIndex || '0', 10);
+      const disjointBandsOk =
+        zWin >= tiers.floating_window.base &&
+        zWin <= tiers.floating_window.max &&
+        zQuick >= tiers.quick_menu.base &&
+        zQuick <= tiers.quick_menu.max &&
+        zHist >= tiers.history.base &&
+        zHist <= tiers.history.max &&
+        zSettings >= tiers.settings_modal.base &&
+        zSettings <= tiers.settings_modal.max &&
+        zWin < zQuick &&
+        zQuick < zHist &&
+        zHist < zSettings;
+
+      // Disconnected overlay pruning: manually .remove() History scrim -> stack prunes it cleanly
+      const histScrim = root?.querySelector('.yt-history-dialog-scrim');
+      histScrim?.remove();
+      const prunedStackIds = api.getConnectedOverlayStackEntries().map((e) => e.id);
+      const prunedOk = !prunedStackIds.some((id) => String(id).includes('history')) && prunedStackIds.some((id) => String(id).includes('settings'));
+
+      // Close Settings & QuickMenu via Escape (one-by-one from topmost)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true }));
+      await new Promise((r) => setTimeout(r, 20));
+      const closedSettingsFirst = !root?.querySelector('.yt-settings-dialog-scrim') && Boolean(root?.querySelector('.yt-quick-menu-scrim'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true }));
+      await new Promise((r) => setTimeout(r, 20));
+      const closedQuickSecond = !root?.querySelector('.yt-quick-menu-scrim') && w75.isOpen;
+
+      // Popover vs Turn Edit vs IME Escape order
+      w75.bodyEl?.querySelector('.yt-turn-edit-btn')?.click();
+      const turnInput75 = w75.bodyEl?.querySelector('.yt-turn-edit-input');
+      turnInput75?.focus();
+      const imeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true });
+      Object.defineProperty(imeEvent, 'isComposing', { value: true });
+      turnInput75?.dispatchEvent(imeEvent);
+      const imeIgnored = Boolean(w75.bodyEl?.querySelector('.yt-turn-edit-input')) && w75.isOpen;
+
+      w75.windowBox?.querySelector('.yt-win-export-btn')?.click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true }));
+      const popoverClosedBeforeEdit = !w75.windowBox?.querySelector('.yt-export-popover') && Boolean(w75.bodyEl?.querySelector('.yt-turn-edit-input'));
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true }));
+      const editClosedWithoutMinimize = !w75.bodyEl?.querySelector('.yt-turn-edit-input') && w75.isOpen;
+
+      // Focus trap + detached-opener fallback restoration
+      const openerDetachedBtn = document.createElement('button');
+      openerDetachedBtn.textContent = 'Temporary Opener';
+      root?.appendChild(openerDetachedBtn);
+      openerDetachedBtn.focus();
+      const pConfDetached = api.showShadowConfirmDialog({ title: 'Detached Fallback', message: 'Remove opener before closing' });
+      openerDetachedBtn.remove();
+      api.closeActiveConfirmDialog(false);
+      await pConfDetached;
+      await new Promise((r) => setTimeout(r, 20));
+      const detachedFallbackSafe = root?.activeElement !== openerDetachedBtn && (!root?.activeElement || root.activeElement.isConnected);
+
+      // Escape minimizes window once overlays/popovers/edits are clear
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true }));
+      const windowMinimizedLast = !w75.isOpen && !w75.closed;
+      w75.close();
+
+      return {
+        disjointBandsOk,
+        prunedOk,
+        closedSettingsFirst,
+        closedQuickSecond,
+        imeIgnored,
+        popoverClosedBeforeEdit,
+        editClosedWithoutMinimize,
+        detachedFallbackSafe,
+        windowMinimizedLast
+      };
+    });
+
+    assert.equal(check75.disjointBandsOk, true, 'Check 75 (M-02): Userscript overlays & windows use strictly disjoint tiered z-index bands');
+    assert.equal(check75.prunedOk, true, 'Check 75 (M-02): Disconnected overlay scrims are automatically pruned from activeOverlayStack');
+    assert.equal(check75.closedSettingsFirst && check75.closedQuickSecond, true, 'Check 75 (M-02): Escape dismisses stacked overlays top-down without closing open summary window');
+    assert.equal(check75.imeIgnored && check75.popoverClosedBeforeEdit && check75.editClosedWithoutMinimize && check75.detachedFallbackSafe && check75.windowMinimizedLast, true, 'Check 75 (M-02): IME ignore, popover -> turn edit -> window minimize order, and detached opener fallback hold');
+    passed += 4;
+
+    // Check 76 (M-03 / M-04 / ASYNC-OBS-02): Zero-scan count, honest preserved toast on Clear All History, 4C-1 async epoch suppression, and Q&A legacy pod preservation
+    const check76 = await page.evaluate(async () => {
+      const api = window.__yt_summariser_test;
+      for (const [, w] of Array.from(api.activeWindows.entries())) w.close();
+
+      // Clean leftover storage
+      for (const k of window.GM_listValues()) {
+        if (k.startsWith('sum:') || k.startsWith('pod:') || k === 'cache_index' || k === 'cache_meta' || k === 'pod_index' || k === 'pod_meta') {
+          window.GM_deleteValue(k);
+        }
+      }
+      api.reconcileCacheIndex();
+
+      // Seed closed + open summary + legacy Class E Q&A podcast + stale async token
+      api.writeCache('vid76_closed', 'summary', 'video', { title: 'Closed 76', text: 'Closed body 76' });
+      const staleTok76 = api.captureCacheAsyncToken('vid76_stale');
+      const openWin76 = api.openForVideo({ videoId: 'vid76_open', title: 'Open 76' });
+      api.writeCache('vid76_open', 'summary', 'video', { title: 'Open 76', text: 'Open body 76' });
+      window.GM_setValue('pod:vid76_legacy_qa', {
+        title: 'Legacy QA 76',
+        createdAt: 4200,
+        turns: [
+          { speaker: 'Alex', text: 'Host line' },
+          { speaker: 'You', text: 'User Q&A turn 76', isUser: true }
+        ]
+      });
+
+      // Measure Check 49a zero-payload-read invariant on getCachedSummariesCount()
+      let payloadReads = 0;
+      const origGmGet = window.GM_getValue;
+      window.GM_getValue = (k, d) => {
+        if (typeof k === 'string' && (k.startsWith('sum:') || k.startsWith('sut:') || k.startsWith('trn:') || k.startsWith('trt:'))) {
+          payloadReads++;
+        }
+        return origGmGet(k, d);
+      };
+      const count76 = api.getCachedSummariesCount();
+      window.GM_getValue = origGmGet;
+
+      // Open History -> Click Clear All -> Confirm
+      api.openHistoryDialog();
+      const root = document.getElementById('yt-ai-summary-host')?.shadowRoot;
+      const clearBtn76 = root?.querySelector('.yt-history-clear-all-btn');
+      clearBtn76?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      root?.querySelector('.yt-confirm-dialog-scrim .yt-confirm-accept-btn')?.click();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const toastText76 = root?.querySelector('.yt-toast, .yt-global-toast')?.textContent || '';
+      const openStillCached = Boolean(window.GM_getValue('sum:vid76_open', null));
+      const openStillIndexed = 'sum:vid76_open' in api.getCacheIndex();
+      const closedDeleted = window.GM_getValue('sum:vid76_closed', null) === null;
+      const legacyPodRawAfterClear = window.GM_getValue('pod:vid76_legacy_qa', null);
+      const legacyNorm76 = api.normalizeLegacyPodcastEpisode(legacyPodRawAfterClear, 'vid76_legacy_qa');
+
+      // Attempt stale write with pre-clear epoch token
+      const staleRes76 = api.writeCache('vid76_stale', 'summary', 'video', { title: 'Stale 76', text: 'Should be suppressed' }, 'executive', {
+        expectedCacheEpoch: staleTok76.cacheEpoch,
+        expectedVideoEpoch: staleTok76.videoEpoch
+      });
+      const staleNotResurrected = window.GM_getValue('sum:vid76_stale', null) === null;
+
+      root?.querySelector('.yt-history-dialog-scrim')?._ytaisClose?.();
+      openWin76.close();
+      for (const k of window.GM_listValues()) {
+        if (k.includes('vid76_')) window.GM_deleteValue(k);
+      }
+
+      return {
+        count76,
+        payloadReads,
+        toastText76,
+        openStillCached,
+        openStillIndexed,
+        closedDeleted,
+        legacyPodPreserved: Boolean(legacyPodRawAfterClear),
+        legacyStillUnmutated: !('episodeId' in (legacyPodRawAfterClear || {})),
+        legacyNormId: legacyNorm76?.episode?.episodeId || '',
+        staleRes76,
+        staleNotResurrected
+      };
+    });
+
+    assert.equal(
+      check76.count76 === 2 && check76.payloadReads === 0,
+      true,
+      `Check 76.1 (M-03): getCachedSummariesCount() returns 2 from cache_index with 0 payload reads (${JSON.stringify(check76)})`
+    );
+    assert.equal(
+      check76.openStillCached &&
+        check76.openStillIndexed &&
+        check76.closedDeleted &&
+        check76.legacyPodPreserved &&
+        check76.legacyStillUnmutated &&
+        check76.legacyNormId.startsWith('pod_legacy_'),
+      true,
+      `Check 76.2 (M-03 / ASYNC-OBS-02): History Clear All keeps open-window summary + index and preserves unmutated Class E legacy Q&A podcast (${JSON.stringify(check76)})`
+    );
+    assert.equal(
+      check76.staleRes76?.ok === false && check76.staleRes76?.reason === 'invalidated_during_flight' && check76.staleNotResurrected,
+      true,
+      `Check 76.3 (4C-1 + M-03): Pre-clear async token suppresses stale summary resurrection (${JSON.stringify(check76.staleRes76)})`
+    );
+    passed += 3;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
     const total = passed + notExecuted;

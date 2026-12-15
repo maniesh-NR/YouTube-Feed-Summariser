@@ -1,0 +1,102 @@
+{
+  "executionId": "execution-4c-1-async-workflow-lifecycle",
+  "scope": "H-04",
+  "versionLocked": "2.12.0",
+  "baselineSnapshot": "snap-20261212-040026-pre-4c-1",
+  "historicalRemoteSha": "96d7d9d656e093f5e921202d89164b4861def19a",
+  "targetStatus": "EXECUTION 4C-1 COMPLETE — LOCALLY VERIFIED — PUBLICATION PENDING",
+  "evaluatedAt": "2026-12-13T04:25:02.162Z",
+  "criteria": [
+    {
+      "id": "AC-4C1-01",
+      "category": "Fact-Check Ownership & Cancellation",
+      "requirement": "runFactCheck() passes AbortSignal to runFactCheckPass(), uses _factCheckOpSeq + captured {videoId, mode, source, sourceText, persona}, persists cache with captured context, suppresses abort/stale errors, cancels on close/startJob/modeSwitch/loadFromCache, and completes cleanly when minimized.",
+      "status": "passed",
+      "evidence": [
+        "youtube-feed-summariser.user.js (cancelFactCheck, runFactCheck, runFactCheckPass)",
+        "integration-contracts.test.ts F-10D.3",
+        "test_menu_and_ui.js Check 73"
+      ]
+    },
+    {
+      "id": "AC-4C1-02",
+      "category": "Translation Ownership & Rapid Switching",
+      "requirement": "translateCurrentContent() passes AbortSignal to translateTextWithGemini(), supports superseding rapid target-language switching without locking select control, binds completion to captured {videoId, mode, source, sourceText, targetLang}, cancels on close/startJob/modeSwitch/loadFromCache, suppresses abort errors, and guards translating flag by opSeq.",
+      "status": "passed",
+      "evidence": [
+        "youtube-feed-summariser.user.js (cancelTranslation, translateCurrentContent)",
+        "FloatingSummaryWindow.tsx (translatingTargetLang prop, translate-action-btn)",
+        "integration-contracts.test.ts F-10D.4",
+        "test_menu_and_ui.js Check 73",
+        "test_simulator_ui.js Section 27"
+      ]
+    },
+    {
+      "id": "AC-4C1-03",
+      "category": "Podcast Generation & Multi-Part Continuation",
+      "requirement": "generatePodcastFromSummary() & continuePodcastGeneration() stamp explicit episodeId, pass AbortSignal to callGeminiRaw, cancel cleanly on close/startJob/superseding generation without triggering deterministic fallback, protect writePodcastEpisode & appendPodcastTurnDom with episodeId + genToken checks, and preserve minimized background completion + playback.",
+      "status": "passed",
+      "evidence": [
+        "youtube-feed-summariser.user.js (createPodcastEpisodeId, generatePodcastFromSummary, continuePodcastGeneration, cancelPodcastGeneration)",
+        "integration-contracts.test.ts F-10D.5",
+        "test_menu_and_ui.js Check 73"
+      ]
+    },
+    {
+      "id": "AC-4C1-04",
+      "category": "Podcast Prefetch Safety",
+      "requirement": "prefetchPodcastTurnAudio() binds requests to episodeId/genToken and closed state, aborts all pending waiters on close() or episode regeneration via abortPendingPodcastAudioRequests(), and never stores late results after close or episode replacement.",
+      "status": "passed",
+      "evidence": [
+        "youtube-feed-summariser.user.js (prefetchPodcastTurnAudio, prefetchUpcomingPodcastTurns, cancelPodcastGeneration)",
+        "integration-contracts.test.ts F-10D.5"
+      ]
+    },
+    {
+      "id": "AC-4C1-05",
+      "category": "Podcast Interaction Lifecycle (Critical H-04)",
+      "requirement": "submitPodcastInteraction() passes AbortSignal to callGeminiRaw, captures {opSeq, videoId, episodeId, genToken}, checks post-await ownership + !closed + mode==='podcast' before mutating episode/persisting/rendering/playing, suppresses deterministic fallback on abort or stale owner, cancels cleanly on close/startJob/modeSwitch-away/episodeReplace, and respects continueAudioOnMinimize if minimized.",
+      "status": "passed",
+      "evidence": [
+        "youtube-feed-summariser.user.js (cancelPodcastInteraction, submitPodcastInteraction, canPodcastInteractionPlayOnCompletion)",
+        "integration-contracts.test.ts F-10D.6",
+        "test_menu_and_ui.js Check 73",
+        "test_simulator_ui.js Section 27"
+      ]
+    },
+    {
+      "id": "AC-4C1-06",
+      "category": "Simulator React Parity & Unmount Cleanup",
+      "requirement": "src/App.tsx uses isMountedRef, monotonic seq counters, live openWindowsRef checks, and tracked timer cleanup across handleRerunFactCheck, handleTranslateActive, handleGeneratePodcast, handleSubmitPodcastInteraction, handleSendFollowUp, handleEditAndRegenerateTurn, onRegenerate, closeWindow, mode switches, and unmount.",
+      "status": "passed",
+      "evidence": [
+        "src/App.tsx (isMountedRef, openWindowsRef, factCheckSeqRef, translateSeqRef, followUpSeqRef, podcastGenSeqRef, podcastInteractSeqRef, cancelAllWindowAsyncWorkflows, unmount effect)",
+        "test_simulator_ui.js Section 27",
+        "playwright-cli live browser inspection (0 console/page errors)"
+      ]
+    },
+    {
+      "id": "AC-4C1-07",
+      "category": "AUD-08 Helper Parity & Automated Verification",
+      "requirement": "All pure async-ownership helpers have 1:1 unit + VM parity tests, deterministic VM concurrency tests in integration-contracts.test.ts, Playwright E2E checks in test_menu_and_ui.js & test_simulator_ui.js (with synced EXPECTED_TOTAL), live playwright-cli browser inspection with 0 runtime errors, passing adversarial-gate, and verified backup.",
+      "status": "passed",
+      "evidence": [
+        "src/utils/userscript-helpers.test.ts Test 126 (unit + AUD-08 parity)",
+        "npm run test:unit: 148/148 pass",
+        "npm run test:all: 1223/1223 pass across 5/5 suites",
+        "npm run lint & npm run build: pass",
+        "npm run harness:gate: passed"
+      ]
+    },
+    {
+      "id": "AC-4C1-08",
+      "category": "No Unrequested Scope & Version Lock",
+      "requirement": "Version remains 2.12.0 everywhere; H-03, M-02, M-03, M-04, L-01, L-02, I-01, I-02 are untouched; prior H-01, H-02, M-01, WC-OBS-01 behavior remains intact.",
+      "status": "passed",
+      "evidence": [
+        "package.json (2.12.0), youtube-feed-summariser.user.js (2.12.0), run_all_tests.js (v2.12.0)",
+        "Check 69-72 & Tests 114-125 preserved and passing"
+      ]
+    }
+  ]
+}

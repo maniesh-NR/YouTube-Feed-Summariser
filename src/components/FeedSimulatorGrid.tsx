@@ -675,7 +675,7 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                 data-thumb-mode={thumbMode}
                 data-frame-source={thumbMode === 'video_frame' ? frameSelection?.source || '' : ''}
                 data-frame-ts={thumbMode === 'video_frame' ? frameSelection?.tsStr || '' : ''}
-                className="w-full aspect-video bg-slate-950 relative flex items-center justify-center rounded-t-[24px] overflow-hidden"
+                className="w-full aspect-video bg-slate-950 relative isolate flex items-center justify-center rounded-t-[24px] overflow-hidden"
               >
                 <img
                   data-testid="card-thumbnail-img"
@@ -894,7 +894,7 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                               onClick={(e) => e.stopPropagation()}
                               role="menu"
                               aria-label={`Auto-title rule options for ${video.channel}`}
-                              className="yt-channel-rule-menu absolute right-0 top-8 w-60 bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl shadow-xl p-1.5 z-50 text-xs text-[var(--md-sys-color-on-surface)] space-y-0.5"
+                              className="yt-channel-rule-menu absolute right-0 top-8 w-60 bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl shadow-xl p-1.5 z-20 text-xs text-[var(--md-sys-color-on-surface)] space-y-0.5"
                             >
                               <div className="px-2.5 py-1 text-[11px] font-semibold text-[var(--md-sys-color-on-surface-variant)] border-b border-[var(--md-sys-color-outline-variant)] mb-1 truncate">
                                 Channel rule: {video.channel}
@@ -1018,7 +1018,7 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                   {activeMenuId === video.id && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute right-0 top-8 w-56 bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl shadow-xl py-1.5 z-40 text-xs text-[var(--md-sys-color-on-surface)]"
+                      className="absolute right-0 top-8 w-56 bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl shadow-xl py-1.5 z-20 text-xs text-[var(--md-sys-color-on-surface)]"
                     >
                       <div className="px-3.5 py-2 hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer flex items-center gap-2.5">
                         <Layers className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)]" />

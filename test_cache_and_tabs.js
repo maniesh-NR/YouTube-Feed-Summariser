@@ -3,7 +3,7 @@ import { createHarness } from './harness.js';
 
 export async function runCacheAndTabsTests() {
   console.log('\n--- Running Test Suite 2: Caching & Cross-Tab Synchronization ---');
-  const EXPECTED_TOTAL = 17;
+  const EXPECTED_TOTAL = 19;
   let passed = 0;
   let harness = null;
 
@@ -251,6 +251,93 @@ export async function runCacheAndTabsTests() {
     assert.equal(lruPersistenceCheck.oldestDraftEvicted, null, 'AUD-01: Oldest draft entry evicted from GM storage');
     assert.equal(lruPersistenceCheck.newestDraftKept, 'Draft text 204', 'AUD-01: Latest draft entry preserved cleanly');
     passed += 9;
+
+    // Check 18 (M-03 / M-04 / ASYNC-OBS-02): Index reconciliation, clearAllCache open/Class-A/Q&A preservation, bounded ai_made/pod & future schema deferral
+    const m03m04Check = await tab1.evaluate(() => {
+      const api = window.__yt_summariser_test;
+      // 18.1 Orphan adoption, dangling pruning, and clearAllCache open/Q&A/Class A protection
+      window.GM_setValue('sum:e2e18_orphan', { videoId: 'e2e18_orphan', title: 'Orphan', text: 'Orphan summary', ts: 100 });
+      window.GM_setValue('cache_index', Object.assign({}, api.getCacheIndex(), { 'sum:e2e18_dangling': 999 }));
+      const rec = api.reconcileCacheIndex();
+      const orphanAdopted = 'sum:e2e18_orphan' in rec.index;
+      const danglingPruned = !('sum:e2e18_dangling' in rec.index);
+
+      const openWin = api.openForVideo({ videoId: 'e2e18_open', title: 'Open Window 18' });
+      api.writeCache('e2e18_open', 'summary', 'video', { title: 'Open Window 18', text: 'Live open summary' });
+      window.GM_setValue('keys', [{ id: 'k18', name: 'Key18', key: 'AIza18Key' }]);
+      window.GM_setValue('chat:e2e18_closed', [{ role: 'user', text: 'Keep chat 18' }]);
+      window.GM_setValue('draft:e2e18_closed', 'Keep draft 18');
+      window.GM_setValue('pod:e2e18_ai_pod', { title: 'AI Only 18', createdAt: 100, turns: [{ speaker: 'Host', text: 'Hi' }] });
+      window.GM_setValue('pod:e2e18_qa_pod', { title: 'QA Pod 18', createdAt: 200, turns: [{ speaker: 'You', text: 'Question?', isUser: true }] });
+
+      const clearRes = api.clearAllCache();
+      const openSummaryIntact = Boolean(window.GM_getValue('sum:e2e18_open', null)?.text);
+      const openSummaryIndexed = 'sum:e2e18_open' in api.getCacheIndex();
+      const orphanCleared = window.GM_getValue('sum:e2e18_orphan', null) === null;
+      const aiPodCleared = window.GM_getValue('pod:e2e18_ai_pod', null) === null;
+      const qaPodKept = Boolean(window.GM_getValue('pod:e2e18_qa_pod', null));
+      const classAIntact = Boolean(window.GM_getValue('keys', null)) && Boolean(window.GM_getValue('chat:e2e18_closed', null)) && window.GM_getValue('draft:e2e18_closed', null) === 'Keep draft 18';
+      openWin.close();
+
+      // 18.2 Bounded ai_made (500) + future schema deferral
+      for (let i = 0; i < 505; i++) {
+        window.GM_setValue(`ai_made:e2e18_ai_${i}`, true);
+      }
+      api.runStorageMigrationIfNeeded({ force: true });
+      const aiMadeCount = window.GM_listValues().filter((k) => k.startsWith('ai_made:')).length;
+
+      window.GM_setValue('ytais_storage_schema', { version: 99, status: 'complete' });
+      window.GM_setValue('e2e18_future_sentinel', 'untouched');
+      const futWrite = api.safeGmSet('sum:e2e18_fut_blocked', { videoId: 'e2e18_fut_blocked', text: 'Blocked' });
+      const futSentinelOk = window.GM_getValue('e2e18_future_sentinel', null) === 'untouched';
+
+      // Cleanup test state
+      window.GM_deleteValue('ytais_storage_schema');
+      window.GM_deleteValue('e2e18_future_sentinel');
+      for (const k of window.GM_listValues()) {
+        if (k.startsWith('ai_made:e2e18_ai_') || k.includes('e2e18_')) {
+          window.GM_deleteValue(k);
+        }
+      }
+      api.runStorageMigrationIfNeeded({ force: true });
+
+      return {
+        orphanAdopted,
+        danglingPruned,
+        clearRes,
+        openSummaryIntact,
+        openSummaryIndexed,
+        orphanCleared,
+        aiPodCleared,
+        qaPodKept,
+        classAIntact,
+        aiMadeCount,
+        futWrite,
+        futSentinelOk
+      };
+    });
+
+    assert.equal(
+      m03m04Check.orphanAdopted &&
+        m03m04Check.danglingPruned &&
+        m03m04Check.openSummaryIntact &&
+        m03m04Check.openSummaryIndexed &&
+        m03m04Check.orphanCleared &&
+        m03m04Check.aiPodCleared &&
+        m03m04Check.qaPodKept &&
+        m03m04Check.classAIntact,
+      true,
+      `Check 18.1 (M-03): Orphan reconciliation, dangling pruning, clearAllCache open-window index + Class A + Q&A preservation (${JSON.stringify(m03m04Check)})`
+    );
+    assert.equal(
+      m03m04Check.aiMadeCount === 500 &&
+        m03m04Check.futWrite?.ok === false &&
+        m03m04Check.futWrite?.reason === 'future_schema_deferred' &&
+        m03m04Check.futSentinelOk,
+      true,
+      `Check 18.2 (M-04 / ASYNC-OBS-02): ai_made bounded at 500 and future schema version >= 2 safely defers writes (${JSON.stringify({ aiMadeCount: m03m04Check.aiMadeCount, futWrite: m03m04Check.futWrite })})`
+    );
+    passed += 2;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
     const total = passed + notExecuted;

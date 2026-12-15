@@ -1,0 +1,1140 @@
+# YouTube Feed Summariser — Execution 4C-3: Persistent Storage Integrity, Migration, Retention and Eviction
+
+## 1. Mission and authorization
+
+Repository: `maniesh-NR/YouTube-Feed-Summariser`
+
+Target branch: `main`
+
+Workspace: `/app/applet`
+
+Authoritative application version: `2.12.0`
+
+Execution ID:
+
+`execution-4c-3-storage-integrity-and-retention`
+
+Act as a Principal Software Engineer, browser storage architect, data integrity specialist, concurrency engineer and automated testing engineer.
+
+Resolve the following historical audit findings:
+
+- M-03: Cache index inconsistency, orphaned entries and ambiguous cache-clear namespace handling.
+- M-04: Unbounded persistent storage categories and incomplete retention management.
+
+The primary objective is to establish reliable, recoverable persistent storage management without unintended deletion of user data.
+
+Preserve all existing functionality and previous remediation, especially the asynchronous ownership protections from Execution 4C-1 and incremental rendering/dialog lifecycle improvements from Execution 4C-2.
+
+All routine investigation, implementation, testing, migration development, dependency inspection, preservation, recovery, evidence generation and governance updates within this scope are pre-authorized.
+
+Proceed autonomously without unnecessary intermediate approval requests.
+
+Maximize useful parallel work while preventing conflicting modifications to shared files.
+
+## 2. Mandatory continuation policy
+
+The local development policy established in Execution 4B-R2 remains authoritative.
+
+- GitHub publication is not a prerequisite for implementation.
+- Remote CI is not a prerequisite for implementation.
+- Absence of a local `.git` directory is an accepted constraint.
+- Do not initialize a replacement Git repository.
+- Do not attempt to obtain GitHub credentials.
+- Do not restore an older workspace over newer verified work.
+- Do not discard unpublished changes.
+- Do not repeat completed investigations.
+- Do not halt merely because remote main remains at Execution 3E.
+
+Publication and successful remote CI remain mandatory before final public release acceptance.
+
+Maintain separate local implementation, local verification, publication, remote CI and release acceptance statuses.
+
+## 3. Recover the authoritative 4C-2 baseline
+
+Execution 4C-2 has reported successful completion and local verification.
+
+Reported completed functionality:
+
+- Incremental summary window rendering.
+- Draft, focus, selection and scroll preservation.
+- Embedded player identity preservation.
+- Prevention of minimized or closed window resurrection.
+- Unified dialog stacking and Escape arbitration.
+- Modal accessibility semantics and Tab focus trapping.
+- Opener focus restoration.
+- Userscript and simulator parity.
+
+The supplied completion summary did not include exact checkpoint identifiers, archive hashes or test counts.
+
+Recover these details from actual workspace artifacts.
+
+Inspect:
+
+`sandbox-storage/reviews/execution-4c-2/`
+
+and relevant:
+
+- Backup indexes.
+- Backup manifests.
+- Execution journals.
+- Final closeout records.
+- Acceptance criteria and results.
+- Adversarial review.
+- Verification logs.
+- Changed-file inventories.
+- Governance ledger.
+- PROJECT_MEMORY.md.
+
+Determine and record:
+
+1. Exact final 4C-2 snapshot ID.
+2. Archive path.
+3. Archive SHA-256.
+4. Workspace digest, where available.
+5. File count and archive size.
+6. Actual unit/VM/contract test counts.
+7. Actual E2E test counts and suite totals.
+8. Execution-specific acceptance result.
+9. Independent versus self-adversarial review posture.
+10. Changed-file inventory.
+11. Rendering performance measurements, if executed.
+12. Residual observation dispositions.
+
+Do not fabricate missing values.
+
+Do not launch a separate documentation-only execution merely because the supplied summary was abbreviated.
+
+If some records are genuinely unavailable, reconstruct only what is supportable from current evidence and document limitations.
+
+## 4. Historical fallback and continuity information
+
+Previous known Execution 4C-1 final checkpoint:
+
+`snap-20261213-042545-prompt-end-4c-1`
+
+Archive:
+
+`sandbox-storage/backups/snap-20261213-042545-prompt-end-4c-1.tar.gz`
+
+Reported file count: 216.
+
+Reported archive size: 14,878,011 bytes.
+
+Reported SHA-256:
+
+`2cfe1012d94656b7f4654526688069d0037990a1d6f42ed39f8573b6090a7b57`
+
+Previous 4C-1 verification:
+
+- Unit/VM/contract: 148/148.
+- E2E: 1223/1223.
+- Execution-specific acceptance criteria: 8/8.
+- Syntax, lint, build and backup verification: PASS.
+
+These are historical fallback reference values, not the presumed final 4C-2 results.
+
+Do not restore 4C-1 over a valid newer 4C-2 workspace.
+
+Last known historical remote commit:
+
+`96d7d9d656e093f5e921202d89164b4861def19a`
+
+Historical CI run:
+
+`48043809781`
+
+Do not treat these remote results as verification of unpublished subsequent executions.
+
+## 5. Bounded preflight
+
+Before modifying application source:
+
+1. Verify the application version across package.json, metadata.json and userscript metadata.
+2. Identify and independently verify the latest valid 4C-2 checkpoint.
+3. Compare current workspace files against its manifest.
+4. Account for legitimate post-backup metadata differences.
+5. Verify preservation of previous security and asynchronous lifecycle improvements.
+6. Verify preservation of incremental rendering and dialog lifecycle changes.
+7. Read the historical M-03 and M-04 findings.
+8. Read current storage-related documentation and test contracts.
+9. Create a fresh verified pre-4C-3 checkpoint.
+10. Run bounded syntax, lint, unit/VM, production build and harness status checks.
+
+If the exact named checkpoint is missing but the current workspace can be reliably validated using surviving evidence, establish a replacement verified local baseline.
+
+Halt only for material local integrity or verification failures that cannot be safely resolved.
+
+Missing publication or remote CI must not block implementation.
+
+## 6. Interruption-tolerant preservation
+
+Assume the sandbox may be interrupted or recycled unexpectedly.
+
+Preserve:
+
+- Application source.
+- Tests.
+- Configurations.
+- Existing unpublished changes.
+- Historical audit records.
+- Governance records.
+- Storage schema and migration documentation.
+- Synthetic migration fixtures.
+- New implementation patches.
+- Test results and evidence.
+- Recovery instructions.
+
+Create verified checkpoints at meaningful milestones:
+
+1. Preflight and baseline adoption.
+2. Storage inventory and retention design.
+3. M-03 cache index repair.
+4. M-04 retention implementation.
+5. Migration and compatibility integration.
+6. Full verification and adversarial review.
+7. Final prompt-end backup.
+
+Avoid unnecessary duplicate archives where the workspace has not materially changed.
+
+Verify backup archives by readback and SHA-256 validation.
+
+Do not rely exclusively on `/tmp`.
+
+Do not delete existing historical checkpoints.
+
+Maintain a resumable execution journal documenting completed tasks, outstanding work, file ownership, failures, verification commands and recovery instructions.
+
+Never copy real credentials or unrelated private user data into audit fixtures, logs or distributable backups.
+
+## 7. Parallel workstreams
+
+Establish independent workstreams:
+
+A. Storage namespace inventory and current behavior.
+
+B. M-03 cache index consistency and reconciliation.
+
+C. M-04 retention, eviction and resource limits.
+
+D. Migration, legacy compatibility and failure recovery.
+
+E. Simulator parity.
+
+F. Deterministic unit, VM, contract and E2E regression tests.
+
+G. Evidence, governance and preservation.
+
+H. Independent adversarial review.
+
+Parallelize read-only investigation and non-overlapping implementation.
+
+Assign exclusive write ownership to shared files, especially `youtube-feed-summariser.user.js` and `src/App.tsx`, or integrate independently prepared patches sequentially.
+
+Do not permit conflicting concurrent writes.
+
+## 8. Comprehensive storage inventory
+
+Inspect all persistent storage mechanisms used by the userscript and simulator.
+
+Include, where applicable:
+
+- `GM_getValue`.
+- `GM_setValue`.
+- `GM_deleteValue`.
+- `GM_listValues`.
+- GM storage change listeners.
+- localStorage.
+- sessionStorage.
+- IndexedDB, if present.
+- Persistent cache indexes.
+- In-memory mirrors of persistent state.
+- Generated image storage.
+- Podcast episode storage.
+- User preferences.
+- API key storage.
+- Drafts and follow-up conversations.
+- Video classifications and ratings.
+
+Investigate all actual storage namespaces, including historical references to:
+
+- Summary cache.
+- Transcript cache.
+- Translation cache.
+- Image cache.
+- `pod:`
+- `chat:`
+- `draft:`
+- `alt_title:`
+- `ai_made:`
+- `ratings:`
+- `win:`
+- `cache_index`
+
+Do not assume the historical namespace inventory is complete or current.
+
+For each discovered namespace, document:
+
+1. Purpose.
+2. Key structure.
+3. Data schema.
+4. Read/write/delete entry points.
+5. Expected value size.
+6. Existing retention behavior.
+7. Existing index participation.
+8. Whether data is regenerable.
+9. Whether data represents user-generated content.
+10. Whether an open window requires it.
+11. Whether asynchronous operations can modify it.
+12. Cache-clear semantics.
+13. Migration requirements.
+14. Simulator equivalent.
+15. Failure handling.
+16. Existing test coverage.
+
+Distinguish actual persistent storage from ephemeral in-memory caches.
+
+## 9. Define storage ownership and retention classifications
+
+Classify storage categories according to actual product semantics.
+
+Potential categories:
+
+### A. Regenerable cache
+
+Examples may include:
+
+- Generated summaries.
+- Transcripts.
+- Translations.
+- Regenerable image results.
+- Automatically derived metadata.
+
+These may be suitable for bounded automatic eviction.
+
+### B. User-content storage
+
+Examples may include:
+
+- Follow-up conversations.
+- User-entered drafts.
+- User-authored podcast interactions.
+- User-created notes or classifications.
+- Explicitly saved information.
+
+Do not automatically delete these merely because they share a prefix or storage helper with cache entries.
+
+### C. Preferences and sensitive configuration
+
+Examples:
+
+- API keys.
+- Application settings.
+- User preferences.
+- Selected models.
+- Persona configuration.
+
+Exclude these from automatic cache eviction and cache-clear operations unless the user explicitly invokes an existing dedicated reset action.
+
+### D. Active-state protection
+
+Identify data required by:
+
+- Open windows.
+- Minimized windows.
+- In-progress generation.
+- Active translations.
+- Active fact-checking.
+- Podcast generation and playback.
+- Pending follow-up operations.
+- Existing recoverable window state.
+
+Such data may require temporary eviction protection even if it is normally regenerable.
+
+Define precise conditions for acquiring and releasing protection.
+
+Do not indefinitely pin data because of obsolete window metadata.
+
+### E. Mixed-content storage
+
+Investigate entries that contain both regenerable content and user-generated content.
+
+Podcast episodes are an important example because they may contain automatically generated dialogue and user-authored interactions.
+
+Do not evict mixed-content entries as ordinary cache unless that behavior is consistent with established product semantics and preserves protected content.
+
+Choose a safe design such as explicit retention classification, protected entries or separable metadata where appropriate.
+
+Do not undertake a major unrelated storage rewrite solely to implement an idealized architecture.
+
+## 10. M-03 — Cache index consistency
+
+Investigate the current implementation of:
+
+- `clearAllCache()`.
+- Cache index reads and writes.
+- Cache entry persistence.
+- Cache lookup and recency updates.
+- Cache eviction.
+- Window-state protection.
+- Background storage synchronization.
+
+Historical evidence established that `clearAllCache()` preserved entries associated with open windows while resetting `cache_index` unconditionally.
+
+Verify the current implementation and reproduce the inconsistency using synthetic fixtures.
+
+Implement a consistent index reconciliation strategy.
+
+Required invariants:
+
+- Every managed cache entry has an appropriate index record.
+- Index records do not indefinitely reference missing entries.
+- Preserved open-window cache entries remain indexed.
+- Deleted managed entries do not retain obsolete index records.
+- Repeated reconciliation is idempotent.
+- Unrelated namespaces are not adopted into the cache index accidentally.
+- Malformed entries do not crash the application.
+- Index reconstruction does not silently destroy protected data.
+- Cache reads and writes maintain consistent metadata.
+- Recency information is preserved where reliable.
+- Missing recency information receives a documented conservative fallback.
+
+Define how the application handles:
+
+- Missing index.
+- Empty index with existing cache entries.
+- Stale index entries.
+- Duplicate or inconsistent metadata.
+- Invalid timestamps.
+- Corrupted index values.
+- Legacy index schema.
+- Interrupted storage writes.
+- Concurrent storage modifications.
+
+Avoid unnecessary full storage enumeration during routine rendering or every cache access.
+
+## 11. Cache-clear semantics and compatibility
+
+Inspect the actual UI wording and behavior for:
+
+- Clear Cache.
+- Clear All History.
+- Settings cache clearing.
+- Any per-video or per-window deletion actions.
+
+Determine whether these actions are semantically equivalent or distinct.
+
+Do not assume historical naming is precise.
+
+Preserve existing user-visible deletion semantics unless a confirmed inconsistency requires a narrowly scoped correction.
+
+Required behavior:
+
+- Cache-clear actions remove the intended regenerable entries.
+- Protected user content is not deleted inadvertently.
+- API keys and preferences remain unaffected.
+- Existing active-window protection is maintained.
+- Preserved entries retain valid index records.
+- Cancelled confirmations do not mutate storage.
+- Confirmed operations execute exactly once.
+- User-facing results accurately describe what was deleted or retained.
+- Repeated clearing remains safe.
+
+If existing product semantics are ambiguous, prefer the least destructive reasonable behavior.
+
+Document the decision and any remaining product-level question.
+
+Do not expand destructive deletion scope simply to make namespace cleanup comprehensive.
+
+Preserve the non-blocking confirmation and unified dialog ownership introduced in Executions 4B-R2 and 4C-2.
+
+## 12. M-04 — Bounded persistent storage
+
+Investigate historical direct-write paths, including:
+
+- `writePodcastEpisode()`.
+- `setVideoAiMadeTag()`.
+
+Identify other equivalent bypasses of existing bounded cache management.
+
+Implement appropriate retention controls for genuinely regenerable persistent data.
+
+Evaluate:
+
+- Entry-count limits.
+- Approximate byte-size limits.
+- Maximum individual entry size.
+- Per-namespace quotas.
+- Global managed-cache limits.
+- Age-based expiration where appropriate.
+- Least-recently-used eviction.
+- Active-entry protection.
+- Explicitly protected user content.
+- Behavior when all available eviction candidates are protected.
+
+Reuse existing limits and policies where sound.
+
+Do not invent arbitrary aggressive limits without considering actual stored value sizes and typical usage.
+
+Document numerical limits, their rationale and whether they are configurable.
+
+Prefer predictable retention over unexplained deletion.
+
+Where browser storage usage cannot be measured precisely, describe approximate serialized-size accounting honestly.
+
+Do not claim serialized string length exactly equals browser-managed physical storage usage.
+
+## 13. Eviction policy design
+
+Implement deterministic eviction rules.
+
+Requirements:
+
+- Evict only entries eligible under their retention classification.
+- Prefer appropriate least-recently-used or age-based candidates.
+- Protect active windows and active operations.
+- Do not evict settings or credentials.
+- Do not evict protected user-generated content.
+- Update index metadata consistently.
+- Avoid repeated eviction loops.
+- Handle missing or malformed recency metadata.
+- Handle entries larger than the intended limit.
+- Handle quota exhaustion gracefully.
+- Avoid deleting more entries than necessary.
+- Avoid expensive repeated full-storage scans.
+
+Use deterministic tie-breaking where timestamps are equal.
+
+When all candidates are protected:
+
+- Preserve protected data.
+- Return a meaningful bounded-storage result.
+- Avoid infinite retries.
+- Avoid repeatedly deleting and recreating the same entries.
+- Report whether new regenerable cache entries must be skipped or retained temporarily.
+
+Do not make the application unusable merely because a cache write cannot be persisted.
+
+Distinguish inability to persist a regenerable result from inability to persist important user content.
+
+## 14. Migration and legacy compatibility
+
+Inspect existing stored data schemas and historical changes.
+
+Design a backward-compatible, versioned migration where needed.
+
+Migration requirements:
+
+- No unnecessary data loss.
+- No deletion of unrecognized namespaces.
+- Conservative handling of unknown or future schema versions.
+- Idempotent execution.
+- Safe repeated startup.
+- Recoverability after interruption.
+- Validation before destructive cleanup.
+- Clear migration completion state.
+- Explicit error reporting.
+- Preservation of protected user data.
+
+Where practical, use a copy/validate/commit sequence or equivalent recoverable migration journal.
+
+Do not assume GM storage operations provide atomic multi-key transactions.
+
+Account for possible interruption between value writes and index updates.
+
+Where full atomicity is unavailable, design reconciliation and recovery so partial progress does not silently destroy data.
+
+Avoid storing unnecessary full duplicate copies of large datasets indefinitely.
+
+Do not execute destructive migrations against real user storage during development.
+
+Use synthetic fixtures or explicitly isolated browser profiles.
+
+## 15. Legacy podcast episode compatibility
+
+Address carried-forward observation ASYNC-OBS-02.
+
+Execution 4C-1 added optional fields:
+
+- `episodeId`
+- `updatedAt`
+
+Investigate older persisted podcast episodes that lack these fields.
+
+Verify:
+
+- Legacy episodes still load successfully.
+- Episode identity is established consistently when necessary.
+- Reopening an older episode does not unintentionally replace its content.
+- User interactions remain intact.
+- Existing playback and continuation behavior remain valid.
+- Migration does not assign a new identity on every read without justification.
+- Async ownership checks remain effective.
+- Retention classification accounts for user-authored interactions.
+
+Add focused migration and lifecycle regression tests.
+
+Do not rewrite every stored podcast episode if a compatible lazy migration is sufficient.
+
+## 16. Cross-window and cross-tab consistency
+
+Investigate actual storage sharing semantics.
+
+Include:
+
+- Multiple application windows within one page.
+- Multiple YouTube tabs.
+- Userscript storage-change listeners.
+- Simulator localStorage synchronization.
+- Concurrent cache writes.
+- Concurrent recency updates.
+- Concurrent cache clearing.
+- Concurrent migration attempts.
+
+Prevent practical index lost-update scenarios where feasible.
+
+Do not claim process-local JavaScript locking guarantees cross-tab synchronization.
+
+Use supported storage primitives and reconciliation strategies appropriate to the actual execution environment.
+
+Where reliable cross-tab locking is unavailable, document the limitation and design eventual reconciliation or conflict handling.
+
+Avoid introducing uncontrolled storage-change listener feedback loops.
+
+Test representative interleavings using deterministic fixtures.
+
+Preserve independent window behavior.
+
+## 17. Asynchronous workflow integration
+
+Preserve Execution 4C-1 lifecycle invariants.
+
+Investigate how storage clearing and eviction interact with:
+
+- Summary generation.
+- Fact-checking.
+- Translation.
+- Podcast generation.
+- Podcast interaction.
+- Audio prefetch.
+- Follow-up requests.
+
+Prevent invalidated asynchronous results from resurrecting deleted cache entries.
+
+Define the appropriate relationship between:
+
+- Existing request ownership tokens.
+- Cache generation counters.
+- Storage invalidation.
+- Active-window protection.
+- Eviction.
+- Explicit user deletion.
+
+Do not globally cancel unrelated valid operations unnecessarily.
+
+Do not invalidate user-visible state simply because a regenerable cache entry is evicted.
+
+Ensure future writes belong to the correct current generation and storage context.
+
+Protect stale success, catch and finally paths.
+
+Where cache invalidation intentionally allows a still-valid active operation to persist new content, document that policy explicitly and test it.
+
+## 18. Storage failure handling
+
+Investigate and test failures involving:
+
+- Quota exceeded.
+- Storage API exceptions.
+- Missing values.
+- Invalid JSON.
+- Unexpected value types.
+- Malformed schemas.
+- Partial writes.
+- Failed deletions.
+- Index write failure.
+- Migration interruption.
+- Concurrent changes.
+
+Required outcomes:
+
+- No application-wide crash from recoverable cache failure.
+- No silent destructive fallback.
+- No unbounded retry loop.
+- No false success notification.
+- Protected data remains protected.
+- Index can be repaired where possible.
+- Relevant diagnostics are bounded and privacy-preserving.
+- User-visible content remains usable when persistent caching fails, where feasible.
+
+Preserve H-02 logging and credential-redaction requirements.
+
+Do not dump raw stored user content or real API keys into diagnostics.
+
+## 19. Simulator parity
+
+Inspect relevant React simulator storage logic and shared helpers.
+
+Implement equivalent observable behavior for:
+
+- Cache indexing.
+- Retention classification.
+- Cache clearing.
+- Protected content.
+- Eviction.
+- Legacy data loading.
+- Corrupted storage recovery.
+- Active-window protection.
+- Async invalidation.
+- Quota failure.
+
+Use shared pure helpers where appropriate.
+
+Mirror userscript-compatible helper logic according to established AUD-08 parity conventions.
+
+Do not unnecessarily force GM-specific implementation details into the simulator.
+
+Document justified differences between browser localStorage and userscript-manager storage.
+
+Preserve existing simulator component identity, incremental rendering and dialog lifecycle behavior.
+
+## 20. Regression test requirements
+
+Use synthetic, deterministic storage fixtures.
+
+Do not rely on live user data.
+
+### 20.1 Cache index tests
+
+Cover:
+
+- Empty index with existing entries.
+- Existing index with missing entries.
+- Mixed valid and malformed metadata.
+- Index reconstruction.
+- Repeated reconciliation.
+- Retention of recency metadata.
+- Preservation of unrelated namespaces.
+- Idempotent repair.
+
+### 20.2 Cache-clear tests
+
+Cover:
+
+- Clear with no open windows.
+- Clear with open windows.
+- Clear with minimized windows.
+- Retained entries remain indexed.
+- Protected user content remains intact.
+- Settings and credentials remain intact.
+- Repeated clear operations.
+- Cancelled confirmation.
+- Exactly-once confirmation.
+- Correct visible result.
+
+### 20.3 Retention and eviction tests
+
+Cover:
+
+- Entry-count limit.
+- Approximate byte-size limit where implemented.
+- LRU ordering.
+- Equal-timestamp tie-breaking.
+- Missing timestamp.
+- Protected entries.
+- Active windows.
+- All candidates protected.
+- Oversized single entry.
+- Repeated writes.
+- Existing-key replacement.
+- Podcast retention classification.
+- AI-generated metadata retention.
+- User-authored classification protection.
+
+### 20.4 Migration tests
+
+Cover:
+
+- Legacy cache index.
+- Missing index.
+- Legacy podcast without episodeId.
+- Legacy podcast without updatedAt.
+- Mixed legacy/current records.
+- Unknown future schema.
+- Malformed records.
+- Interrupted migration.
+- Repeated migration.
+- Recovery after partial write.
+- Preservation of protected content.
+
+### 20.5 Concurrency tests
+
+Cover:
+
+- Concurrent writes.
+- Cache-clear during pending requests.
+- Storage change during reconciliation.
+- Eviction during active playback.
+- Stale request attempting cache persistence.
+- Concurrent recency updates.
+- Multiple independent windows.
+- Representative cross-tab interleavings where supported.
+
+### 20.6 Failure tests
+
+Cover:
+
+- Storage quota exceptions.
+- Failed index write.
+- Failed value write.
+- Failed deletion.
+- Malformed JSON.
+- Repeated failure.
+- Recovery after a failed operation.
+
+Assert observable storage state, not only helper return values.
+
+Where practical, demonstrate that newly added regression tests fail against the pre-remediation implementation.
+
+Complement unit and VM coverage with focused application-level Playwright E2E tests.
+
+## 21. Preservation of previously completed remediation
+
+Explicitly verify that the following remain intact:
+
+- H-01 external URL security.
+- H-02 production debug and test isolation.
+- H-03 incremental rendering.
+- H-04 asynchronous ownership and cancellation.
+- M-01 non-blocking cache confirmation.
+- M-02 dialog lifecycle and Escape ownership.
+- Header translated-transcript TTS progress.
+- Continue audio when minimized.
+- Cross-window media exclusivity.
+- Podcast generation and interaction safety.
+- Legacy playback behavior.
+- Existing clipboard and PDF functionality.
+- Active draft and selection preservation.
+- Embedded player continuity.
+
+Do not weaken earlier tests or safeguards to simplify storage remediation.
+
+## 22. Bounded storage performance characterization
+
+Measure representative operations where practical.
+
+Suggested metrics:
+
+- Index reconciliation duration.
+- Cache lookup overhead.
+- Cache-write overhead.
+- Eviction candidate selection time.
+- Number of storage API operations.
+- Storage enumeration frequency.
+- Migration duration.
+- Approximate managed serialized storage size.
+
+Use equivalent synthetic datasets for baseline and remediated measurements.
+
+Include small and reasonably large fixtures.
+
+Do not claim universal browser performance improvements from isolated benchmarks.
+
+Prioritize correctness and recoverability over speculative optimization.
+
+Avoid a broad performance overhaul.
+
+## 23. Carried-forward observation register
+
+Inspect prior 4B-R2, 4C-1 and 4C-2 review artifacts.
+
+Determine the status of:
+
+- SEC-OBS-01 through SEC-OBS-05.
+- GOV-OBS-01.
+- ASYNC-OBS-01 through ASYNC-OBS-04.
+- REV-OBS-01.
+- Any additional 4C-2 rendering or dialog observations.
+
+Explicitly record each disposition:
+
+- Resolved with evidence.
+- Confirmed defect requiring remediation.
+- Deferred pending environment or scope.
+- Unverified.
+- Not applicable, with justification.
+
+Prioritize ASYNC-OBS-02 because legacy podcast compatibility is directly within the current storage scope.
+
+Review other observations only where relevant to the current implementation.
+
+Do not repeat entire previous audits.
+
+Do not mark unresolved observations closed merely because general regression tests pass.
+
+## 24. Scope exclusions
+
+Do not begin broad remediation of:
+
+- M-05 execution-aware CI architecture.
+- L-01 packaging and metadata.
+- L-02 comprehensive documentation refresh.
+- I-01 credential storage architecture.
+- I-02 live external-service compatibility.
+- ARCH-OBS-01 monolithic userscript decomposition.
+
+Do not introduce unrelated features.
+
+Do not redesign the application interface beyond narrowly required storage behavior.
+
+Do not replace the existing persistence architecture with a new database unless a demonstrated requirement makes the existing approach inadequate.
+
+Do not alter credential storage unnecessarily.
+
+Application version remains 2.12.0.
+
+## 25. Execution-specific acceptance criteria
+
+Create an execution-specific acceptance record using the established harness schema.
+
+At minimum, include criteria for:
+
+- Complete storage namespace inventory.
+- Correct retention classification.
+- Cache index consistency.
+- Active-window protection.
+- Cache-clear semantics.
+- Bounded regenerable storage.
+- Protected user-content retention.
+- Deterministic eviction.
+- Legacy podcast compatibility.
+- Migration idempotency.
+- Interruption recovery.
+- Storage failure handling.
+- Cross-window consistency.
+- Async invalidation compatibility.
+- Simulator/userscript parity.
+- Regression coverage.
+- Historical record preservation.
+- Checkpoint integrity.
+- Version consistency.
+
+Inspect actual harness CLI support before invocation.
+
+Use:
+
+`execution-4c-3-storage-integrity-and-retention`
+
+Record the correct local baseline identity.
+
+If a legacy `--baseline-commit` field accepts local snapshot identifiers, clearly distinguish those values from Git commit SHAs.
+
+Do not use historical Stage 5 consensus as proof of current execution acceptance.
+
+## 26. Full integration verification
+
+After integrating all workstreams, execute:
+
+- Userscript syntax validation.
+- TypeScript lint/typechecking.
+- All unit tests.
+- VM parity tests.
+- Integration-contract tests.
+- Production build.
+- Targeted M-03 regression tests.
+- Targeted M-04 regression tests.
+- Migration and recovery tests.
+- Storage concurrency tests.
+- Full Playwright E2E suite.
+- Harness status.
+- Mandatory verification gate.
+- Execution-specific adversarial gate.
+- AI Studio applet compilation and lint where supported.
+- Backup verification.
+
+Recover actual 4C-2 baseline test counts before reporting improvements.
+
+Do not use historical 4C-1 counts as if they were current 4C-2 results.
+
+Report actual final counts, suite outcomes, exit codes, skipped tests, failures, unsupported checks and unexecuted checks.
+
+Do not delete, weaken or skip valid tests merely to obtain passing results.
+
+Use bounded root-cause investigation and in-scope remediation for failures.
+
+Do not represent mocked storage behavior as verified real userscript-manager behavior.
+
+## 27. Browser inspection
+
+Inspect the running simulator and userscript harness where supported.
+
+Exercise:
+
+- History and Settings cache-clear interfaces.
+- Cancellation and confirmation.
+- Open-window protection.
+- Retained podcast episodes.
+- Draft preservation.
+- Legacy data loading.
+- Storage quota failure simulation.
+- Repeated application reload.
+- Cache repopulation after legitimate generation.
+
+Inspect console and page errors.
+
+Capture relevant behavioral and visual evidence.
+
+Preserve existing modal focus and keyboard behavior.
+
+Use isolated storage profiles and synthetic data.
+
+## 28. Independent adversarial review
+
+Conduct a separate adversarial review after integration.
+
+Prefer an independent reviewer or agent where supported.
+
+Review:
+
+- Unintended deletion of protected data.
+- Incorrect namespace classification.
+- Cache index orphaning.
+- Excessive eviction.
+- Unbounded storage categories.
+- Stale request persistence.
+- Cross-tab lost updates.
+- Legacy compatibility.
+- Migration interruption.
+- Quota failure handling.
+- Malformed data handling.
+- Repeated migration behavior.
+- Performance regressions.
+- Userscript/simulator divergence.
+- Test quality.
+- Scope discipline.
+
+Resolve confirmed in-scope defects.
+
+Rerun affected tests.
+
+Record independent review results separately from automated gate results.
+
+If independent reviewers are unavailable, perform a separately documented self-adversarial review.
+
+Do not misrepresent self-review as independent review.
+
+Do not declare M-03 or M-04 resolved if material data-integrity risks remain.
+
+## 29. Evidence and governance deliverables
+
+Create an organized directory:
+
+`sandbox-storage/reviews/execution-4c-3/`
+
+Include:
+
+- Baseline and preflight record.
+- Recovered 4C-2 closeout evidence summary.
+- Storage namespace inventory.
+- Retention classification matrix.
+- Cache index invariants.
+- M-03 remediation record.
+- M-04 remediation record.
+- Eviction policy specification.
+- Migration and recovery specification.
+- Legacy compatibility results.
+- Concurrency and failure-handling results.
+- Regression test inventory.
+- Performance characterization.
+- Adversarial review.
+- Residual observation register.
+- Complete changed-file manifest.
+- Acceptance criteria and results.
+- Recovery checkpoint metadata.
+- Publication manifest.
+- Final closeout.
+
+Use established repository conventions where appropriate.
+
+Avoid redundant documentation that provides no new evidence.
+
+Update governance records and PROJECT_MEMORY.md.
+
+Preserve all prior execution history, including historical Stage 5 consensus.
+
+Keep historical metrics distinct from newly executed checks.
+
+## 30. Final preservation and publication policy
+
+Create a verified prompt-end backup.
+
+Verify:
+
+- Archive SHA-256.
+- Archive readback.
+- File manifest completeness.
+- Intended application changes.
+- New tests.
+- Synthetic migration fixtures.
+- Historical records.
+- Governance.
+- Recovery instructions.
+
+Ensure the next execution can resume without prior GitHub publication.
+
+Publication may occur if directly available, authorized and safe.
+
+Otherwise, record publication and remote CI as pending.
+
+Do not fabricate Git commit SHAs.
+
+Suggested eventual commit message:
+
+`fix: reconcile cache indexes and implement safe persistent storage retention`
+
+Final public release remains prohibited until the intended release workspace is published, the exact published commit passes remote CI, and all remaining release acceptance requirements are satisfied.
+
+## 31. Mandatory completion report
+
+Unlike the abbreviated 4C-2 report, provide a detailed structured completion report.
+
+Include:
+
+1. Execution identity and application version.
+2. Recovered authoritative 4C-2 baseline.
+3. Exact pre-4C-3 checkpoint.
+4. Storage namespace inventory summary.
+5. Retention classification decisions.
+6. M-03 root cause and remediation.
+7. M-04 root cause and remediation.
+8. Actual storage limits and rationale.
+9. Protected user-data guarantees and limitations.
+10. Migration design and recovery behavior.
+11. Legacy podcast compatibility.
+12. Cross-window and cross-tab consistency.
+13. Asynchronous invalidation behavior.
+14. Storage failure handling.
+15. Simulator parity.
+16. Exact unit/VM/contract test counts.
+17. Exact E2E test counts and individual suite totals.
+18. Full verification matrix.
+19. Performance measurements, if executed.
+20. Independent or self-adversarial review findings.
+21. Residual observation dispositions.
+22. Complete changed-file inventory.
+23. Final checkpoint ID, file count, size and SHA-256.
+24. Publication and remote CI status.
+25. Remaining limitations.
+26. Recommended next execution.
+
+Use an evidence-supported final classification:
+
+- `EXECUTION 4C-3 COMPLETE — LOCALLY VERIFIED — PUBLICATION PENDING`
+- `EXECUTION 4C-3 COMPLETE — PUBLISHED — REMOTE CI VERIFIED`
+- `EXECUTION 4C-3 PARTIALLY COMPLETE — VERIFIED RECOVERY CHECKPOINT AVAILABLE`
+- `EXECUTION 4C-3 BLOCKED — MATERIAL LOCAL INTEGRITY OR VERIFICATION FAILURE`
+
+Missing publication or remote CI alone must never trigger the blocked classification.
+
+Do not begin Execution 4D.
+
+Proceed autonomously. Prioritize data integrity, backward compatibility, conservative retention, deterministic regression testing and recoverable progress.

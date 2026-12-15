@@ -307,6 +307,264 @@
     };
   }
 
+  function createPodcastEpisodeId(genToken = 0, nowMs = Date.now()) {
+    const seq =
+      typeof genToken === 'number' && Number.isFinite(genToken)
+        ? Math.max(0, Math.floor(genToken))
+        : 0;
+    const ts =
+      typeof nowMs === 'number' && Number.isFinite(nowMs)
+        ? Math.max(0, Math.floor(nowMs))
+        : Date.now();
+    return `pod_ep_${seq}_${ts.toString(36)}`;
+  }
+
+  function isAsyncContextMatch(expected, current) {
+    if (!expected || !current) return false;
+    if (current.closed || current.aborted) return false;
+    if (expected.opSeq !== undefined && current.opSeq !== expected.opSeq) return false;
+    if (expected.genToken !== undefined && current.genToken !== expected.genToken) return false;
+    if (expected.videoId !== undefined && current.videoId !== expected.videoId) return false;
+    if (expected.mode !== undefined && current.mode !== expected.mode) return false;
+    if (expected.source !== undefined && current.source !== expected.source) return false;
+    if (expected.sourceText !== undefined && current.sourceText !== expected.sourceText) return false;
+    if (expected.targetLang !== undefined && current.targetLang !== expected.targetLang) return false;
+    if (expected.persona !== undefined && current.persona !== expected.persona) return false;
+    if (expected.episodeId !== undefined && (!current.episodeId || current.episodeId !== expected.episodeId)) {
+      return false;
+    }
+    return true;
+  }
+
+  function shouldSuppressAsyncWorkflowError(err, isOwnerCurrent) {
+    if (!isOwnerCurrent) return true;
+    if (!err || typeof err !== 'object') return false;
+    const msg = String(err.message || '').trim();
+    return (
+      err.name === 'AbortError' ||
+      err.code === 'ABORTED' ||
+      err.code === 'ERR_CANCELED' ||
+      /^(Aborted|Ask job was cancelled|Operation aborted)$/i.test(msg)
+    );
+  }
+
+  function canPodcastInteractionPlayOnCompletion(state) {
+    if (!state || state.closed) return false;
+    if (state.mode !== 'podcast') return false;
+    return Boolean(state.isOpen) || Boolean(state.continueAudioOnMinimize);
+  }
+
+  // --- H-03 & M-02: Non-Overlapping Dialog Tiers, Overlay Priority Stack, Escape Arbitration & Incremental Rendering ---
+  const DIALOG_Z_INDEX_TIERS = Object.freeze({
+    userscript: Object.freeze({
+      floating_window: Object.freeze({ base: 2147481000, max: 2147481999 }),
+      dock: Object.freeze({ base: 2147482000, max: 2147482099 }),
+      quick_menu: Object.freeze({ base: 2147482100, max: 2147482199 }),
+      history: Object.freeze({ base: 2147482200, max: 2147482399 }),
+      settings_modal: Object.freeze({ base: 2147482400, max: 2147482599 }),
+      lightbox: Object.freeze({ base: 2147482700, max: 2147482799 }),
+      confirm_dialog: Object.freeze({ base: 2147482900, max: 2147482999 }),
+      global_toast: Object.freeze({ base: 2147483600, max: 2147483640 })
+    }),
+    simulator: Object.freeze({
+      floating_window: Object.freeze({ base: 30, max: 49 }),
+      dock: Object.freeze({ base: 55, max: 69 }),
+      quick_menu: Object.freeze({ base: 70, max: 79 }),
+      history: Object.freeze({ base: 80, max: 99 }),
+      settings_modal: Object.freeze({ base: 100, max: 119 }),
+      lightbox: Object.freeze({ base: 120, max: 139 }),
+      confirm_dialog: Object.freeze({ base: 140, max: 149 }),
+      global_toast: Object.freeze({ base: 160, max: 199 })
+    })
+  });
+
+  function computeTieredOverlayZIndex(tier, offset = 0, platform = 'userscript') {
+    const plat = platform === 'simulator' ? 'simulator' : 'userscript';
+    const platTiers = DIALOG_Z_INDEX_TIERS[plat];
+    const spec =
+      Object.prototype.hasOwnProperty.call(platTiers, tier)
+        ? platTiers[tier]
+        : platTiers.floating_window;
+    const maxOffset = Math.max(0, spec.max - spec.base);
+    const safeOffset =
+      typeof offset === 'number' && Number.isFinite(offset)
+        ? Math.max(0, Math.min(maxOffset, Math.floor(offset)))
+        : 0;
+    return spec.base + safeOffset;
+  }
+
+  function getOverlayTierPriority(tier) {
+    switch (tier) {
+      case 'confirm_dialog':
+        return 6;
+      case 'lightbox':
+        return 5;
+      case 'settings_modal':
+        return 4;
+      case 'history':
+        return 3;
+      case 'quick_menu':
+        return 2;
+      case 'dock':
+        return 1;
+      default:
+        return 0;
+    }
+  }
+
+  function resolveOverlayAriaAttrs(kind, platform = 'userscript') {
+    const plat = platform === 'simulator' ? 'simulator' : 'userscript';
+    if (kind === 'confirm' || kind === 'confirm_dialog') {
+      return { role: 'alertdialog', ariaModal: 'true' };
+    }
+    if (kind === 'lightbox') {
+      return { role: 'dialog', ariaModal: 'true' };
+    }
+    if (kind === 'settings' || kind === 'settings_modal') {
+      return { role: 'dialog', ariaModal: plat === 'simulator' ? 'true' : 'false' };
+    }
+    return { role: 'dialog', ariaModal: 'false' };
+  }
+
+  function sortOverlayStackByPriority(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return [];
+    const connected = entries.filter((entry) => Boolean(entry) && entry.connected !== false);
+    return connected.slice().sort((a, b) => {
+      const pDiff = getOverlayTierPriority(b.tier) - getOverlayTierPriority(a.tier);
+      if (pDiff !== 0) return pDiff;
+      const zA = typeof a.zIndex === 'number' && Number.isFinite(a.zIndex) ? a.zIndex : 0;
+      const zB = typeof b.zIndex === 'number' && Number.isFinite(b.zIndex) ? b.zIndex : 0;
+      if (zB !== zA) return zB - zA;
+      const sA = typeof a.seq === 'number' && Number.isFinite(a.seq) ? a.seq : 0;
+      const sB = typeof b.seq === 'number' && Number.isFinite(b.seq) ? b.seq : 0;
+      return sB - sA;
+    });
+  }
+
+  function getTopmostConnectedOverlay(entries) {
+    const sorted = sortOverlayStackByPriority(entries);
+    return sorted.length > 0 ? sorted[0] : null;
+  }
+
+  function resolveEscapeDismissTarget(state) {
+    if (!state || state.defaultPrevented || state.isComposing) {
+      return { action: 'ignore', reason: 'composing_or_prevented', overlayId: null, popoverKind: null };
+    }
+    if (String(state.activeTagName || '').trim().toLowerCase() === 'select') {
+      return { action: 'ignore', reason: 'native_select_open', overlayId: null, popoverKind: null };
+    }
+    const topOverlay = getTopmostConnectedOverlay(state.openOverlays);
+    if (topOverlay && (topOverlay.tier === 'confirm_dialog' || topOverlay.tier === 'lightbox')) {
+      return {
+        action: 'close_overlay',
+        reason: 'blocking_overlay',
+        overlayId: topOverlay.id ? String(topOverlay.id) : null,
+        popoverKind: null
+      };
+    }
+    if (state.openPopoverKind) {
+      return {
+        action: 'close_popover',
+        reason: 'open_popover',
+        overlayId: null,
+        popoverKind: String(state.openPopoverKind)
+      };
+    }
+    if (state.inInlineTurnEdit) {
+      return {
+        action: 'cancel_turn_edit',
+        reason: 'inline_turn_edit',
+        overlayId: null,
+        popoverKind: null
+      };
+    }
+    if (state.inTranscriptSearch && state.hasTranscriptSearchQuery) {
+      return {
+        action: 'clear_transcript_search',
+        reason: 'transcript_search',
+        overlayId: null,
+        popoverKind: null
+      };
+    }
+    if (state.inRatingNote || state.hasOpenRatingNote) {
+      return {
+        action: 'close_rating_note',
+        reason: 'rating_note',
+        overlayId: null,
+        popoverKind: null
+      };
+    }
+    if (topOverlay) {
+      return {
+        action: 'close_overlay',
+        reason: 'top_overlay',
+        overlayId: topOverlay.id ? String(topOverlay.id) : null,
+        popoverKind: null
+      };
+    }
+    if (state.inReadabilityMode) {
+      return {
+        action: 'exit_readability',
+        reason: 'readability_mode',
+        overlayId: null,
+        popoverKind: null
+      };
+    }
+    if (state.hasActiveWindow) {
+      return {
+        action: 'minimize_window',
+        reason: 'active_window',
+        overlayId: null,
+        popoverKind: null
+      };
+    }
+    return {
+      action: 'ignore',
+      reason: 'nothing_open',
+      overlayId: null,
+      popoverKind: null
+    };
+  }
+
+  function resolveFocusTrapStep(options) {
+    const total =
+      typeof options?.totalFocusable === 'number' && Number.isFinite(options.totalFocusable)
+        ? Math.max(0, Math.floor(options.totalFocusable))
+        : 0;
+    const active =
+      typeof options?.activeIndex === 'number' && Number.isFinite(options.activeIndex)
+        ? Math.floor(options.activeIndex)
+        : -1;
+    const shiftKey = Boolean(options?.shiftKey);
+    if (total <= 0) {
+      return { shouldTrap: true, targetIndex: -1 };
+    }
+    if (active < 0 || active >= total) {
+      return { shouldTrap: true, targetIndex: shiftKey ? total - 1 : 0 };
+    }
+    if (!shiftKey && active === total - 1) {
+      return { shouldTrap: true, targetIndex: 0 };
+    }
+    if (shiftKey && active === 0) {
+      return { shouldTrap: true, targetIndex: total - 1 };
+    }
+    return { shouldTrap: false, targetIndex: -1 };
+  }
+
+  function resolveRenderAllAction(state) {
+    if (!state || state.closed) return 'skip_closed';
+    if (!state.isOpen && !state.isMaximized) return 'dock_only';
+    if (state.forceRebuild || !state.hasMountedDom) return 'mount_modal';
+    return 'update_incremental';
+  }
+
+  function resolvePreserveBodyScrollTop(options) {
+    if (options?.resetScroll) return 0;
+    if (options?.scrollToBottom) return null;
+    const raw = options?.prevScrollTop;
+    return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 0;
+  }
+
   function isDebugLoggingEnabled() {
     if (CONFIG.debug === true) return true;
     try {
@@ -417,6 +675,815 @@
   const aiMadeMemoryCache = createBoundedMap(200); // videoId -> boolean
   const altTitleFailureReasons = createBoundedMap(100); // videoId -> 'no_key' | 'no_captions' | 'api_error' | 'same_as_original'
   const processedFeedCards = new WeakSet();
+
+  // --- STORAGE INTEGRITY, CLASSIFICATION, EVICTION & MIGRATION HELPERS (4C-3 / AUD-08) ---
+  const STORAGE_SCHEMA_VERSION = 1;
+  const CACHE_MAX_BYTES = 4 * 1024 * 1024;
+  const MAX_CACHE_ENTRY_BYTES = 750 * 1024;
+  const MAX_PODCAST_CACHE = 40;
+  const PODCAST_MAX_BYTES = 2 * 1024 * 1024;
+  const MAX_PODCAST_ENTRY_BYTES = 256 * 1024;
+  const MAX_AI_MADE_CACHE = 500;
+  const MAX_MODELS_CACHE_KEYS = 25;
+  const STALE_WINDOW_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const MODELS_CACHE_PRUNE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const MANAGED_SUMMARY_CACHE_PREFIXES = ['sum:', 'sut:', 'trn:', 'trt:'];
+
+  const PROTECTED_CLASS_A_EXACT_KEYS = new Set([
+    'keys',
+    'lastKeyId',
+    'gemini_api_key',
+    'response_ratings',
+    'channel_title_rules',
+    'custom_voice_profiles',
+    'podcast_default_hosts',
+    'customModels',
+    'chat_index',
+    'draft_index',
+    'yt_sim_api_keys',
+    'yt_response_ratings',
+    'yt_channel_title_rules',
+    'yt_custom_voice_profiles',
+    'yt_default_podcast_hosts',
+    'yt_custom_models',
+    'yt_summariser_chat_index',
+    'yt_summariser_draft_index'
+  ]);
+
+  const SETTINGS_CLASS_B_EXACT_KEYS = new Set([
+    'opts',
+    'autoStart',
+    'lastModel',
+    'lastSource',
+    'summary_persona',
+    'output_language',
+    'app_theme_mode',
+    'ui_accent_color',
+    'ui_formatting_prefs',
+    'gen_formatting_prefs',
+    'lastReadabilityTheme',
+    'sync_yt_theme',
+    'alt_title_mode',
+    'alt_titles_enabled',
+    'podcast_host_count',
+    'podcast_default_rate',
+    'podcast_synthesis_mode',
+    'voice_input_engine',
+    'transcribe_model',
+    'translated_transcript_enabled',
+    'translate_model',
+    'translate_target_lang',
+    'tts_model',
+    'live_followup_model',
+    'decision_coordinator_enabled',
+    'lastTtsVoice',
+    'lastTtsRate',
+    'lastTtsPitch',
+    'lastTtsVolume',
+    'continue_audio_on_minimize',
+    'yt_follow_along',
+    'history_tab_visibility',
+    'show_history_bottom_tab',
+    'history_page_scope',
+    'lastWindowBounds',
+    'lastHistoryBounds',
+    'lastQuickMenuBounds',
+    'lastSettingsBounds',
+    'debug_mode',
+    'ytais_storage_schema',
+    'yt_summariser_storage_schema'
+  ]);
+
+  function classifyStorageNamespace(key) {
+    const k = String(key || '');
+    if (!k) {
+      return {
+        retentionClass: 'unknown',
+        namespace: 'empty',
+        managed: false,
+        regenerable: false,
+        protectedByDefault: true
+      };
+    }
+    if (
+      PROTECTED_CLASS_A_EXACT_KEYS.has(k) ||
+      k.startsWith('chat:') ||
+      k.startsWith('draft:') ||
+      k.startsWith('yt_summariser_chat_') ||
+      k.startsWith('yt_summariser_draft_')
+    ) {
+      return {
+        retentionClass: 'A',
+        namespace: k.includes(':') ? k.slice(0, k.indexOf(':') + 1) : k,
+        managed: true,
+        regenerable: false,
+        protectedByDefault: true
+      };
+    }
+    if (SETTINGS_CLASS_B_EXACT_KEYS.has(k) || k.startsWith('yt_')) {
+      if (
+        k.startsWith('yt_summariser_cache_') ||
+        k.startsWith('yt_summariser_pod_') ||
+        k.startsWith('yt_summariser_ai_made_')
+      ) {
+        // handled below
+      } else {
+        return {
+          retentionClass: 'B',
+          namespace: k,
+          managed: true,
+          regenerable: false,
+          protectedByDefault: true
+        };
+      }
+    }
+    if (k.startsWith('win:') || k === 'sync_ping' || k === 'yt_summariser_open_windows') {
+      return {
+        retentionClass: 'C',
+        namespace: k.startsWith('win:') ? 'win:' : k,
+        managed: true,
+        regenerable: false,
+        protectedByDefault: true
+      };
+    }
+    if (
+      k.startsWith('pod:') ||
+      k === 'pod_index' ||
+      k === 'pod_meta' ||
+      k.startsWith('yt_summariser_pod_')
+    ) {
+      return {
+        retentionClass: 'E',
+        namespace: 'pod:',
+        managed: true,
+        regenerable: true,
+        protectedByDefault: false
+      };
+    }
+    if (
+      MANAGED_SUMMARY_CACHE_PREFIXES.some((p) => k.startsWith(p)) ||
+      k === 'cache_index' ||
+      k === 'cache_meta' ||
+      k.startsWith('yt_summariser_cache_')
+    ) {
+      return {
+        retentionClass: 'D',
+        namespace: k.includes(':') ? k.slice(0, k.indexOf(':') + 1) : k,
+        managed: true,
+        regenerable: true,
+        protectedByDefault: false
+      };
+    }
+    if (
+      k.startsWith('ai_made:') ||
+      k === 'ai_made_index' ||
+      k.startsWith('yt_summariser_ai_made_') ||
+      k.startsWith('alt_title:') ||
+      k === 'alt_title_index' ||
+      k === 'models_cache'
+    ) {
+      return {
+        retentionClass: 'D',
+        namespace: k.includes(':') ? k.slice(0, k.indexOf(':') + 1) : k,
+        managed: true,
+        regenerable: true,
+        protectedByDefault: false
+      };
+    }
+    return {
+      retentionClass: 'unknown',
+      namespace: 'unknown',
+      managed: false,
+      regenerable: false,
+      protectedByDefault: true
+    };
+  }
+
+  function estimateSerializedBytes(key, value) {
+    const keyLen = typeof key === 'string' ? key.length : 0;
+    if (value === undefined) return keyLen;
+    if (typeof value === 'string') return keyLen + value.length;
+    if (typeof value === 'number' || typeof value === 'boolean') return keyLen + String(value).length;
+    if (value === null) return keyLen + 4;
+    try {
+      const serialized = JSON.stringify(value);
+      return keyLen + (typeof serialized === 'string' ? serialized.length : 16);
+    } catch (_) {
+      return keyLen + 64;
+    }
+  }
+
+  function normalizeTimestampValue(val, fallback = 0) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return val;
+    }
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const ts = val.ts ?? val.updatedAt;
+      if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+        return ts;
+      }
+    }
+    return typeof fallback === 'number' && Number.isFinite(fallback) && fallback >= 0 ? fallback : 0;
+  }
+
+  function normalizeIndexMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const [k, v] of Object.entries(raw)) {
+      if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      out[k] = normalizeTimestampValue(v, 0);
+    }
+    return out;
+  }
+
+  function hasPodcastUserInteractions(episode) {
+    if (!episode || typeof episode !== 'object') return false;
+    const turns = episode.turns;
+    if (!Array.isArray(turns)) return false;
+    return turns.some(
+      (t) => Boolean(t && typeof t === 'object' && (t.isUser === true || t.isVoiceInput === true || t.isResponse === true))
+    );
+  }
+
+  function classifyPodcastRetention(episode, isActiveWindow = false) {
+    if (isActiveWindow) return 'active_protected';
+    if (hasPodcastUserInteractions(episode)) return 'user_content_protected';
+    return 'regenerable';
+  }
+
+  function computeStableLegacyPodcastHash(seed) {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < seed.length; i++) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(36);
+  }
+
+  function normalizeLegacyPodcastEpisode(raw, videoId) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { episode: null, migrated: false };
+    }
+    if (!Array.isArray(raw.turns)) {
+      return { episode: null, migrated: false };
+    }
+
+    let migrated = false;
+    const createdAt = normalizeTimestampValue(raw.createdAt, 0);
+    const existingEpisodeId = typeof raw.episodeId === 'string' ? raw.episodeId.trim() : '';
+    let episodeId = existingEpisodeId;
+    if (!episodeId) {
+      const firstTurnText = typeof raw.turns[0]?.text === 'string' ? raw.turns[0].text.slice(0, 64) : '';
+      const seed = `${videoId || ''}|${String(raw.title || '')}|${createdAt}|${raw.turns.length}|${firstTurnText}`;
+      episodeId = `pod_legacy_${computeStableLegacyPodcastHash(seed)}`;
+      migrated = true;
+    }
+
+    const existingUpdatedAt = normalizeTimestampValue(raw.updatedAt, 0);
+    const updatedAt = existingUpdatedAt > 0 ? existingUpdatedAt : createdAt;
+    if (typeof raw.updatedAt !== 'number' || !Number.isFinite(raw.updatedAt) || raw.updatedAt < 0) {
+      migrated = true;
+    }
+
+    if (!migrated) {
+      return { episode: raw, migrated: false };
+    }
+
+    return {
+      episode: Object.assign({}, raw, {
+        episodeId,
+        updatedAt
+      }),
+      migrated: true
+    };
+  }
+
+  function isActiveWindowRecordForProtection(winMeta, nowMs = Date.now(), staleTtlMs = STALE_WINDOW_TTL_MS) {
+    if (!winMeta || typeof winMeta !== 'object' || Array.isArray(winMeta)) return false;
+    if (winMeta.busy === true || winMeta.status === 'loading') return true;
+    const lastActivity = normalizeTimestampValue(winMeta.hb, normalizeTimestampValue(winMeta.created, 0));
+    if (lastActivity > 0 && nowMs - lastActivity > Math.max(60000, staleTtlMs)) {
+      return false;
+    }
+    return true;
+  }
+
+  function compactOversizedCacheEntry(entry, maxEntryBytes = MAX_CACHE_ENTRY_BYTES, key = '') {
+    const initialBytes = estimateSerializedBytes(key, entry);
+    if (initialBytes <= maxEntryBytes || !entry || typeof entry !== 'object') {
+      return {
+        entry,
+        bytes: initialBytes,
+        compacted: false,
+        fits: initialBytes <= maxEntryBytes
+      };
+    }
+
+    const cloned = Object.assign({}, entry);
+    let compacted = false;
+    if (cloned.images && typeof cloned.images === 'object' && !Array.isArray(cloned.images)) {
+      const trimmedImages = {};
+      let removedHeavyImage = false;
+      for (const [imgKey, imgVal] of Object.entries(cloned.images)) {
+        if (estimateSerializedBytes(imgKey, imgVal) <= 2048) {
+          trimmedImages[imgKey] = imgVal;
+        } else {
+          removedHeavyImage = true;
+        }
+      }
+      if (removedHeavyImage) {
+        compacted = true;
+        cloned.images = Object.keys(trimmedImages).length > 0 ? trimmedImages : null;
+        const existingNotes = Array.isArray(cloned.notes) ? cloned.notes.slice() : [];
+        const omitNote = 'Note: Heavy embedded images were omitted from persistent cache to stay within entry size limit.';
+        if (!existingNotes.includes(omitNote)) {
+          existingNotes.push(omitNote);
+        }
+        cloned.notes = existingNotes;
+      }
+    }
+
+    const nextBytes = estimateSerializedBytes(key, cloned);
+    return {
+      entry: cloned,
+      bytes: nextBytes,
+      compacted,
+      fits: nextBytes <= maxEntryBytes
+    };
+  }
+
+  function planBoundedEviction(options) {
+    const opts = options || {};
+    const maxEntries = Math.max(1, Math.floor(opts.maxEntries || 1));
+    const maxBytes = typeof opts.maxBytes === 'number' && opts.maxBytes > 0 ? Math.floor(opts.maxBytes) : 0;
+    const defaultBytes = typeof opts.defaultEntryBytes === 'number' && opts.defaultEntryBytes > 0 ? opts.defaultEntryBytes : 512;
+    const protectedSet = new Set(opts.protectedKeys || []);
+    const skipSet = new Set(opts.skipKeys || []);
+
+    const kept = normalizeIndexMap(opts.index);
+    const keptBytesMap = {};
+    let totalBytes = 0;
+    for (const key of Object.keys(kept)) {
+      const rawB = opts.entryBytes && typeof opts.entryBytes[key] === 'number' && Number.isFinite(opts.entryBytes[key]) && opts.entryBytes[key] > 0
+        ? Math.floor(opts.entryBytes[key])
+        : defaultBytes;
+      keptBytesMap[key] = rawB;
+      totalBytes += rawB;
+    }
+
+    let remainingCount = Object.keys(kept).length;
+    const needsCountTrim = remainingCount > maxEntries;
+    const needsBytesTrim = maxBytes > 0 && totalBytes > maxBytes;
+
+    if (!needsCountTrim && !needsBytesTrim) {
+      return {
+        kept,
+        keptBytesMap,
+        evicted: [],
+        keptCount: remainingCount,
+        keptBytes: totalBytes,
+        evictedBytes: 0,
+        protectedRemainingCount: Object.keys(kept).filter((k) => protectedSet.has(k)).length,
+        status: 'ok'
+      };
+    }
+
+    const sorted = Object.entries(kept).sort((a, b) => {
+      const diff = a[1] - b[1];
+      if (diff !== 0) return diff;
+      return a[0].localeCompare(b[0]);
+    });
+
+    const evicted = [];
+    let evictedBytes = 0;
+    for (const [key] of sorted) {
+      if (remainingCount <= maxEntries && (maxBytes <= 0 || totalBytes <= maxBytes)) break;
+      if (protectedSet.has(key) || skipSet.has(key)) continue;
+      const b = keptBytesMap[key] || 0;
+      delete kept[key];
+      delete keptBytesMap[key];
+      totalBytes = Math.max(0, totalBytes - b);
+      evictedBytes += b;
+      remainingCount--;
+      evicted.push(key);
+    }
+
+    const stillOverBudget = remainingCount > maxEntries || (maxBytes > 0 && totalBytes > maxBytes);
+    return {
+      kept,
+      keptBytesMap,
+      evicted,
+      keptCount: remainingCount,
+      keptBytes: totalBytes,
+      evictedBytes,
+      protectedRemainingCount: Object.keys(kept).filter((k) => protectedSet.has(k)).length,
+      status: stillOverBudget ? 'all_protected' : evicted.length > 0 ? 'evicted' : 'ok'
+    };
+  }
+
+  function extractVideoIdFromManagedCacheKey(key) {
+    if (!key || typeof key !== 'string') return '';
+    if (!MANAGED_SUMMARY_CACHE_PREFIXES.some((p) => key.startsWith(p))) return '';
+    const rest = key.slice(4);
+    if (!rest) return '';
+    const colonIdx = rest.indexOf(':');
+    if (colonIdx > 0 && colonIdx < rest.length - 1) {
+      return rest.slice(colonIdx + 1);
+    }
+    return rest;
+  }
+
+  function isValidManagedCachePayload(entry) {
+    return Boolean(
+      entry &&
+        typeof entry === 'object' &&
+        !Array.isArray(entry) &&
+        typeof entry.text === 'string' &&
+        entry.text.length > 0
+    );
+  }
+
+  function reconcileCacheIndexSnapshot(options) {
+    const opts = options || {};
+    const nowMs = typeof opts.nowMs === 'number' && Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+    const prevIdx = normalizeIndexMap(opts.rawIndex);
+    const rawBytes = opts.rawEntryBytes && typeof opts.rawEntryBytes === 'object' && !Array.isArray(opts.rawEntryBytes)
+      ? opts.rawEntryBytes
+      : {};
+    const openSet = new Set(opts.openWindowIds || []);
+
+    const index = {};
+    const entryBytes = {};
+    const pruned = [];
+    const adopted = [];
+    let mutated = !opts.rawIndex || typeof opts.rawIndex !== 'object' || Array.isArray(opts.rawIndex);
+
+    for (const [k, ts] of Object.entries(prevIdx)) {
+      if (!MANAGED_SUMMARY_CACHE_PREFIXES.some((p) => k.startsWith(p))) {
+        pruned.push(k);
+        mutated = true;
+        continue;
+      }
+      const val = opts.readValue(k);
+      if (!isValidManagedCachePayload(val)) {
+        pruned.push(k);
+        mutated = true;
+        continue;
+      }
+      const resolvedTs = ts > 0 ? ts : normalizeTimestampValue(val.ts2, normalizeTimestampValue(val.ts, nowMs));
+      if (resolvedTs !== ts) mutated = true;
+      index[k] = resolvedTs;
+      const prevByteVal = rawBytes[k];
+      entryBytes[k] =
+        typeof prevByteVal === 'number' && Number.isFinite(prevByteVal) && prevByteVal > 0
+          ? Math.floor(prevByteVal)
+          : estimateSerializedBytes(k, val);
+    }
+
+    if (Array.isArray(opts.allStorageKeys)) {
+      for (const k of opts.allStorageKeys) {
+        if (!k || k in index || !MANAGED_SUMMARY_CACHE_PREFIXES.some((p) => k.startsWith(p))) continue;
+        const val = opts.readValue(k);
+        if (!isValidManagedCachePayload(val)) continue;
+        index[k] = normalizeTimestampValue(val.ts2, normalizeTimestampValue(val.ts, nowMs));
+        entryBytes[k] = estimateSerializedBytes(k, val);
+        adopted.push(k);
+        mutated = true;
+      }
+    }
+
+    let totalBytes = 0;
+    let openProtectedCount = 0;
+    for (const k of Object.keys(index)) {
+      totalBytes += entryBytes[k] || 0;
+      const vid = extractVideoIdFromManagedCacheKey(k);
+      if (vid && openSet.has(vid)) {
+        openProtectedCount++;
+      }
+    }
+
+    return {
+      index,
+      entryBytes,
+      totalBytes,
+      adopted,
+      pruned,
+      openProtectedCount,
+      mutated
+    };
+  }
+
+  function planCacheClear(options) {
+    const opts = options || {};
+    const nowMs = typeof opts.nowMs === 'number' && Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+    const openSet = new Set(opts.openWindowIds || []);
+    const prevIdx = normalizeIndexMap(opts.rawIndex);
+    const rawBytes = opts.rawEntryBytes && typeof opts.rawEntryBytes === 'object' && !Array.isArray(opts.rawEntryBytes)
+      ? opts.rawEntryBytes
+      : {};
+
+    const candidateCacheKeys = new Set();
+    for (const k of opts.allStorageKeys || []) {
+      if (MANAGED_SUMMARY_CACHE_PREFIXES.some((p) => k.startsWith(p))) candidateCacheKeys.add(k);
+    }
+    for (const k of Object.keys(prevIdx)) {
+      if (MANAGED_SUMMARY_CACHE_PREFIXES.some((p) => k.startsWith(p))) candidateCacheKeys.add(k);
+    }
+
+    const deleteCacheKeys = [];
+    const preservedCacheKeys = [];
+    const nextCacheIndex = {};
+    const nextCacheEntryBytes = {};
+
+    for (const k of candidateCacheKeys) {
+      const vid = extractVideoIdFromManagedCacheKey(k);
+      if (vid && openSet.has(vid)) {
+        const val = opts.readValue(k);
+        if (isValidManagedCachePayload(val)) {
+          preservedCacheKeys.push(k);
+          const existingTs = prevIdx[k] || 0;
+          nextCacheIndex[k] = existingTs > 0 ? existingTs : normalizeTimestampValue(val.ts2, normalizeTimestampValue(val.ts, nowMs));
+          const prevB = rawBytes[k];
+          nextCacheEntryBytes[k] =
+            typeof prevB === 'number' && Number.isFinite(prevB) && prevB > 0
+              ? Math.floor(prevB)
+              : estimateSerializedBytes(k, val);
+        }
+      } else {
+        deleteCacheKeys.push(k);
+      }
+    }
+
+    const deletePodKeys = [];
+    const preservedPodKeys = [];
+    for (const k of opts.allStorageKeys || []) {
+      if (!k.startsWith('pod:')) continue;
+      const vid = k.slice(4);
+      const val = opts.readValue(k);
+      const retention = classifyPodcastRetention(val, Boolean(vid && openSet.has(vid)));
+      if (retention === 'regenerable') {
+        deletePodKeys.push(k);
+      } else {
+        preservedPodKeys.push(k);
+      }
+    }
+
+    const prevSeq = typeof opts.prevInvalidationSeq === 'number' && Number.isFinite(opts.prevInvalidationSeq)
+      ? Math.max(0, Math.floor(opts.prevInvalidationSeq))
+      : 0;
+
+    return {
+      deleteCacheKeys,
+      preservedCacheKeys,
+      nextCacheIndex,
+      nextCacheEntryBytes,
+      deletePodKeys,
+      preservedPodKeys,
+      nextInvalidationSeq: prevSeq + 1
+    };
+  }
+
+  function pruneModelsCacheMap(
+    rawCache,
+    validKeyIds = null,
+    maxEntries = MAX_MODELS_CACHE_KEYS,
+    nowMs = Date.now(),
+    maxAgeMs = MODELS_CACHE_PRUNE_TTL_MS
+  ) {
+    const validSet = validKeyIds ? new Set(validKeyIds) : null;
+    const cleaned = {};
+    let prunedCount = 0;
+
+    if (rawCache && typeof rawCache === 'object' && !Array.isArray(rawCache)) {
+      for (const [k, v] of Object.entries(rawCache)) {
+        if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        if (!v || typeof v !== 'object' || Array.isArray(v)) {
+          prunedCount++;
+          continue;
+        }
+        const ts = normalizeTimestampValue(v.ts, 0);
+        const ids = Array.isArray(v.ids)
+          ? v.ids.filter((id) => typeof id === 'string' && id.length > 0)
+          : [];
+        if (ts <= 0 || (maxAgeMs > 0 && nowMs - ts > maxAgeMs)) {
+          prunedCount++;
+          continue;
+        }
+        if (validSet && validSet.size > 0 && !validSet.has(k)) {
+          prunedCount++;
+          continue;
+        }
+        cleaned[k] = { ts, ids };
+      }
+    }
+
+    const safeMax = Math.max(1, Math.floor(maxEntries || MAX_MODELS_CACHE_KEYS));
+    const keys = Object.keys(cleaned);
+    if (keys.length > safeMax) {
+      keys.sort((a, b) => {
+        const diff = cleaned[a].ts - cleaned[b].ts;
+        return diff !== 0 ? diff : a.localeCompare(b);
+      });
+      let rem = keys.length;
+      for (const oldKey of keys) {
+        if (rem <= safeMax) break;
+        delete cleaned[oldKey];
+        prunedCount++;
+        rem--;
+      }
+    }
+
+    return { cache: cleaned, prunedCount };
+  }
+
+  function evaluateStorageMigrationState(rawSchema, targetVersion = STORAGE_SCHEMA_VERSION) {
+    if (!rawSchema || typeof rawSchema !== 'object' || Array.isArray(rawSchema)) {
+      return { action: 'run_fresh', currentVersion: 0, targetVersion };
+    }
+    const ver = typeof rawSchema.version === 'number' && Number.isFinite(rawSchema.version) ? Math.floor(rawSchema.version) : 0;
+    if (ver > targetVersion) {
+      return { action: 'defer_future', currentVersion: ver, targetVersion };
+    }
+    if (rawSchema.status === 'in_progress') {
+      return { action: 'recover_interrupted', currentVersion: ver, targetVersion };
+    }
+    if (ver === targetVersion && rawSchema.status === 'complete') {
+      return { action: 'noop_current', currentVersion: ver, targetVersion };
+    }
+    return { action: 'run_fresh', currentVersion: ver, targetVersion };
+  }
+
+  // --- SAFE GM STORAGE WRAPPERS & QUOTA RECOVERY ---
+  function isStorageQuotaError(err) {
+    if (!err) return false;
+    const name = String(err.name || '');
+    const msg = String(err.message || err || '');
+    const code = Number(err.code || 0);
+    return (
+      name === 'QuotaExceededError' ||
+      name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      code === 22 ||
+      code === 1014 ||
+      /quota/i.test(msg)
+    );
+  }
+
+  function safeGmGet(key, fallbackValue = null) {
+    try {
+      return GM_getValue(key, fallbackValue);
+    } catch (err) {
+      debugWarn('[YTAIS] Storage read failed for key:', redactSensitiveLogText(key), err);
+      return fallbackValue;
+    }
+  }
+
+  function isFutureStorageSchemaDeferred() {
+    try {
+      const schema = GM_getValue('ytais_storage_schema', null);
+      if (schema && typeof schema === 'object' && !Array.isArray(schema)) {
+        const ver = typeof schema.version === 'number' && Number.isFinite(schema.version) ? Math.floor(schema.version) : 0;
+        const limit = typeof STORAGE_SCHEMA_VERSION === 'number' ? STORAGE_SCHEMA_VERSION : 1;
+        return ver > limit;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function safeGmDelete(key) {
+    if (isFutureStorageSchemaDeferred()) {
+      return false;
+    }
+    try {
+      GM_deleteValue(key);
+      return true;
+    } catch (err) {
+      debugWarn('[YTAIS] Storage delete failed for key:', redactSensitiveLogText(key), err);
+      return false;
+    }
+  }
+
+  function safeGmList() {
+    try {
+      const list = GM_listValues();
+      return Array.isArray(list) ? list : [];
+    } catch (err) {
+      debugWarn('[YTAIS] Storage enumeration failed:', err);
+      return [];
+    }
+  }
+
+  function getActiveProtectedWindowIds() {
+    const protectedIds = new Set();
+    for (const [vid, win] of activeWindows.entries()) {
+      if (vid && win && !win.closed) {
+        protectedIds.add(vid);
+      }
+    }
+    const now = Date.now();
+    for (const k of safeGmList()) {
+      if (!k.startsWith('win:')) continue;
+      const vid = k.slice(4);
+      if (!vid || protectedIds.has(vid)) continue;
+      const meta = safeGmGet(k, null);
+      if (isActiveWindowRecordForProtection(meta, now, STALE_WINDOW_TTL_MS)) {
+        protectedIds.add(vid);
+      }
+    }
+    return protectedIds;
+  }
+
+  function freeRegenerableStorageForQuota(excludeVideoId = '', targetKey = '') {
+    let freedCount = 0;
+    const openIds = getActiveProtectedWindowIds();
+    const rawIdx = safeGmGet('cache_index', {});
+    const cacheIdx = normalizeIndexMap(rawIdx);
+    const cacheSorted = Object.entries(cacheIdx).sort((a, b) => (a[1] - b[1]) || a[0].localeCompare(b[0]));
+    if (cacheSorted.length > 0) {
+      let modified = false;
+      for (const [oldKey] of cacheSorted) {
+        if (freedCount >= 5) break;
+        if (oldKey === targetKey) continue;
+        const vid = extractVideoIdFromCacheKey(oldKey);
+        if (vid && (vid === excludeVideoId || openIds.has(vid))) continue;
+        safeGmDelete(oldKey);
+        delete cacheIdx[oldKey];
+        freedCount++;
+        modified = true;
+      }
+      if (modified) {
+        try { GM_setValue('cache_index', cacheIdx); } catch (_) {}
+      }
+    }
+    if (freedCount < 5) {
+      const podIdx = normalizeIndexMap(safeGmGet('pod_index', {}));
+      const podSorted = Object.entries(podIdx).sort((a, b) => (a[1] - b[1]) || a[0].localeCompare(b[0]));
+      let podModified = false;
+      for (const [vid] of podSorted) {
+        if (freedCount >= 5) break;
+        if (!vid || vid === excludeVideoId || openIds.has(vid) || ('pod:' + vid) === targetKey) continue;
+        const ep = safeGmGet('pod:' + vid, null);
+        if (classifyPodcastRetention(ep, false) !== 'regenerable') continue;
+        safeGmDelete('pod:' + vid);
+        delete podIdx[vid];
+        freedCount++;
+        podModified = true;
+      }
+      if (podModified) {
+        try { GM_setValue('pod_index', podIdx); } catch (_) {}
+      }
+    }
+    if (freedCount < 5) {
+      const altIdx = normalizeIndexMap(safeGmGet('alt_title_index', {}));
+      const altSorted = Object.entries(altIdx).sort((a, b) => (a[1] - b[1]) || a[0].localeCompare(b[0]));
+      let altModified = false;
+      for (const [vid] of altSorted) {
+        if (freedCount >= 5) break;
+        if (!vid || ('alt_title:' + vid) === targetKey) continue;
+        safeGmDelete('alt_title:' + vid);
+        delete altIdx[vid];
+        freedCount++;
+        altModified = true;
+      }
+      if (altModified) {
+        try { GM_setValue('alt_title_index', altIdx); } catch (_) {}
+      }
+    }
+    return freedCount;
+  }
+
+  function safeGmSet(key, value, opts = {}) {
+    if (key !== 'ytais_storage_schema' && isFutureStorageSchemaDeferred()) {
+      return { ok: false, reason: 'future_schema_deferred' };
+    }
+    try {
+      GM_setValue(key, value);
+      return { ok: true, recoveredFromQuota: false };
+    } catch (err) {
+      const quotaErr = isStorageQuotaError(err);
+      if (opts.retryWithEviction !== false) {
+        const freed = freeRegenerableStorageForQuota(opts.excludeVideoId || '', key);
+        if (freed > 0) {
+          try {
+            GM_setValue(key, value);
+            return { ok: true, recoveredFromQuota: true, freedCount: freed };
+          } catch (retryErr) {
+            debugWarn('[YTAIS] Storage retry write failed for key:', redactSensitiveLogText(key), retryErr);
+            return {
+              ok: false,
+              error: retryErr,
+              reason: isStorageQuotaError(retryErr) ? 'quota_exceeded' : 'storage_error'
+            };
+          }
+        }
+      }
+      debugWarn('[YTAIS] Storage write failed for key:', redactSensitiveLogText(key), err);
+      return {
+        ok: false,
+        error: err,
+        reason: quotaErr ? 'quota_exceeded' : 'storage_error'
+      };
+    }
+  }
 
   // --- TRUSTED-TYPES COMPLIANT DOM HELPER ---
   function h(tag, attrs, ...children) {
@@ -5170,11 +6237,29 @@ ${clipped}
     return extractVideoIdFromHref(rawHref) || '';
   }
 
+  function getAiMadeIndex() {
+    return normalizeIndexMap(safeGmGet('ai_made_index', {}));
+  }
+
   function setVideoAiMadeTag(videoId, isAi = true, opts = {}) {
     if (!videoId || !isAi) return false;
-    const prevVal = aiMadeMemoryCache.get(videoId) === true || GM_getValue('ai_made:' + videoId, false) === true;
+    const prevVal = aiMadeMemoryCache.get(videoId) === true || safeGmGet('ai_made:' + videoId, false) === true;
     aiMadeMemoryCache.set(videoId, true);
-    GM_setValue('ai_made:' + videoId, true);
+    const writeRes = safeGmSet('ai_made:' + videoId, true, { excludeVideoId: videoId });
+    if (writeRes.ok) {
+      const nextIdx = Object.assign({}, getAiMadeIndex());
+      nextIdx[videoId] = Date.now();
+      const evicted = planBoundedEviction({
+        index: nextIdx,
+        maxEntries: MAX_AI_MADE_CACHE,
+        skipKeys: [videoId]
+      });
+      for (const oldId of evicted.evicted) {
+        aiMadeMemoryCache.delete(oldId);
+        safeGmDelete('ai_made:' + oldId);
+      }
+      safeGmSet('ai_made_index', evicted.kept, { retryWithEviction: false });
+    }
     if (watchMetadataCache.has(videoId)) {
       const curMeta = watchMetadataCache.get(videoId);
       if (curMeta && !curMeta.isAiGenerated) {
@@ -5183,7 +6268,7 @@ ${clipped}
     }
     if (opts && opts.skipRetroSync) return true;
     if (!prevVal) {
-      const rawCached = altTitlesMemoryCache.get(videoId) || GM_getValue('alt_title:' + videoId, null);
+      const rawCached = altTitlesMemoryCache.get(videoId) || safeGmGet('alt_title:' + videoId, null);
       if (rawCached && typeof rawCached === 'string') {
         const cleaned = applyAiMadePrefix(rawCached, false);
         if (cleaned && cleaned !== rawCached) {
@@ -5816,8 +6901,7 @@ ${clipped}
 
   const MAX_ALT_TITLES_CACHE = 500;
   function getAltTitleIndex() {
-    const idx = GM_getValue('alt_title_index', {});
-    return idx && typeof idx === 'object' && !Array.isArray(idx) ? idx : {};
+    return normalizeIndexMap(safeGmGet('alt_title_index', {}));
   }
 
   function setCachedAltTitle(videoId, title) {
@@ -5829,83 +6913,78 @@ ${clipped}
       if (oldestKey) altTitlesMemoryCache.delete(oldestKey);
     }
     altTitlesMemoryCache.set(videoId, finalTitle);
-    GM_setValue('alt_title:' + videoId, finalTitle);
+    const saveRes = safeGmSet('alt_title:' + videoId, finalTitle);
+    if (!saveRes.ok) return;
 
     const index = Object.assign({}, getAltTitleIndex());
     index[videoId] = Date.now();
-    const entries = Object.entries(index);
-    if (entries.length > MAX_ALT_TITLES_CACHE) {
-      entries.sort((a, b) => a[1] - b[1]);
-      let remaining = entries.length;
-      for (const [oldId] of entries) {
-        if (remaining <= MAX_ALT_TITLES_CACHE) break;
-        if (oldId === videoId) continue;
-        delete index[oldId];
-        altTitlesMemoryCache.delete(oldId);
-        GM_deleteValue('alt_title:' + oldId);
-        remaining--;
-      }
+    const ev = planBoundedEviction({
+      index,
+      maxEntries: MAX_ALT_TITLES_CACHE,
+      skipKeys: [videoId]
+    });
+    for (const oldId of ev.evicted) {
+      altTitlesMemoryCache.delete(oldId);
+      safeGmDelete('alt_title:' + oldId);
     }
-    GM_setValue('alt_title_index', index);
+    safeGmSet('alt_title_index', ev.kept, { retryWithEviction: false });
   }
 
   function deleteCachedAltTitle(videoId) {
     if (!videoId) return;
     altTitlesMemoryCache.delete(videoId);
-    if (typeof GM_deleteValue === 'function') {
-      GM_deleteValue('alt_title:' + videoId);
-    }
+    safeGmDelete('alt_title:' + videoId);
     const index = Object.assign({}, getAltTitleIndex());
     if (Object.prototype.hasOwnProperty.call(index, videoId)) {
       delete index[videoId];
-      GM_setValue('alt_title_index', index);
+      safeGmSet('alt_title_index', index, { retryWithEviction: false });
     }
   }
 
   const MAX_DRAFTS_CACHE = 200;
   function getDraftFollowUp(videoId) {
     if (!videoId) return '';
-    const draft = GM_getValue('draft:' + videoId, '');
+    const draft = safeGmGet('draft:' + videoId, '');
     return typeof draft === 'string' ? draft : '';
   }
 
   function setDraftFollowUp(videoId, text) {
     if (!videoId) return;
-    const rawIndex = GM_getValue('draft_index', {});
-    const index = rawIndex && typeof rawIndex === 'object' && !Array.isArray(rawIndex) ? Object.assign({}, rawIndex) : {};
+    const index = Object.assign({}, normalizeIndexMap(safeGmGet('draft_index', {})));
     if (!text || !text.trim()) {
-      GM_deleteValue('draft:' + videoId);
+      safeGmDelete('draft:' + videoId);
       if (videoId in index) {
         delete index[videoId];
-        GM_setValue('draft_index', index);
+        safeGmSet('draft_index', index, { retryWithEviction: false });
       }
     } else {
-      GM_setValue('draft:' + videoId, text);
-      index[videoId] = Date.now();
-      const entries = Object.entries(index);
-      if (entries.length > MAX_DRAFTS_CACHE) {
-        entries.sort((a, b) => a[1] - b[1]);
-        let remaining = entries.length;
-        for (const [oldId] of entries) {
-          if (remaining <= MAX_DRAFTS_CACHE) break;
-          if (oldId === videoId) continue;
-          delete index[oldId];
-          GM_deleteValue('draft:' + oldId);
-          remaining--;
+      const wr = safeGmSet('draft:' + videoId, text, { excludeVideoId: videoId });
+      if (!wr.ok) {
+        if (typeof showGlobalToast === 'function') {
+          showGlobalToast('Draft could not be saved permanently (storage quota full).');
         }
+        return;
       }
-      GM_setValue('draft_index', index);
+      index[videoId] = Date.now();
+      const ev = planBoundedEviction({
+        index,
+        maxEntries: MAX_DRAFTS_CACHE,
+        skipKeys: [videoId]
+      });
+      for (const oldId of ev.evicted) {
+        safeGmDelete('draft:' + oldId);
+      }
+      safeGmSet('draft_index', ev.kept, { retryWithEviction: false });
     }
   }
 
   function clearDraftFollowUp(videoId) {
     if (!videoId) return;
-    GM_deleteValue('draft:' + videoId);
-    const rawIndex = GM_getValue('draft_index', {});
-    if (rawIndex && typeof rawIndex === 'object' && videoId in rawIndex) {
-      const next = Object.assign({}, rawIndex);
-      delete next[videoId];
-      GM_setValue('draft_index', next);
+    safeGmDelete('draft:' + videoId);
+    const rawIndex = normalizeIndexMap(safeGmGet('draft_index', {}));
+    if (videoId in rawIndex) {
+      delete rawIndex[videoId];
+      safeGmSet('draft_index', rawIndex, { retryWithEviction: false });
     }
   }
 
@@ -6087,8 +7166,8 @@ ${clipped}
   }
 
   function getResponseRatings() {
-    const map = GM_getValue('response_ratings', {});
-    return map && typeof map === 'object' ? map : {};
+    const map = safeGmGet('response_ratings', {});
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
   }
 
   function getResponseRating(videoId, targetType, targetId = 'main') {
@@ -6106,7 +7185,7 @@ ${clipped}
 
     if (existing && existing.rating === rating && note === undefined) {
       delete map[key];
-      GM_setValue('response_ratings', map);
+      safeGmSet('response_ratings', map);
       return null;
     }
 
@@ -6121,7 +7200,7 @@ ${clipped}
     map[key] = record;
     const keys = Object.keys(map);
     if (keys.length > MAX_RATINGS_CACHE) {
-      keys.sort((a, b) => (map[a]?.updatedAt || 0) - (map[b]?.updatedAt || 0));
+      keys.sort((a, b) => (normalizeTimestampValue(map[a]?.updatedAt, 0) - normalizeTimestampValue(map[b]?.updatedAt, 0)) || a.localeCompare(b));
       let remaining = keys.length;
       for (const oldKey of keys) {
         if (remaining <= MAX_RATINGS_CACHE) break;
@@ -6130,7 +7209,7 @@ ${clipped}
         remaining--;
       }
     }
-    GM_setValue('response_ratings', map);
+    safeGmSet('response_ratings', map);
     return record;
   }
 
@@ -6303,10 +7382,22 @@ ${clipped}
     ignoreSelector = 'button, a, input, select, .yt-win-header-btns, .yt-win-overflow-menu',
     onSaveBounds = null,
     onApplyBounds = null,
-    onFocus = null
+    onFocus = null,
+    getBounds = null
   }) {
     const cleanups = [];
     let currentBounds = { ...initialBounds };
+    const readCurrentBounds = () => {
+      if (typeof getBounds === 'function') {
+        try {
+          const ext = getBounds();
+          if (ext && typeof ext === 'object') {
+            currentBounds = { ...ext };
+          }
+        } catch (_) {}
+      }
+      return { ...currentBounds };
+    };
 
     const applyBounds = (nextBounds, commit = false) => {
       const vp = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
@@ -6339,7 +7430,7 @@ ${clipped}
       if (typeof onFocus === 'function') onFocus();
       const startX = e.clientX;
       const startY = e.clientY;
-      const startBounds = { ...currentBounds };
+      const startBounds = readCurrentBounds();
       const onMove = (ev) => {
         applyBounds({
           ...startBounds,
@@ -6366,7 +7457,7 @@ ${clipped}
     if (dragGripEl) {
       const onGripKeyDown = (e) => {
         const vp = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
-        const adj = applyKeyboardWindowAdjustment(currentBounds, 'move', null, e.key, e.shiftKey, vp, minWidth, minHeight);
+        const adj = applyKeyboardWindowAdjustment(readCurrentBounds(), 'move', null, e.key, e.shiftKey, vp, minWidth, minHeight);
         if (!adj.handled) return;
         e.preventDefault();
         e.stopPropagation();
@@ -6405,7 +7496,7 @@ ${clipped}
         if (typeof onFocus === 'function') onFocus();
         const startX = e.clientX;
         const startY = e.clientY;
-        const startBounds = { ...currentBounds };
+        const startBounds = readCurrentBounds();
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
         const marginX = vw < 400 ? 8 : 12;
@@ -6446,7 +7537,7 @@ ${clipped}
       };
       const onResizeKeyDown = (e) => {
         const vp = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
-        const adj = applyKeyboardWindowAdjustment(currentBounds, 'resize', edge.dir, e.key, e.shiftKey, vp, minWidth, minHeight);
+        const adj = applyKeyboardWindowAdjustment(readCurrentBounds(), 'resize', edge.dir, e.key, e.shiftKey, vp, minWidth, minHeight);
         if (!adj.handled) return;
         e.preventDefault();
         e.stopPropagation();
@@ -6463,7 +7554,7 @@ ${clipped}
       box.appendChild(handle);
     }
 
-    const onViewportResize = () => applyBounds(currentBounds, false);
+    const onViewportResize = () => applyBounds(readCurrentBounds(), false);
     window.addEventListener('resize', onViewportResize);
     cleanups.push(() => window.removeEventListener('resize', onViewportResize));
 
@@ -6479,15 +7570,7 @@ ${clipped}
   const SCOPED_PERSONA_SEGMENTS = ['technical:', 'quiz:', 'chronological:', 'executive:'];
 
   function extractVideoIdFromCacheKey(key) {
-    if (!key || typeof key !== 'string') return '';
-    if (!CACHE_PREFIXES.some((p) => key.startsWith(p))) return '';
-    const rest = key.slice(4);
-    for (const seg of SCOPED_PERSONA_SEGMENTS) {
-      if (rest.startsWith(seg)) {
-        return rest.slice(seg.length);
-      }
-    }
-    return rest;
+    return extractVideoIdFromManagedCacheKey(key);
   }
 
   function extractPersonaFromCacheKey(key) {
@@ -6510,105 +7593,338 @@ ${clipped}
     return safePersona === 'executive' ? base : `${base}${safePersona}:`;
   }
 
-  function touchCacheIndex(key) {
-    const rawIndex = GM_getValue('cache_index', {});
-    const index = rawIndex && typeof rawIndex === 'object' && !Array.isArray(rawIndex) ? Object.assign({}, rawIndex) : {};
-    index[key] = Date.now();
-    const entries = Object.entries(index);
-    if (entries.length > CONFIG.cacheMax) {
-      entries.sort((a, b) => a[1] - b[1]);
-      const openWins = new Set(
-        GM_listValues()
-          .filter((k) => k.startsWith('win:'))
-          .map((k) => k.slice(4))
-      );
-      let remaining = entries.length;
-      for (const [oldKey] of entries) {
-        if (remaining <= CONFIG.cacheMax) break;
-        if (oldKey === key) continue;
-        const id = extractVideoIdFromCacheKey(oldKey) || oldKey.slice(4);
-        if (!openWins.has(id)) {
-          GM_deleteValue(oldKey);
-          delete index[oldKey];
-          remaining--;
-        }
+  function getCacheMeta() {
+    const raw = safeGmGet('cache_meta', null);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { entryBytes: {}, invalidationSeq: 0, videoInvalidatedAt: {}, repairedAt: 0 };
+    }
+    return {
+      entryBytes: raw.entryBytes && typeof raw.entryBytes === 'object' && !Array.isArray(raw.entryBytes) ? Object.assign({}, raw.entryBytes) : {},
+      invalidationSeq: typeof raw.invalidationSeq === 'number' && Number.isFinite(raw.invalidationSeq) ? Math.max(0, Math.floor(raw.invalidationSeq)) : 0,
+      videoInvalidatedAt: raw.videoInvalidatedAt && typeof raw.videoInvalidatedAt === 'object' && !Array.isArray(raw.videoInvalidatedAt) ? Object.assign({}, raw.videoInvalidatedAt) : {},
+      repairedAt: typeof raw.repairedAt === 'number' && Number.isFinite(raw.repairedAt) ? raw.repairedAt : 0
+    };
+  }
+
+  function getCacheIndex() {
+    return normalizeIndexMap(safeGmGet('cache_index', {}));
+  }
+
+  function getCacheInvalidationEpoch() {
+    return getCacheMeta().invalidationSeq || 0;
+  }
+
+  function getVideoInvalidatedEpoch(videoId) {
+    if (!videoId) return 0;
+    const val = getCacheMeta().videoInvalidatedAt?.[videoId];
+    return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.floor(val)) : 0;
+  }
+
+  function captureCacheAsyncToken(videoId) {
+    const meta = getCacheMeta();
+    const invSeq = meta.invalidationSeq || 0;
+    const vidSeq = videoId && typeof meta.videoInvalidatedAt?.[videoId] === 'number' ? meta.videoInvalidatedAt[videoId] : 0;
+    return {
+      cacheEpoch: invSeq,
+      videoEpoch: vidSeq
+    };
+  }
+
+  function isCacheWriteSuppressed(videoId, expectedCacheEpoch, expectedVideoEpoch) {
+    if (expectedCacheEpoch === undefined && expectedVideoEpoch === undefined) return false;
+    const meta = getCacheMeta();
+    const curVidEpoch = videoId && typeof meta.videoInvalidatedAt?.[videoId] === 'number' ? meta.videoInvalidatedAt[videoId] : 0;
+    if (expectedVideoEpoch !== undefined && curVidEpoch > expectedVideoEpoch) {
+      return true;
+    }
+    if (expectedCacheEpoch !== undefined && (meta.invalidationSeq || 0) > expectedCacheEpoch) {
+      const liveWin = videoId ? activeWindows.get(videoId) : null;
+      if (!liveWin || liveWin.closed) {
+        return true;
       }
     }
-    GM_setValue('cache_index', index);
+    return false;
+  }
+
+  function pruneStaleIndexKey(key) {
+    if (!key) return;
+    const index = getCacheIndex();
+    const meta = getCacheMeta();
+    let changed = false;
+    if (key in index) {
+      delete index[key];
+      changed = true;
+    }
+    if (key in meta.entryBytes) {
+      delete meta.entryBytes[key];
+      changed = true;
+    }
+    if (changed) {
+      safeGmSet('cache_index', index, { retryWithEviction: false });
+      safeGmSet('cache_meta', meta, { retryWithEviction: false });
+    }
+  }
+
+  function reconcileCacheIndex(options = {}) {
+    const rawIdx = safeGmGet('cache_index', null);
+    const meta = getCacheMeta();
+    const openIds = getActiveProtectedWindowIds();
+    const allKeys = Array.isArray(options.allStorageKeys) ? options.allStorageKeys : safeGmList();
+    const snap = reconcileCacheIndexSnapshot({
+      rawIndex: rawIdx,
+      rawEntryBytes: meta.entryBytes,
+      allStorageKeys: allKeys,
+      readValue: (k) => safeGmGet(k, null),
+      openWindowIds: openIds,
+      nowMs: Date.now()
+    });
+    const protectedCacheKeys = new Set();
+    for (const k of Object.keys(snap.index)) {
+      const vid = extractVideoIdFromCacheKey(k);
+      if (vid && openIds.has(vid)) protectedCacheKeys.add(k);
+    }
+    const ev = planBoundedEviction({
+      index: snap.index,
+      entryBytes: snap.entryBytes,
+      maxEntries: CONFIG.cacheMax,
+      maxBytes: CACHE_MAX_BYTES,
+      protectedKeys: protectedCacheKeys,
+      defaultEntryBytes: 2048
+    });
+    for (const oldKey of ev.evicted) {
+      safeGmDelete(oldKey);
+    }
+    if (snap.mutated || ev.evicted.length > 0 || !safeGmGet('cache_meta', null)) {
+      safeGmSet('cache_index', ev.kept, { retryWithEviction: false });
+      safeGmSet('cache_meta', Object.assign({}, meta, {
+        entryBytes: ev.keptBytesMap,
+        repairedAt: Date.now()
+      }), { retryWithEviction: false });
+    }
+    return {
+      index: ev.kept,
+      entryBytes: ev.keptBytesMap,
+      totalBytes: ev.keptBytes,
+      adopted: snap.adopted,
+      pruned: snap.pruned,
+      evicted: ev.evicted,
+      openProtectedCount: snap.openProtectedCount,
+      status: ev.status
+    };
+  }
+
+  function touchCacheIndex(key, entryByteCount = null) {
+    if (!key) return { status: 'ok' };
+    const index = getCacheIndex();
+    const meta = getCacheMeta();
+    const now = Date.now();
+    index[key] = now;
+    if (typeof entryByteCount === 'number' && Number.isFinite(entryByteCount) && entryByteCount > 0) {
+      meta.entryBytes[key] = Math.floor(entryByteCount);
+    } else if (!meta.entryBytes[key]) {
+      const existingVal = safeGmGet(key, null);
+      meta.entryBytes[key] = existingVal ? estimateSerializedBytes(key, existingVal) : 2048;
+    }
+
+    let totalBytes = 0;
+    const keys = Object.keys(index);
+    for (let i = 0; i < keys.length; i++) {
+      totalBytes += meta.entryBytes[keys[i]] || 2048;
+    }
+
+    if (keys.length <= CONFIG.cacheMax && totalBytes <= CACHE_MAX_BYTES) {
+      safeGmSet('cache_index', index, { retryWithEviction: false });
+      safeGmSet('cache_meta', meta, { retryWithEviction: false });
+      return { status: 'ok', evicted: [], keptCount: keys.length, keptBytes: totalBytes };
+    }
+
+    const openIds = getActiveProtectedWindowIds();
+    const protectedCacheKeys = new Set();
+    for (const k of keys) {
+      const vid = extractVideoIdFromCacheKey(k);
+      if (vid && openIds.has(vid)) {
+        protectedCacheKeys.add(k);
+      }
+    }
+
+    const eviction = planBoundedEviction({
+      index,
+      entryBytes: meta.entryBytes,
+      maxEntries: CONFIG.cacheMax,
+      maxBytes: CACHE_MAX_BYTES,
+      protectedKeys: protectedCacheKeys,
+      skipKeys: [key],
+      defaultEntryBytes: 2048
+    });
+    for (const oldKey of eviction.evicted) {
+      safeGmDelete(oldKey);
+    }
+    meta.entryBytes = eviction.keptBytesMap;
+    safeGmSet('cache_index', eviction.kept, { retryWithEviction: false });
+    safeGmSet('cache_meta', meta, { retryWithEviction: false });
+    if (eviction.status === 'all_protected') {
+      debugWarn('[YTAIS] Summary cache exceeds budget because all remaining entries belong to open windows.');
+    }
+    return eviction;
   }
 
   function readCache(videoId, mode, source, skipTouch = false, persona = 'executive') {
+    if (!videoId) return null;
     const prefix = mk(mode, source, persona);
     const key = prefix + videoId;
-    const entry = GM_getValue(key, null);
-    if (entry) {
-      if (!skipTouch) touchCacheIndex(key);
+    const entry = safeGmGet(key, null);
+    if (isValidManagedCachePayload(entry)) {
+      if (!skipTouch) touchCacheIndex(key, estimateSerializedBytes(key, entry));
       return entry;
     }
-    // Also try alternate source if not present
+    if (entry !== null) {
+      pruneStaleIndexKey(key);
+    }
     const altPrefix = mk(mode, source === 'text' ? 'video' : 'text', persona);
     const altKey = altPrefix + videoId;
-    const altEntry = GM_getValue(altKey, null);
-    if (altEntry) {
-      if (!skipTouch) touchCacheIndex(altKey);
+    const altEntry = safeGmGet(altKey, null);
+    if (isValidManagedCachePayload(altEntry)) {
+      if (!skipTouch) touchCacheIndex(altKey, estimateSerializedBytes(altKey, altEntry));
       return altEntry;
+    }
+    if (altEntry !== null) {
+      pruneStaleIndexKey(altKey);
     }
     return null;
   }
 
-  function writeCache(videoId, mode, source, data, persona = 'executive') {
+  function writeCache(videoId, mode, source, data, persona = 'executive', writeOpts = {}) {
+    if (!videoId || !data) return { ok: false, reason: 'invalid_input' };
+    if (isCacheWriteSuppressed(videoId, writeOpts.expectedCacheEpoch, writeOpts.expectedVideoEpoch)) {
+      return { ok: false, skipped: true, reason: 'invalidated_during_flight' };
+    }
     const prefix = mk(mode, source, persona);
     const key = prefix + videoId;
-    data.videoId = videoId;
+    const now = Date.now();
+    const payload = Object.assign({}, data, {
+      videoId,
+      ts: now,
+      ts2: now + Math.random()
+    });
     if (mode !== 'transcript') {
-      data.persona = normalizeSummaryPersona(persona);
+      payload.persona = normalizeSummaryPersona(persona);
     }
-    data.ts = Date.now();
-    data.ts2 = Date.now() + Math.random();
-    GM_setValue(key, data);
-    touchCacheIndex(key);
+
+    const compacted = compactOversizedCacheEntry(payload, MAX_CACHE_ENTRY_BYTES, key);
+    if (!compacted.fits) {
+      debugWarn('[YTAIS] Cache entry exceeds per-entry size limit; skipped persistent write for', redactSensitiveLogText(key));
+      if (typeof showGlobalToast === 'function' && !writeOpts.silentQuotaToast) {
+        showGlobalToast('Summary kept in open window (too large for persistent cache).');
+      }
+      return { ok: false, reason: 'oversized_entry', bytes: compacted.bytes };
+    }
+
+    const writeRes = safeGmSet(key, compacted.entry, { excludeVideoId: videoId });
+    if (!writeRes.ok) {
+      if (typeof showGlobalToast === 'function' && !writeOpts.silentQuotaToast) {
+        showGlobalToast('Summary kept in open window (persistent storage full).');
+      }
+      return { ok: false, reason: writeRes.reason || 'storage_error', error: writeRes.error };
+    }
+
+    const touchRes = touchCacheIndex(key, compacted.bytes);
+    return {
+      ok: true,
+      compacted: compacted.compacted,
+      bytes: compacted.bytes,
+      status: touchRes.status || 'ok',
+      evictedCount: Array.isArray(touchRes.evicted) ? touchRes.evicted.length : 0
+    };
   }
 
   function clearAllCache() {
-    const openWins = new Set(
-      GM_listValues()
-        .filter((k) => k.startsWith('win:'))
-        .map((k) => k.slice(4))
-    );
-    const all = GM_listValues();
-    for (const k of all) {
-      if (CACHE_PREFIXES.some((p) => k.startsWith(p))) {
-        const id = extractVideoIdFromCacheKey(k);
-        if (!openWins.has(id)) {
-          GM_deleteValue(k);
+    const openIds = getActiveProtectedWindowIds();
+    const all = safeGmList();
+    const rawIdx = safeGmGet('cache_index', {});
+    const cacheMeta = getCacheMeta();
+    const plan = planCacheClear({
+      allStorageKeys: all,
+      rawIndex: rawIdx,
+      rawEntryBytes: cacheMeta.entryBytes,
+      readValue: (k) => safeGmGet(k, null),
+      openWindowIds: openIds,
+      prevInvalidationSeq: cacheMeta.invalidationSeq,
+      nowMs: Date.now()
+    });
+
+    for (const k of plan.deleteCacheKeys) {
+      safeGmDelete(k);
+    }
+    for (const pk of plan.deletePodKeys) {
+      safeGmDelete(pk);
+    }
+
+    const preservedOpenSet = new Set();
+    for (const k of plan.preservedCacheKeys) {
+      const vid = extractVideoIdFromCacheKey(k);
+      if (vid) preservedOpenSet.add(vid);
+    }
+
+    safeGmSet('cache_index', plan.nextCacheIndex, { retryWithEviction: false });
+    safeGmSet('cache_meta', {
+      entryBytes: plan.nextCacheEntryBytes,
+      invalidationSeq: plan.nextInvalidationSeq,
+      videoInvalidatedAt: cacheMeta.videoInvalidatedAt || {},
+      repairedAt: Date.now()
+    }, { retryWithEviction: false });
+
+    const nextPodIndex = {};
+    const nextPodBytes = {};
+    let preservedProtectedPodCount = 0;
+    for (const pk of plan.preservedPodKeys) {
+      const vid = pk.slice(4);
+      const rawEp = safeGmGet(pk, null);
+      const norm = normalizeLegacyPodcastEpisode(rawEp, vid);
+      if (norm.episode) {
+        nextPodIndex[vid] = normalizeTimestampValue(norm.episode.updatedAt, Date.now());
+        nextPodBytes[vid] = estimateSerializedBytes(pk, norm.episode);
+        if (hasPodcastUserInteractions(norm.episode)) {
+          preservedProtectedPodCount++;
         }
       }
     }
-    GM_setValue('cache_index', {});
+    const prevPodMeta = getPodMeta();
+    safeGmSet('pod_index', nextPodIndex, { retryWithEviction: false });
+    safeGmSet('pod_meta', {
+      entryBytes: nextPodBytes,
+      invalidationSeq: plan.nextInvalidationSeq,
+      repairedAt: Date.now(),
+      migratedAt: prevPodMeta.migratedAt || 0
+    }, { retryWithEviction: false });
+
+    if (typeof updateDockHistoryTab === 'function') {
+      updateDockHistoryTab();
+    }
+
+    return {
+      clearedCacheCount: plan.deleteCacheKeys.length,
+      clearedPodCount: plan.deletePodKeys.length,
+      preservedCacheCount: plan.preservedCacheKeys.length,
+      preservedOpenCount: preservedOpenSet.size,
+      preservedProtectedPodCount,
+      invalidationSeq: plan.nextInvalidationSeq
+    };
   }
 
   function getAllCachedSummaries() {
-    const allKeys = GM_listValues();
+    const rec = reconcileCacheIndex();
     const items = [];
     const seenIds = new Set();
+    const index = rec.index;
+    const sortedKeys = Object.keys(index).sort((a, b) => ((index[b] || 0) - (index[a] || 0)) || a.localeCompare(b));
 
-    const index = GM_getValue('cache_index', {});
-    const sortedKeys = Object.keys(index).sort((a, b) => (index[b] || 0) - (index[a] || 0));
-
-    const fullKeys = [...sortedKeys];
-    for (const k of allKeys) {
-      if (CACHE_PREFIXES.some((p) => k.startsWith(p)) && !fullKeys.includes(k)) {
-        fullKeys.push(k);
-      }
-    }
-
-    for (const k of fullKeys) {
+    for (const k of sortedKeys) {
       if (!CACHE_PREFIXES.some((p) => k.startsWith(p))) continue;
       const videoId = extractVideoIdFromCacheKey(k);
       if (!videoId || seenIds.has(videoId)) continue;
 
-      const entry = GM_getValue(k, null);
-      if (entry && entry.text) {
+      const entry = safeGmGet(k, null);
+      if (isValidManagedCachePayload(entry)) {
         seenIds.add(videoId);
         const isTranscript = k.startsWith('trn:') || k.startsWith('trt:');
         const isTextSource = k.startsWith('sut:') || k.startsWith('trt:');
@@ -6621,9 +7937,9 @@ ${clipped}
           source: isTextSource ? 'text' : 'video',
           persona: isTranscript ? 'executive' : normalizeSummaryPersona(entry.persona || extractPersonaFromCacheKey(k)),
           model: entry.model || '',
-          ts: entry.ts || index[k] || Date.now(),
-          turns: entry.turns || [],
-          notes: entry.notes || [],
+          ts: normalizeTimestampValue(entry.ts, normalizeTimestampValue(index[k], Date.now())),
+          turns: Array.isArray(entry.turns) ? entry.turns : [],
+          notes: Array.isArray(entry.notes) ? entry.notes : [],
           images: entry.images || null,
           fact: entry.fact || null
         });
@@ -6643,10 +7959,13 @@ ${clipped}
   }
 
   function getCachedSummariesCount() {
-    const rawIndex = GM_getValue('cache_index', {});
-    const indexKeys = rawIndex && typeof rawIndex === 'object' && !Array.isArray(rawIndex) ? Object.keys(rawIndex) : [];
-    const allKeys = GM_listValues();
-    return countUniqueCachedVideoIds(allKeys, indexKeys);
+    const rawIndex = safeGmGet('cache_index', null);
+    if (!rawIndex || typeof rawIndex !== 'object' || Array.isArray(rawIndex)) {
+      const rec = reconcileCacheIndex();
+      return countUniqueCachedVideoIds([], Object.keys(rec.index));
+    }
+    const cleanIndex = normalizeIndexMap(rawIndex);
+    return countUniqueCachedVideoIds([], Object.keys(cleanIndex));
   }
 
   function shouldDeferBackgroundAltTitleFetch(options) {
@@ -8527,25 +9846,56 @@ ${clipped}
     }
   }
 
+  function getChatIndex() {
+    return normalizeIndexMap(safeGmGet('chat_index', {}));
+  }
+
   function deleteCachedVideo(videoId) {
-    if (!videoId) return;
-    let index = GM_getValue('cache_index', {});
-    const allKeys = new Set([...GM_listValues(), ...Object.keys(index)]);
+    if (!videoId) return false;
+    const index = getCacheIndex();
+    const meta = getCacheMeta();
+    const allKeys = new Set([...safeGmList(), ...Object.keys(index)]);
     for (const key of allKeys) {
       if (CACHE_PREFIXES.some((p) => key.startsWith(p)) && extractVideoIdFromCacheKey(key) === videoId) {
-        GM_deleteValue(key);
+        safeGmDelete(key);
         delete index[key];
+        delete meta.entryBytes[key];
       }
     }
-    GM_deleteValue('pod:' + videoId);
-    GM_deleteValue('chat:' + videoId);
-    GM_setValue('cache_index', index);
+    safeGmDelete('pod:' + videoId);
+    const podIdx = getPodcastIndex();
+    if (videoId in podIdx) {
+      delete podIdx[videoId];
+      const podMeta = getPodMeta();
+      delete podMeta.entryBytes[videoId];
+      safeGmSet('pod_index', podIdx, { retryWithEviction: false });
+      safeGmSet('pod_meta', podMeta, { retryWithEviction: false });
+    }
+    safeGmDelete('chat:' + videoId);
+    const chatIdx = getChatIndex();
+    if (videoId in chatIdx) {
+      delete chatIdx[videoId];
+      safeGmSet('chat_index', chatIdx, { retryWithEviction: false });
+    }
+    meta.invalidationSeq = (meta.invalidationSeq || 0) + 1;
+    const nextVidInv = Object.assign({}, meta.videoInvalidatedAt || {}, { [videoId]: meta.invalidationSeq });
+    const invEntries = Object.entries(nextVidInv);
+    if (invEntries.length > 200) {
+      invEntries.sort((a, b) => (a[1] - b[1]) || a[0].localeCompare(b[0]));
+      for (const [oldVid] of invEntries.slice(0, invEntries.length - 200)) {
+        delete nextVidInv[oldVid];
+      }
+    }
+    meta.videoInvalidatedAt = nextVidInv;
+    safeGmSet('cache_index', index, { retryWithEviction: false });
+    safeGmSet('cache_meta', meta, { retryWithEviction: false });
+    return true;
   }
 
   const MAX_CHAT_CACHE = 100;
   function readFollowUpChatHistory(videoId) {
     if (!videoId) return [];
-    const raw = GM_getValue('chat:' + videoId, []);
+    const raw = safeGmGet('chat:' + videoId, []);
     if (!Array.isArray(raw)) return [];
     return normalizeFollowUpTurnsList(raw);
   }
@@ -8553,31 +9903,32 @@ ${clipped}
   function saveFollowUpChatHistory(videoId, turns) {
     if (!videoId) return [];
     const normalized = normalizeFollowUpTurnsList(turns);
-    const rawIdx = GM_getValue('chat_index', {});
-    const index = rawIdx && typeof rawIdx === 'object' && !Array.isArray(rawIdx) ? Object.assign({}, rawIdx) : {};
+    const index = Object.assign({}, getChatIndex());
     if (normalized.length === 0) {
-      GM_deleteValue('chat:' + videoId);
+      safeGmDelete('chat:' + videoId);
       if (videoId in index) {
         delete index[videoId];
-        GM_setValue('chat_index', index);
+        safeGmSet('chat_index', index, { retryWithEviction: false });
       }
       return [];
     }
-    GM_setValue('chat:' + videoId, normalized);
-    index[videoId] = Date.now();
-    const entries = Object.entries(index);
-    if (entries.length > MAX_CHAT_CACHE) {
-      entries.sort((a, b) => a[1] - b[1]);
-      let rem = entries.length;
-      for (const [oldId] of entries) {
-        if (rem <= MAX_CHAT_CACHE) break;
-        if (oldId === videoId) continue;
-        delete index[oldId];
-        GM_deleteValue('chat:' + oldId);
-        rem--;
+    const wr = safeGmSet('chat:' + videoId, normalized, { excludeVideoId: videoId });
+    if (!wr.ok) {
+      if (typeof showGlobalToast === 'function') {
+        showGlobalToast('Follow-up chat saved in open window (persistent storage full).');
       }
+      return normalized;
     }
-    GM_setValue('chat_index', index);
+    index[videoId] = Date.now();
+    const ev = planBoundedEviction({
+      index,
+      maxEntries: MAX_CHAT_CACHE,
+      skipKeys: [videoId]
+    });
+    for (const oldId of ev.evicted) {
+      safeGmDelete('chat:' + oldId);
+    }
+    safeGmSet('chat_index', ev.kept, { retryWithEviction: false });
     return normalized;
   }
 
@@ -8711,16 +10062,182 @@ ${clipped}
     return enabled;
   }
 
-  function readPodcastEpisode(videoId) {
-    if (!videoId) return null;
-    const ep = GM_getValue('pod:' + videoId, null);
-    if (!ep || !Array.isArray(ep.turns)) return null;
-    return ep;
+  function getPodMeta() {
+    const raw = safeGmGet('pod_meta', null);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { entryBytes: {}, invalidationSeq: 0, repairedAt: 0, migratedAt: 0 };
+    }
+    return {
+      entryBytes: raw.entryBytes && typeof raw.entryBytes === 'object' && !Array.isArray(raw.entryBytes) ? Object.assign({}, raw.entryBytes) : {},
+      invalidationSeq: typeof raw.invalidationSeq === 'number' && Number.isFinite(raw.invalidationSeq) ? raw.invalidationSeq : 0,
+      repairedAt: typeof raw.repairedAt === 'number' && Number.isFinite(raw.repairedAt) ? raw.repairedAt : 0,
+      migratedAt: typeof raw.migratedAt === 'number' && Number.isFinite(raw.migratedAt) ? raw.migratedAt : 0
+    };
   }
 
-  function writePodcastEpisode(videoId, episode) {
-    if (!videoId || !episode) return;
-    GM_setValue('pod:' + videoId, Object.assign({}, episode, { updatedAt: Date.now() }));
+  function getPodcastIndex() {
+    return normalizeIndexMap(safeGmGet('pod_index', {}));
+  }
+
+  function reconcilePodcastIndex(options = {}) {
+    const rawIdx = safeGmGet('pod_index', null);
+    const meta = getPodMeta();
+    const allKeys = Array.isArray(options.allStorageKeys) ? options.allStorageKeys : safeGmList();
+    const openIds = getActiveProtectedWindowIds();
+    const index = {};
+    const entryBytes = {};
+    const prevIdx = normalizeIndexMap(rawIdx);
+    const protectedKeys = new Set();
+
+    for (const k of new Set([...Object.keys(prevIdx).map((vid) => 'pod:' + vid), ...allKeys.filter((k) => k.startsWith('pod:'))])) {
+      if (!k.startsWith('pod:')) continue;
+      const vid = k.slice(4);
+      if (!vid) continue;
+      const rawEp = safeGmGet(k, null);
+      const norm = normalizeLegacyPodcastEpisode(rawEp, vid);
+      if (!norm.episode) continue;
+      const ts = prevIdx[vid] > 0 ? prevIdx[vid] : normalizeTimestampValue(norm.episode.updatedAt, 0);
+      index[vid] = ts;
+      entryBytes[vid] = estimateSerializedBytes(k, rawEp);
+      if (classifyPodcastRetention(norm.episode, openIds.has(vid)) !== 'regenerable') {
+        protectedKeys.add(vid);
+      }
+    }
+
+    const ev = planBoundedEviction({
+      index,
+      entryBytes,
+      maxEntries: MAX_PODCAST_CACHE,
+      maxBytes: PODCAST_MAX_BYTES,
+      protectedKeys,
+      defaultEntryBytes: 8192
+    });
+    for (const oldVid of ev.evicted) {
+      safeGmDelete('pod:' + oldVid);
+    }
+    safeGmSet('pod_index', ev.kept, { retryWithEviction: false });
+    safeGmSet('pod_meta', Object.assign({}, meta, {
+      entryBytes: ev.keptBytesMap,
+      repairedAt: Date.now()
+    }), { retryWithEviction: false });
+    return {
+      index: ev.kept,
+      entryBytes: ev.keptBytesMap,
+      keptBytes: ev.keptBytes,
+      evicted: ev.evicted,
+      status: ev.status
+    };
+  }
+
+  function readPodcastEpisode(videoId) {
+    if (!videoId) return null;
+    const raw = safeGmGet('pod:' + videoId, null);
+    const norm = normalizeLegacyPodcastEpisode(raw, videoId);
+    return norm.episode;
+  }
+
+  function writePodcastEpisode(videoId, episode, writeOpts = {}) {
+    if (!videoId || !episode) return { ok: false, reason: 'invalid_input' };
+    if (isCacheWriteSuppressed(videoId, writeOpts.expectedCacheEpoch, writeOpts.expectedVideoEpoch)) {
+      return { ok: false, skipped: true, reason: 'invalidated_during_flight' };
+    }
+    const norm = normalizeLegacyPodcastEpisode(episode, videoId);
+    if (!norm.episode) return { ok: false, reason: 'invalid_episode' };
+    const now = Date.now();
+    const nextRecord = Object.assign({}, norm.episode, {
+      episodeId: norm.episode.episodeId,
+      updatedAt: now
+    });
+    const key = 'pod:' + videoId;
+    const approxBytes = estimateSerializedBytes(key, nextRecord);
+    const hasUserContent = hasPodcastUserInteractions(nextRecord);
+    if (approxBytes > MAX_PODCAST_ENTRY_BYTES && !hasUserContent) {
+      debugWarn('[YTAIS] Podcast episode exceeds per-entry cache limit; kept in window memory only for', redactSensitiveLogText(videoId));
+      if (typeof showGlobalToast === 'function' && !writeOpts.silentQuotaToast) {
+        showGlobalToast('Podcast kept in open window (too large for persistent cache).');
+      }
+      return { ok: false, reason: 'oversized_entry', bytes: approxBytes };
+    }
+
+    const writeRes = safeGmSet(key, nextRecord, { excludeVideoId: videoId });
+    if (!writeRes.ok) {
+      if (typeof showGlobalToast === 'function' && !writeOpts.silentQuotaToast) {
+        showGlobalToast('Podcast kept in open window (persistent storage full).');
+      }
+      return { ok: false, reason: writeRes.reason || 'storage_error', error: writeRes.error };
+    }
+
+    const rawPodIdx = safeGmGet('pod_index', null);
+    let podIdx = normalizeIndexMap(rawPodIdx);
+    const podMeta = getPodMeta();
+    let entryBytesMap = Object.assign({}, podMeta.entryBytes || {});
+    if (rawPodIdx === null || typeof rawPodIdx !== 'object' || Array.isArray(rawPodIdx)) {
+      for (const k of safeGmList()) {
+        if (!k.startsWith('pod:')) continue;
+        const vid = k.slice(4);
+        if (!vid || vid === videoId || vid in podIdx) continue;
+        const prevEp = safeGmGet(k, null);
+        const prevNorm = normalizeLegacyPodcastEpisode(prevEp, vid);
+        if (prevNorm.episode) {
+          podIdx[vid] = normalizeTimestampValue(prevNorm.episode.updatedAt, 0);
+          entryBytesMap[vid] = estimateSerializedBytes(k, prevEp);
+        }
+      }
+    }
+    podIdx[videoId] = now;
+    entryBytesMap[videoId] = approxBytes;
+
+    const totalPodCount = Object.keys(podIdx).length;
+    let totalPodBytes = 0;
+    for (const k of Object.keys(podIdx)) {
+      totalPodBytes += entryBytesMap[k] || 8192;
+    }
+
+    let evStatus = 'ok';
+    let evictedList = [];
+    if (totalPodCount > MAX_PODCAST_CACHE || totalPodBytes > PODCAST_MAX_BYTES) {
+      const openIds = getActiveProtectedWindowIds();
+      const protectedSet = new Set();
+      for (const vid of Object.keys(podIdx)) {
+        if (vid === videoId) continue;
+        if (openIds.has(vid)) {
+          protectedSet.add(vid);
+          continue;
+        }
+        const existingEp = safeGmGet('pod:' + vid, null);
+        if (classifyPodcastRetention(existingEp, false) !== 'regenerable') {
+          protectedSet.add(vid);
+        }
+      }
+      const ev = planBoundedEviction({
+        index: podIdx,
+        entryBytes: entryBytesMap,
+        maxEntries: MAX_PODCAST_CACHE,
+        maxBytes: PODCAST_MAX_BYTES,
+        protectedKeys: protectedSet,
+        skipKeys: [videoId],
+        defaultEntryBytes: 8192
+      });
+      for (const oldVid of ev.evicted) {
+        safeGmDelete('pod:' + oldVid);
+      }
+      podIdx = ev.kept;
+      entryBytesMap = ev.keptBytesMap;
+      evStatus = ev.status;
+      evictedList = ev.evicted;
+      if (evStatus === 'all_protected') {
+        debugWarn('[YTAIS] Podcast storage exceeds target cap because all remaining episodes contain user Q&A or belong to open windows.');
+      }
+    }
+
+    safeGmSet('pod_index', podIdx, { retryWithEviction: false });
+    safeGmSet('pod_meta', Object.assign({}, podMeta, { entryBytes: entryBytesMap }), { retryWithEviction: false });
+    return {
+      ok: true,
+      bytes: approxBytes,
+      status: evStatus,
+      evictedCount: evictedList.length
+    };
   }
 
   function getDefaultPodcastHostCount() {
@@ -9997,8 +11514,18 @@ ${clipped}
     });
   }
 
-  // --- MODEL AVAILABILITY CHECK ---
-  let modelsCache = GM_getValue('models_cache', {});
+  // --- MODEL AVAILABILITY CHECK & BOUNDED CACHE ---
+  function normalizeAndPruneModelsCache(raw = null) {
+    const src = raw !== null ? raw : safeGmGet('models_cache', {});
+    const validKeyIds = getStoredKeys().map((k) => k?.id).filter(Boolean);
+    const pruned = pruneModelsCacheMap(src, validKeyIds, MAX_MODELS_CACHE_KEYS, Date.now(), MODELS_CACHE_PRUNE_TTL_MS);
+    if (pruned.prunedCount > 0 || !src || typeof src !== 'object' || Array.isArray(src)) {
+      safeGmSet('models_cache', pruned.cache, { retryWithEviction: false });
+    }
+    return pruned.cache;
+  }
+
+  let modelsCache = normalizeAndPruneModelsCache();
   const modelsCheckInFlight = new Map();
 
   async function checkModelsForKey(keyObj, force = false, options = {}) {
@@ -10119,14 +11646,17 @@ ${clipped}
           pageToken = res.nextPageToken || '';
         } while (pageToken);
 
-        modelsCache[keyId] = { ts: now, ids: ids };
-        GM_setValue('models_cache', modelsCache);
+        const nextModelsMap = Object.assign({}, modelsCache && typeof modelsCache === 'object' ? modelsCache : {});
+        nextModelsMap[keyId] = { ts: now, ids: ids };
+        const validIds = getStoredKeys().map((k) => k?.id).filter(Boolean);
+        modelsCache = pruneModelsCacheMap(nextModelsMap, validIds, MAX_MODELS_CACHE_KEYS, Date.now(), MODELS_CACHE_PRUNE_TTL_MS).cache;
+        safeGmSet('models_cache', modelsCache, { retryWithEviction: false });
         return ids;
       } catch (err) {
         if (isAbortError(err) || signal?.aborted) {
           throw isAbortError(err) ? err : createAbortError('Model check cancelled');
         }
-      debugWarn('[YTAIS] checkModelsForKey failed:', err);
+        debugWarn('[YTAIS] checkModelsForKey failed:', err);
         return null;
       } finally {
         activeReqs.clear();
@@ -14288,6 +15818,221 @@ Return JSON with exact placement instructions:
     return Array.from(activeWindows.values()).filter((w) => w.isOpen);
   }
 
+  let activeOverlayStack = [];
+  let overlaySeqCounter = 0;
+  const overlayTierSeq = {
+    quick_menu: 0,
+    history: 0,
+    settings_modal: 0,
+    lightbox: 0,
+    confirm_dialog: 0
+  };
+
+  function getDeepActiveElement() {
+    if (typeof document === 'undefined') return null;
+    let cur = shadowRoot?.activeElement || document.activeElement || null;
+    const seen = new Set();
+    while (cur && cur.shadowRoot && cur.shadowRoot.activeElement && !seen.has(cur)) {
+      seen.add(cur);
+      cur = cur.shadowRoot.activeElement;
+    }
+    return cur;
+  }
+
+  function isElementFocusableVisible(el) {
+    if (!el || !el.isConnected || el.disabled) return false;
+    if (el.hidden === true || el.getAttribute?.('aria-hidden') === 'true') return false;
+    try {
+      if (typeof getComputedStyle === 'function') {
+        const st = getComputedStyle(el);
+        if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  function replaceDomNode(oldEl, newEl) {
+    if (!oldEl || !newEl) return;
+    if (typeof oldEl.replaceWith === 'function') {
+      oldEl.replaceWith(newEl);
+      return;
+    }
+    const parent = oldEl.parentNode;
+    if (parent && typeof parent.insertBefore === 'function') {
+      parent.insertBefore(newEl, oldEl);
+      if (typeof parent.removeChild === 'function') {
+        parent.removeChild(oldEl);
+      } else if (typeof oldEl.remove === 'function') {
+        oldEl.remove();
+      }
+    }
+  }
+
+  function getFocusableElements(container) {
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    const selector = 'button, [href], input, select, textarea, [tabindex]';
+    return Array.from(container.querySelectorAll(selector)).filter((el) => {
+      if (!el || el.disabled) return false;
+      const tag = String(el.tagName || '').toLowerCase();
+      if (tag === 'input' && String(el.type || el.getAttribute?.('type') || '').toLowerCase() === 'hidden') return false;
+      if (el.getAttribute?.('tabindex') === '-1' || el.tabIndex === -1) return false;
+      return isElementFocusableVisible(el);
+    });
+  }
+
+  function findFallbackRestoreFocusEl(explicitFallback = null) {
+    if (explicitFallback && explicitFallback.isConnected && typeof explicitFallback.focus === 'function') {
+      return explicitFallback;
+    }
+    if (maximizedWindow?.windowBox && maximizedWindow.windowBox.isConnected) {
+      const candidate =
+        maximizedWindow.windowBox.querySelector('.yt-composer-textarea:not([disabled])') ||
+        maximizedWindow.windowBox.querySelector('.yt-win-drag-grip') ||
+        maximizedWindow.windowBox.querySelector('.yt-win-close-btn');
+      if (candidate && candidate.isConnected && typeof candidate.focus === 'function') {
+        return candidate;
+      }
+    }
+    if (dockContainer && dockContainer.isConnected) {
+      const dockTab = dockContainer.querySelector('.yt-dock-tab');
+      if (dockTab && dockTab.isConnected && typeof dockTab.focus === 'function') return dockTab;
+    }
+    const launcher = typeof document !== 'undefined' ? document.querySelector('.yt-topbar-launcher-btn') : null;
+    if (launcher && launcher.isConnected && typeof launcher.focus === 'function') return launcher;
+    const host = typeof document !== 'undefined' ? document.getElementById('yt-ai-summary-host') : null;
+    if (host && host.isConnected && typeof host.focus === 'function') return host;
+    return typeof document !== 'undefined' ? document.body : null;
+  }
+
+  function restoreFocusSafely(preferredEl, fallbackEl = null) {
+    const target =
+      preferredEl && preferredEl.isConnected && typeof preferredEl.focus === 'function'
+        ? preferredEl
+        : findFallbackRestoreFocusEl(fallbackEl);
+    if (target && typeof target.focus === 'function') {
+      try {
+        target.focus();
+      } catch (_) {}
+    }
+    return target || null;
+  }
+
+  function pruneDisconnectedOverlays() {
+    activeOverlayStack = activeOverlayStack.filter(
+      (entry) => Boolean(entry && entry.scrimEl && entry.scrimEl.isConnected)
+    );
+  }
+
+  function getConnectedOverlayStackEntries() {
+    pruneDisconnectedOverlays();
+    return sortOverlayStackByPriority(
+      activeOverlayStack.map((entry) => ({
+        id: entry.id,
+        tier: entry.tier,
+        zIndex: entry.zIndex,
+        seq: entry.seq,
+        connected: Boolean(entry.scrimEl && entry.scrimEl.isConnected)
+      }))
+    );
+  }
+
+  function installModalFocusTrap(scrimEl, boxEl) {
+    if (!scrimEl) return () => {};
+    const container = boxEl || scrimEl;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Tab' || e._ytaisFocusTrapHandled) return;
+      const focusables = getFocusableElements(container);
+      const active = getDeepActiveElement();
+      const activeIndex = focusables.indexOf(active);
+      const step = resolveFocusTrapStep({
+        totalFocusable: focusables.length,
+        activeIndex,
+        shiftKey: Boolean(e.shiftKey)
+      });
+      if (!step.shouldTrap) return;
+      e._ytaisFocusTrapHandled = true;
+      e.preventDefault();
+      e.stopPropagation();
+      if (step.targetIndex >= 0 && focusables[step.targetIndex]) {
+        try {
+          focusables[step.targetIndex].focus();
+        } catch (_) {}
+      } else if (typeof container.focus === 'function') {
+        try {
+          container.focus();
+        } catch (_) {}
+      }
+    };
+    scrimEl.addEventListener('keydown', onKeyDown, true);
+    if (boxEl && boxEl !== scrimEl) {
+      boxEl.addEventListener('keydown', onKeyDown, true);
+    }
+    return () => {
+      try {
+        scrimEl.removeEventListener('keydown', onKeyDown, true);
+        if (boxEl && boxEl !== scrimEl) {
+          boxEl.removeEventListener('keydown', onKeyDown, true);
+        }
+      } catch (_) {}
+    };
+  }
+
+  function registerOverlayDialog({
+    id,
+    tier,
+    kind,
+    scrimEl,
+    boxEl = null,
+    closeFn,
+    openerEl = null,
+    restoreFallbackEl = null,
+    trapFocus = false
+  }) {
+    pruneDisconnectedOverlays();
+    const aria = resolveOverlayAriaAttrs(kind || tier, 'userscript');
+    scrimEl.setAttribute('role', aria.role);
+    scrimEl.setAttribute('aria-modal', aria.ariaModal);
+    const tierSpec = DIALOG_Z_INDEX_TIERS.userscript[tier] || DIALOG_Z_INDEX_TIERS.userscript.floating_window;
+    const range = Math.max(1, tierSpec.max - tierSpec.base + 1);
+    overlayTierSeq[tier] = ((overlayTierSeq[tier] || 0) + 1) % range;
+    const zVal = computeTieredOverlayZIndex(tier, overlayTierSeq[tier], 'userscript');
+    scrimEl.style.zIndex = String(zVal);
+    const entry = {
+      id,
+      tier,
+      zIndex: zVal,
+      seq: ++overlaySeqCounter,
+      scrimEl,
+      closeFn,
+      openerEl,
+      restoreFallbackEl
+    };
+    activeOverlayStack.push(entry);
+    const removeTrap = trapFocus ? installModalFocusTrap(scrimEl, boxEl || scrimEl) : () => {};
+    let unregistered = false;
+    return {
+      entry,
+      raise: () => {
+        if (unregistered) return zVal;
+        overlayTierSeq[tier] = ((overlayTierSeq[tier] || 0) + 1) % range;
+        const nextZ = computeTieredOverlayZIndex(tier, overlayTierSeq[tier], 'userscript');
+        entry.zIndex = nextZ;
+        entry.seq = ++overlaySeqCounter;
+        scrimEl.style.zIndex = String(nextZ);
+        return nextZ;
+      },
+      unregister: (opts = {}) => {
+        if (unregistered) return;
+        unregistered = true;
+        removeTrap();
+        activeOverlayStack = activeOverlayStack.filter((it) => it !== entry);
+        if (!opts.skipRestoreFocus) {
+          restoreFocusSafely(opts.restoreFocusEl || openerEl, restoreFallbackEl);
+        }
+      }
+    };
+  }
+
   class SummaryWindow {
     constructor(videoId, title, initialMeta = {}) {
       this.videoId = videoId;
@@ -14341,6 +16086,13 @@ Return JSON with exact placement instructions:
       this._resizeObserver = null;
       this._interactionCleanup = [];
       this.winOverflowMenuEl = null;
+      this.exportMenuEl = null;
+      this._overflowMenuTimer = null;
+      this._exportMenuTimer = null;
+      this._overflowCloseHandler = null;
+      this._exportCloseHandler = null;
+      this._overflowTriggerEl = null;
+      this._exportTriggerEl = null;
 
       // Cached content + Persistent per-video follow-up chat history
       this.text = '';
@@ -14353,6 +16105,9 @@ Return JSON with exact placement instructions:
       this.fact = null;
       this.factStatus = 'idle'; // 'idle' | 'loading' | 'done' | 'error'
       this.factError = '';
+      this._factCheckOpSeq = 0;
+      this._factCheckAbortCtrl = null;
+      this._factCheckActiveCtx = null;
       this.chapters = Array.isArray(initialMeta.chapters) ? initialMeta.chapters : [];
       this.cacheDate = null;
 
@@ -14362,7 +16117,10 @@ Return JSON with exact placement instructions:
       this.translatedLang = '';
       this.translationActive = false;
       this.translating = false;
+      this._translatingTargetLang = '';
       this.translateError = '';
+      this._translateOpSeq = 0;
+      this._translateAbortCtrl = null;
       this.translatedTranscript =
         typeof initialMeta.translatedTranscript === 'boolean'
           ? initialMeta.translatedTranscript
@@ -14493,8 +16251,11 @@ Return JSON with exact placement instructions:
       this.podcastGenerating = false;
       this.podcastGeneratingMore = false;
       this.podcastGenToken = 0;
+      this._podcastGenAbortCtrl = null;
       this.podcastAudioPrefetch = new Map();
       this.podcastInteracting = false;
+      this._podcastInteractOpSeq = 0;
+      this._podcastInteractAbortCtrl = null;
       this.podcastAutoGeneratePending = false;
       this.podcastStatus = 'idle'; // 'idle' | 'playing' | 'paused'
       this.podcastActiveTurnIdx = 0;
@@ -14650,7 +16411,10 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         images: this.images,
         fact: this.fact,
         chapters: this.chapters || []
-      }, this.getSummaryPersona());
+      }, this.getSummaryPersona(), {
+        expectedCacheEpoch: expectedJob?.cacheEpoch,
+        expectedVideoEpoch: expectedJob?.videoEpoch
+      });
       this.commit(false);
       this.renderAll();
       this.updateTtsUI();
@@ -14679,25 +16443,118 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
     }
 
+    cancelFactCheck(reason = 'Fact-check cancelled') {
+      this._factCheckOpSeq = (this._factCheckOpSeq || 0) + 1;
+      this._factCheckActiveCtx = null;
+      if (this._factCheckAbortCtrl) {
+        try {
+          this._factCheckAbortCtrl.abort(createAbortError(reason));
+        } catch (_) {
+          try { this._factCheckAbortCtrl.abort(); } catch (__) {}
+        }
+        this._factCheckAbortCtrl = null;
+      }
+      if (this.factStatus === 'loading') {
+        this.factStatus = this.fact ? 'done' : 'idle';
+      }
+    }
+
+    cancelTranslation(reason = 'Translation cancelled', { clearResult = false } = {}) {
+      this._translateOpSeq = (this._translateOpSeq || 0) + 1;
+      if (this._translateAbortCtrl) {
+        try {
+          this._translateAbortCtrl.abort(createAbortError(reason));
+        } catch (_) {
+          try { this._translateAbortCtrl.abort(); } catch (__) {}
+        }
+        this._translateAbortCtrl = null;
+      }
+      this.translating = false;
+      this._translatingTargetLang = '';
+      this.translateError = '';
+      if (clearResult) {
+        this.translatedText = '';
+        this.translatedLang = '';
+        this.translationActive = false;
+      }
+    }
+
+    cancelAllSecondaryAsyncWorkflows(reason = 'Workflow cancelled', { includePodcast = true, keepPodcastAutoGenerate = false } = {}) {
+      this.cancelFactCheck(reason);
+      this.cancelTranslation(reason, { clearResult: true });
+      if (includePodcast) {
+        if (typeof this.cancelPodcastGeneration === 'function') {
+          this.cancelPodcastGeneration(reason, { keepAutoGeneratePending: keepPodcastAutoGenerate });
+        }
+        if (typeof this.cancelPodcastInteraction === 'function') {
+          this.cancelPodcastInteraction(reason);
+        }
+      }
+    }
+
     async runFactCheck() {
       if (this.closed || !this.text || this.mode !== 'summary') return;
-      if (this.factStatus === 'loading') return;
+      const expectedCtx = {
+        videoId: this.videoId,
+        mode: this.mode,
+        source: this.source,
+        sourceText: this.text,
+        persona: this.getSummaryPersona()
+      };
+      if (
+        this.factStatus === 'loading' &&
+        isAsyncContextMatch(this._factCheckActiveCtx, {
+          closed: this.closed,
+          videoId: this.videoId,
+          mode: this.mode,
+          source: this.source,
+          sourceText: this.text,
+          persona: this.getSummaryPersona()
+        })
+      ) {
+        return;
+      }
 
       const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
       if (!keyObj || !keyObj.key) {
+        this.cancelFactCheck('Missing API key');
         this.factStatus = 'error';
         this.factError = 'No Gemini API key configured — add an API key to run Fact-Check & Google Search verification.';
         this.renderBody();
         return;
       }
 
+      this.cancelFactCheck('Superseded by newer fact-check');
+      const opSeq = (this._factCheckOpSeq = (this._factCheckOpSeq || 0) + 1);
+      const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      this._factCheckAbortCtrl = abortCtrl;
+      this._factCheckActiveCtx = Object.assign({ opSeq }, expectedCtx);
+      const isFactCheckCurrent = () =>
+        isAsyncContextMatch(
+          Object.assign({ opSeq }, expectedCtx),
+          {
+            closed: this.closed,
+            aborted: Boolean(abortCtrl?.signal?.aborted),
+            opSeq: this._factCheckOpSeq,
+            videoId: this.videoId,
+            mode: this.mode,
+            source: this.source,
+            sourceText: this.text,
+            persona: this.getSummaryPersona()
+          }
+        );
+
       this.factStatus = 'loading';
       this.factError = '';
       this.renderBody();
 
+      const cacheAsyncToken = captureCacheAsyncToken(expectedCtx.videoId);
       try {
-        const factRes = await runFactCheckPass(this, this.text, { keyObj });
-        if (this.closed) return;
+        const factRes = await runFactCheckPass(this, expectedCtx.sourceText, {
+          keyObj,
+          signal: abortCtrl?.signal || null
+        });
+        if (!isFactCheckCurrent()) return;
         this.fact = factRes;
         this.factStatus = 'done';
         this.factError = '';
@@ -14705,11 +16562,11 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           const msg = `ℹ Fact-check model ${factRes.fallbackFrom} unavailable — automatically stepped down to ${factRes.model}.`;
           if (!this.notes.includes(msg)) this.notes.push(msg);
         }
-        writeCache(this.videoId, this.mode, this.source, {
-          videoId: this.videoId,
+        writeCache(expectedCtx.videoId, expectedCtx.mode, expectedCtx.source, {
+          videoId: expectedCtx.videoId,
           title: this.title,
           gen: this.opts.gen,
-          text: this.text,
+          text: expectedCtx.sourceText,
           sources: this.sources,
           notes: this.notes,
           model: this.modelId,
@@ -14718,29 +16575,51 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           images: this.images,
           fact: this.fact,
           chapters: this.chapters || []
-        }, this.getSummaryPersona());
+        }, expectedCtx.persona, {
+          expectedCacheEpoch: cacheAsyncToken.cacheEpoch,
+          expectedVideoEpoch: cacheAsyncToken.videoEpoch
+        });
         this.commit(true);
         this.renderBody();
         updateDockHistoryTab();
       } catch (err) {
-        if (this.closed) return;
+        if (shouldSuppressAsyncWorkflowError(err, isFactCheckCurrent())) {
+          return;
+        }
         this.factStatus = 'error';
         this.factError = err?.message || 'Fact-check request failed across available models.';
         debugWarn('[YTAIS] Fact check failed:', err);
         this.renderBody();
+      } finally {
+        if (this._factCheckAbortCtrl === abortCtrl) {
+          this._factCheckAbortCtrl = null;
+        }
+        if (this._factCheckOpSeq === opSeq) {
+          this._factCheckActiveCtx = null;
+          if (this.factStatus === 'loading') {
+            this.factStatus = this.fact ? 'done' : 'idle';
+          }
+        }
       }
     }
 
-    startJob() {
+    startJob(options = {}) {
       this.stopTts();
       this.stopVoiceRecognition();
       this.stopPodcastVoiceRecognition();
       this.cancelInFlightFollowUps('Job restarted');
+      this.cancelAllSecondaryAsyncWorkflows('Job restarted', {
+        includePodcast: true,
+        keepPodcastAutoGenerate: Boolean(options?.keepPodcastAutoGenerate)
+      });
       if (this.currentJob) {
         this.currentJob.abort();
       }
+      const cacheToken = captureCacheAsyncToken(this.videoId);
       const job = {
         id: Math.random().toString(36).slice(2),
+        cacheEpoch: cacheToken.cacheEpoch,
+        videoEpoch: cacheToken.videoEpoch,
         cancelled: false,
         abortController: new AbortController(),
         abort() {
@@ -14841,19 +16720,23 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     renderDockTab() {
       if (!this.dockTab) return;
       const tab = this.dockTab;
-      tab.className = 'yt-dock-tab';
       const isFs = isPageInFullscreen();
+      const podActive = this.podcastStatus === 'playing' || this.podcastStatus === 'paused';
+      const ttsActive = this.ttsState === 'playing' || this.ttsState === 'paused';
+      const audioActive = podActive || ttsActive;
+      const isPlayingNow = (podActive && this.podcastStatus === 'playing') || (ttsActive && this.ttsState === 'playing');
+      const prefix = this.mode === 'transcript' ? 'Transcript · ' : this.mode === 'podcast' ? 'Podcast · ' : '';
+      const dockSig = `${isFs ? 1 : 0}|${this.status}|${this.errMsg || ''}|${this.unread ? 1 : 0}|${this.isOpen && maximizedWindow === this ? 1 : 0}|${podActive ? 1 : 0}|${ttsActive ? 1 : 0}|${isPlayingNow ? 1 : 0}|${this.owner === TAB_ID ? 1 : 0}|${prefix}${this.title}`;
+      if (this._lastDockTabSig === dockSig) return;
+      this._lastDockTabSig = dockSig;
+
+      tab.className = 'yt-dock-tab';
       tab.hidden = isFs;
       tab.style.display = isFs ? 'none' : '';
 
       if (this.status === 'error') tab.classList.add('error');
       else if (this.unread) tab.classList.add('unread');
       if (this.isOpen && maximizedWindow === this) tab.classList.add('active-focus');
-
-      const podActive = this.podcastStatus === 'playing' || this.podcastStatus === 'paused';
-      const ttsActive = this.ttsState === 'playing' || this.ttsState === 'paused';
-      const audioActive = podActive || ttsActive;
-      const isPlayingNow = (podActive && this.podcastStatus === 'playing') || (ttsActive && this.ttsState === 'playing');
 
       if (audioActive) {
         tab.classList.add(isPlayingNow ? 'audio-playing' : 'audio-paused');
@@ -14894,9 +16777,10 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       if (audioCtrls && audioBadge && audioToggleBtn) {
         audioCtrls.style.display = audioActive ? 'inline-flex' : 'none';
         if (audioActive) {
-          audioBadge.textContent = podActive
+          const badgeTxt = podActive
             ? (isPlayingNow ? 'Podcast Playing' : 'Podcast Paused')
             : (isPlayingNow ? 'TTS Playing' : 'TTS Paused');
+          if (audioBadge.textContent !== badgeTxt) audioBadge.textContent = badgeTxt;
           clearEl(audioToggleBtn);
           audioToggleBtn.appendChild(isPlayingNow ? iconPause(12) : iconPlay(12));
           audioToggleBtn.title = isPlayingNow ? 'Pause playback' : 'Resume playback';
@@ -14904,24 +16788,24 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         }
       }
 
-      const prefix = this.mode === 'transcript' ? 'Transcript · ' : this.mode === 'podcast' ? 'Podcast · ' : '';
-      titleBox.textContent = prefix + this.title;
+      const fullDockTitle = prefix + this.title;
+      if (titleBox && titleBox.textContent !== fullDockTitle) titleBox.textContent = fullDockTitle;
       tab.title = `${this.title} — ${statusDesc}`;
     }
 
     focus() {
-      if (!this.isOpen) return;
+      if (!this.isOpen || this.closed) return;
       topWindowZIndex += 1;
       this.zIndex = topWindowZIndex;
       maximizedWindow = this;
-      if (topWindowZIndex > 3000) {
+      if (topWindowZIndex > 900) {
         const sorted = getOpenWindows().sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
         sorted.forEach((w, idx) => { w.zIndex = idx + 1; });
         topWindowZIndex = sorted.length + 1;
         this.zIndex = topWindowZIndex;
       }
       for (const win of activeWindows.values()) {
-        const zVal = String(2147480000 + Math.min(3500, win.zIndex || 1));
+        const zVal = String(computeTieredOverlayZIndex('floating_window', win.zIndex || 1, 'userscript'));
         if (win.windowBox) {
           win.windowBox.classList.toggle('focused', win === this);
           win.windowBox.style.zIndex = zVal;
@@ -14934,12 +16818,13 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     maximize() {
+      if (this.closed) return;
       this.unread = false;
       this.isOpen = true;
       topWindowZIndex += 1;
       this.zIndex = topWindowZIndex;
       maximizedWindow = this;
-      if (!this.modalScrim || !this.windowBox) {
+      if (!this.modalScrim || !this.windowBox || !this.modalScrim.isConnected) {
         this.showModal();
       } else {
         this.focus();
@@ -14947,6 +16832,45 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       this.commit(true);
       this.renderDockTab();
       announceLive(`Restored summary window: ${this.title}`);
+    }
+
+    closeWindowPopovers({ restoreFocus = false } = {}) {
+      let focusTarget = null;
+      if (this._overflowMenuTimer) {
+        clearTimeout(this._overflowMenuTimer);
+        this._overflowMenuTimer = null;
+      }
+      if (this._exportMenuTimer) {
+        clearTimeout(this._exportMenuTimer);
+        this._exportMenuTimer = null;
+      }
+      if (this._overflowCloseHandler) {
+        try {
+          document.removeEventListener('click', this._overflowCloseHandler, true);
+        } catch (_) {}
+        this._overflowCloseHandler = null;
+      }
+      if (this._exportCloseHandler) {
+        try {
+          document.removeEventListener('click', this._exportCloseHandler, true);
+        } catch (_) {}
+        this._exportCloseHandler = null;
+      }
+      if (this.winOverflowMenuEl) {
+        if (restoreFocus && !focusTarget) focusTarget = this._overflowTriggerEl;
+        try { this.winOverflowMenuEl.remove(); } catch (_) {}
+        this.winOverflowMenuEl = null;
+      }
+      if (this.exportMenuEl) {
+        if (restoreFocus && !focusTarget) focusTarget = this._exportTriggerEl;
+        try { this.exportMenuEl.remove(); } catch (_) {}
+        this.exportMenuEl = null;
+      }
+      this._overflowTriggerEl = null;
+      this._exportTriggerEl = null;
+      if (restoreFocus && focusTarget && focusTarget.isConnected && typeof focusTarget.focus === 'function') {
+        try { focusTarget.focus(); } catch (_) {}
+      }
     }
 
     cleanupWindowInteractions() {
@@ -14960,14 +16884,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         }
         this._interactionCleanup = [];
       }
-      if (this.winOverflowMenuEl) {
-        try { this.winOverflowMenuEl.remove(); } catch (_) {}
-        this.winOverflowMenuEl = null;
-      }
-      if (this.exportMenuEl) {
-        try { this.exportMenuEl.remove(); } catch (_) {}
-        this.exportMenuEl = null;
-      }
+      this.closeWindowPopovers({ restoreFocus: false });
     }
 
     minimize(skipCommit = false) {
@@ -15013,6 +16930,10 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       this._headerTitleOpSeq = (this._headerTitleOpSeq || 0) + 1;
       this.titleSwitching = false;
       this.cancelInFlightFollowUps('Window closed');
+      this.cancelAllSecondaryAsyncWorkflows('Window closed', {
+        includePodcast: true,
+        keepPodcastAutoGenerate: false
+      });
       this.stopLiveFollowUpSession();
       if (this.ytThemeObserver) {
         this.ytThemeObserver.disconnect();
@@ -15021,7 +16942,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       this.cleanupWindowInteractions();
       this.stopTts();
       this.stopPodcastPlayback();
-      this.podcastAudioPrefetch?.clear?.();
+      this.abortPendingPodcastAudioRequests();
       this.stopVoiceRecognition();
       this.stopPodcastVoiceRecognition();
       if (this.currentJob) {
@@ -15108,6 +17029,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         minWidth: 340,
         minHeight: 300,
         ignoreSelector: 'button, a, input, select, .yt-win-header-btns, .yt-win-overflow-menu',
+        getBounds: () => this.bounds,
         onFocus: () => this.focus(),
         onApplyBounds: (b) => {
           if (!this.windowBox || !this.isOpen) return;
@@ -15221,6 +17143,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     showModal() {
+      if (this.closed) return;
       this.cleanupWindowInteractions();
       if (this.modalScrim) this.modalScrim.remove();
 
@@ -15233,7 +17156,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       const scrim = h('div', {
         className: 'yt-modal-scrim yt-floating-scrim',
-        style: `z-index: ${2147483000 + Math.min(40, this.zIndex)};`
+        style: `z-index: ${computeTieredOverlayZIndex('floating_window', this.zIndex || 1, 'userscript')};`
       });
 
       const winBox = h('div', {
@@ -15247,14 +17170,17 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       // 1. Header
       const header = this.buildHeader();
+      this.headerEl = header;
       winBox.appendChild(header);
 
       // 2. Toolbar
       const toolbar = this.buildToolbar();
+      this.toolbarEl = toolbar;
       winBox.appendChild(toolbar);
 
       // 3. Advanced panel
       const advPanel = this.buildAdvancedPanel();
+      this.advPanelEl = advPanel;
       winBox.appendChild(advPanel);
 
       // 4. In-window player slot
@@ -15269,6 +17195,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       // 6. Composer pinned below body
       const composer = this.buildComposer();
+      this.composerWrapEl = composer;
       winBox.appendChild(composer);
 
       this.setupWindowInteractions(header, winBox);
@@ -15278,6 +17205,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       this.updateAdaptiveLayout(clamped.width, clamped.height);
       this.focus();
+      this._lastBodyRenderSig = '';
       this.renderBody();
       if (this.ttsState !== 'idle') {
         if (this.mode === 'transcript' && this.currentSpeakingCue) {
@@ -15289,10 +17217,11 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     openHeaderOverflowMenu(anchorEl) {
       if (this.winOverflowMenuEl) {
-        this.winOverflowMenuEl.remove();
-        this.winOverflowMenuEl = null;
+        this.closeWindowPopovers({ restoreFocus: false });
         return;
       }
+      this.closeWindowPopovers({ restoreFocus: false });
+      this._overflowTriggerEl = anchorEl || null;
 
       const menu = h('div', {
         className: 'yt-win-overflow-menu',
@@ -15305,8 +17234,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           {
             className: 'yt-export-item',
             onclick: () => {
-              menu.remove();
-              this.winOverflowMenuEl = null;
+              this.closeWindowPopovers({ restoreFocus: false });
               onClick();
             }
           },
@@ -15334,18 +17262,29 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       const closeHandler = (e) => {
         if (!menu.contains(e.target) && e.target !== anchorEl) {
-          menu.remove();
-          this.winOverflowMenuEl = null;
-          document.removeEventListener('click', closeHandler, true);
+          this.closeWindowPopovers({ restoreFocus: false });
         }
       };
-      setTimeout(() => document.addEventListener('click', closeHandler, true), 30);
+      this._overflowCloseHandler = closeHandler;
+      this._overflowMenuTimer = setTimeout(() => {
+        this._overflowMenuTimer = null;
+        if (this.winOverflowMenuEl === menu) {
+          document.addEventListener('click', closeHandler, true);
+        }
+      }, 30);
 
       (this.windowBox || modalsContainer).appendChild(menu);
       this.winOverflowMenuEl = menu;
     }
 
     syncHeaderTitleDom() {
+      if (this.title && this.title !== this._lastHeaderDisplayTitle) {
+        if (this.titleDisplayMode === 'ai' && this.aiTitle && this.title !== this.aiTitle) {
+          this.aiTitle = this.title;
+        } else if (this.title !== this.aiTitle) {
+          this.originalTitle = this.title;
+        }
+      }
       const rawAi = this.aiTitle || getCachedAltTitle(this.videoId) || '';
       const resolvedAi = rawAi ? applyAiMadePrefix(rawAi, false) : rawAi;
       if (resolvedAi && resolvedAi !== this.aiTitle) this.aiTitle = resolvedAi;
@@ -15357,10 +17296,12 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       });
       this._lastHeaderDisplayTitle = state.displayTitle;
       this.title = state.displayTitle;
-      const linkEl = this.windowBox?.querySelector('.yt-win-title-link');
+      const linkEl = this.windowBox?.querySelector('.yt-win-title-link, .yt-win-title');
       if (linkEl) {
         linkEl.textContent = state.displayTitle;
-        linkEl.title = `${state.displayTitle} (Open video in new tab)`;
+        linkEl.title = safeWatchUrl(this.videoId)
+          ? `${state.displayTitle} (Open video in new tab)`
+          : state.displayTitle;
       }
       const switchBtn = this.windowBox?.querySelector('.yt-win-title-switch-btn');
       if (switchBtn) {
@@ -15625,6 +17566,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         },
         iconBook(18)
       );
+      this.headerReadabilityBtn = readabilityBtn;
 
       const settingsBtn = h(
         'button',
@@ -15763,7 +17705,6 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     renderStatus() {
       if (!this.statusLineEl) return;
-      clearEl(this.statusLineEl);
 
       let text = 'Idle';
       if (this.status === 'loading') {
@@ -15773,7 +17714,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       } else if (this.status === 'error') {
         text = `Error: ${this.errMsg}`;
       }
-      this.statusLineEl.textContent = text;
+      if (this.statusLineEl.textContent !== text) {
+        this.statusLineEl.textContent = text;
+      }
       this.updateHeaderTranslatedTtsProgress();
       this.renderDockTab();
     }
@@ -15863,6 +17806,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         },
         'Podcast'
       );
+      this.sumModeBtn = sumBtn;
+      this.trnModeBtn = trnBtn;
+      this.podModeBtn = podBtn;
       modeWrap.appendChild(sumBtn);
       modeWrap.appendChild(trnBtn);
       modeWrap.appendChild(podBtn);
@@ -15900,6 +17846,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         },
         'Transcript'
       );
+      this.vidSrcBtn = vidBtn;
+      this.txtSrcBtn = txtBtn;
       srcWrap.appendChild(vidBtn);
       srcWrap.appendChild(txtBtn);
       r1.appendChild(srcWrap);
@@ -15931,6 +17879,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         }
       });
       this.populateModelSelect(modelSel);
+      this.toolbarModelSel = modelSel;
+      this._lastToolbarModelMode = this.mode;
+      this._lastCustomModelsSig = JSON.stringify(getCustomModels());
       const recheckBtn = h(
         'button',
         {
@@ -15969,6 +17920,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         }
       });
       this.populateKeySelect(keySel);
+      this.toolbarKeySel = keySel;
+      this._lastKeysSig = getStoredKeys().map((k) => `${k.id}:${k.name}:${String(k.key || '').slice(-4)}`).join('|');
       const gearBtn = h(
         'button',
         {
@@ -16019,12 +17972,60 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         },
         btnLabel
       );
+      this.toolbarActionBtn = actionBtn;
       r1.appendChild(actionBtn);
 
-      // Row 2
+      const compactBar = h('div', { className: 'yt-compact-options-bar' });
+      const compactOptsBtn = h(
+        'button',
+        {
+          className: 'yt-link-btn yt-compact-options-btn',
+          style: 'display:none;',
+          onclick: () => {
+            this.compactOptionsOpen = !this.compactOptionsOpen;
+            this.updateAdaptiveLayout();
+          }
+        },
+        this.compactOptionsOpen ? 'Options ▴' : 'Options ▾'
+      );
+      const compactAdvBtn = h(
+        'button',
+        {
+          className: 'yt-link-btn yt-compact-adv-btn',
+          onclick: () => {
+            const panel = this.windowBox?.querySelector('.yt-adv-panel');
+            if (panel) {
+              const isHidden = panel.style.display === 'none';
+              panel.style.display = isHidden ? 'grid' : 'none';
+            }
+          }
+        },
+        'Advanced ▾'
+      );
+      compactBar.appendChild(compactOptsBtn);
+      compactBar.appendChild(compactAdvBtn);
+
+      const r2 = this.buildOptionsRow();
+      this.optionsRowEl = r2;
+
+      toolbar.appendChild(r1);
+      toolbar.appendChild(compactBar);
+      toolbar.appendChild(r2);
+      return toolbar;
+    }
+
+    buildOptionsRow() {
       const r2 = h('div', { className: 'yt-toolbar-row yt-options-row' });
       const isTranscribe = this.mode === 'transcript';
       const isAsk = this.modelId.includes('Ask');
+      this._renderedOptionsTranscribe = isTranscribe;
+      this.fcCheckboxInput = null;
+      this.imgCheckboxInput = null;
+      this.srcCheckboxInput = null;
+      this.genCheckboxInput = null;
+      this.tpFastBtn = null;
+      this.tpDeepBtn = null;
+      this.personaSelectEl = null;
 
       if (!isTranscribe) {
         const fcCheck = this.buildCheckbox('Fact-check', this.opts.fc, (v) => {
@@ -16036,6 +18037,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             this.renderBody();
           }
         });
+        this.fcCheckboxInput = fcCheck.querySelector('input[type="checkbox"]');
         const imgCheck = this.buildCheckbox(
           isAsk ? 'Images & diagrams (Gemini coordinator)' : 'Images & diagrams',
           this.opts.img,
@@ -16045,6 +18047,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             this.renderBody();
           }
         );
+        this.imgCheckboxInput = imgCheck.querySelector('input[type="checkbox"]');
         const srcCheck = this.buildCheckbox('Source links', this.opts.src, (v) => {
           this.opts.src = v;
           this.saveOpts();
@@ -16054,6 +18057,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             this.renderBody();
           }
         });
+        this.srcCheckboxInput = srcCheck.querySelector('input[type="checkbox"]');
         const genCheck = this.buildCheckbox(
           isAsk ? 'AI images (Nano Banana)' : 'AI images',
           this.opts.gen,
@@ -16062,6 +18066,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             this.saveOpts();
           }
         );
+        this.genCheckboxInput = genCheck.querySelector('input[type="checkbox"]');
 
         r2.appendChild(fcCheck);
         r2.appendChild(imgCheck);
@@ -16102,6 +18107,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           },
           '🔍 Deep (Detailed)'
         );
+        this.tpFastBtn = tpFastBtn;
+        this.tpDeepBtn = tpDeepBtn;
         tpPanel.appendChild(tpLabel);
         tpPanel.appendChild(tpFastBtn);
         tpPanel.appendChild(tpDeepBtn);
@@ -16134,6 +18141,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       const autoCheck = this.buildCheckbox('Auto-start', getAutoStart(), (v) => {
         setAutoStart(v);
       });
+      this.autoStartCheckboxInput = autoCheck.querySelector('input[type="checkbox"]');
       r2.appendChild(autoCheck);
 
       r2.appendChild(h('div', { className: 'yt-spacer' }));
@@ -16151,44 +18159,10 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             }
           }
         },
-        'Advanced ▾'
+        this.advPanelEl && this.advPanelEl.style.display !== 'none' ? 'Advanced ▴' : 'Advanced ▾'
       );
       r2.appendChild(advToggle);
-
-      const compactBar = h('div', { className: 'yt-compact-options-bar' });
-      const compactOptsBtn = h(
-        'button',
-        {
-          className: 'yt-link-btn yt-compact-options-btn',
-          style: 'display:none;',
-          onclick: () => {
-            this.compactOptionsOpen = !this.compactOptionsOpen;
-            this.updateAdaptiveLayout();
-          }
-        },
-        this.compactOptionsOpen ? 'Options ▴' : 'Options ▾'
-      );
-      const compactAdvBtn = h(
-        'button',
-        {
-          className: 'yt-link-btn yt-compact-adv-btn',
-          onclick: () => {
-            const panel = this.windowBox?.querySelector('.yt-adv-panel');
-            if (panel) {
-              const isHidden = panel.style.display === 'none';
-              panel.style.display = isHidden ? 'grid' : 'none';
-            }
-          }
-        },
-        'Advanced ▾'
-      );
-      compactBar.appendChild(compactOptsBtn);
-      compactBar.appendChild(compactAdvBtn);
-
-      toolbar.appendChild(r1);
-      toolbar.appendChild(compactBar);
-      toolbar.appendChild(r2);
-      return toolbar;
+      return r2;
     }
 
     buildTtsControls() {
@@ -17651,7 +19625,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
 
       this.ttsPlayBtn.disabled = !canPlay || this.ttsState === 'loading';
-      this.ttsPlayBtn.className = `yt-tts-btn yt-tts-play-btn ${this.ttsState === 'playing' ? 'active' : ''}`;
+      const nextPlayClass = `yt-tts-btn yt-tts-play-btn ${this.ttsState === 'playing' ? 'active' : ''}`;
+      if (this.ttsPlayBtn.className !== nextPlayClass) this.ttsPlayBtn.className = nextPlayClass;
       this.ttsPlayBtn.title =
         this.ttsState === 'loading'
           ? 'Generating AI Studio neural speech…'
@@ -17660,29 +19635,32 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           : this.ttsState === 'paused'
           ? 'Resume speech'
           : 'Listen to summary (Google AI Studio neural speech or browser voice)';
-      clearEl(this.ttsPlayBtn);
-      this.ttsPlayBtn.appendChild(
-        this.ttsState === 'loading'
-          ? h('div', { className: 'yt-spinner', style: 'width:12px;height:12px;margin-right:2px;' })
-          : this.ttsState === 'playing'
-          ? iconPause(14)
-          : this.ttsState === 'paused'
-          ? iconPlay(14)
-          : iconSpeaker(14)
-      );
-      this.ttsPlayBtn.appendChild(
-        h(
-          'span',
-          {},
+      if (this._lastTtsBtnState !== this.ttsState || !this.ttsPlayBtn.childNodes?.length) {
+        this._lastTtsBtnState = this.ttsState;
+        clearEl(this.ttsPlayBtn);
+        this.ttsPlayBtn.appendChild(
           this.ttsState === 'loading'
-            ? 'Generating…'
+            ? h('div', { className: 'yt-spinner', style: 'width:12px;height:12px;margin-right:2px;' })
             : this.ttsState === 'playing'
-            ? 'Pause'
+            ? iconPause(14)
             : this.ttsState === 'paused'
-            ? 'Resume'
-            : 'Listen'
-        )
-      );
+            ? iconPlay(14)
+            : iconSpeaker(14)
+        );
+        this.ttsPlayBtn.appendChild(
+          h(
+            'span',
+            {},
+            this.ttsState === 'loading'
+              ? 'Generating…'
+              : this.ttsState === 'playing'
+              ? 'Pause'
+              : this.ttsState === 'paused'
+              ? 'Resume'
+              : 'Listen'
+          )
+        );
+      }
 
       this.ttsStopBtn.disabled = !canPlay || (this.ttsState === 'idle' && !this.ttsAudioEl && !this.ttsUtterance);
       if (this.ttsRewindBtn) {
@@ -17697,8 +19675,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this.ttsSpeedSlider.value = String(this.ttsRate);
         this.ttsSpeedSlider.title = `Playback speed: ${this.ttsRate}x`;
       }
-      if (this.ttsSpeedLabel) {
-        this.ttsSpeedLabel.textContent = `${this.ttsRate}x`;
+      const nextRateTxt = `${this.ttsRate}x`;
+      if (this.ttsSpeedLabel && this.ttsSpeedLabel.textContent !== nextRateTxt) {
+        this.ttsSpeedLabel.textContent = nextRateTxt;
       }
       if (this.ttsSpeedBtns && this.ttsSpeedBtns.length) {
         for (const b of this.ttsSpeedBtns) {
@@ -17717,12 +19696,12 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           ind = h('span', {
             className: `yt-tts-speed-indicator ${this.ttsRate > 1.0 ? 'speed-boost' : this.ttsRate < 1.0 ? 'speed-slow' : 'speed-normal'}`
           });
-          txt = h('span', { className: 'yt-tts-speed-text' }, `${this.ttsRate}x`);
+          txt = h('span', { className: 'yt-tts-speed-text' }, nextRateTxt);
           this.ttsRateBtn.appendChild(ind);
           this.ttsRateBtn.appendChild(txt);
         } else {
           ind.className = `yt-tts-speed-indicator ${this.ttsRate > 1.0 ? 'speed-boost' : this.ttsRate < 1.0 ? 'speed-slow' : 'speed-normal'}`;
-          txt.textContent = `${this.ttsRate}x`;
+          if (txt.textContent !== nextRateTxt) txt.textContent = nextRateTxt;
         }
       }
 
@@ -17730,8 +19709,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this.ttsVolumeSlider.value = String(this.ttsVolume);
         this.ttsVolumeSlider.title = `Speech volume: ${Math.round(this.ttsVolume * 100)}%`;
       }
-      if (this.ttsVolumeLabel) {
-        this.ttsVolumeLabel.textContent = `${Math.round(this.ttsVolume * 100)}%`;
+      const nextVolTxt = `${Math.round(this.ttsVolume * 100)}%`;
+      if (this.ttsVolumeLabel && this.ttsVolumeLabel.textContent !== nextVolTxt) {
+        this.ttsVolumeLabel.textContent = nextVolTxt;
       }
       if (this.ttsVolumeWrap) {
         this.ttsVolumeWrap.title = `Speech volume: ${Math.round(this.ttsVolume * 100)}%`;
@@ -18100,67 +20080,63 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
     }
 
-    buildComposer() {
-      const wrap = h('div', { className: 'yt-composer-wrap' });
-      const savedDraft = getDraftFollowUp(this.videoId);
+    buildComposerRecoveryBarEl() {
+      if (!this.lastFollowUpError?.message) return null;
+      const recBar = h('div', { className: 'yt-composer-recovery-bar' });
+      recBar.appendChild(h('span', { className: 'yt-composer-recovery-msg' }, this.lastFollowUpError.message));
+      recBar.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-composer-retry-btn',
+            onclick: () => {
+              this.lastFollowUpError = null;
+              this.sendFollowUp();
+            }
+          },
+          'Retry'
+        )
+      );
+      recBar.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-composer-next-model-btn',
+            onclick: () => {
+              const cur = this.composerModelSelect?.value || this.followUpModel || CONFIG.defaultModel;
+              const next = getNextModelDown(cur, []) || CONFIG.textModels[0];
+              if (next) {
+                this.followUpModel = next;
+                if (this.composerModelSelect) this.composerModelSelect.value = next;
+              }
+              this.lastFollowUpError = null;
+              this.renderAll();
+            }
+          },
+          'Try Next Free Model'
+        )
+      );
+      recBar.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-composer-clear-cd-btn',
+            onclick: () => {
+              modelCooldowns.clear();
+              this.lastFollowUpError = null;
+              this.renderAll();
+            }
+          },
+          'Reset Cooldowns'
+        )
+      );
+      return recBar;
+    }
 
-      // Recovery Banner if a prior follow-up encountered an error (composer remains interactive)
-      if (this.lastFollowUpError?.message) {
-        const recBar = h('div', { className: 'yt-composer-recovery-bar' });
-        recBar.appendChild(h('span', { className: 'yt-composer-recovery-msg' }, this.lastFollowUpError.message));
-        recBar.appendChild(
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'yt-sec-btn yt-composer-retry-btn',
-              onclick: () => {
-                this.lastFollowUpError = null;
-                this.sendFollowUp();
-              }
-            },
-            'Retry'
-          )
-        );
-        recBar.appendChild(
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'yt-sec-btn yt-composer-next-model-btn',
-              onclick: () => {
-                const cur = this.composerModelSelect?.value || this.followUpModel || CONFIG.defaultModel;
-                const next = getNextModelDown(cur, []) || CONFIG.textModels[0];
-                if (next) {
-                  this.followUpModel = next;
-                  if (this.composerModelSelect) this.composerModelSelect.value = next;
-                }
-                this.lastFollowUpError = null;
-                this.renderAll();
-              }
-            },
-            'Try Next Free Model'
-          )
-        );
-        recBar.appendChild(
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'yt-sec-btn yt-composer-clear-cd-btn',
-              onclick: () => {
-                modelCooldowns.clear();
-                this.lastFollowUpError = null;
-                this.renderAll();
-              }
-            },
-            'Reset Cooldowns'
-          )
-        );
-        wrap.appendChild(recBar);
-      }
-
-      // Live Conversation / Standard Mode bar
+    buildComposerLiveBarEl() {
       const liveBar = h('div', { className: 'yt-composer-live-bar' });
       const modeToggle = h('div', { className: 'yt-segmented-btn yt-followup-mode-toggle', role: 'group', 'aria-label': 'Follow-up mode' });
       const stdBtn = h(
@@ -18246,6 +20222,23 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           )
         );
       }
+      return liveBar;
+    }
+
+    buildComposer() {
+      const wrap = h('div', { className: 'yt-composer-wrap' });
+      const savedDraft = getDraftFollowUp(this.videoId);
+
+      // Recovery Banner if a prior follow-up encountered an error (composer remains interactive)
+      const recBar = this.buildComposerRecoveryBarEl();
+      this.composerRecoveryBarEl = recBar;
+      this._lastFollowUpErrorMsg = this.lastFollowUpError?.message || '';
+      if (recBar) wrap.appendChild(recBar);
+
+      // Live Conversation / Standard Mode bar
+      const liveBar = this.buildComposerLiveBarEl();
+      this.composerLiveBarEl = liveBar;
+      this._lastLiveBarSig = `${this.followUpMode}|${this.liveSessionState || 'idle'}|${this.liveFollowUpModel || ''}|${this.liveSessionError || ''}|${this.status}`;
       wrap.appendChild(liveBar);
 
       const inputRow = h('div', { className: 'yt-composer-input-row' });
@@ -18304,6 +20297,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       });
       this.populateFollowUpModelSelect(followModelSelect);
       this.composerModelSelect = followModelSelect;
+      this._lastComposerModelSig = `${this.followUpMode}|${this.followUpModel}|${this.liveFollowUpModel}|${JSON.stringify(getCustomModels())}`;
 
       const draftBadge = h(
         'span',
@@ -18354,6 +20348,187 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       inputRow.appendChild(sendBtn);
       wrap.appendChild(inputRow);
       return wrap;
+    }
+
+    updateHeaderIncremental() {
+      this.syncHeaderTitleDom();
+      this.renderStatus();
+      if (this.headerReadabilityBtn) {
+        this.headerReadabilityBtn.classList.toggle('active', Boolean(this.readabilityMode));
+        this.headerReadabilityBtn.title = this.readabilityMode
+          ? 'Exit Readability Mode (Return to standard interactive view)'
+          : 'Readability Mode (Clean, centered distraction-free reader)';
+      }
+      this.updateHeaderTranslatedTtsProgress();
+    }
+
+    updateToolbarIncremental() {
+      if (!this.toolbarEl) return;
+      const isLoading = this.status === 'loading';
+      const isAsk = this.modelId.includes('Ask');
+      const activeEl = getDeepActiveElement();
+
+      if (this.sumModeBtn) {
+        this.sumModeBtn.classList.toggle('active', this.mode === 'summary');
+        this.sumModeBtn.disabled = isLoading;
+      }
+      if (this.trnModeBtn) {
+        this.trnModeBtn.classList.toggle('active', this.mode === 'transcript');
+        this.trnModeBtn.disabled = isLoading;
+      }
+      if (this.podModeBtn) {
+        this.podModeBtn.classList.toggle('active', this.mode === 'podcast');
+        this.podModeBtn.disabled = isLoading;
+      }
+      if (this.vidSrcBtn) {
+        this.vidSrcBtn.classList.toggle('active', this.source === 'video');
+        this.vidSrcBtn.disabled = isLoading || isAsk;
+      }
+      if (this.txtSrcBtn) {
+        this.txtSrcBtn.classList.toggle('active', this.source === 'text');
+        this.txtSrcBtn.disabled = isLoading || isAsk;
+      }
+
+      if (this.toolbarModelSel && activeEl !== this.toolbarModelSel) {
+        const customSig = JSON.stringify(getCustomModels());
+        if (this._lastToolbarModelMode !== this.mode || this._lastCustomModelsSig !== customSig) {
+          this.populateModelSelect(this.toolbarModelSel);
+          this._lastToolbarModelMode = this.mode;
+          this._lastCustomModelsSig = customSig;
+        } else if (this.toolbarModelSel.value !== this.modelId) {
+          this.toolbarModelSel.value = this.modelId;
+        }
+      }
+
+      if (this.toolbarKeySel && activeEl !== this.toolbarKeySel) {
+        const keysSig = getStoredKeys().map((k) => `${k.id}:${k.name}:${String(k.key || '').slice(-4)}`).join('|');
+        if (this._lastKeysSig !== keysSig) {
+          this.populateKeySelect(this.toolbarKeySel);
+          this._lastKeysSig = keysSig;
+        } else if (this.toolbarKeySel.value !== (this.keyId || '')) {
+          this.toolbarKeySel.value = this.keyId || (getStoredKeys()[0]?.id || '');
+        }
+      }
+
+      this.updateTtsUI();
+
+      if (this.toolbarActionBtn) {
+        let btnLabel =
+          this.mode === 'transcript'
+            ? 'Transcribe'
+            : this.mode === 'podcast'
+            ? (this.podcastEpisode ? 'Regenerate Podcast' : 'Generate Podcast')
+            : 'Start';
+        if (this.status === 'loading') btnLabel = 'Restart';
+        else if (this.mode !== 'podcast' && this.status === 'done') btnLabel = 'Regenerate';
+        if (this.toolbarActionBtn.textContent !== btnLabel) {
+          this.toolbarActionBtn.textContent = btnLabel;
+        }
+      }
+
+      const needTranscribeRow = this.mode === 'transcript';
+      if (this.optionsRowEl && this._renderedOptionsTranscribe !== needTranscribeRow) {
+        const nextRow = this.buildOptionsRow();
+        replaceDomNode(this.optionsRowEl, nextRow);
+        this.optionsRowEl = nextRow;
+        this.updateAdaptiveLayout();
+      } else {
+        if (this.fcCheckboxInput) this.fcCheckboxInput.checked = Boolean(this.opts.fc);
+        if (this.imgCheckboxInput) this.imgCheckboxInput.checked = Boolean(this.opts.img);
+        if (this.srcCheckboxInput) this.srcCheckboxInput.checked = Boolean(this.opts.src);
+        if (this.genCheckboxInput) this.genCheckboxInput.checked = Boolean(this.opts.gen);
+        if (this.tpFastBtn && this.tpDeepBtn) {
+          const isDeep = this.opts.transcriptMode === 'deep';
+          this.tpFastBtn.classList.toggle('active', !isDeep);
+          this.tpDeepBtn.classList.toggle('active', isDeep);
+        }
+        if (this.personaSelectEl && activeEl !== this.personaSelectEl) {
+          this.personaSelectEl.value = this.getSummaryPersona();
+        }
+        if (this.autoStartCheckboxInput) this.autoStartCheckboxInput.checked = getAutoStart();
+      }
+    }
+
+    updateComposerIncremental() {
+      if (!this.composerWrapEl) return;
+      const activeEl = getDeepActiveElement();
+
+      const nextErrMsg = this.lastFollowUpError?.message || '';
+      if (nextErrMsg !== this._lastFollowUpErrorMsg) {
+        this._lastFollowUpErrorMsg = nextErrMsg;
+        if (this.composerRecoveryBarEl) {
+          this.composerRecoveryBarEl.remove();
+          this.composerRecoveryBarEl = null;
+        }
+        const nextRec = this.buildComposerRecoveryBarEl();
+        if (nextRec) {
+          this.composerRecoveryBarEl = nextRec;
+          const anchor = this.composerLiveBarEl || this.composerWrapEl.firstChild;
+          if (anchor) this.composerWrapEl.insertBefore(nextRec, anchor);
+          else this.composerWrapEl.appendChild(nextRec);
+        }
+      }
+
+      const nextLiveSig = `${this.followUpMode}|${this.liveSessionState || 'idle'}|${this.liveFollowUpModel || ''}|${this.liveSessionError || ''}|${this.status}`;
+      const liveSelEl = this.composerLiveBarEl?.querySelector('.yt-live-model-select');
+      if (
+        this.composerLiveBarEl &&
+        nextLiveSig !== this._lastLiveBarSig &&
+        (!liveSelEl || activeEl !== liveSelEl)
+      ) {
+        this._lastLiveBarSig = nextLiveSig;
+        const nextLiveBar = this.buildComposerLiveBarEl();
+        replaceDomNode(this.composerLiveBarEl, nextLiveBar);
+        this.composerLiveBarEl = nextLiveBar;
+      }
+
+      if (this.composerTa) {
+        this.composerTa.disabled = this.status !== 'done' || this.busy;
+        const nextPh =
+          this.status === 'done'
+            ? (this.followUpMode === 'live'
+                ? 'Speak live or type a real-time follow-up (Enter to send)…'
+                : 'Ask a follow-up question (Enter to send)…')
+            : 'Summarise first to ask follow-up questions';
+        if (this.composerTa.placeholder !== nextPh) {
+          this.composerTa.placeholder = nextPh;
+        }
+      }
+
+      if (this.composerModelSelect && activeEl !== this.composerModelSelect) {
+        this.composerModelSelect.disabled = this.status !== 'done';
+        const nextModelSig = `${this.followUpMode}|${this.followUpModel}|${this.liveFollowUpModel}|${JSON.stringify(getCustomModels())}`;
+        if (this._lastComposerModelSig !== nextModelSig) {
+          this._lastComposerModelSig = nextModelSig;
+          this.populateFollowUpModelSelect(this.composerModelSelect);
+        }
+      }
+
+      if (this.composerDraftBadge && this.composerTa) {
+        this.composerDraftBadge.style.display = this.composerTa.value.trim() ? 'inline-flex' : 'none';
+      }
+
+      if (this.composerMicBtn) {
+        const voiceCap = resolveVoiceInputCapability({
+          engine: getVoiceInputEngine(),
+          hasSpeechRecognition: Boolean(getSpeechRecognitionConstructor())
+        });
+        this.composerMicBtn.disabled = this.status !== 'done' || this.busy;
+        this.composerMicBtn.classList.toggle('yt-mic-recording', Boolean(this._isListening));
+        this.composerMicBtn.classList.toggle('yt-mic-unavailable', !voiceCap.available);
+        this.composerMicBtn.title = this._isListening ? 'Listening… Click to stop' : voiceCap.buttonTitle;
+        this.composerMicBtn.setAttribute('aria-disabled', !voiceCap.available ? 'true' : 'false');
+        this.composerMicBtn.setAttribute('data-voice-available', voiceCap.available ? 'true' : 'false');
+        this.composerMicBtn.setAttribute('data-voice-reason', voiceCap.reason);
+      }
+
+      if (this.composerBtn) {
+        this.composerBtn.disabled = this.status !== 'done' || this.busy;
+        const sendLabel = this.busy ? 'Sending…' : 'Send';
+        if (this.composerBtn.textContent !== sendLabel) {
+          this.composerBtn.textContent = sendLabel;
+        }
+      }
     }
 
     cancelPendingLiveTurn(reason = 'Live turn cancelled') {
@@ -18460,6 +20635,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
       this.stopLiveFollowUpSession();
       const sessionSeq = (this._liveSessionSeq = (this._liveSessionSeq || 0) + 1);
+      const liveCacheAsyncToken = captureCacheAsyncToken(this.videoId);
       this.liveSessionState = 'connecting';
       this.liveSessionError = '';
       this.renderAll();
@@ -18569,7 +20745,10 @@ Only report what is actually said or shown. Never invent details, quotes, timest
                 turns: this.turns,
                 images: this.images,
                 fact: this.fact
-              }, this.getSummaryPersona());
+              }, this.getSummaryPersona(), {
+                expectedCacheEpoch: liveCacheAsyncToken.cacheEpoch,
+                expectedVideoEpoch: liveCacheAsyncToken.videoEpoch
+              });
               this.commit(true);
               this.renderBody();
             }
@@ -19032,6 +21211,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       const opSeq = (this._followUpOpSeq = (this._followUpOpSeq || 0) + 1);
       const jobAtStart = this.currentJob;
+      const cacheAsyncToken = captureCacheAsyncToken(this.videoId);
       const followUpCtrl = new AbortController();
       this._followUpAbortCtrl = followUpCtrl;
       const isOpCurrent = () =>
@@ -19124,7 +21304,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           turns: this.turns,
           images: this.images,
           fact: this.fact
-        }, this.getSummaryPersona());
+        }, this.getSummaryPersona(), {
+          expectedCacheEpoch: cacheAsyncToken.cacheEpoch,
+          expectedVideoEpoch: cacheAsyncToken.videoEpoch
+        });
         this.commit(true);
         shouldRenderAll = Boolean(res.modelFellBack);
       } catch (err) {
@@ -19169,6 +21352,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       const opSeq = (this._followUpOpSeq = (this._followUpOpSeq || 0) + 1);
       const jobAtStart = this.currentJob;
+      const cacheAsyncToken = captureCacheAsyncToken(this.videoId);
       const followUpCtrl = new AbortController();
       this._followUpAbortCtrl = followUpCtrl;
       const isOpCurrent = () =>
@@ -19210,7 +21394,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           turns: this.turns,
           images: this.images,
           fact: this.fact
-        }, this.getSummaryPersona());
+        }, this.getSummaryPersona(), {
+          expectedCacheEpoch: cacheAsyncToken.cacheEpoch,
+          expectedVideoEpoch: cacheAsyncToken.videoEpoch
+        });
         this.commit(true);
         shouldRenderAll = Boolean(res.modelFellBack);
       } catch (err) {
@@ -19290,33 +21477,70 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     async translateCurrentContent(targetLang = null) {
-      if (this.closed || !this.text || this.translating) return;
-      const lang = String(targetLang || this.translateTargetLang || getTranslateTargetLang() || 'Spanish').trim();
+      if (this.closed || !this.text || (this.mode !== 'summary' && this.mode !== 'transcript')) return;
+      const lang = String(targetLang || this.translateTargetLang || getTranslateTargetLang() || 'Spanish').trim() || 'Spanish';
+      const expectedCtx = {
+        videoId: this.videoId,
+        mode: this.mode,
+        source: this.source,
+        sourceText: this.text,
+        targetLang: lang
+      };
+
+      this.cancelTranslation('Superseded by newer translation request');
+      const opSeq = (this._translateOpSeq = (this._translateOpSeq || 0) + 1);
+      const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      this._translateAbortCtrl = abortCtrl;
+      const isTranslateCurrent = () =>
+        isAsyncContextMatch(
+          Object.assign({ opSeq }, expectedCtx),
+          {
+            closed: this.closed,
+            aborted: Boolean(abortCtrl?.signal?.aborted),
+            opSeq: this._translateOpSeq,
+            videoId: this.videoId,
+            mode: this.mode,
+            source: this.source,
+            sourceText: this.text,
+            targetLang: lang
+          }
+        );
+
       this.translateTargetLang = setTranslateTargetLang(lang);
       this.translating = true;
+      this._translatingTargetLang = lang;
       this.translateError = '';
       this.renderBody();
 
       try {
         const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
-        const res = await translateTextWithGemini(this.text, lang, {
+        const res = await translateTextWithGemini(expectedCtx.sourceText, lang, {
           keyObj,
-          isTranscript: this.mode === 'transcript'
+          isTranscript: expectedCtx.mode === 'transcript',
+          signal: abortCtrl?.signal || null
         });
-        if (this.closed) return;
+        if (!isTranslateCurrent()) return;
         this.translatedText = res.text;
         this.translatedLang = lang;
         this.translationActive = true;
         this.translateError = '';
-        const noteMsg = `Translated ${this.mode === 'transcript' ? 'transcript' : 'summary'} to ${lang} (${res.model}).`;
+        const noteMsg = `Translated ${expectedCtx.mode === 'transcript' ? 'transcript' : 'summary'} to ${lang} (${res.model}).`;
         if (!this.notes.includes(noteMsg)) this.notes.push(noteMsg);
       } catch (err) {
-        if (this.closed) return;
+        if (shouldSuppressAsyncWorkflowError(err, isTranslateCurrent())) {
+          return;
+        }
         this.translateError = err?.friendlyMessage || err?.message || 'Translation failed';
       } finally {
-        this.translating = false;
+        if (this._translateAbortCtrl === abortCtrl) {
+          this._translateAbortCtrl = null;
+        }
+        if (this._translateOpSeq === opSeq) {
+          this.translating = false;
+          this._translatingTargetLang = '';
+          if (!this.closed) this.renderBody();
+        }
       }
-      if (!this.closed) this.renderBody();
     }
 
     stepTurnVersion(turnIdx, delta) {
@@ -19329,682 +21553,917 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.renderBody();
     }
 
-    renderBody() {
+    computeBodyRenderSignature() {
+      const richFormatting = getGeneratedTextPrefs().richFormatting !== false;
+      const turnsSig = Array.isArray(this.turns)
+        ? this.turns
+            .map((rawTurn) => {
+              const norm = normalizeFollowUpTurn(rawTurn);
+              const ver = norm.versions[norm.activeVersionIndex];
+              return `${norm.id || ''}:${norm.activeVersionIndex}:${norm.versions.length}:${norm.question || ''}:${ver?.answer || ''}:${ver?.status || ''}:${ver?.error || ''}:${ver?.model || ''}:${ver?.imageUri || ''}`;
+            })
+            .join('|')
+        : '';
+      const podEp = this.podcastEpisode;
+      const podSig =
+        this.mode === 'podcast'
+          ? `${this.podcastStatus || ''}|${Boolean(this.podcastGenerating)}|${Boolean(this.podcastGeneratingMore)}|${Boolean(this.podcastInteracting)}|${Boolean(this.podcastQaLoading)}|${this.podcastError || ''}|${this.podcastQaError || ''}|${this.podcastActiveTurnIdx ?? -1}|${this.podcastHostCount || 2}|${this.podcastSynthesisMode || ''}|${getPodcastSynthesisMode()}|${podEp?.episodeId || ''}:${podEp?.turns?.length || 0}`
+          : '';
+      const loadingSig = this.status === 'loading' ? `${this.phase || ''}` : '';
+      const notesSig = Array.isArray(this.notes) ? this.notes.join('\n') : '';
+      const factSig = `${this.factStatus || ''}|${this.factError || ''}|${this.fact?.model || ''}|${this.fact?.searchGrounded !== false}|${this.fact?.text || ''}|${(this.fact?.sources || []).length}`;
+      const txSig = `${this.translateTargetLang || ''}|${this._translatingTargetLang || ''}|${Boolean(this.translating)}|${Boolean(this.translationActive)}|${Boolean(this.translatedTranscript)}|${this.translatedLang || ''}|${this.translateError || ''}|${getTranslateModel()}|${this.translatedText || ''}`;
+      const imgKeys = this.images ? Object.keys(this.images).join(',') : '';
+      const mainRating = getResponseRating(this.videoId, this.mode === 'transcript' ? 'transcript' : 'summary', 'main');
+      const readabilitySig = this.readabilityMode
+        ? `${this.readabilityTheme || ''}|${this.readabilityFont || ''}|${this.readabilitySize || 17}|${Boolean(this.syncYouTubeTheme)}`
+        : '';
+      return JSON.stringify([
+        this.status,
+        this.mode,
+        this.source,
+        loadingSig,
+        this.errCode || '',
+        this.errMsg || '',
+        this.status === 'error' ? getLastModel() : '',
+        Boolean(this.readabilityMode),
+        readabilitySig,
+        richFormatting,
+        this.opts?.fc ? 1 : 0,
+        this.opts?.img ? 1 : 0,
+        this.opts?.src ? 1 : 0,
+        this.opts?.gen ? 1 : 0,
+        this.chapters?.length || 0,
+        this.lastSeekSeconds ?? null,
+        this.editingTurnIdx ?? -1,
+        this.text || '',
+        notesSig,
+        txSig,
+        factSig,
+        turnsSig,
+        podSig,
+        imgKeys,
+        mainRating?.rating || '',
+        mainRating?.note || '',
+        this.transcriptFilterOnly ? 1 : 0,
+        this.transcriptSearchQuery || ''
+      ]);
+    }
+
+    renderBody(options = {}) {
       this.updateHeaderTranslatedTtsProgress();
       if (!this.bodyEl) return;
+
+      const bodySig = this.computeBodyRenderSignature();
+      const canSkipBodyRebuild =
+        this.bodyEl.childNodes &&
+        this.bodyEl.childNodes.length > 0 &&
+        this._lastBodyRenderSig === bodySig &&
+        !options?.forceRebuild &&
+        !options?.forceBodyRebuild &&
+        !options?.scrollToBottom &&
+        !options?.focusTurnEditInput &&
+        typeof options?.restoreTurnEditBtnIdx !== 'number';
+      if (canSkipBodyRebuild) {
+        this.bodyEl.classList.toggle('yt-gen-plain-text', getGeneratedTextPrefs().richFormatting === false);
+        return;
+      }
+      this._lastBodyRenderSig = bodySig;
+
+      const prevScrollTop = this.bodyEl.scrollTop || 0;
+      const deepActive = getDeepActiveElement();
+
+      const prevEditEl = this.bodyEl.querySelector('.yt-turn-edit-input');
+      const prevEditState = prevEditEl
+        ? {
+            turnIdx: Number(prevEditEl.closest('.yt-user-bubble')?.getAttribute('data-turn-idx') ?? this.editingTurnIdx),
+            value: prevEditEl.value,
+            wasFocused: deepActive === prevEditEl,
+            selStart: prevEditEl.selectionStart,
+            selEnd: prevEditEl.selectionEnd,
+            selDir: prevEditEl.selectionDirection
+          }
+        : null;
+
+      const prevSearchEl = this.bodyEl.querySelector('.yt-transcript-search-input');
+      if (prevSearchEl && typeof prevSearchEl.value === 'string') {
+        this.transcriptSearchQuery = prevSearchEl.value;
+      }
+      const prevSearchState = prevSearchEl
+        ? {
+            wasFocused: deepActive === prevSearchEl,
+            selStart: prevSearchEl.selectionStart,
+            selEnd: prevSearchEl.selectionEnd,
+            selDir: prevSearchEl.selectionDirection
+          }
+        : null;
+
+      const prevQaEl = this.bodyEl.querySelector('.yt-podcast-qa-input');
+      if (prevQaEl && typeof prevQaEl.value === 'string') {
+        this.podcastQaDraft = prevQaEl.value;
+      }
+      const prevQaState = prevQaEl
+        ? {
+            wasFocused: deepActive === prevQaEl,
+            selStart: prevQaEl.selectionStart,
+            selEnd: prevQaEl.selectionEnd,
+            selDir: prevQaEl.selectionDirection
+          }
+        : null;
+
+      const prevRatingStates = new Map();
+      for (const bar of this.bodyEl.querySelectorAll('.yt-rating-bar[data-target-type][data-target-id]')) {
+        const key = `${bar.getAttribute('data-target-type')}:${bar.getAttribute('data-target-id')}`;
+        const noteInput = bar.querySelector('.yt-rating-note-input');
+        const noteWrap = bar.querySelector('.yt-rating-note-wrap');
+        if (noteInput) {
+          prevRatingStates.set(key, {
+            value: noteInput.value,
+            wasVisible: Boolean(noteWrap && noteWrap.style.display !== 'none'),
+            wasFocused: deepActive === noteInput,
+            selStart: noteInput.selectionStart,
+            selEnd: noteInput.selectionEnd,
+            selDir: noteInput.selectionDirection
+          });
+        }
+      }
+
       clearEl(this.bodyEl);
       this.bodyEl.classList.toggle('yt-gen-plain-text', getGeneratedTextPrefs().richFormatting === false);
 
-      // Loading View
-      if (this.status === 'loading') {
-        const loadBox = h('div', { className: 'yt-loading-view' });
-        loadBox.appendChild(h('div', { className: 'yt-big-spinner' }));
-        const label = this.source === 'video' ? 'Gemini is watching the video…' : 'Reading the transcript…';
-        loadBox.appendChild(h('div', { className: 'yt-loading-text' }, label));
-        if (this.phase) {
-          loadBox.appendChild(h('div', { className: 'yt-loading-phase' }, this.phase));
-        }
-        loadBox.appendChild(
-          h(
-            'div',
-            { className: 'yt-loading-tip' },
-            'Tip: You can minimize this window to the dock while it runs and keep browsing YouTube!'
-          )
-        );
-        this.bodyEl.appendChild(loadBox);
-        return;
-      }
-
-      // Error View
-      if (this.status === 'error') {
-        const errBox = h('div', { className: 'yt-error-view' });
-        errBox.appendChild(h('div', { className: 'yt-error-title' }, 'Operation failed'));
-        errBox.appendChild(h('div', { className: 'yt-error-msg' }, this.errMsg));
-
-        const actions = h('div', { className: 'yt-error-actions' });
-        const retryBtn = h('button', { className: 'yt-primary-btn', onclick: () => this.startJob() }, 'Retry');
-        actions.appendChild(retryBtn);
-
-        if (this.errCode === 'NO_KEY') {
-          actions.appendChild(
+      try {
+        // Loading View
+        if (this.status === 'loading') {
+          const loadBox = h('div', { className: 'yt-loading-view' });
+          loadBox.appendChild(h('div', { className: 'yt-big-spinner' }));
+          const label = this.source === 'video' ? 'Gemini is watching the video…' : 'Reading the transcript…';
+          loadBox.appendChild(h('div', { className: 'yt-loading-text' }, label));
+          if (this.phase) {
+            loadBox.appendChild(h('div', { className: 'yt-loading-phase' }, this.phase));
+          }
+          loadBox.appendChild(
             h(
-              'button',
-              { className: 'yt-sec-btn', onclick: () => openKeyManagerDialog(() => this.renderAll()) },
-              'Add / manage API keys'
+              'div',
+              { className: 'yt-loading-tip' },
+              'Tip: You can minimize this window to the dock while it runs and keep browsing YouTube!'
             )
           );
+          this.bodyEl.appendChild(loadBox);
+          return;
         }
 
-        if (this.errCode === 'QUOTA' || this.errCode === 'RATE_LIMIT' || this.errCode === 'ASK') {
-          const next = getNextModelDown(this.modelId, []);
-          if (next) {
+        // Error View
+        if (this.status === 'error') {
+          const errBox = h('div', { className: 'yt-error-view' });
+          errBox.appendChild(h('div', { className: 'yt-error-title' }, 'Operation failed'));
+          errBox.appendChild(h('div', { className: 'yt-error-msg' }, this.errMsg));
+
+          const actions = h('div', { className: 'yt-error-actions' });
+          const retryBtn = h('button', { className: 'yt-primary-btn', onclick: () => this.startJob() }, 'Retry');
+          actions.appendChild(retryBtn);
+
+          if (this.errCode === 'NO_KEY') {
+            actions.appendChild(
+              h(
+                'button',
+                { className: 'yt-sec-btn', onclick: () => openKeyManagerDialog(() => this.renderAll()) },
+                'Add / manage API keys'
+              )
+            );
+          }
+
+          if (this.errCode === 'QUOTA' || this.errCode === 'RATE_LIMIT' || this.errCode === 'ASK') {
+            const next = getNextModelDown(this.modelId, []);
+            if (next) {
+              actions.appendChild(
+                h(
+                  'button',
+                  {
+                    className: 'yt-sec-btn',
+                    onclick: () => {
+                      this.modelId = next;
+                      setLastModel(next);
+                      this.startJob();
+                    }
+                  },
+                  `Try ${next}`
+                )
+              );
+            }
+          }
+
+          // YouTube Ask Quota Bypass Option (Free • No API Limit / 8-hour daily video limit bypass)
+          if (
+            this.mode === 'summary' &&
+            (this.errCode === 'QUOTA' || /quota|limit|8.?hour|exhausted/i.test(this.errMsg || '')) &&
+            !this.modelId.includes('Ask')
+          ) {
+            actions.appendChild(
+              h(
+                'button',
+                {
+                  className: 'yt-primary-btn yt-ask-fallback-btn',
+                  onclick: () => {
+                    this.modelId = 'YouTube Ask (Gemini in the page)';
+                    this.source = 'video';
+                    setLastModel(this.modelId);
+                    setLastSource('video');
+                    this.startJob();
+                  }
+                },
+                'Summarize with YouTube Ask (Free • No API Limit)'
+              )
+            );
+          }
+
+          if (this.source === 'video') {
             actions.appendChild(
               h(
                 'button',
                 {
                   className: 'yt-sec-btn',
                   onclick: () => {
-                    this.modelId = next;
-                    setLastModel(next);
+                    this.source = 'text';
+                    setLastSource('text');
                     this.startJob();
                   }
                 },
-                `Try ${next}`
+                'Summarize transcript instead'
               )
             );
           }
-        }
 
-        // YouTube Ask Quota Bypass Option (Free • No API Limit / 8-hour daily video limit bypass)
-        if (
-          this.mode === 'summary' &&
-          (this.errCode === 'QUOTA' || /quota|limit|8.?hour|exhausted/i.test(this.errMsg || '')) &&
-          !this.modelId.includes('Ask')
-        ) {
-          actions.appendChild(
-            h(
-              'button',
-              {
-                className: 'yt-primary-btn yt-ask-fallback-btn',
-                onclick: () => {
-                  this.modelId = 'YouTube Ask (Gemini in the page)';
-                  this.source = 'video';
-                  setLastModel(this.modelId);
-                  setLastSource('video');
-                  this.startJob();
-                }
-              },
-              'Summarize with YouTube Ask (Free • No API Limit)'
-            )
-          );
-        }
-
-        if (this.source === 'video') {
-          actions.appendChild(
-            h(
-              'button',
-              {
-                className: 'yt-sec-btn',
-                onclick: () => {
-                  this.source = 'text';
-                  setLastSource('text');
-                  this.startJob();
-                }
-              },
-              'Summarize transcript instead'
-            )
-          );
-        }
-
-        const cached = readCache(this.videoId, this.mode, this.source, false, this.getSummaryPersona());
-        if (cached) {
-          actions.appendChild(
-            h(
-              'button',
-              {
-                className: 'yt-sec-btn',
-                onclick: () => {
-                  this.loadFromCache(cached);
-                  this.renderAll();
-                }
-              },
-              'Show previous cached summary'
-            )
-          );
-        }
-
-        errBox.appendChild(actions);
-        this.bodyEl.appendChild(errBox);
-        return;
-      }
-
-      // Readability Mode View: If active, render the clean centered typography reader view
-      if (this.readabilityMode && this.text) {
-        const readerView = this.buildReadabilityView();
-        this.bodyEl.appendChild(readerView);
-        return;
-      }
-
-      // Notes (Warnings & Infos)
-      if (this.notes && this.notes.length > 0) {
-        const notesWrap = h('div', { className: 'yt-notes-wrap' });
-        for (const note of this.notes) {
-          notesWrap.appendChild(h('div', { className: 'yt-note-line' }, note));
-        }
-        this.bodyEl.appendChild(notesWrap);
-      }
-
-      // Summary page top action bar (Quick video link, Readability toggle, Export & history browser)
-      const pageBar = h('div', { className: 'yt-summary-page-bar' });
-      const safeBarWatchUrl = safeWatchUrl(this.videoId);
-      const openVideoPill = safeBarWatchUrl
-        ? h(
-            'a',
-            {
-              className: 'yt-action-pill yt-open-video-pill',
-              href: safeBarWatchUrl,
-              target: '_blank',
-              rel: 'noopener noreferrer',
-              title: 'Open this YouTube video in a new tab'
-            },
-            iconExternal(13),
-            h('span', {}, 'Open video in new tab')
-          )
-        : h(
-            'span',
-            {
-              className: 'yt-action-pill yt-open-video-pill yt-ext-link-disabled',
-              title: 'Video link unavailable'
-            },
-            iconExternal(13),
-            h('span', {}, 'Video link unavailable')
-          );
-      const readabilityPill = h(
-        'button',
-        {
-          className: `yt-action-pill yt-readability-pill ${this.readabilityMode ? 'active' : ''}`,
-          title: 'Switch to clean distraction-free reader view',
-          onclick: () => this.toggleReadability()
-        },
-        iconBook(13),
-        h('span', {}, 'Readability')
-      );
-      const exportPill = h(
-        'button',
-        {
-          className: 'yt-action-pill yt-export-pill',
-          title: 'Export formatted summary or transcript (.txt or .pdf)',
-          onclick: (e) => {
-            e.stopPropagation();
-            this.openExportMenu(exportPill);
+          const cached = readCache(this.videoId, this.mode, this.source, false, this.getSummaryPersona());
+          if (cached) {
+            actions.appendChild(
+              h(
+                'button',
+                {
+                  className: 'yt-sec-btn',
+                  onclick: () => {
+                    this.loadFromCache(cached);
+                    this.renderAll();
+                  }
+                },
+                'Show previous cached summary'
+              )
+            );
           }
-        },
-        iconExport(13),
-        h('span', {}, 'Export')
-      );
-      const historyPill = h(
-        'button',
-        {
-          className: 'yt-action-pill yt-history-pill',
-          title: 'Browse previous summaries that were closed',
-          onclick: () => openHistoryDialog()
-        },
-        iconHistory(13),
-        h('span', {}, 'Previous summaries')
-      );
-      pageBar.appendChild(openVideoPill);
-      pageBar.appendChild(readabilityPill);
-      pageBar.appendChild(exportPill);
-      pageBar.appendChild(historyPill);
-      this.bodyEl.appendChild(pageBar);
 
-      // FEAT-07: Interactive Multi-Host Podcast Studio Mode
-      if (this.mode === 'podcast') {
-        const podcastEl = this.buildPodcastStudioView();
-        this.bodyEl.appendChild(podcastEl);
-        return;
-      }
+          errBox.appendChild(actions);
+          this.bodyEl.appendChild(errBox);
+          return;
+        }
 
-      // FEAT-04: Clickable Chapter Navigation Bar (when >= 2 chapters or long video chunks)
-      const chapters = extractSummaryChapters(this.text || '', this.chapters || []);
-      if (this.text && chapters.length >= 2) {
-        const chapterBar = h('div', { className: 'yt-chapter-bar' });
-        const metaText = chapters.length > 0 && (this.chapters?.length >= 2 || (this.notes || []).some((n) => n.includes('>45 min')))
-          ? `Chapters (${chapters.length}) · Chapter-Aware`
-          : `Chapters (${chapters.length})`;
-        chapterBar.appendChild(h('div', { className: 'yt-chapter-meta' }, metaText));
-        const listEl = h('div', { className: 'yt-chapter-list' });
-        chapters.forEach((ch) => {
-          const isActive = this.lastSeekSeconds !== null && this.lastSeekSeconds >= ch.startSec &&
-            (ch.endSec === null || this.lastSeekSeconds < ch.endSec);
-          const cleanTs = ch.tsStr.replace(/[\[\]]/g, '');
-          const btn = h(
+        // Readability Mode View: If active, render the clean centered typography reader view
+        if (this.readabilityMode && this.text) {
+          const readerView = this.buildReadabilityView();
+          this.bodyEl.appendChild(readerView);
+          return;
+        }
+
+        // Notes (Warnings & Infos)
+        if (this.notes && this.notes.length > 0) {
+          const notesWrap = h('div', { className: 'yt-notes-wrap' });
+          for (const note of this.notes) {
+            notesWrap.appendChild(h('div', { className: 'yt-note-line' }, note));
+          }
+          this.bodyEl.appendChild(notesWrap);
+        }
+
+        // Summary page top action bar (Quick video link, Readability toggle, Export & history browser)
+        const pageBar = h('div', { className: 'yt-summary-page-bar' });
+        const safeBarWatchUrl = safeWatchUrl(this.videoId);
+        const openVideoPill = safeBarWatchUrl
+          ? h(
+              'a',
+              {
+                className: 'yt-action-pill yt-open-video-pill',
+                href: safeBarWatchUrl,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                title: 'Open this YouTube video in a new tab'
+              },
+              iconExternal(13),
+              h('span', {}, 'Open video in new tab')
+            )
+          : h(
+              'span',
+              {
+                className: 'yt-action-pill yt-open-video-pill yt-ext-link-disabled',
+                title: 'Video link unavailable'
+              },
+              iconExternal(13),
+              h('span', {}, 'Video link unavailable')
+            );
+        const readabilityPill = h(
+          'button',
+          {
+            className: `yt-action-pill yt-readability-pill ${this.readabilityMode ? 'active' : ''}`,
+            title: 'Switch to clean distraction-free reader view',
+            onclick: () => this.toggleReadability()
+          },
+          iconBook(13),
+          h('span', {}, 'Readability')
+        );
+        const exportPill = h(
+          'button',
+          {
+            className: 'yt-action-pill yt-export-pill',
+            title: 'Export formatted summary or transcript (.txt or .pdf)',
+            onclick: (e) => {
+              e.stopPropagation();
+              this.openExportMenu(exportPill);
+            }
+          },
+          iconExport(13),
+          h('span', {}, 'Export')
+        );
+        const historyPill = h(
+          'button',
+          {
+            className: 'yt-action-pill yt-history-pill',
+            title: 'Browse previous summaries that were closed',
+            onclick: () => openHistoryDialog({ openerEl: historyPill })
+          },
+          iconHistory(13),
+          h('span', {}, 'Previous summaries')
+        );
+        pageBar.appendChild(openVideoPill);
+        pageBar.appendChild(readabilityPill);
+        pageBar.appendChild(exportPill);
+        pageBar.appendChild(historyPill);
+        this.bodyEl.appendChild(pageBar);
+
+        // FEAT-07: Interactive Multi-Host Podcast Studio Mode
+        if (this.mode === 'podcast') {
+          const podcastEl = this.buildPodcastStudioView();
+          this.bodyEl.appendChild(podcastEl);
+          return;
+        }
+
+        // FEAT-04: Clickable Chapter Navigation Bar (when >= 2 chapters or long video chunks)
+        const chapters = extractSummaryChapters(this.text || '', this.chapters || []);
+        if (this.text && chapters.length >= 2) {
+          const chapterBar = h('div', { className: 'yt-chapter-bar' });
+          const metaText = chapters.length > 0 && (this.chapters?.length >= 2 || (this.notes || []).some((n) => n.includes('>45 min')))
+            ? `Chapters (${chapters.length}) · Chapter-Aware`
+            : `Chapters (${chapters.length})`;
+          chapterBar.appendChild(h('div', { className: 'yt-chapter-meta' }, metaText));
+          const listEl = h('div', { className: 'yt-chapter-list' });
+          chapters.forEach((ch) => {
+            const isActive = this.lastSeekSeconds !== null && this.lastSeekSeconds >= ch.startSec &&
+              (ch.endSec === null || this.lastSeekSeconds < ch.endSec);
+            const cleanTs = ch.tsStr.replace(/[\[\]]/g, '');
+            const btn = h(
+              'button',
+              {
+                type: 'button',
+                className: `yt-chapter-btn${isActive ? ' active' : ''}`,
+                'data-chapter-sec': String(ch.startSec),
+                'data-chapter-ts': ch.tsStr,
+                title: `Jump player to ${cleanTs}: ${ch.title}`,
+                onclick: () => this.seekPlayer(ch.startSec)
+              },
+              h('span', { className: 'yt-chapter-ts' }, cleanTs),
+              h('span', { className: 'yt-chapter-title' }, ch.title)
+            );
+            listEl.appendChild(btn);
+          });
+          chapterBar.appendChild(listEl);
+          this.bodyEl.appendChild(chapterBar);
+        }
+
+        // Translation Bar (summary or transcript)
+        if (this.text && (this.mode === 'summary' || this.mode === 'transcript')) {
+          const tBar = h('div', { className: 'yt-translate-bar' });
+          const curTargetLang = this.translateTargetLang || getTranslateTargetLang();
+          const isSameLangTranslating = Boolean(this.translating && this._translatingTargetLang === curTargetLang);
+          const langSel = h(
+            'select',
+            {
+              className: 'yt-select yt-translate-lang-select',
+              'aria-label': 'Translation target language',
+              onchange: (e) => {
+                this.translateTargetLang = setTranslateTargetLang(e.target.value);
+                if (this.translating) this.renderBody();
+              }
+            },
+            ...TRANSLATE_TARGET_LANGUAGES.map((langName) =>
+              h('option', { value: langName, selected: curTargetLang === langName }, langName)
+            )
+          );
+          const tBtn = h(
             'button',
             {
               type: 'button',
-              className: `yt-chapter-btn${isActive ? ' active' : ''}`,
-              'data-chapter-sec': String(ch.startSec),
-              'data-chapter-ts': ch.tsStr,
-              title: `Jump player to ${cleanTs}: ${ch.title}`,
-              onclick: () => this.seekPlayer(ch.startSec)
+              className: 'yt-sec-btn yt-translate-btn',
+              disabled: isSameLangTranslating,
+              onclick: () => this.translateCurrentContent(langSel.value)
             },
-            h('span', { className: 'yt-chapter-ts' }, cleanTs),
-            h('span', { className: 'yt-chapter-title' }, ch.title)
+            isSameLangTranslating
+              ? 'Translating…'
+              : this.translating
+              ? `Translate → ${curTargetLang}`
+              : `Translate (${getTranslateModel().replace('gemini-', '')})`
           );
-          listEl.appendChild(btn);
-        });
-        chapterBar.appendChild(listEl);
-        this.bodyEl.appendChild(chapterBar);
-      }
+          tBar.appendChild(langSel);
+          tBar.appendChild(tBtn);
 
-      // Translation Bar (summary or transcript)
-      if (this.text && (this.mode === 'summary' || this.mode === 'transcript')) {
-        const tBar = h('div', { className: 'yt-translate-bar' });
-        const langSel = h(
-          'select',
-          {
-            className: 'yt-select yt-translate-lang-select',
-            'aria-label': 'Translation target language',
-            disabled: this.translating,
-            onchange: (e) => {
-              this.translateTargetLang = setTranslateTargetLang(e.target.value);
-            }
-          },
-          ...TRANSLATE_TARGET_LANGUAGES.map((langName) =>
-            h('option', { value: langName, selected: (this.translateTargetLang || getTranslateTargetLang()) === langName }, langName)
-          )
-        );
-        const tBtn = h(
-          'button',
-          {
-            type: 'button',
-            className: 'yt-sec-btn yt-translate-btn',
-            disabled: this.translating,
-            onclick: () => this.translateCurrentContent(langSel.value)
-          },
-          this.translating ? 'Translating…' : `Translate (${getTranslateModel().replace('gemini-', '')})`
-        );
-        tBar.appendChild(langSel);
-        tBar.appendChild(tBtn);
+          if (this.mode === 'transcript') {
+            const txTransToggle = this.buildCheckbox('Translated Transcript', this.translatedTranscript, (val) => {
+              this.translatedTranscript = setTranslatedTranscriptEnabled(val);
+              if (val && !this.translatedText) {
+                this.translateCurrentContent(langSel.value);
+              } else if (!val) {
+                this.translationActive = false;
+                this.renderBody();
+              }
+            });
+            tBar.appendChild(txTransToggle);
+          }
 
-        if (this.mode === 'transcript') {
-          const txTransToggle = this.buildCheckbox('Translated Transcript', this.translatedTranscript, (val) => {
-            this.translatedTranscript = setTranslatedTranscriptEnabled(val);
-            if (val && !this.translatedText) {
-              this.translateCurrentContent(langSel.value);
-            } else if (!val) {
-              this.translationActive = false;
-              this.renderBody();
-            }
-          });
-          tBar.appendChild(txTransToggle);
-        }
-
-        if (this.translatedText) {
-          const viewSwitch = h('div', { className: 'yt-segmented-btn yt-translate-view-toggle' });
-          viewSwitch.appendChild(
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `yt-seg-btn yt-translate-orig-btn ${!this.translationActive ? 'active' : ''}`,
-                onclick: () => {
-                  this.translationActive = false;
-                  this.renderBody();
-                }
-              },
-              'Original'
-            )
-          );
-          viewSwitch.appendChild(
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `yt-seg-btn yt-translate-tx-btn ${this.translationActive ? 'active' : ''}`,
-                onclick: () => {
-                  this.translationActive = true;
-                  this.renderBody();
-                }
-              },
-              `Translated (${this.translatedLang || this.translateTargetLang})`
-            )
-          );
-          tBar.appendChild(viewSwitch);
-        }
-        if (this.translateError) {
-          tBar.appendChild(h('span', { className: 'yt-translate-error-msg' }, this.translateError));
-        }
-        this.bodyEl.appendChild(tBar);
-      }
-
-      // Render Markdown content / Transcript (using translated version when active)
-      const activeDisplayText = (this.translationActive && this.translatedText) ? this.translatedText : this.text;
-      if (activeDisplayText) {
-        if (this.mode === 'transcript') {
-          const searchBar = this.buildTranscriptSearch();
-          this.bodyEl.appendChild(searchBar);
-          const transcriptEl = this.buildTranscriptBody();
-          this.bodyEl.appendChild(transcriptEl);
-        } else {
-          const displaySummaryText = this.opts.img
-            ? ensureFallbackVisualMarkers(activeDisplayText, 3)
-            : activeDisplayText;
-          const mdEl = renderMarkdownToDom(displaySummaryText, this, (sec) => this.seekPlayer(sec));
-          this.bodyEl.appendChild(mdEl);
-        }
-
-        const mainTargetType = this.mode === 'transcript' ? 'transcript' : 'summary';
-        const ratingBar = this.buildResponseRatingBar({
-          targetType: mainTargetType,
-          targetId: 'main',
-          label: this.mode === 'transcript' ? 'Was this transcript accurate?' : 'Rate this summary'
-        });
-        this.bodyEl.appendChild(ratingBar);
-      }
-
-      // Fact-check box (always rendered cleanly below summary across all states)
-      if (this.mode === 'summary' && this.text) {
-        const fcEnabled = Boolean(this.opts.fc || this.opts.src);
-        if (this.factStatus === 'loading') {
-          const factBox = h('div', { className: 'yt-fact-box yt-fact-loading' });
-          factBox.appendChild(h('div', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
-          factBox.appendChild(
-            h('div', { className: 'yt-fact-status-line' }, 'Verifying claims and gathering grounding sources…')
-          );
-          this.bodyEl.appendChild(factBox);
-        } else if (this.fact) {
-          const factBox = h('div', { className: 'yt-fact-box' });
-          const headerRow = h('div', { className: 'yt-fact-header-row' });
-          headerRow.appendChild(h('span', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
-          if (this.fact.model) {
-            headerRow.appendChild(
+          if (this.translatedText) {
+            const viewSwitch = h('div', { className: 'yt-segmented-btn yt-translate-view-toggle' });
+            viewSwitch.appendChild(
               h(
-                'span',
-                { className: 'yt-fact-model-badge' },
-                this.fact.searchGrounded === false ? `${this.fact.model}` : `${this.fact.model} · Google Search`
+                'button',
+                {
+                  type: 'button',
+                  className: `yt-seg-btn yt-translate-orig-btn ${!this.translationActive ? 'active' : ''}`,
+                  onclick: () => {
+                    this.translationActive = false;
+                    this.renderBody();
+                  }
+                },
+                'Original'
               )
             );
+            viewSwitch.appendChild(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `yt-seg-btn yt-translate-tx-btn ${this.translationActive ? 'active' : ''}`,
+                  onclick: () => {
+                    this.translationActive = true;
+                    this.renderBody();
+                  }
+                },
+                `Translated (${this.translatedLang || this.translateTargetLang})`
+              )
+            );
+            tBar.appendChild(viewSwitch);
           }
-          factBox.appendChild(headerRow);
-          const factMd = renderMarkdownToDom(this.fact.text, this, (sec) => this.seekPlayer(sec));
-          factBox.appendChild(factMd);
+          if (this.translateError) {
+            tBar.appendChild(h('span', { className: 'yt-translate-error-msg' }, this.translateError));
+          }
+          this.bodyEl.appendChild(tBar);
+        }
 
-          if (this.fact.sources && this.fact.sources.length > 0) {
-            const srcList = h('div', { className: 'yt-sources-consulted' });
-            srcList.appendChild(h('div', { className: 'yt-sources-title' }, 'Sources consulted (Google Search):'));
-            for (const s of this.fact.sources) {
-              const safeSourceUri = safeExternalUrl(s?.uri);
-              srcList.appendChild(
+        // Render Markdown content / Transcript (using translated version when active)
+        const activeDisplayText = (this.translationActive && this.translatedText) ? this.translatedText : this.text;
+        if (activeDisplayText) {
+          if (this.mode === 'transcript') {
+            const searchBar = this.buildTranscriptSearch();
+            this.bodyEl.appendChild(searchBar);
+            const transcriptEl = this.buildTranscriptBody();
+            this.bodyEl.appendChild(transcriptEl);
+          } else {
+            const displaySummaryText = this.opts.img
+              ? ensureFallbackVisualMarkers(activeDisplayText, 3)
+              : activeDisplayText;
+            const mdEl = renderMarkdownToDom(displaySummaryText, this, (sec) => this.seekPlayer(sec));
+            this.bodyEl.appendChild(mdEl);
+          }
+
+          const mainTargetType = this.mode === 'transcript' ? 'transcript' : 'summary';
+          const ratingBar = this.buildResponseRatingBar({
+            targetType: mainTargetType,
+            targetId: 'main',
+            label: this.mode === 'transcript' ? 'Was this transcript accurate?' : 'Rate this summary'
+          });
+          this.bodyEl.appendChild(ratingBar);
+        }
+
+        // Fact-check box (always rendered cleanly below summary across all states)
+        if (this.mode === 'summary' && this.text) {
+          const fcEnabled = Boolean(this.opts.fc || this.opts.src);
+          if (this.factStatus === 'loading') {
+            const factBox = h('div', { className: 'yt-fact-box yt-fact-loading' });
+            factBox.appendChild(h('div', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
+            factBox.appendChild(
+              h('div', { className: 'yt-fact-status-line' }, 'Verifying claims and gathering grounding sources…')
+            );
+            this.bodyEl.appendChild(factBox);
+          } else if (this.fact) {
+            const factBox = h('div', { className: 'yt-fact-box' });
+            const headerRow = h('div', { className: 'yt-fact-header-row' });
+            headerRow.appendChild(h('span', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
+            if (this.fact.model) {
+              headerRow.appendChild(
                 h(
-                  'div',
-                  { className: 'yt-source-item' },
-                  safeSourceUri
-                    ? h('a', { href: safeSourceUri, target: '_blank', rel: 'noopener noreferrer', className: 'yt-ext-link' }, s.title || safeSourceUri)
-                    : h('span', { className: 'yt-ext-link yt-ext-link-disabled' }, s?.title || 'External source unavailable')
+                  'span',
+                  { className: 'yt-fact-model-badge' },
+                  this.fact.searchGrounded === false ? `${this.fact.model}` : `${this.fact.model} · Google Search`
                 )
               );
             }
-            factBox.appendChild(srcList);
-          }
+            factBox.appendChild(headerRow);
+            const factMd = renderMarkdownToDom(this.fact.text, this, (sec) => this.seekPlayer(sec));
+            factBox.appendChild(factMd);
 
-          const recheckBar = h('div', { className: 'yt-fact-recheck-bar' });
-          const recheckBtn = h(
-            'button',
-            { className: 'yt-sec-btn', onclick: () => this.runFactCheck() },
-            'Re-run Fact Check'
-          );
-          recheckBar.appendChild(recheckBtn);
-          factBox.appendChild(recheckBar);
-          this.bodyEl.appendChild(factBox);
-        } else if (this.factStatus === 'error') {
-          const factBox = h('div', { className: 'yt-fact-box yt-fact-error' });
-          factBox.appendChild(h('div', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
-          factBox.appendChild(
-            h('div', { className: 'yt-fact-error-msg' }, this.factError || 'Fact-check could not be completed.')
-          );
-          const actionBar = h('div', { className: 'yt-fact-recheck-bar' });
-          if (/API key/i.test(this.factError || '')) {
+            if (this.fact.sources && this.fact.sources.length > 0) {
+              const srcList = h('div', { className: 'yt-sources-consulted' });
+              srcList.appendChild(h('div', { className: 'yt-sources-title' }, 'Sources consulted (Google Search):'));
+              for (const s of this.fact.sources) {
+                const safeSourceUri = safeExternalUrl(s?.uri);
+                srcList.appendChild(
+                  h(
+                    'div',
+                    { className: 'yt-source-item' },
+                    safeSourceUri
+                      ? h('a', { href: safeSourceUri, target: '_blank', rel: 'noopener noreferrer', className: 'yt-ext-link' }, s.title || safeSourceUri)
+                      : h('span', { className: 'yt-ext-link yt-ext-link-disabled' }, s?.title || 'External source unavailable')
+                  )
+                );
+              }
+              factBox.appendChild(srcList);
+            }
+
+            const recheckBar = h('div', { className: 'yt-fact-recheck-bar' });
+            const recheckBtn = h(
+              'button',
+              { className: 'yt-sec-btn', onclick: () => this.runFactCheck() },
+              'Re-run Fact Check'
+            );
+            recheckBar.appendChild(recheckBtn);
+            factBox.appendChild(recheckBar);
+            this.bodyEl.appendChild(factBox);
+          } else if (this.factStatus === 'error') {
+            const factBox = h('div', { className: 'yt-fact-box yt-fact-error' });
+            factBox.appendChild(h('div', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
+            factBox.appendChild(
+              h('div', { className: 'yt-fact-error-msg' }, this.factError || 'Fact-check could not be completed.')
+            );
+            const actionBar = h('div', { className: 'yt-fact-recheck-bar' });
+            if (/API key/i.test(this.factError || '')) {
+              actionBar.appendChild(
+                h(
+                  'button',
+                  { className: 'yt-sec-btn', onclick: () => openKeyManagerDialog(() => this.runFactCheck()) },
+                  'Add / manage API keys'
+                )
+              );
+            }
             actionBar.appendChild(
               h(
                 'button',
-                { className: 'yt-sec-btn', onclick: () => openKeyManagerDialog(() => this.runFactCheck()) },
-                'Add / manage API keys'
+                { className: 'yt-sec-btn yt-fact-retry-btn', onclick: () => this.runFactCheck() },
+                'Retry Fact-Check'
               )
             );
-          }
-          actionBar.appendChild(
-            h(
-              'button',
-              { className: 'yt-sec-btn yt-fact-retry-btn', onclick: () => this.runFactCheck() },
-              'Retry Fact-Check'
-            )
-          );
-          factBox.appendChild(actionBar);
-          this.bodyEl.appendChild(factBox);
-        } else if (!fcEnabled) {
-          const factBox = h('div', { className: 'yt-fact-box yt-fact-off' });
-          factBox.appendChild(h('div', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
-          factBox.appendChild(
-            h('div', { className: 'yt-fact-status-line' }, 'Fact-checking is currently disabled for this window.')
-          );
-          const actionBar = h('div', { className: 'yt-fact-recheck-bar' });
-          actionBar.appendChild(
-            h(
-              'button',
-              {
-                className: 'yt-sec-btn yt-fact-enable-btn',
-                onclick: () => {
-                  this.opts.fc = true;
-                  this.opts.src = true;
-                  this.saveOpts();
-                  this.renderAll();
-                  this.runFactCheck();
-                }
-              },
-              'Enable & Run Fact-Check'
-            )
-          );
-          factBox.appendChild(actionBar);
-          this.bodyEl.appendChild(factBox);
-        } else {
-          const factBox = h('div', { className: 'yt-fact-box yt-fact-pending' });
-          factBox.appendChild(h('div', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
-          factBox.appendChild(
-            h('div', { className: 'yt-fact-status-line' }, 'Ready to verify claims in this summary.')
-          );
-          const actionBar = h('div', { className: 'yt-fact-recheck-bar' });
-          actionBar.appendChild(
-            h(
-              'button',
-              { className: 'yt-sec-btn yt-fact-run-btn', onclick: () => this.runFactCheck() },
-              'Run Fact-Check'
-            )
-          );
-          factBox.appendChild(actionBar);
-          this.bodyEl.appendChild(factBox);
-        }
-      }
-
-      // Follow-up conversation bubbles (with Question Editing, Regeneration, < 1 / N > Answer History, Single Delete & Clear All)
-      if (this.turns && this.turns.length > 0) {
-        const thread = h('div', { className: 'yt-thread-wrap' });
-        const threadHeader = h('div', { className: 'yt-thread-header' });
-        threadHeader.appendChild(
-          h('span', { className: 'yt-thread-header-title' }, `Follow-up Conversation (${this.turns.length})`)
-        );
-        threadHeader.appendChild(
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'yt-sec-btn yt-clear-chat-btn',
-              title: 'Delete entire follow-up chat history for this video',
-              'aria-label': 'Clear chat history',
-              onclick: () => this.clearFollowUpHistory()
-            },
-            'Clear Chat History'
-          )
-        );
-        thread.appendChild(threadHeader);
-
-        this.turns.forEach((rawTurn, idx) => {
-          const normTurn = normalizeFollowUpTurn(rawTurn);
-          const activeVer = normTurn.versions[normTurn.activeVersionIndex];
-          const isEditing = this.editingTurnIdx === idx;
-
-          const userBubble = h('div', { className: 'yt-bubble yt-user-bubble', 'data-turn-idx': String(idx) });
-          if (isEditing) {
-            const editBox = h('div', { className: 'yt-turn-edit-box' });
-            const editTa = h('textarea', {
-              className: 'yt-turn-edit-input',
-              rows: 2,
-              value: normTurn.q,
-              onkeydown: (e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  this.regenerateFollowUpTurn(idx, editTa.value);
-                } else if (e.key === 'Escape') {
-                  this.editingTurnIdx = -1;
-                  this.renderBody();
-                }
-              }
-            });
-            const editActions = h(
-              'div',
-              { className: 'yt-turn-edit-actions' },
+            factBox.appendChild(actionBar);
+            this.bodyEl.appendChild(factBox);
+          } else if (!fcEnabled) {
+            const factBox = h('div', { className: 'yt-fact-box yt-fact-off' });
+            factBox.appendChild(h('div', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
+            factBox.appendChild(
+              h('div', { className: 'yt-fact-status-line' }, 'Fact-checking is currently disabled for this window.')
+            );
+            const actionBar = h('div', { className: 'yt-fact-recheck-bar' });
+            actionBar.appendChild(
               h(
                 'button',
                 {
-                  type: 'button',
-                  className: 'yt-sec-btn yt-turn-edit-cancel-btn',
+                  className: 'yt-sec-btn yt-fact-enable-btn',
                   onclick: () => {
-                    this.editingTurnIdx = -1;
-                    this.renderBody();
+                    this.opts.fc = true;
+                    this.opts.src = true;
+                    this.saveOpts();
+                    this.renderAll();
+                    this.runFactCheck();
                   }
                 },
-                'Cancel'
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'yt-primary-btn yt-turn-edit-save-btn',
-                  onclick: () => this.regenerateFollowUpTurn(idx, editTa.value)
-                },
-                'Save & Regenerate'
+                'Enable & Run Fact-Check'
               )
             );
-            editBox.appendChild(editTa);
-            editBox.appendChild(editActions);
-            userBubble.appendChild(editBox);
+            factBox.appendChild(actionBar);
+            this.bodyEl.appendChild(factBox);
           } else {
-            const qRow = h('div', { className: 'yt-turn-user-row' });
-            qRow.appendChild(h('span', { className: 'yt-turn-user-text' }, formatMathSymbolsInText(activeVer.question)));
-            qRow.appendChild(
+            const factBox = h('div', { className: 'yt-fact-box yt-fact-pending' });
+            factBox.appendChild(h('div', { className: 'yt-fact-header' }, 'Fact-check & Verification'));
+            factBox.appendChild(
+              h('div', { className: 'yt-fact-status-line' }, 'Ready to verify claims in this summary.')
+            );
+            const actionBar = h('div', { className: 'yt-fact-recheck-bar' });
+            actionBar.appendChild(
               h(
                 'button',
-                {
-                  type: 'button',
-                  className: 'yt-turn-edit-btn',
-                  title: 'Edit question & regenerate answer with selected model',
-                  'aria-label': 'Edit question',
-                  disabled: this.busy,
-                  onclick: () => {
-                    this.editingTurnIdx = idx;
-                    this.renderBody();
-                  }
-                },
-                iconPencil(12)
+                { className: 'yt-sec-btn yt-fact-run-btn', onclick: () => this.runFactCheck() },
+                'Run Fact-Check'
               )
             );
-            qRow.appendChild(
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'yt-turn-delete-btn',
-                  title: 'Delete this follow-up message',
-                  'aria-label': `Delete follow-up message ${idx + 1}`,
-                  disabled: this.busy,
-                  onclick: () => this.deleteFollowUpTurn(idx)
-                },
-                iconClose(12)
-              )
-            );
-            userBubble.appendChild(qRow);
+            factBox.appendChild(actionBar);
+            this.bodyEl.appendChild(factBox);
           }
+        }
 
-          const ansBubble = h('div', { className: 'yt-bubble yt-ans-bubble', 'data-turn-idx': String(idx) });
-          ansBubble.appendChild(renderMarkdownToDom(activeVer.answer, this, (sec) => this.seekPlayer(sec)));
-
-          const ansFooter = h('div', { className: 'yt-turn-ans-footer' });
-          if (normTurn.versions.length > 1) {
-            const pager = h(
-              'div',
-              { className: 'yt-turn-ver-pager', 'aria-label': 'Response version history' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'yt-turn-ver-btn yt-turn-ver-prev',
-                  title: 'Previous generated answer',
-                  'aria-label': 'Previous answer version',
-                  disabled: normTurn.activeVersionIndex <= 0,
-                  onclick: () => this.stepTurnVersion(idx, -1)
-                },
-                iconChevronLeft(14)
-              ),
-              h(
-                'span',
-                { className: 'yt-turn-ver-label' },
-                `${normTurn.activeVersionIndex + 1} / ${normTurn.versions.length}`
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'yt-turn-ver-btn yt-turn-ver-next',
-                  title: 'Next generated answer',
-                  'aria-label': 'Next answer version',
-                  disabled: normTurn.activeVersionIndex >= normTurn.versions.length - 1,
-                  onclick: () => this.stepTurnVersion(idx, 1)
-                },
-                iconChevronRight(14)
-              )
-            );
-            ansFooter.appendChild(pager);
-          }
-
-          if (activeVer.model) {
-            ansFooter.appendChild(
-              h(
-                'span',
-                { className: 'yt-turn-model-pill' },
-                activeVer.fallbackFrom && activeVer.fallbackFrom !== activeVer.model
-                  ? `${activeVer.model} (from ${activeVer.fallbackFrom})`
-                  : activeVer.model
-              )
-            );
-          }
-
-          ansFooter.appendChild(
+        // Follow-up conversation bubbles (with Question Editing, Regeneration, < 1 / N > Answer History, Single Delete & Clear All)
+        if (this.turns && this.turns.length > 0) {
+          const thread = h('div', { className: 'yt-thread-wrap' });
+          const threadHeader = h('div', { className: 'yt-thread-header' });
+          threadHeader.appendChild(
+            h('span', { className: 'yt-thread-header-title' }, `Follow-up Conversation (${this.turns.length})`)
+          );
+          threadHeader.appendChild(
             h(
               'button',
               {
                 type: 'button',
-                className: 'yt-turn-regen-btn',
-                title: 'Regenerate answer using currently selected model',
-                disabled: this.busy,
-                onclick: () => this.regenerateFollowUpTurn(idx)
+                className: 'yt-sec-btn yt-clear-chat-btn',
+                title: 'Delete entire follow-up chat history for this video',
+                'aria-label': 'Clear chat history',
+                onclick: () => this.clearFollowUpHistory()
               },
-              iconRefresh(12),
-              h('span', {}, 'Regenerate')
+              'Clear Chat History'
             )
           );
+          thread.appendChild(threadHeader);
 
-          ansBubble.appendChild(ansFooter);
-          ansBubble.appendChild(
-            this.buildResponseRatingBar({
-              targetType: 'followup',
-              targetId: `turn_${idx}`,
-              label: 'Rate answer',
-              compact: true
-            })
+          this.turns.forEach((rawTurn, idx) => {
+            const normTurn = normalizeFollowUpTurn(rawTurn);
+            const activeVer = normTurn.versions[normTurn.activeVersionIndex];
+            const isEditing = this.editingTurnIdx === idx;
+
+            const userBubble = h('div', { className: 'yt-bubble yt-user-bubble', 'data-turn-idx': String(idx) });
+            if (isEditing) {
+              const editBox = h('div', { className: 'yt-turn-edit-box' });
+              const editTa = h('textarea', {
+                className: 'yt-turn-edit-input',
+                rows: 2,
+                value: normTurn.q,
+                onkeydown: (e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    this.regenerateFollowUpTurn(idx, editTa.value);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.editingTurnIdx = -1;
+                    this.renderBody({ restoreTurnEditBtnIdx: idx });
+                  }
+                }
+              });
+              const editActions = h(
+                'div',
+                { className: 'yt-turn-edit-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'yt-sec-btn yt-turn-edit-cancel-btn',
+                    onclick: () => {
+                      this.editingTurnIdx = -1;
+                      this.renderBody({ restoreTurnEditBtnIdx: idx });
+                    }
+                  },
+                  'Cancel'
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'yt-primary-btn yt-turn-edit-save-btn',
+                    onclick: () => this.regenerateFollowUpTurn(idx, editTa.value)
+                  },
+                  'Save & Regenerate'
+                )
+              );
+              editBox.appendChild(editTa);
+              editBox.appendChild(editActions);
+              userBubble.appendChild(editBox);
+            } else {
+              const qRow = h('div', { className: 'yt-turn-user-row' });
+              qRow.appendChild(h('span', { className: 'yt-turn-user-text' }, formatMathSymbolsInText(activeVer.question)));
+              qRow.appendChild(
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'yt-turn-edit-btn',
+                    title: 'Edit question & regenerate answer with selected model',
+                    'aria-label': 'Edit question',
+                    disabled: this.busy,
+                    onclick: () => {
+                      this.editingTurnIdx = idx;
+                      this.renderBody({ focusTurnEditInput: true });
+                    }
+                  },
+                  iconPencil(12)
+                )
+              );
+              qRow.appendChild(
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'yt-turn-delete-btn',
+                    title: 'Delete this follow-up message',
+                    'aria-label': `Delete follow-up message ${idx + 1}`,
+                    disabled: this.busy,
+                    onclick: () => this.deleteFollowUpTurn(idx)
+                  },
+                  iconClose(12)
+                )
+              );
+              userBubble.appendChild(qRow);
+            }
+
+            const ansBubble = h('div', { className: 'yt-bubble yt-ans-bubble', 'data-turn-idx': String(idx) });
+            ansBubble.appendChild(renderMarkdownToDom(activeVer.answer, this, (sec) => this.seekPlayer(sec)));
+
+            const ansFooter = h('div', { className: 'yt-turn-ans-footer' });
+            if (normTurn.versions.length > 1) {
+              const pager = h(
+                'div',
+                { className: 'yt-turn-ver-pager', 'aria-label': 'Response version history' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'yt-turn-ver-btn yt-turn-ver-prev',
+                    title: 'Previous generated answer',
+                    'aria-label': 'Previous answer version',
+                    disabled: normTurn.activeVersionIndex <= 0,
+                    onclick: () => this.stepTurnVersion(idx, -1)
+                  },
+                  iconChevronLeft(14)
+                ),
+                h(
+                  'span',
+                  { className: 'yt-turn-ver-label' },
+                  `${normTurn.activeVersionIndex + 1} / ${normTurn.versions.length}`
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'yt-turn-ver-btn yt-turn-ver-next',
+                    title: 'Next generated answer',
+                    'aria-label': 'Next answer version',
+                    disabled: normTurn.activeVersionIndex >= normTurn.versions.length - 1,
+                    onclick: () => this.stepTurnVersion(idx, 1)
+                  },
+                  iconChevronRight(14)
+                )
+              );
+              ansFooter.appendChild(pager);
+            }
+
+            if (activeVer.model) {
+              ansFooter.appendChild(
+                h(
+                  'span',
+                  { className: 'yt-turn-model-pill' },
+                  activeVer.fallbackFrom && activeVer.fallbackFrom !== activeVer.model
+                    ? `${activeVer.model} (from ${activeVer.fallbackFrom})`
+                    : activeVer.model
+                )
+              );
+            }
+
+            ansFooter.appendChild(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'yt-turn-regen-btn',
+                  title: 'Regenerate answer using currently selected model',
+                  disabled: this.busy,
+                  onclick: () => this.regenerateFollowUpTurn(idx)
+                },
+                iconRefresh(12),
+                h('span', {}, 'Regenerate')
+              )
+            );
+
+            ansBubble.appendChild(ansFooter);
+            ansBubble.appendChild(
+              this.buildResponseRatingBar({
+                targetType: 'followup',
+                targetId: `turn_${idx}`,
+                label: 'Rate answer',
+                compact: true
+              })
+            );
+            thread.appendChild(userBubble);
+            thread.appendChild(ansBubble);
+          });
+          this.bodyEl.appendChild(thread);
+        }
+
+        // Scroll to bottom if busy with follow-up
+        if (this.busy) {
+          const busySpinner = h('div', { className: 'yt-followup-busy' }, 'Gemini is typing answer…');
+          this.bodyEl.appendChild(busySpinner);
+          setTimeout(() => {
+            if (this.bodyEl) this.bodyEl.scrollTop = this.bodyEl.scrollHeight;
+          }, 10);
+        }
+      } finally {
+        if (prevEditState && this.editingTurnIdx === prevEditState.turnIdx) {
+          const newEditEl = this.bodyEl.querySelector('.yt-turn-edit-input');
+          if (newEditEl) {
+            if (typeof prevEditState.value === 'string' && newEditEl.value !== prevEditState.value) {
+              newEditEl.value = prevEditState.value;
+            }
+            if (prevEditState.wasFocused || options?.focusTurnEditInput) {
+              try {
+                newEditEl.focus();
+                if (typeof prevEditState.selStart === 'number' && typeof prevEditState.selEnd === 'number' && typeof newEditEl.setSelectionRange === 'function') {
+                  newEditEl.setSelectionRange(prevEditState.selStart, prevEditState.selEnd, prevEditState.selDir || 'none');
+                }
+              } catch (_) {}
+            }
+          }
+        } else if (options?.focusTurnEditInput && this.editingTurnIdx >= 0) {
+          const newEditEl = this.bodyEl.querySelector('.yt-turn-edit-input');
+          if (newEditEl && typeof newEditEl.focus === 'function') {
+            try { newEditEl.focus(); } catch (_) {}
+          }
+        } else if (typeof options?.restoreTurnEditBtnIdx === 'number' && options.restoreTurnEditBtnIdx >= 0) {
+          const editBtn = this.bodyEl.querySelector(
+            `.yt-user-bubble[data-turn-idx="${options.restoreTurnEditBtnIdx}"] .yt-turn-edit-btn`
           );
-          thread.appendChild(userBubble);
-          thread.appendChild(ansBubble);
-        });
-        this.bodyEl.appendChild(thread);
-      }
+          if (editBtn && typeof editBtn.focus === 'function') {
+            try { editBtn.focus(); } catch (_) {}
+          }
+        }
 
-      // Scroll to bottom if busy with follow-up
-      if (this.busy) {
-        const busySpinner = h('div', { className: 'yt-followup-busy' }, 'Gemini is typing answer…');
-        this.bodyEl.appendChild(busySpinner);
-        setTimeout(() => {
-          this.bodyEl.scrollTop = this.bodyEl.scrollHeight;
-        }, 10);
+        if (prevSearchState) {
+          const newSearchEl = this.bodyEl.querySelector('.yt-transcript-search-input');
+          if (newSearchEl && prevSearchState.wasFocused) {
+            try {
+              newSearchEl.focus();
+              if (typeof prevSearchState.selStart === 'number' && typeof prevSearchState.selEnd === 'number' && typeof newSearchEl.setSelectionRange === 'function') {
+                newSearchEl.setSelectionRange(prevSearchState.selStart, prevSearchState.selEnd, prevSearchState.selDir || 'none');
+              }
+            } catch (_) {}
+          }
+        }
+
+        if (prevQaState) {
+          const newQaEl = this.bodyEl.querySelector('.yt-podcast-qa-input');
+          if (newQaEl) {
+            if (typeof newQaEl.value === 'string' && newQaEl.value !== (this.podcastQaDraft || '')) {
+              newQaEl.value = this.podcastQaDraft || '';
+            }
+            if (prevQaState.wasFocused) {
+              try {
+                newQaEl.focus();
+                if (typeof prevQaState.selStart === 'number' && typeof prevQaState.selEnd === 'number' && typeof newQaEl.setSelectionRange === 'function') {
+                  newQaEl.setSelectionRange(prevQaState.selStart, prevQaState.selEnd, prevQaState.selDir || 'none');
+                }
+              } catch (_) {}
+            }
+          }
+        }
+
+        if (prevRatingStates.size > 0) {
+          for (const bar of this.bodyEl.querySelectorAll('.yt-rating-bar[data-target-type][data-target-id]')) {
+            const key = `${bar.getAttribute('data-target-type')}:${bar.getAttribute('data-target-id')}`;
+            const st = prevRatingStates.get(key);
+            if (!st) continue;
+            const noteWrap = bar.querySelector('.yt-rating-note-wrap');
+            const noteInput = bar.querySelector('.yt-rating-note-input');
+            if (noteWrap && st.wasVisible && noteWrap.style.display === 'none') {
+              noteWrap.style.display = 'flex';
+            }
+            if (noteInput) {
+              if (typeof st.value === 'string' && noteInput.value !== st.value) {
+                noteInput.value = st.value;
+              }
+              if (st.wasFocused) {
+                try {
+                  noteInput.focus();
+                  if (typeof st.selStart === 'number' && typeof st.selEnd === 'number' && typeof noteInput.setSelectionRange === 'function') {
+                    noteInput.setSelectionRange(st.selStart, st.selEnd, st.selDir || 'none');
+                  }
+                } catch (_) {}
+              }
+            }
+          }
+        }
+
+        const nextScrollTop = resolvePreserveBodyScrollTop({
+          prevScrollTop,
+          resetScroll: Boolean(options?.resetScroll),
+          scrollToBottom: Boolean(options?.scrollToBottom || this.busy)
+        });
+        if (nextScrollTop !== null && this.bodyEl) {
+          this.bodyEl.scrollTop = nextScrollTop;
+        }
       }
     }
 
@@ -20242,7 +22701,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       const existing = this.bodyEl?.querySelector('.yt-transcript-container');
       if (existing) {
         const newBody = this.buildTranscriptBody();
-        existing.replaceWith(newBody);
+        replaceDomNode(existing, newBody);
       }
     }
 
@@ -20461,6 +22920,38 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.commit(true);
     }
 
+    cancelPodcastGeneration(reason = 'Podcast generation cancelled', { keepAutoGeneratePending = false } = {}) {
+      this.podcastGenToken = (this.podcastGenToken || 0) + 1;
+      if (!keepAutoGeneratePending) {
+        this.podcastAutoGeneratePending = false;
+      }
+      if (this._podcastGenAbortCtrl) {
+        try {
+          this._podcastGenAbortCtrl.abort(createAbortError(reason));
+        } catch (_) {
+          try { this._podcastGenAbortCtrl.abort(); } catch (__) {}
+        }
+        this._podcastGenAbortCtrl = null;
+      }
+      this.podcastGenerating = false;
+      this.podcastGeneratingMore = false;
+      this.abortPendingPodcastAudioRequests();
+      this.podcastAudioPrefetch?.clear?.();
+    }
+
+    cancelPodcastInteraction(reason = 'Podcast interaction cancelled') {
+      this._podcastInteractOpSeq = (this._podcastInteractOpSeq || 0) + 1;
+      if (this._podcastInteractAbortCtrl) {
+        try {
+          this._podcastInteractAbortCtrl.abort(createAbortError(reason));
+        } catch (_) {
+          try { this._podcastInteractAbortCtrl.abort(); } catch (__) {}
+        }
+        this._podcastInteractAbortCtrl = null;
+      }
+      this.podcastInteracting = false;
+    }
+
     abortPendingPodcastAudioRequests() {
       if (this._podcastPlaybackAbortCtrl) {
         try { this._podcastPlaybackAbortCtrl.abort(); } catch (_) {}
@@ -20490,16 +22981,30 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       if (signal?.aborted) {
         return Promise.reject(createAbortError('Podcast audio prefetch aborted'));
       }
+      if (this.closed) {
+        return signal ? Promise.reject(createAbortError('Podcast window closed')) : null;
+      }
       if (!turn || turn.isUser) return null;
       const synthMode = getPodcastSynthesisMode();
       if (synthMode === 'webspeech') return null;
       const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
       if (!keyObj?.key || typeof Audio === 'undefined') return null;
 
+      const expectedGenToken = options?.genToken !== undefined ? options.genToken : this.podcastGenToken;
+      const expectedEpisodeId = options?.episodeId !== undefined ? options.episodeId : (this.podcastEpisode?.episodeId || '');
+      const expectedVideoId = this.videoId;
+      const isPrefetchOwnerValid = () =>
+        Boolean(
+          !this.closed &&
+          this.videoId === expectedVideoId &&
+          this.podcastGenToken === expectedGenToken &&
+          (!expectedEpisodeId || this.podcastEpisode?.episodeId === expectedEpisodeId)
+        );
+
       const hostNames = (this.podcastHosts || []).map((hItem) => hItem.name);
       const clean = sanitizeSpokenTurnText(turn.text || '', hostNames);
       if (!clean) return null;
-      const cacheKey = `${turn.voiceName || 'Kore'}:${clean.slice(0, 220)}`;
+      const cacheKey = `${expectedGenToken}:${expectedEpisodeId || 'none'}:${turn.voiceName || 'Kore'}:${clean.slice(0, 220)}`;
 
       let entry = this.podcastAudioPrefetch.get(cacheKey);
       if (!entry || !entry.promise) {
@@ -20507,10 +23012,19 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         if (controller) {
           this._podcastAudioWaiters.add(controller);
         }
-        entry = { controller, waiters: 0, inFlight: true, settled: false, promise: null };
+        entry = { controller, waiters: 0, inFlight: true, settled: false, episodeId: expectedEpisodeId, genToken: expectedGenToken, promise: null };
         entry.promise = generatePodcastTurnAudio(turn, this.podcastHosts, keyObj, {
           signal: controller?.signal || null
         })
+          .then((audioUrl) => {
+            if (!isPrefetchOwnerValid() || controller?.signal?.aborted) {
+              if (this.podcastAudioPrefetch.get(cacheKey) === entry) {
+                this.podcastAudioPrefetch.delete(cacheKey);
+              }
+              return null;
+            }
+            return audioUrl;
+          })
           .catch(() => {
             if (this.podcastAudioPrefetch.get(cacheKey) === entry) {
               this.podcastAudioPrefetch.delete(cacheKey);
@@ -20534,7 +23048,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       entry.waiters += 1;
       return raceWithAbort(entry.promise, signal, 'Podcast audio prefetch aborted').finally(() => {
         entry.waiters = Math.max(0, entry.waiters - 1);
-        if (signal.aborted && entry.waiters === 0) {
+        if ((signal.aborted || !isPrefetchOwnerValid()) && entry.waiters === 0) {
           try { entry.controller?.abort?.(); } catch (_) {}
           if (entry.controller) {
             this._podcastAudioWaiters.delete(entry.controller);
@@ -20547,28 +23061,52 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     prefetchUpcomingPodcastTurns(startIdx, lookahead = 3) {
+      if (this.closed) return;
       const turns = this.podcastEpisode?.turns;
       if (!Array.isArray(turns) || turns.length === 0) return;
       const end = Math.min(turns.length, Math.max(0, startIdx) + Math.max(1, lookahead) + 1);
+      const genToken = this.podcastGenToken;
+      const episodeId = this.podcastEpisode?.episodeId || '';
       for (let i = Math.max(0, startIdx); i < end; i++) {
-        this.prefetchPodcastTurnAudio(turns[i]);
+        this.prefetchPodcastTurnAudio(turns[i], { genToken, episodeId });
       }
     }
 
     async generatePodcastFromSummary() {
-      if (this.podcastGenerating) return;
+      if (this.closed) return;
       const summaryText = this.getResolvedSummaryForPodcast();
       if (!summaryText) {
+        this.cancelPodcastInteraction('Restarting job for summary');
+        this.cancelPodcastGeneration('Restarting job for summary', { keepAutoGeneratePending: true });
         this.podcastAutoGeneratePending = true;
         this.mode = 'summary';
-        this.startJob();
+        this.startJob({ keepPodcastAutoGenerate: true });
         return;
       }
 
       this.stopPodcastPlayback();
-      this.podcastAudioPrefetch.clear();
-      this.podcastGenToken += 1;
+      this.cancelPodcastInteraction('Podcast episode regenerating');
+      this.cancelPodcastGeneration('Podcast episode regenerating');
+
       const genToken = this.podcastGenToken;
+      const targetVideoId = this.videoId;
+      const expectedEpisodeId = createPodcastEpisodeId(genToken);
+      const cacheAsyncToken = captureCacheAsyncToken(targetVideoId);
+      const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      this._podcastGenAbortCtrl = abortCtrl;
+      const isGenCurrent = () =>
+        isAsyncContextMatch(
+          {
+            genToken,
+            videoId: targetVideoId
+          },
+          {
+            closed: this.closed,
+            aborted: Boolean(abortCtrl?.signal?.aborted),
+            genToken: this.podcastGenToken,
+            videoId: this.videoId
+          }
+        );
 
       this.podcastSummaryText = summaryText;
       this.podcastGenerating = true;
@@ -20580,107 +23118,18 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       const sections = splitSummaryIntoPodcastSections(summaryText, 1400);
       const totalParts = sections.length;
       let episode = null;
+      let handedOffToContinuation = false;
 
       try {
-        const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
-        if (keyObj?.key && !String(this.modelId || '').includes('Ask')) {
-          const prompt = buildPodcastScriptPartPrompt({
-            videoTitle: this.title,
-            sectionText: sections[0],
-            partIndex: 0,
-            totalParts,
-            hosts
-          });
-          const res = await callGeminiRaw(
-            this.modelId || CONFIG.defaultModel,
-            keyObj.key,
-            {
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              generationConfig: { temperature: 0.7 }
-            },
-            90000
-          );
-          if (genToken !== this.podcastGenToken || this.closed) return;
-          const rawText = res?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-          const parsed = parsePodcastScriptResponse(rawText, hosts, {
-            episodeTitle: `Podcast: ${this.title}`
-          });
-          if (parsed.turns.length >= 2) {
-            episode = {
-              title: parsed.title,
-              hostCount: hosts.length,
-              hosts,
-              turns: parsed.turns,
-              createdAt: Date.now(),
-              isComplete: totalParts === 1,
-              generatedParts: 1,
-              totalParts
-            };
-          }
-        }
-      } catch (err) {
-        debugWarn('[YTAIS] Gemini podcast part 1 generation fallback:', err);
-      }
-
-      if (genToken !== this.podcastGenToken || this.closed) return;
-
-      if (!episode) {
-        const detPart = buildDeterministicPodcastEpisodePart({
-          videoTitle: this.title,
-          sectionText: sections[0],
-          partIndex: 0,
-          totalParts,
-          hosts,
-          startTurnNumber: 1
-        });
-        episode = {
-          title: detPart.title,
-          hostCount: hosts.length,
-          hosts,
-          turns: detPart.turns,
-          createdAt: Date.now(),
-          isComplete: totalParts === 1,
-          generatedParts: 1,
-          totalParts
-        };
-      }
-
-      this.podcastEpisode = episode;
-      this.podcastActiveTurnIdx = 0;
-      this.podcastGenerating = false;
-      this.podcastGeneratingMore = totalParts > 1;
-      this.status = 'done';
-      writePodcastEpisode(this.videoId, episode);
-      this.commit(true);
-      this.renderAll();
-      this.prefetchUpcomingPodcastTurns(0, 3);
-      announceLive(`Podcast Part 1 ready (${hosts.length} hosts)`);
-
-      if (totalParts > 1) {
-        Promise.resolve(this.continuePodcastGeneration(sections, hosts, genToken)).catch((err) =>
-          logAsyncUiError('continuePodcastGeneration', err)
-        );
-      }
-    }
-
-    async continuePodcastGeneration(sections, hosts, genToken) {
-      const totalParts = Array.isArray(sections) ? sections.length : 1;
-      const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
-      const canUseGemini = Boolean(keyObj?.key && !String(this.modelId || '').includes('Ask'));
-
-      for (let partIdx = 1; partIdx < totalParts; partIdx++) {
-        if (genToken !== this.podcastGenToken || this.closed || !this.podcastEpisode) return;
-
-        let partTurns = null;
-        if (canUseGemini) {
-          try {
-            const prompt = buildPodcastContinuationPrompt({
+        try {
+          const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
+          if (keyObj?.key && !String(this.modelId || '').includes('Ask')) {
+            const prompt = buildPodcastScriptPartPrompt({
               videoTitle: this.title,
-              sectionText: sections[partIdx],
-              partIndex: partIdx,
+              sectionText: sections[0],
+              partIndex: 0,
               totalParts,
-              hosts,
-              previousTurns: this.podcastEpisode.turns
+              hosts
             });
             const res = await callGeminiRaw(
               this.modelId || CONFIG.defaultModel,
@@ -20689,50 +23138,194 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                 contents: [{ role: 'user', parts: [{ text: prompt }] }],
                 generationConfig: { temperature: 0.7 }
               },
-              90000
+              90000,
+              { signal: abortCtrl?.signal || null }
             );
-            if (genToken !== this.podcastGenToken || this.closed || !this.podcastEpisode) return;
+            if (!isGenCurrent()) return;
             const rawText = res?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
             const parsed = parsePodcastScriptResponse(rawText, hosts, {
-              episodeTitle: this.podcastEpisode.title
+              episodeTitle: `Podcast: ${this.title}`
             });
-            if (parsed.turns.length >= 1) {
-              partTurns = parsed.turns;
+            if (parsed.turns.length >= 2) {
+              episode = {
+                episodeId: expectedEpisodeId,
+                title: parsed.title,
+                hostCount: hosts.length,
+                hosts,
+                turns: parsed.turns,
+                createdAt: Date.now(),
+                isComplete: totalParts === 1,
+                generatedParts: 1,
+                totalParts
+              };
             }
-          } catch (err) {
-            debugWarn(`[YTAIS] Gemini podcast part ${partIdx + 1} fallback:`, err);
           }
+        } catch (err) {
+          if (shouldSuppressAsyncWorkflowError(err, isGenCurrent())) {
+            return;
+          }
+          debugWarn('[YTAIS] Gemini podcast part 1 generation fallback:', err);
         }
 
-        if (genToken !== this.podcastGenToken || this.closed || !this.podcastEpisode) return;
+        if (!isGenCurrent()) return;
 
-        if (!partTurns || partTurns.length === 0) {
+        if (!episode) {
           const detPart = buildDeterministicPodcastEpisodePart({
             videoTitle: this.title,
-            sectionText: sections[partIdx],
-            partIndex: partIdx,
+            sectionText: sections[0],
+            partIndex: 0,
             totalParts,
             hosts,
-            startTurnNumber: this.podcastEpisode.turns.length + 1
+            startTurnNumber: 1
           });
-          partTurns = detPart.turns;
+          episode = {
+            episodeId: expectedEpisodeId,
+            title: detPart.title,
+            hostCount: hosts.length,
+            hosts,
+            turns: detPart.turns,
+            createdAt: Date.now(),
+            isComplete: totalParts === 1,
+            generatedParts: 1,
+            totalParts
+          };
         }
 
-        const prevLen = this.podcastEpisode.turns.length;
-        this.podcastEpisode = appendPodcastEpisodeTurns(this.podcastEpisode, partTurns, {
-          generatedParts: partIdx + 1,
-          totalParts
+        this.podcastEpisode = episode;
+        this.podcastActiveTurnIdx = 0;
+        this.podcastGenerating = false;
+        this.podcastGeneratingMore = totalParts > 1;
+        this.status = 'done';
+        writePodcastEpisode(targetVideoId, episode, {
+          expectedCacheEpoch: cacheAsyncToken.cacheEpoch,
+          expectedVideoEpoch: cacheAsyncToken.videoEpoch
         });
-        writePodcastEpisode(this.videoId, this.podcastEpisode);
         this.commit(true);
-        this.appendPodcastTurnDom(prevLen);
-        this.updatePodcastPlayerDom();
-        this.prefetchUpcomingPodcastTurns(this.podcastActiveTurnIdx || 0, 3);
-      }
+        this.renderAll();
+        this.prefetchUpcomingPodcastTurns(0, 3);
+        announceLive(`Podcast Part 1 ready (${hosts.length} hosts)`);
 
-      if (genToken === this.podcastGenToken && !this.closed) {
-        this.podcastGeneratingMore = false;
-        this.updatePodcastPlayerDom();
+        if (totalParts > 1) {
+          handedOffToContinuation = true;
+          Promise.resolve(
+            this.continuePodcastGeneration(sections, hosts, genToken, expectedEpisodeId, abortCtrl, cacheAsyncToken)
+          ).catch((err) => logAsyncUiError('continuePodcastGeneration', err));
+        }
+      } finally {
+        if (!handedOffToContinuation && this._podcastGenAbortCtrl === abortCtrl) {
+          this._podcastGenAbortCtrl = null;
+        }
+        if (this.podcastGenToken === genToken) {
+          this.podcastGenerating = false;
+        }
+      }
+    }
+
+    async continuePodcastGeneration(sections, hosts, genToken, expectedEpisodeId = '', abortCtrl = null, cacheAsyncToken = null) {
+      const totalParts = Array.isArray(sections) ? sections.length : 1;
+      const targetVideoId = this.videoId;
+      const episodeId = expectedEpisodeId || this.podcastEpisode?.episodeId || '';
+      const resolvedEpoch = cacheAsyncToken || captureCacheAsyncToken(targetVideoId);
+      const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
+      const canUseGemini = Boolean(keyObj?.key && !String(this.modelId || '').includes('Ask'));
+      const isContCurrent = () =>
+        isAsyncContextMatch(
+          {
+            genToken,
+            videoId: targetVideoId,
+            episodeId: episodeId || undefined
+          },
+          {
+            closed: this.closed,
+            aborted: Boolean(abortCtrl?.signal?.aborted),
+            genToken: this.podcastGenToken,
+            videoId: this.videoId,
+            episodeId: this.podcastEpisode?.episodeId || ''
+          }
+        );
+
+      try {
+        for (let partIdx = 1; partIdx < totalParts; partIdx++) {
+          if (!isContCurrent() || !this.podcastEpisode) return;
+
+          let partTurns = null;
+          if (canUseGemini) {
+            try {
+              const prompt = buildPodcastContinuationPrompt({
+                videoTitle: this.title,
+                sectionText: sections[partIdx],
+                partIndex: partIdx,
+                totalParts,
+                hosts,
+                previousTurns: this.podcastEpisode.turns
+              });
+              const res = await callGeminiRaw(
+                this.modelId || CONFIG.defaultModel,
+                keyObj.key,
+                {
+                  contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                  generationConfig: { temperature: 0.7 }
+                },
+                90000,
+                { signal: abortCtrl?.signal || null }
+              );
+              if (!isContCurrent() || !this.podcastEpisode) return;
+              const rawText = res?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+              const parsed = parsePodcastScriptResponse(rawText, hosts, {
+                episodeTitle: this.podcastEpisode.title
+              });
+              if (parsed.turns.length >= 1) {
+                partTurns = parsed.turns;
+              }
+            } catch (err) {
+              if (shouldSuppressAsyncWorkflowError(err, isContCurrent())) {
+                return;
+              }
+              debugWarn(`[YTAIS] Gemini podcast part ${partIdx + 1} fallback:`, err);
+            }
+          }
+
+          if (!isContCurrent() || !this.podcastEpisode) return;
+
+          if (!partTurns || partTurns.length === 0) {
+            const detPart = buildDeterministicPodcastEpisodePart({
+              videoTitle: this.title,
+              sectionText: sections[partIdx],
+              partIndex: partIdx,
+              totalParts,
+              hosts,
+              startTurnNumber: this.podcastEpisode.turns.length + 1
+            });
+            partTurns = detPart.turns;
+          }
+
+          const prevLen = this.podcastEpisode.turns.length;
+          this.podcastEpisode = Object.assign(
+            appendPodcastEpisodeTurns(this.podcastEpisode, partTurns, {
+              generatedParts: partIdx + 1,
+              totalParts
+            }),
+            episodeId ? { episodeId } : {}
+          );
+          writePodcastEpisode(targetVideoId, this.podcastEpisode, {
+            expectedCacheEpoch: resolvedEpoch.cacheEpoch,
+            expectedVideoEpoch: resolvedEpoch.videoEpoch
+          });
+          this.commit(true);
+          this.appendPodcastTurnDom(prevLen);
+          this.updatePodcastPlayerDom();
+          this.prefetchUpcomingPodcastTurns(this.podcastActiveTurnIdx || 0, 3);
+        }
+      } finally {
+        if (this._podcastGenAbortCtrl === abortCtrl) {
+          this._podcastGenAbortCtrl = null;
+        }
+        if (genToken === this.podcastGenToken) {
+          this.podcastGeneratingMore = false;
+          if (!this.closed) {
+            this.updatePodcastPlayerDom();
+          }
+        }
       }
     }
 
@@ -21236,7 +23829,35 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     async submitPodcastInteraction(rawQuery, { isVoice = false } = {}) {
       const q = String(rawQuery ?? this.podcastQaDraft ?? '').trim();
-      if (!q || !this.podcastEpisode || this.podcastInteracting) return;
+      if (this.closed || !q || !this.podcastEpisode || this.mode !== 'podcast') return;
+
+      this.cancelPodcastInteraction('Superseded by newer podcast question');
+      const opSeq = (this._podcastInteractOpSeq = (this._podcastInteractOpSeq || 0) + 1);
+      const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      this._podcastInteractAbortCtrl = abortCtrl;
+      const expectedVideoId = this.videoId;
+      const expectedGenToken = this.podcastGenToken;
+      const expectedEpisodeId = this.podcastEpisode.episodeId || '';
+      const cacheAsyncToken = captureCacheAsyncToken(expectedVideoId);
+      const isInteractCurrent = () =>
+        isAsyncContextMatch(
+          {
+            opSeq,
+            videoId: expectedVideoId,
+            genToken: expectedGenToken,
+            mode: 'podcast',
+            episodeId: expectedEpisodeId || undefined
+          },
+          {
+            closed: this.closed,
+            aborted: Boolean(abortCtrl?.signal?.aborted),
+            opSeq: this._podcastInteractOpSeq,
+            videoId: this.videoId,
+            genToken: this.podcastGenToken,
+            mode: this.mode,
+            episodeId: this.podcastEpisode?.episodeId || ''
+          }
+        );
 
       this.pausePodcastPlayback();
       this.podcastInteracting = true;
@@ -21251,74 +23872,102 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       let result = null;
       try {
-        const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
-        if (keyObj?.key && !String(this.modelId || '').includes('Ask')) {
-          const prompt = buildPodcastInteractionPrompt({
+        try {
+          const keyObj = getStoredKeys().find((k) => k.id === this.keyId) || getStoredKeys()[0];
+          if (keyObj?.key && !String(this.modelId || '').includes('Ask')) {
+            const prompt = buildPodcastInteractionPrompt({
+              videoTitle: this.title,
+              summaryText,
+              hosts,
+              recentTurns: this.podcastEpisode.turns.slice(Math.max(0, insertAfterIdx - 3), insertAfterIdx + 1),
+              listenerQuery: q,
+              isVoice
+            });
+            const res = await callGeminiRaw(
+              this.modelId || CONFIG.defaultModel,
+              keyObj.key,
+              {
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                generationConfig: { temperature: 0.7 }
+              },
+              60000,
+              { signal: abortCtrl?.signal || null }
+            );
+            if (!isInteractCurrent() || !this.podcastEpisode) return;
+            const rawOut = res?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+            const parsed = parsePodcastScriptResponse(rawOut, hosts, { markAsResponse: true });
+            if (parsed.turns.length > 0) {
+              result = {
+                userTurn: {
+                  id: `pod_user_${Date.now().toString(36)}`,
+                  speaker: 'You (Listener)',
+                  role: isVoice ? 'Voice Question' : 'Text Question',
+                  voiceName: 'Kore',
+                  pitch: 1.0,
+                  text: q,
+                  isUser: true,
+                  isVoiceInput: Boolean(isVoice),
+                  timestampSec: null
+                },
+                responseTurns: parsed.turns
+              };
+            }
+          }
+        } catch (err) {
+          if (shouldSuppressAsyncWorkflowError(err, isInteractCurrent())) {
+            return;
+          }
+          debugWarn('[YTAIS] Gemini podcast interaction fallback:', err);
+        }
+
+        if (!isInteractCurrent() || !this.podcastEpisode) return;
+
+        if (!result) {
+          result = buildDeterministicPodcastInteractionResponse({
             videoTitle: this.title,
             summaryText,
             hosts,
-            recentTurns: this.podcastEpisode.turns.slice(Math.max(0, insertAfterIdx - 3), insertAfterIdx + 1),
             listenerQuery: q,
             isVoice
           });
-          const res = await callGeminiRaw(
-            this.modelId || CONFIG.defaultModel,
-            keyObj.key,
-            {
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              generationConfig: { temperature: 0.7 }
-            },
-            60000
-          );
-          const rawOut = res?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-          const parsed = parsePodcastScriptResponse(rawOut, hosts, { markAsResponse: true });
-          if (parsed.turns.length > 0) {
-            result = {
-              userTurn: {
-                id: `pod_user_${Date.now().toString(36)}`,
-                speaker: 'You (Listener)',
-                role: isVoice ? 'Voice Question' : 'Text Question',
-                voiceName: 'Kore',
-                pitch: 1.0,
-                text: q,
-                isUser: true,
-                isVoiceInput: Boolean(isVoice),
-                timestampSec: null
-              },
-              responseTurns: parsed.turns
-            };
-          }
         }
-      } catch (err) {
-        debugWarn('[YTAIS] Gemini podcast interaction fallback:', err);
-      }
 
-      if (!result) {
-        result = buildDeterministicPodcastInteractionResponse({
-          videoTitle: this.title,
-          summaryText,
-          hosts,
-          listenerQuery: q,
-          isVoice
+        const spliced = splicePodcastInteractionTurns(
+          this.podcastEpisode.turns,
+          insertAfterIdx,
+          result.userTurn,
+          result.responseTurns
+        );
+        this.podcastEpisode = Object.assign({}, this.podcastEpisode, {
+          turns: spliced.nextTurns,
+          updatedAt: Date.now()
         });
+        this.podcastActiveTurnIdx = spliced.firstResponseIndex;
+        this.podcastInteracting = false;
+        writePodcastEpisode(expectedVideoId, this.podcastEpisode, {
+          expectedCacheEpoch: cacheAsyncToken.cacheEpoch,
+          expectedVideoEpoch: cacheAsyncToken.videoEpoch
+        });
+        this.renderBody();
+        announceLive('Podcast hosts answered your question');
+        if (
+          canPodcastInteractionPlayOnCompletion({
+            closed: this.closed,
+            mode: this.mode,
+            isOpen: this.isOpen,
+            continueAudioOnMinimize: getContinueAudioOnMinimize()
+          })
+        ) {
+          this.playPodcastFromTurn(spliced.firstResponseIndex);
+        }
+      } finally {
+        if (this._podcastInteractAbortCtrl === abortCtrl) {
+          this._podcastInteractAbortCtrl = null;
+        }
+        if (this._podcastInteractOpSeq === opSeq) {
+          this.podcastInteracting = false;
+        }
       }
-
-      const spliced = splicePodcastInteractionTurns(
-        this.podcastEpisode.turns,
-        insertAfterIdx,
-        result.userTurn,
-        result.responseTurns
-      );
-      this.podcastEpisode = Object.assign({}, this.podcastEpisode, {
-        turns: spliced.nextTurns,
-        updatedAt: Date.now()
-      });
-      this.podcastActiveTurnIdx = spliced.firstResponseIndex;
-      this.podcastInteracting = false;
-      writePodcastEpisode(this.videoId, this.podcastEpisode);
-      this.renderBody();
-      announceLive('Podcast hosts answered your question');
-      this.playPodcastFromTurn(spliced.firstResponseIndex);
     }
 
     buildPodcastStudioView() {
@@ -21644,6 +24293,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.stopPodcastPlayback();
       this.stopVoiceRecognition();
       this.stopPodcastVoiceRecognition();
+      this.cancelFactCheck('Mode or source changed');
+      this.cancelTranslation('Mode or source changed', { clearResult: true });
+      if (this.mode !== 'podcast' && typeof this.cancelPodcastInteraction === 'function') {
+        this.cancelPodcastInteraction('Mode switched away from podcast');
+      }
       if (this.mode === 'podcast') {
         this.podcastSummaryText = this.getResolvedSummaryForPodcast();
         if (!this.podcastEpisode) {
@@ -21675,6 +24329,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this.turns = persistedChat;
         this.images = {};
         this.fact = null;
+        this.factStatus = 'idle';
+        this.factError = '';
         this.status = 'idle';
       }
       this.commit(true);
@@ -21682,6 +24338,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     loadFromCache(entry) {
+      this.cancelFactCheck('Loaded cached entry');
+      this.cancelTranslation('Loaded cached entry', { clearResult: true });
       this.text = entry.text || '';
       this.sources = entry.sources || [];
       this.notes = entry.notes || [];
@@ -22256,11 +24914,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     openExportMenu(anchorEl) {
       if (this.exportMenuEl) {
-        this.exportMenuEl.remove();
-        this.exportMenuEl = null;
+        this.closeWindowPopovers({ restoreFocus: false });
         return;
       }
+      this.closeWindowPopovers({ restoreFocus: false });
       anchorEl = anchorEl || this.windowBox?.querySelector('.yt-win-export-btn') || this.windowBox || document.body;
+      this._exportTriggerEl = anchorEl || null;
 
       const popover = h('div', {
         className: 'yt-export-popover',
@@ -22276,8 +24935,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           className: 'yt-export-item yt-export-txt-btn',
           title: 'Download formatted plain text file (.txt)',
           onclick: () => {
-            popover.remove();
-            this.exportMenuEl = null;
+            this.closeWindowPopovers({ restoreFocus: false });
             this.exportAsTxt();
           }
         },
@@ -22296,8 +24954,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           className: 'yt-export-item yt-export-pdf-btn',
           title: 'Export formatted document as PDF (.pdf)',
           onclick: () => {
-            popover.remove();
-            this.exportMenuEl = null;
+            this.closeWindowPopovers({ restoreFocus: false });
             this.exportAsPdf();
           }
         },
@@ -22318,8 +24975,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           onclick: () => {
             const cleanText = formatAsExportText(this);
             copyTextSafely(cleanText);
-            popover.remove();
-            this.exportMenuEl = null;
+            this.closeWindowPopovers({ restoreFocus: false });
           }
         },
         iconCopy(16),
@@ -22337,8 +24993,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           className: 'yt-export-item yt-export-json-btn',
           title: 'Export transcript summary data as JSON (.json) with metadata',
           onclick: () => {
-            popover.remove();
-            this.exportMenuEl = null;
+            this.closeWindowPopovers({ restoreFocus: false });
             this.exportAsJson();
           }
         },
@@ -22357,8 +25012,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           className: 'yt-export-item yt-export-md-btn',
           title: 'Export self-contained Obsidian / Markdown archive (.md)',
           onclick: () => {
-            popover.remove();
-            this.exportMenuEl = null;
+            this.closeWindowPopovers({ restoreFocus: false });
             this.exportAsMarkdown();
           }
         },
@@ -22384,13 +25038,15 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       const closeHandler = (e) => {
         if (!popover.contains(e.target) && e.target !== anchorEl) {
-          popover.remove();
-          this.exportMenuEl = null;
-          document.removeEventListener('click', closeHandler, true);
+          this.closeWindowPopovers({ restoreFocus: false });
         }
       };
-      setTimeout(() => {
-        document.addEventListener('click', closeHandler, true);
+      this._exportCloseHandler = closeHandler;
+      this._exportMenuTimer = setTimeout(() => {
+        this._exportMenuTimer = null;
+        if (this.exportMenuEl === popover) {
+          document.addEventListener('click', closeHandler, true);
+        }
       }, 50);
 
       (this.windowBox || modalsContainer).appendChild(popover);
@@ -22413,21 +25069,48 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       downloadAsJson(this);
     }
 
-    renderAll() {
+    renderAll(options = {}) {
+      const hasMountedDom = Boolean(
+        this.modalScrim && this.windowBox && this.modalScrim.isConnected && this.windowBox.isConnected
+      );
+      const action = resolveRenderAllAction({
+        closed: Boolean(this.closed),
+        isOpen: Boolean(this.isOpen),
+        isMaximized: maximizedWindow === this,
+        hasMountedDom,
+        forceRebuild: Boolean(options?.forceRebuild)
+      });
+      if (action === 'skip_closed') return;
       this.renderDockTab();
-      if (maximizedWindow === this) {
+      if (action === 'dock_only') return;
+      if (action === 'mount_modal') {
         this.showModal();
+        return;
+      }
+      this.updateHeaderIncremental();
+      this.updateToolbarIncremental();
+      this.updateComposerIncremental();
+      this.renderBody(options);
+      if (this.ttsState !== 'idle') {
+        if (this.mode === 'transcript' && this.currentSpeakingCue) {
+          this.highlightActiveTranscriptLine(this.currentSpeakingCue);
+        }
+        this.updateTtsUI();
       }
     }
   }
 
   // --- SETTINGS & CONTROL CENTER DIALOG (Movable, 8-Dir Resizable & Theme-Synced) ---
-  function openSettingsDialog(onClose = null) {
+  function openSettingsDialog(onClose = null, options = {}) {
     ensureHostAndShadow();
+    const prevOpenerEl = options?.openerEl !== undefined ? options.openerEl : getDeepActiveElement();
     const existing = modalsContainer?.querySelector('.yt-key-dialog-scrim');
     if (existing) {
-      if (typeof existing._ytaisCleanup === 'function') existing._ytaisCleanup();
-      existing.remove();
+      if (typeof existing._ytaisClose === 'function') existing._ytaisClose({ skipRestoreFocus: true });
+      else {
+        if (typeof existing._ytaisCleanup === 'function') existing._ytaisCleanup();
+        existing.remove();
+      }
     }
 
     const vp = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
@@ -22448,16 +25131,20 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     const scrim = h('div', {
       className: 'yt-modal-scrim yt-floating-scrim yt-key-dialog-scrim yt-settings-dialog-scrim',
-      style: `z-index: ${2147483000 + Math.min(64, ++topWindowZIndex)};`,
       onclick: (e) => {
         if (e.target === scrim) closeDialog();
       }
     });
 
     let cleanupInteractions = null;
-    function closeDialog() {
+    let overlayReg = null;
+    let closed = false;
+    function closeDialog(closeOpts = {}) {
+      if (closed) return;
+      closed = true;
       closeActiveConfirmDialog(false);
       if (cleanupInteractions) cleanupInteractions();
+      if (overlayReg) overlayReg.unregister({ skipRestoreFocus: Boolean(closeOpts?.skipRestoreFocus) });
       scrim.remove();
       if (onClose) onClose();
     }
@@ -22465,6 +25152,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     const box = h('div', {
       className: 'yt-key-dialog-box yt-floating-window yt-settings-dialog-box',
+      tabindex: '-1',
       style: `left:${initBounds.left}px;top:${initBounds.top}px;width:${initBounds.width}px;height:${initBounds.height}px;`,
       onwheel: (e) => e.stopPropagation()
     });
@@ -22518,8 +25206,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           resetAllSettings();
           showGlobalToast('All settings reset to defaults');
           announceLive('All settings reset to defaults');
-          closeDialog();
-          openSettingsDialog(onClose);
+          closeDialog({ skipRestoreFocus: true });
+          openSettingsDialog(onClose, { openerEl: prevOpenerEl });
         }
       },
       'Reset All'
@@ -22531,7 +25219,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         className: 'yt-win-btn yt-win-close-btn',
         title: 'Close settings',
         'aria-label': 'Close settings',
-        onclick: closeDialog
+        onclick: () => closeDialog()
       },
       iconClose(20)
     );
@@ -24006,9 +26694,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             triggerEl: clearHistBtn
           });
           if (!confirmed) return;
-          clearAllCache();
+          const clearRes = clearAllCache();
           updateDockHistoryTab();
-          showGlobalToast('Saved summary history cleared');
+          const preservedNotes = [];
+          if (clearRes.preservedOpenCount > 0) preservedNotes.push(`${clearRes.preservedOpenCount} open window(s)`);
+          if (clearRes.preservedProtectedPodCount > 0) preservedNotes.push(`${clearRes.preservedProtectedPodCount} Q&A podcast(s)`);
+          showGlobalToast(
+            preservedNotes.length > 0
+              ? `Saved summary history cleared (kept ${preservedNotes.join(' and ')}).`
+              : 'Saved summary history cleared'
+          );
         }
       },
       'Clear All Saved History'
@@ -24318,8 +27013,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         showGlobalToast(msg);
         announceLive(msg);
         const savedCat = activeCat;
-        closeDialog();
-        openSettingsDialog(onClose);
+        closeDialog({ skipRestoreFocus: true });
+        openSettingsDialog(onClose, { openerEl: prevOpenerEl });
         const reopened = modalsContainer?.querySelector('.yt-settings-dialog-box');
         const tabBtn = reopened?.querySelector(`.yt-settings-tab[data-settings-tab="${savedCat}"]`);
         if (tabBtn) tabBtn.click();
@@ -24429,14 +27124,29 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       minHeight: 340,
       onSaveBounds: (b) => setLastSettingsBounds(b),
       onFocus: () => {
-        scrim.style.zIndex = String(2147483000 + Math.min(64, ++topWindowZIndex));
+        if (overlayReg) overlayReg.raise();
       }
     });
     scrim._ytaisCleanup = cleanupInteractions;
 
+    overlayReg = registerOverlayDialog({
+      id: 'settings',
+      tier: 'settings_modal',
+      kind: 'settings',
+      scrimEl: scrim,
+      boxEl: box,
+      closeFn: closeDialog,
+      openerEl: prevOpenerEl,
+      trapFocus: false
+    });
+
     scrim.appendChild(box);
     modalsContainer.appendChild(scrim);
     applyCategoryFilter(activeCat);
+    const initialSettingsFocus = tabsBar.querySelector('.yt-settings-tab.active') || closeBtn;
+    if (initialSettingsFocus && typeof initialSettingsFocus.focus === 'function') {
+      try { initialSettingsFocus.focus(); } catch (_) {}
+    }
   }
   const openKeyManagerDialog = openSettingsDialog;
 
@@ -24580,12 +27290,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
   }
 
-  function openHistoryDialog() {
+  function openHistoryDialog(options = {}) {
     ensureHostAndShadow();
+    const openerEl = options?.openerEl !== undefined ? options.openerEl : getDeepActiveElement();
     const existing = modalsContainer?.querySelector('.yt-history-dialog-scrim');
     if (existing) {
-      if (typeof existing._ytaisCleanup === 'function') existing._ytaisCleanup();
-      existing.remove();
+      if (typeof existing._ytaisClose === 'function') existing._ytaisClose({ skipRestoreFocus: true });
+      else {
+        if (typeof existing._ytaisCleanup === 'function') existing._ytaisCleanup();
+        existing.remove();
+      }
     }
 
     const vp = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
@@ -24603,20 +27317,25 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     );
 
     const scrim = h('div', {
-      className: 'yt-modal-scrim yt-floating-scrim yt-history-dialog-scrim',
-      style: `z-index: ${2147483000 + Math.min(60, ++topWindowZIndex)};`
+      className: 'yt-modal-scrim yt-floating-scrim yt-history-dialog-scrim'
     });
 
     let cleanupInteractions = null;
-    const closeHistory = () => {
+    let overlayReg = null;
+    let closed = false;
+    const closeHistory = (closeOpts = {}) => {
+      if (closed) return;
+      closed = true;
       closeActiveConfirmDialog(false);
       if (cleanupInteractions) cleanupInteractions();
+      if (overlayReg) overlayReg.unregister({ skipRestoreFocus: Boolean(closeOpts?.skipRestoreFocus) });
       scrim.remove();
     };
     scrim._ytaisClose = closeHistory;
 
     const box = h('div', {
       className: 'yt-window-box yt-floating-window yt-history-dialog-box',
+      tabindex: '-1',
       style: `left:${initBounds.left}px;top:${initBounds.top}px;width:${initBounds.width}px;height:${initBounds.height}px;`,
       onwheel: (e) => e.stopPropagation()
     });
@@ -24650,7 +27369,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         'aria-label': 'Open Settings',
         onclick: (e) => {
           e.stopPropagation();
-          openSettingsDialog(() => applyShadowAppTheme());
+          openSettingsDialog(() => applyShadowAppTheme(), { openerEl: settingsBtn });
         }
       },
       iconGear(18)
@@ -24662,7 +27381,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         className: 'yt-win-btn yt-win-close-btn',
         title: 'Close history',
         'aria-label': 'Close history',
-        onclick: closeHistory
+        onclick: () => closeHistory()
       },
       iconClose(20)
     );
@@ -24706,10 +27425,17 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             afterConfirmFocusEl: closeBtn
           });
           if (!confirmed) return;
-          clearAllCache();
+          const clearRes = clearAllCache();
           updateDockHistoryTab();
           renderList(searchInput.value || '');
-          showGlobalToast('Saved summary history cleared');
+          const preservedNotes = [];
+          if (clearRes.preservedOpenCount > 0) preservedNotes.push(`${clearRes.preservedOpenCount} open window(s)`);
+          if (clearRes.preservedProtectedPodCount > 0) preservedNotes.push(`${clearRes.preservedProtectedPodCount} Q&A podcast(s)`);
+          showGlobalToast(
+            preservedNotes.length > 0
+              ? `Saved summary history cleared (kept ${preservedNotes.join(' and ')}).`
+              : 'Saved summary history cleared'
+          );
         }
       },
       'Clear All History'
@@ -24729,7 +27455,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       h('option', { value: 'never' }, 'History tab: Never shown')
     );
     visSelect.value = getHistoryTabVisibility();
-    const doneBtn = h('button', { className: 'yt-primary-btn', onclick: closeHistory }, 'Close');
+    const doneBtn = h('button', { className: 'yt-primary-btn', onclick: () => closeHistory() }, 'Close');
     footer.appendChild(clearAllBtn);
     footer.appendChild(visSelect);
     footer.appendChild(h('div', { className: 'yt-spacer' }));
@@ -24769,7 +27495,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           {
             className: 'yt-history-thumb-wrap',
             onclick: () => {
-              closeHistory();
+              closeHistory({ skipRestoreFocus: true });
               openForVideo({ videoId: item.videoId, title: item.title });
             }
           },
@@ -24837,7 +27563,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             className: 'yt-primary-btn yt-history-reopen-btn',
             title: 'Re-open this summary in dock',
             onclick: () => {
-              closeHistory();
+              closeHistory({ skipRestoreFocus: true });
               openForVideo({ videoId: item.videoId, title: item.title });
             }
           },
@@ -24904,26 +27630,44 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       minHeight: 300,
       onSaveBounds: (b) => setLastHistoryBounds(b),
       onFocus: () => {
-        scrim.style.zIndex = String(2147483000 + Math.min(60, ++topWindowZIndex));
+        if (overlayReg) overlayReg.raise();
       }
     });
     scrim._ytaisCleanup = cleanupInteractions;
 
+    overlayReg = registerOverlayDialog({
+      id: 'history',
+      tier: 'history',
+      kind: 'history',
+      scrimEl: scrim,
+      boxEl: box,
+      closeFn: closeHistory,
+      openerEl,
+      trapFocus: false
+    });
+
     renderList();
     scrim.appendChild(box);
     modalsContainer.appendChild(scrim);
+    if (typeof searchInput.focus === 'function') {
+      try { searchInput.focus(); } catch (_) {}
+    }
   }
 
   // --- TOP-LEFT LAUNCHER & QUICK MENU WINDOW ---
-  function openQuickMenuWindow(anchorRect = null) {
+  function openQuickMenuWindow(anchorRect = null, options = {}) {
     ensureHostAndShadow();
     const existing = modalsContainer?.querySelector('.yt-quick-menu-scrim');
     if (existing) {
-      if (typeof existing._ytaisCleanup === 'function') existing._ytaisCleanup();
-      existing.remove();
+      if (typeof existing._ytaisClose === 'function') existing._ytaisClose();
+      else {
+        if (typeof existing._ytaisCleanup === 'function') existing._ytaisCleanup();
+        existing.remove();
+      }
       return;
     }
 
+    const openerEl = options?.openerEl !== undefined ? options.openerEl : getDeepActiveElement();
     const vp = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
     const saved = getLastQuickMenuBounds();
     const defaultLeft = anchorRect ? Math.max(12, Math.round(anchorRect.left)) : 16;
@@ -24936,19 +27680,24 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     );
 
     const scrim = h('div', {
-      className: 'yt-modal-scrim yt-floating-scrim yt-quick-menu-scrim',
-      style: `z-index: ${2147483000 + Math.min(65, ++topWindowZIndex)};`
+      className: 'yt-modal-scrim yt-floating-scrim yt-quick-menu-scrim'
     });
 
     let cleanupInteractions = null;
-    const closeMenu = () => {
+    let overlayReg = null;
+    let closed = false;
+    const closeMenu = (closeOpts = {}) => {
+      if (closed) return;
+      closed = true;
       if (cleanupInteractions) cleanupInteractions();
+      if (overlayReg) overlayReg.unregister({ skipRestoreFocus: Boolean(closeOpts?.skipRestoreFocus) });
       scrim.remove();
     };
     scrim._ytaisClose = closeMenu;
 
     const box = h('div', {
       className: 'yt-window-box yt-floating-window yt-quick-menu-box',
+      tabindex: '-1',
       style: `left:${initBounds.left}px;top:${initBounds.top}px;width:${initBounds.width}px;height:${initBounds.height}px;`,
       onwheel: (e) => e.stopPropagation()
     });
@@ -24977,7 +27726,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           className: 'yt-win-btn yt-win-close-btn yt-quick-menu-close-btn',
           title: 'Close menu',
           'aria-label': 'Close menu',
-          onclick: closeMenu
+          onclick: () => closeMenu()
         },
         iconClose(18)
       )
@@ -24991,8 +27740,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         type: 'button',
         className: 'yt-quick-menu-item yt-quick-open-history-btn',
         onclick: () => {
-          closeMenu();
-          openHistoryDialog();
+          closeMenu({ skipRestoreFocus: true });
+          openHistoryDialog({ openerEl });
         }
       },
       iconHistory(16),
@@ -25007,8 +27756,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         type: 'button',
         className: 'yt-quick-menu-item yt-quick-open-settings-btn',
         onclick: () => {
-          closeMenu();
-          openSettingsDialog();
+          closeMenu({ skipRestoreFocus: true });
+          openSettingsDialog(null, { openerEl });
         }
       },
       iconGear(16),
@@ -25030,13 +27779,27 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       minHeight: 210,
       onSaveBounds: (b) => setLastQuickMenuBounds(b),
       onFocus: () => {
-        scrim.style.zIndex = String(2147483000 + Math.min(65, ++topWindowZIndex));
+        if (overlayReg) overlayReg.raise();
       }
     });
     scrim._ytaisCleanup = cleanupInteractions;
 
+    overlayReg = registerOverlayDialog({
+      id: 'quick_menu',
+      tier: 'quick_menu',
+      kind: 'quick_menu',
+      scrimEl: scrim,
+      boxEl: box,
+      closeFn: closeMenu,
+      openerEl,
+      trapFocus: false
+    });
+
     scrim.appendChild(box);
     modalsContainer.appendChild(scrim);
+    if (typeof openHistBtn.focus === 'function') {
+      try { openHistBtn.focus(); } catch (_) {}
+    }
   }
 
   function closeImageLightbox() {
@@ -25099,26 +27862,21 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     closeImageLightbox();
 
-    const triggerEl = options?.triggerEl || null;
+    const triggerEl = options?.triggerEl || getDeepActiveElement();
     const modelLabel = options?.modelLabel ? String(options.modelLabel) : '';
     let closed = false;
+    let overlayReg = null;
 
     const scrim = h('div', {
       className: 'yt-modal-scrim yt-image-lightbox-scrim',
-      role: 'dialog',
-      'aria-modal': 'true',
       'aria-label': `Image preview: ${caption}`
     });
 
     const closeLightbox = () => {
       if (closed) return;
       closed = true;
+      if (overlayReg) overlayReg.unregister({ restoreFocusEl: triggerEl });
       scrim.remove();
-      if (triggerEl && typeof triggerEl.focus === 'function') {
-        try {
-          triggerEl.focus();
-        } catch (_) {}
-      }
     };
     scrim._ytaisClose = closeLightbox;
     scrim.onclick = (e) => {
@@ -25127,6 +27885,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     const box = h('div', {
       className: 'yt-image-lightbox-box',
+      tabindex: '-1',
       onclick: (e) => e.stopPropagation()
     });
 
@@ -25216,6 +27975,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     box.appendChild(stage);
     box.appendChild(footer);
     scrim.appendChild(box);
+    overlayReg = registerOverlayDialog({
+      id: 'lightbox',
+      tier: 'lightbox',
+      kind: 'lightbox',
+      scrimEl: scrim,
+      boxEl: box,
+      closeFn: closeLightbox,
+      openerEl: triggerEl,
+      trapFocus: true
+    });
     modalsContainer.appendChild(scrim);
     if (typeof closeBtn.focus === 'function') {
       try {
@@ -25256,7 +28025,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     const confirmLabel = String(options?.confirmLabel || 'Confirm');
     const cancelLabel = String(options?.cancelLabel || 'Cancel');
     const danger = options?.danger !== false;
-    const triggerEl = options?.triggerEl || shadowRoot?.activeElement || document.activeElement || null;
+    const triggerEl = options?.triggerEl || getDeepActiveElement() || null;
     const afterConfirmFocusEl = options?.afterConfirmFocusEl || triggerEl;
     const uid = Math.random().toString(36).slice(2, 8);
     const titleId = `yt-confirm-title-${uid}`;
@@ -25264,6 +28033,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     return new Promise((resolve) => {
       let settled = false;
+      let overlayReg = null;
 
       const cancelBtn = h(
         'button',
@@ -25284,12 +28054,21 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       const scrim = h('div', {
         className: 'yt-modal-scrim yt-confirm-dialog-scrim',
-        role: 'alertdialog',
-        'aria-modal': 'true',
         'aria-labelledby': titleId,
-        'aria-describedby': descId,
-        style: `z-index: ${2147483090 + Math.min(20, ++topWindowZIndex)};`
+        'aria-describedby': descId
       });
+
+      const box = h(
+        'div',
+        {
+          className: 'yt-confirm-dialog-box',
+          tabindex: '-1',
+          onclick: (e) => e.stopPropagation()
+        },
+        h('div', { id: titleId, className: 'yt-confirm-dialog-title' }, title),
+        h('div', { id: descId, className: 'yt-confirm-dialog-message' }, message),
+        h('div', { className: 'yt-confirm-dialog-actions' }, cancelBtn, confirmBtn)
+      );
 
       const settle = (confirmed) => {
         if (settled) return;
@@ -25299,13 +28078,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         if (activeConfirmDialogCloser === settle) {
           activeConfirmDialogCloser = null;
         }
-        scrim.remove();
         const targetFocus = confirmed ? afterConfirmFocusEl : triggerEl;
-        if (targetFocus && targetFocus.isConnected && typeof targetFocus.focus === 'function') {
-          try {
-            targetFocus.focus();
-          } catch (_) {}
-        }
+        if (overlayReg) overlayReg.unregister({ restoreFocusEl: targetFocus });
+        scrim.remove();
         resolve(Boolean(confirmed));
       };
 
@@ -25324,34 +28099,26 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         settle(true);
       });
 
-      const handleTabTrap = (e) => {
-        if (e.key === 'Tab') {
-          e.preventDefault();
-          e.stopPropagation();
-          const active = shadowRoot?.activeElement || document.activeElement;
-          if (active === cancelBtn) {
-            confirmBtn.focus?.();
-          } else {
-            cancelBtn.focus?.();
-          }
-        }
-      };
-      scrim.onkeydown = handleTabTrap;
-
-      const box = h(
-        'div',
-        {
-          className: 'yt-confirm-dialog-box',
-          tabindex: '-1',
-          onclick: (e) => e.stopPropagation(),
-          onkeydown: handleTabTrap
-        },
-        h('div', { id: titleId, className: 'yt-confirm-dialog-title' }, title),
-        h('div', { id: descId, className: 'yt-confirm-dialog-message' }, message),
-        h('div', { className: 'yt-confirm-dialog-actions' }, cancelBtn, confirmBtn)
-      );
-
       scrim.appendChild(box);
+      overlayReg = registerOverlayDialog({
+        id: 'confirm_dialog',
+        tier: 'confirm_dialog',
+        kind: 'confirm',
+        scrimEl: scrim,
+        boxEl: box,
+        closeFn: () => settle(false),
+        openerEl: triggerEl,
+        restoreFallbackEl: afterConfirmFocusEl,
+        trapFocus: true
+      });
+      box.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' || e.defaultPrevented || e._ytaisFocusTrapHandled) return;
+        e._ytaisFocusTrapHandled = true;
+        const active = getDeepActiveElement();
+        e.preventDefault();
+        e.stopPropagation();
+        (active === cancelBtn ? confirmBtn : cancelBtn).focus();
+      });
       modalsContainer.appendChild(scrim);
       if (typeof cancelBtn.focus === 'function') {
         try {
@@ -28789,7 +31556,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       position: fixed;
       top: 10px;
       left: 12px;
-      z-index: 2147482999;
+      z-index: 2147481999;
       margin-left: 0;
     }
 
@@ -29145,7 +31912,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     position: fixed;
     right: 24px;
     bottom: 0;
-    z-index: 2147483001;
+    z-index: 2147482000;
     display: flex;
     flex-direction: row;
     gap: 8px;
@@ -29271,7 +32038,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-modal-scrim {
     position: fixed;
     inset: 0;
-    z-index: 2147483050;
+    z-index: 2147482700;
     background: rgba(0,0,0,0.6);
     display: flex;
     align-items: center;
@@ -29282,7 +32049,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: transparent;
     pointer-events: none;
     display: block;
-    z-index: 2147483001;
+    z-index: 2147481000;
   }
   .yt-window-box {
     box-sizing: border-box;
@@ -29473,7 +32240,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   }
   .yt-win-overflow-menu {
     position: absolute;
-    z-index: 2147483020;
+    z-index: 60;
     width: 240px;
     background: #1f1f1f;
     border: 1px solid rgba(255, 255, 255, 0.16);
@@ -30567,7 +33334,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     pointer-events: none;
     opacity: 0;
     transition: opacity 0.16s ease, transform 0.16s ease;
-    z-index: 2147483010;
+    z-index: 2147482050;
     letter-spacing: 0.3px;
     backdrop-filter: blur(8px);
   }
@@ -31092,7 +33859,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     text-decoration: none;
   }
   .yt-image-lightbox-scrim {
-    z-index: 2147483080;
+    z-index: 2147482700;
     padding: 20px;
   }
   .yt-image-lightbox-box {
@@ -31153,7 +33920,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     gap: 8px;
   }
   .yt-confirm-dialog-scrim {
-    z-index: 2147483090;
+    z-index: 2147482900;
     padding: 20px;
   }
   .yt-confirm-dialog-box {
@@ -32758,7 +35525,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   /* Export Popover Dropdown */
   .yt-export-popover {
     position: absolute;
-    z-index: 2147483010;
+    z-index: 60;
     width: 290px;
     background: #1f1f1f;
     border: 1px solid rgba(255, 255, 255, 0.15);
@@ -33040,53 +35807,102 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         const host = document.getElementById('yt-ai-summary-host');
         const inHost = host && path.includes(host);
 
+        const openOverlays = getConnectedOverlayStackEntries();
         const confirmDialog = modalsContainer?.querySelector('.yt-confirm-dialog-scrim');
         const imageLightbox = modalsContainer?.querySelector('.yt-image-lightbox-scrim');
         const keyDialog = modalsContainer?.querySelector('.yt-key-dialog-scrim');
         const historyDialog = modalsContainer?.querySelector('.yt-history-dialog-scrim');
         const quickMenuDialog = modalsContainer?.querySelector('.yt-quick-menu-scrim');
-        const hasActiveModal = confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog || maximizedWindow;
+        const hasActiveModal = Boolean(
+          openOverlays.length > 0 || confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog || maximizedWindow
+        );
 
         if (inHost || hasActiveModal) {
-          if (inHost) {
+          if (inHost && e.key !== 'Escape') {
             e.stopImmediatePropagation();
           }
 
-          // Escape key handler: close top-most modal dialog first, else minimize window
+          // Escape key handler: canonical priority via resolveEscapeDismissTarget
           if (e.key === 'Escape') {
-            if (confirmDialog) {
+            const deepActive = getDeepActiveElement();
+            const openPopoverKind = maximizedWindow?.exportMenuEl
+              ? 'export'
+              : maximizedWindow?.winOverflowMenuEl
+              ? 'overflow'
+              : null;
+            const inInlineTurnEdit = Boolean(
+              maximizedWindow &&
+              maximizedWindow.editingTurnIdx >= 0 &&
+              (deepActive?.classList?.contains('yt-turn-edit-input') || Boolean(maximizedWindow.bodyEl?.querySelector('.yt-turn-edit-input')))
+            );
+            const inTranscriptSearch = Boolean(
+              maximizedWindow &&
+              deepActive?.classList?.contains('yt-transcript-search-input') &&
+              Boolean(maximizedWindow.transcriptSearchQuery)
+            );
+            const inRatingNote = Boolean(
+              maximizedWindow && deepActive?.classList?.contains('yt-rating-note-input')
+            );
+            const dismissCmd = resolveEscapeDismissTarget({
+              defaultPrevented: Boolean(e.defaultPrevented),
+              isComposing: Boolean(e.isComposing),
+              activeTagName: deepActive?.tagName || '',
+              openOverlays,
+              openPopoverKind,
+              inInlineTurnEdit,
+              inTranscriptSearch,
+              hasTranscriptSearchQuery: Boolean(maximizedWindow?.transcriptSearchQuery),
+              inRatingNote,
+              hasOpenRatingNote: false,
+              inReadabilityMode: Boolean(maximizedWindow?.readabilityMode),
+              hasActiveWindow: Boolean(maximizedWindow)
+            });
+
+            if (dismissCmd.action !== 'ignore') {
               e.preventDefault();
               e.stopImmediatePropagation();
-              closeActiveConfirmDialog(false);
+              if (dismissCmd.action === 'close_overlay') {
+                const targetEntry = activeOverlayStack.find((it) => it.id === dismissCmd.overlayId) || null;
+                if (dismissCmd.overlayId === 'confirm_dialog' || targetEntry?.tier === 'confirm_dialog') {
+                  closeActiveConfirmDialog(false);
+                } else if (dismissCmd.overlayId === 'lightbox' || targetEntry?.tier === 'lightbox') {
+                  closeImageLightbox();
+                } else if (targetEntry && typeof targetEntry.closeFn === 'function') {
+                  targetEntry.closeFn();
+                } else if (targetEntry?.scrimEl && typeof targetEntry.scrimEl._ytaisClose === 'function') {
+                  targetEntry.scrimEl._ytaisClose();
+                } else if (targetEntry?.scrimEl) {
+                  targetEntry.scrimEl.remove();
+                  pruneDisconnectedOverlays();
+                }
+              } else if (dismissCmd.action === 'close_popover' && maximizedWindow) {
+                maximizedWindow.closeWindowPopovers({ restoreFocus: true });
+              } else if (dismissCmd.action === 'cancel_turn_edit' && maximizedWindow) {
+                const prevIdx = maximizedWindow.editingTurnIdx;
+                maximizedWindow.editingTurnIdx = -1;
+                maximizedWindow.renderBody({ restoreTurnEditBtnIdx: prevIdx });
+              } else if (dismissCmd.action === 'clear_transcript_search' && maximizedWindow) {
+                maximizedWindow.transcriptSearchQuery = '';
+                const sIn = maximizedWindow.bodyEl?.querySelector('.yt-transcript-search-input');
+                if (sIn) sIn.value = '';
+                maximizedWindow.clearBtnVisible();
+                maximizedWindow.refreshTranscriptBody();
+                sIn?.focus?.();
+              } else if (dismissCmd.action === 'close_rating_note' && maximizedWindow) {
+                const bar = deepActive?.closest?.('.yt-rating-bar');
+                const noteWrap = bar?.querySelector('.yt-rating-note-wrap');
+                if (noteWrap) noteWrap.style.display = 'none';
+                const focusBack = bar?.querySelector('.yt-rating-down-btn, .yt-rating-up-btn');
+                focusBack?.focus?.();
+              } else if (dismissCmd.action === 'exit_readability' && maximizedWindow) {
+                maximizedWindow.toggleReadability();
+              } else if (dismissCmd.action === 'minimize_window' && maximizedWindow) {
+                maximizedWindow.minimize();
+              }
               return;
             }
-            if (imageLightbox) {
+            if (inHost) {
               e.stopImmediatePropagation();
-              closeImageLightbox();
-              return;
-            }
-            if (keyDialog) {
-              e.stopImmediatePropagation();
-              if (typeof keyDialog._ytaisClose === 'function') keyDialog._ytaisClose();
-              else keyDialog.remove();
-              return;
-            }
-            if (quickMenuDialog) {
-              e.stopImmediatePropagation();
-              if (typeof quickMenuDialog._ytaisClose === 'function') quickMenuDialog._ytaisClose();
-              else quickMenuDialog.remove();
-              return;
-            }
-            if (historyDialog) {
-              e.stopImmediatePropagation();
-              if (typeof historyDialog._ytaisClose === 'function') historyDialog._ytaisClose();
-              else historyDialog.remove();
-              return;
-            }
-            if (maximizedWindow) {
-              e.stopImmediatePropagation();
-              maximizedWindow.minimize();
-              return;
             }
           }
 
@@ -33123,7 +35939,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
               code: e.code,
               isEditable: Boolean(isEditable),
               isWindowHandleFocused,
-              hasOpenDialog: Boolean(confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog),
+              hasOpenDialog: Boolean(openOverlays.length > 0 || confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog),
               ctrlKey: Boolean(e.ctrlKey),
               metaKey: Boolean(e.metaKey),
               altKey: Boolean(e.altKey),
@@ -33216,6 +36032,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
     if (activeWindows.has(videoId)) {
       const win = activeWindows.get(videoId);
+      if (win.closed) return;
       win.status = meta.status;
       win.busy = meta.busy;
       win.owner = meta.owner;
@@ -33242,7 +36059,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
       win.renderAll();
     } else {
-      const win = new SummaryWindow(videoId, meta.title, meta);
+      const win = new SummaryWindow(videoId, meta.title, Object.assign({}, meta, { isOpen: false }));
       const cached = readCache(videoId, win.mode, win.source, true, win.getSummaryPersona());
       if (cached) win.loadFromCache(cached);
       win.renderDockTab();
@@ -33374,6 +36191,27 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       }
     });
 
+    GM_addValueChangeListener('cache_index', (_k, _oldV, _newV, remote) => {
+      if (!remote) return;
+      if (typeof updateDockHistoryTab === 'function') {
+        updateDockHistoryTab();
+      }
+    });
+
+    GM_addValueChangeListener('pod_index', (_k, _oldV, newV, remote) => {
+      if (!remote) return;
+      const nextIdx = normalizeIndexMap(newV);
+      for (const win of getOpenWindows()) {
+        if (!win.closed && win.podcastEpisode && !win.podcastGenerating && !win.podcastInteracting && !(win.videoId in nextIdx)) {
+          const reRead = readPodcastEpisode(win.videoId);
+          if (!reRead && win.podcastStatus === 'idle') {
+            win.podcastEpisode = null;
+            if (win.mode === 'podcast') win.renderBody();
+          }
+        }
+      }
+    });
+
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
         resyncAllWindows();
@@ -33450,9 +36288,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     });
 
     GM_registerMenuCommand('Clear cached summaries (keeps open windows)', () => {
-      clearAllCache();
-      showGlobalToast('Cached summaries cleared.');
-      announceLive('Cached summaries cleared.');
+      const clearRes = clearAllCache();
+      const preservedNotes = [];
+      if (clearRes.preservedOpenCount > 0) preservedNotes.push(`${clearRes.preservedOpenCount} open window(s)`);
+      if (clearRes.preservedProtectedPodCount > 0) preservedNotes.push(`${clearRes.preservedProtectedPodCount} Q&A podcast(s)`);
+      const msg = preservedNotes.length > 0
+        ? `Cached summaries cleared (kept ${preservedNotes.join(' and ')}).`
+        : 'Cached summaries cleared.';
+      showGlobalToast(msg);
+      announceLive(msg);
     });
 
     GM_registerMenuCommand('Close all summary windows', () => {
@@ -33500,6 +36344,165 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     );
   }
 
+  let lastMigrationResult = { status: 'not_run', currentVersion: 0, targetVersion: STORAGE_SCHEMA_VERSION };
+
+  function getStorageMigrationState() {
+    const raw = safeGmGet('ytais_storage_schema', null);
+    return {
+      schema: raw,
+      lastResult: Object.assign({}, lastMigrationResult)
+    };
+  }
+
+  function runStorageMigrationIfNeeded(options = {}) {
+    const rawSchema = safeGmGet('ytais_storage_schema', null);
+    const evalRes = evaluateStorageMigrationState(rawSchema, STORAGE_SCHEMA_VERSION);
+    if (evalRes.action === 'defer_future') {
+      lastMigrationResult = {
+        status: 'future_version_deferred',
+        currentVersion: evalRes.currentVersion,
+        targetVersion: evalRes.targetVersion,
+        skippedFutureVersion: true,
+        deferredAt: Date.now()
+      };
+      return Object.assign({}, lastMigrationResult);
+    }
+    if (evalRes.action === 'noop_current' && !options.force) {
+      lastMigrationResult = {
+        status: 'noop_current',
+        currentVersion: STORAGE_SCHEMA_VERSION,
+        targetVersion: STORAGE_SCHEMA_VERSION,
+        skippedFutureVersion: false
+      };
+      return Object.assign({}, lastMigrationResult);
+    }
+
+    const now = Date.now();
+    const startedAt = normalizeTimestampValue(rawSchema?.startedAt, now);
+    safeGmSet('ytais_storage_schema', {
+      version: evalRes.currentVersion,
+      status: 'in_progress',
+      stage: evalRes.action === 'recover_interrupted' ? 'recovering' : 'migrating',
+      startedAt,
+      targetVersion: STORAGE_SCHEMA_VERSION,
+      migratedNamespaces: [],
+      skippedFutureVersion: false,
+      lastError: ''
+    }, { retryWithEviction: false });
+
+    try {
+      const allKeys = Array.isArray(options.allStorageKeys) ? options.allStorageKeys : safeGmList();
+
+      // 1. Reconcile summary/transcript cache_index & cache_meta
+      const cacheRec = reconcileCacheIndex({ allStorageKeys: allKeys });
+
+      // 2. Reconcile podcast pod_index & pod_meta conservatively without rewriting user turns
+      const podRec = reconcilePodcastIndex({ allStorageKeys: allKeys });
+
+      // 3. Reconcile ai_made_index (bounded at MAX_AI_MADE_CACHE = 500)
+      const prevAiIdx = normalizeIndexMap(safeGmGet('ai_made_index', {}));
+      const nextAiIdx = {};
+      for (const [vid, ts] of Object.entries(prevAiIdx)) {
+        if (safeGmGet('ai_made:' + vid, null) === true) {
+          nextAiIdx[vid] = ts > 0 ? ts : now;
+        }
+      }
+      for (const k of allKeys) {
+        if (!k.startsWith('ai_made:')) continue;
+        const vid = k.slice(8);
+        if (vid && !(vid in nextAiIdx) && safeGmGet(k, null) === true) {
+          nextAiIdx[vid] = now;
+        }
+      }
+      const aiEv = planBoundedEviction({ index: nextAiIdx, maxEntries: MAX_AI_MADE_CACHE });
+      for (const oldId of aiEv.evicted) {
+        aiMadeMemoryCache.delete(oldId);
+        safeGmDelete('ai_made:' + oldId);
+      }
+      safeGmSet('ai_made_index', aiEv.kept, { retryWithEviction: false });
+
+      // 4. Prune models_cache
+      modelsCache = normalizeAndPruneModelsCache();
+
+      // 5. Reconcile chat_index cleanly without dropping Class A chat:* payloads
+      const prevChatIdx = getChatIndex();
+      const nextChatIdx = {};
+      for (const [vid, ts] of Object.entries(prevChatIdx)) {
+        const rawChat = safeGmGet('chat:' + vid, null);
+        if (Array.isArray(rawChat) && rawChat.length > 0) {
+          nextChatIdx[vid] = ts > 0 ? ts : now;
+        }
+      }
+      for (const k of allKeys) {
+        if (!k.startsWith('chat:')) continue;
+        const vid = k.slice(5);
+        if (vid && !(vid in nextChatIdx)) {
+          const rawChat = safeGmGet(k, null);
+          if (Array.isArray(rawChat) && rawChat.length > 0) {
+            nextChatIdx[vid] = now;
+          }
+        }
+      }
+      safeGmSet('chat_index', nextChatIdx, { retryWithEviction: false });
+
+      // 6. Clean stale orphaned non-busy win:<id> entries (> 7 days idle)
+      let staleWindowsCleaned = 0;
+      for (const k of allKeys) {
+        if (!k.startsWith('win:')) continue;
+        const vid = k.slice(4);
+        if (!vid || activeWindows.has(vid)) continue;
+        const meta = safeGmGet(k, null);
+        if (!isActiveWindowRecordForProtection(meta, now, STALE_WINDOW_TTL_MS)) {
+          safeGmDelete(k);
+          staleWindowsCleaned++;
+        }
+      }
+
+      const migratedNamespaces = ['cache_index', 'cache_meta', 'pod_index', 'pod_meta', 'ai_made_index', 'models_cache', 'chat_index'];
+      const repairedCount =
+        (cacheRec.adopted?.length || 0) +
+        (cacheRec.pruned?.length || 0) +
+        (cacheRec.evicted?.length || 0) +
+        (podRec.evicted?.length || 0) +
+        (aiEv.evicted?.length || 0) +
+        staleWindowsCleaned;
+
+      const finalSchema = {
+        version: STORAGE_SCHEMA_VERSION,
+        status: 'complete',
+        startedAt,
+        completedAt: Date.now(),
+        migratedNamespaces,
+        repairedCount,
+        staleWindowsCleaned,
+        recoveredFromInterruption: evalRes.action === 'recover_interrupted',
+        skippedFutureVersion: false,
+        lastError: ''
+      };
+      safeGmSet('ytais_storage_schema', finalSchema, { retryWithEviction: false });
+      lastMigrationResult = Object.assign({}, finalSchema);
+      return Object.assign({}, lastMigrationResult);
+    } catch (err) {
+      const safeErr = redactSensitiveLogText(err?.message || err || 'Migration failed');
+      safeGmSet('ytais_storage_schema', {
+        version: evalRes.currentVersion,
+        status: 'in_progress',
+        startedAt,
+        migratedNamespaces: [],
+        skippedFutureVersion: false,
+        lastError: safeErr
+      }, { retryWithEviction: false });
+      debugWarn('[YTAIS] Storage migration failed safely:', safeErr);
+      lastMigrationResult = {
+        status: 'failed',
+        currentVersion: evalRes.currentVersion,
+        targetVersion: STORAGE_SCHEMA_VERSION,
+        lastError: safeErr
+      };
+      return Object.assign({}, lastMigrationResult);
+    }
+  }
+
   // --- INITIALIZATION ---
   setupKeyboardListeners();
   setupCrossTabSync();
@@ -33513,20 +36516,25 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     initMenuIntegration();
     observeFeedCards();
 
-    // Restore existing windows from storage (skip cache_index touch writes during page load)
-    const all = GM_listValues();
-    const winKeys = all.filter((k) => k.startsWith('win:'));
+    const initialKeys = safeGmList();
+    runStorageMigrationIfNeeded({ allStorageKeys: initialKeys });
+
+    // Restore existing active windows from storage (skip cache_index touch writes during page load)
+    const nowInit = Date.now();
+    const winKeys = initialKeys.filter((k) => k.startsWith('win:'));
     if (winKeys.length > 0) {
       const metas = [];
       for (const k of winKeys) {
-        const meta = GM_getValue(k, null);
-        if (meta) metas.push(meta);
+        const meta = safeGmGet(k, null);
+        if (meta && isActiveWindowRecordForProtection(meta, nowInit, STALE_WINDOW_TTL_MS)) {
+          metas.push(meta);
+        }
       }
       metas.sort((a, b) => (a.created || 0) - (b.created || 0));
 
       for (const meta of metas) {
-        if (!activeWindows.has(meta.videoId)) {
-          const win = new SummaryWindow(meta.videoId, meta.title, meta);
+        if (meta.videoId && !activeWindows.has(meta.videoId)) {
+          const win = new SummaryWindow(meta.videoId, meta.title, Object.assign({}, meta, { isOpen: false }));
           const cached = readCache(meta.videoId, win.mode, win.source, true, win.getSummaryPersona());
           if (cached) win.loadFromCache(cached);
           win.renderDockTab();
@@ -33998,8 +37006,70 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       redactSensitiveLogText,
       sanitizeLogArg,
       buildSafeAskSendTimeoutDiagnostic,
+      createPodcastEpisodeId,
+      isAsyncContextMatch,
+      shouldSuppressAsyncWorkflowError,
+      canPodcastInteractionPlayOnCompletion,
+      DIALOG_Z_INDEX_TIERS,
+      computeTieredOverlayZIndex,
+      getOverlayTierPriority,
+      resolveOverlayAriaAttrs,
+      sortOverlayStackByPriority,
+      getTopmostConnectedOverlay,
+      resolveEscapeDismissTarget,
+      resolveFocusTrapStep,
+      resolveRenderAllAction,
+      resolvePreserveBodyScrollTop,
+      getConnectedOverlayStackEntries,
       isDebugLoggingEnabled,
       debugWarn,
+      STORAGE_SCHEMA_VERSION,
+      CACHE_MAX_BYTES,
+      MAX_CACHE_ENTRY_BYTES,
+      MAX_PODCAST_CACHE,
+      PODCAST_MAX_BYTES,
+      MAX_PODCAST_ENTRY_BYTES,
+      MAX_AI_MADE_CACHE,
+      MAX_MODELS_CACHE_KEYS,
+      STALE_WINDOW_TTL_MS,
+      MODELS_CACHE_PRUNE_TTL_MS,
+      MANAGED_SUMMARY_CACHE_PREFIXES,
+      classifyStorageNamespace,
+      estimateSerializedBytes,
+      normalizeTimestampValue,
+      normalizeIndexMap,
+      hasPodcastUserInteractions,
+      classifyPodcastRetention,
+      normalizeLegacyPodcastEpisode,
+      isActiveWindowRecordForProtection,
+      compactOversizedCacheEntry,
+      planBoundedEviction,
+      extractVideoIdFromManagedCacheKey,
+      isValidManagedCachePayload,
+      reconcileCacheIndexSnapshot,
+      planCacheClear,
+      pruneModelsCacheMap,
+      evaluateStorageMigrationState,
+      clearAllCache,
+      reconcileCacheIndex,
+      reconcilePodcastIndex,
+      getCacheIndex,
+      getCacheMeta,
+      getCacheInvalidationEpoch,
+      getVideoInvalidatedEpoch,
+      captureCacheAsyncToken,
+      isCacheWriteSuppressed,
+      getPodcastIndex,
+      getPodMeta,
+      getAiMadeIndex,
+      getChatIndex,
+      getCachedSummariesCount,
+      runStorageMigrationIfNeeded,
+      getStorageMigrationState,
+      isStorageQuotaError,
+      safeGmGet,
+      safeGmSet,
+      safeGmDelete,
       hasGenuineHarnessBinding: () => hasGenuineHarnessBinding,
       appliedTestConfig: Object.freeze({
         appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),
