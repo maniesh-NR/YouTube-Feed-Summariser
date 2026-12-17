@@ -1058,6 +1058,305 @@
         "M-04"
       ],
       "harnessGate": "passed"
+    },
+    "execution-4d-1-release-engineering-and-governance": {
+      "executionId": "execution-4d-1-release-engineering-and-governance",
+      "targetMode": "execution",
+      "evaluatedAt": "2026-12-15T16:47:00.476Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
+      "consensusReached": true,
+      "releaseApprovalStatus": "blocked-pending-release-requirements",
+      "candidateIdentity": {
+        "schemaVersion": "1.0.0",
+        "sourceManifestDigest": "141fbacd29861062d0311c090dbe7c4cdf127c84c2062921f3fc0dcf49b798cb",
+        "sourceFileCount": 140,
+        "excludedPatterns": [
+          "node_modules/**",
+          "dist/**",
+          "coverage/**",
+          ".git/**",
+          ".playwright-cli/**",
+          ".tempmediaStorage/**",
+          ".aistudio/**",
+          "sandbox-storage/backups/**",
+          "sandbox-storage/memory/state.json",
+          "sandbox-storage/memory/episodes.jsonl",
+          "sandbox-storage/reviews/consensus-ledger.json",
+          "sandbox-storage/reviews/**/PUBLICATION_MANIFEST.json",
+          "sandbox-storage/reviews/**/RECOVERY_METADATA.md"
+        ],
+        "lockfilePath": "bun.lock",
+        "lockfileSha256": "281400e90649b6f7d2f8b192b048f8e6bd621005d5f03d95d0b3e98f6ec7e660",
+        "packageVersion": "2.12.0",
+        "gitRepositoryPresent": false,
+        "gitCommitSha": null,
+        "gitDirty": null,
+        "localCheckpointId": "snap-20261215-162632-pre-4d-1",
+        "localArchiveSha256": "4dfd2989f8105e7b1a070b9715341882c8bb28d6c9fc72381233f36d496fe7d1",
+        "localWorkspaceDigest": "056b14fca8367a48ac6928b56d833d22fbe9b33d5e51beb72d43f116b3acb27b",
+        "baselineReference": {
+          "raw": "snap-20261214-201004-prompt-end-4c-3",
+          "kind": "local-snapshot",
+          "gitCommitSha": null,
+          "localSnapshotId": "snap-20261214-201004-prompt-end-4c-3"
+        },
+        "verificationTargetIdentity": "execution-4d-1-release-engineering-and-governance",
+        "evaluatedAt": "2026-12-15T16:47:00.476Z",
+        "publicationStatus": "publication-pending",
+        "remoteCiStatus": "historical-3e-only",
+        "releaseApprovalStatus": "blocked-pending-release-requirements"
+      },
+      "acceptanceCriteria": {
+        "path": "sandbox-storage/reviews/execution-4d-1/EXECUTION_4D_1_ACCEPTANCE_CRITERIA.json",
+        "criteriaCount": 17,
+        "nonPassingCriteria": [],
+        "ok": true
+      },
+      "missingRoles": [],
+      "nonApproved": [],
+      "openCriticalFindings": [],
+      "rolesEvaluated": [],
+      "requiredChecks": {
+        "declared": [
+          "integrity:version-and-ci",
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "integrity:version-and-ci",
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": [],
+        "notExecuted": []
+      },
+      "automatedChecks": {
+        "integrity": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 0,
+          "details": {
+            "expectedVersion": "2.12.0",
+            "workflowOk": true,
+            "backupArchivesChecked": 1,
+            "requiredArtifactsChecked": 11
+          }
+        },
+        "syntax": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 192
+        },
+        "unit": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 10184,
+          "summary": "passed (167/167)"
+        },
+        "lint": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 3044
+        },
+        "build": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 1847
+        },
+        "e2e": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 212717,
+          "summary": "passed (1246/1246 across 5/5 suites)"
+        }
+      },
+      "baselineCommit": "snap-20261214-201004-prompt-end-4c-3",
+      "baselineReference": {
+        "raw": "snap-20261214-201004-prompt-end-4c-3",
+        "kind": "local-snapshot",
+        "gitCommitSha": null,
+        "localSnapshotId": "snap-20261214-201004-prompt-end-4c-3"
+      },
+      "scope": [
+        "M-05",
+        "GOV-OBS-01",
+        "L-01",
+        "L-02",
+        "I-01",
+        "I-02-PREP"
+      ],
+      "deferredFindings": [
+        "I-02-LIVE",
+        "DEP-OBS-01",
+        "ARCH-OBS-01"
+      ],
+      "harnessGate": "passed"
+    },
+    "execution-4d-2-compatibility-and-publication-hygiene": {
+      "executionId": "execution-4d-2-compatibility-and-publication-hygiene",
+      "targetMode": "execution",
+      "evaluatedAt": "2026-12-16T13:46:27.769Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
+      "consensusReached": true,
+      "releaseApprovalStatus": "blocked-pending-release-requirements",
+      "candidateIdentity": {
+        "schemaVersion": "1.0.0",
+        "sourceManifestDigest": "981fc44298e23b123f27b73a24f86f4d73431195b5b434a27e3c9bf9d8523f85",
+        "sourceFileCount": 162,
+        "excludedPatterns": [
+          "node_modules/**",
+          "dist/**",
+          "coverage/**",
+          ".git/**",
+          ".playwright-cli/**",
+          ".tempmediaStorage/**",
+          ".aistudio/**",
+          "sandbox-storage/backups/**",
+          "sandbox-storage/quarantine/**",
+          "public/assets/aistudio/**",
+          "sandbox-storage/memory/state.json",
+          "sandbox-storage/memory/episodes.jsonl",
+          "sandbox-storage/reviews/consensus-ledger.json",
+          "sandbox-storage/reviews/**/PUBLICATION_MANIFEST.json",
+          "sandbox-storage/reviews/**/RECOVERY_METADATA.md"
+        ],
+        "lockfilePath": "bun.lock",
+        "lockfileSha256": "6757d8c30bded2aa714d1de35e813c004ee17f5589d8261da6eda11bee6fae7f",
+        "packageVersion": "2.12.0",
+        "gitRepositoryPresent": false,
+        "gitCommitSha": null,
+        "gitDirty": null,
+        "localCheckpointId": "snap-20261216-133413-prompt-end",
+        "localArchiveSha256": "f16285594c3e2f03343a0b4d8e1f76de5fbd19ae107999fdd79496979fd95625",
+        "localWorkspaceDigest": "5204be339d9e8afdb435fed251e995ad4dd47ecfe53d22c30d4e3d88596c4048",
+        "baselineReference": {
+          "raw": "snap-20261215-165503-prompt-end-4d-1",
+          "kind": "local-snapshot",
+          "gitCommitSha": null,
+          "localSnapshotId": "snap-20261215-165503-prompt-end-4d-1"
+        },
+        "verificationTargetIdentity": "execution-4d-2-compatibility-and-publication-hygiene",
+        "evaluatedAt": "2026-12-16T13:46:27.769Z",
+        "publicationStatus": "publication-pending",
+        "remoteCiStatus": "historical-3e-only",
+        "releaseApprovalStatus": "blocked-pending-release-requirements"
+      },
+      "acceptanceCriteria": {
+        "path": "sandbox-storage/reviews/execution-4d-2/EXECUTION_4D_2_ACCEPTANCE_CRITERIA.json",
+        "criteriaCount": 15,
+        "nonPassingCriteria": [],
+        "ok": true
+      },
+      "missingRoles": [],
+      "nonApproved": [],
+      "openCriticalFindings": [],
+      "rolesEvaluated": [],
+      "requiredChecks": {
+        "declared": [
+          "integrity:version-and-ci",
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "integrity:version-and-ci",
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": [],
+        "notExecuted": []
+      },
+      "automatedChecks": {
+        "integrity": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 0,
+          "details": {
+            "expectedVersion": "2.12.0",
+            "workflowOk": true,
+            "backupArchivesChecked": 1,
+            "requiredArtifactsChecked": 23
+          }
+        },
+        "syntax": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 217
+        },
+        "unit": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 11380,
+          "summary": "passed (171/171)"
+        },
+        "lint": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 4370
+        },
+        "build": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 2379
+        },
+        "e2e": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 229422,
+          "summary": "passed (1246/1246 across 5/5 suites)"
+        }
+      },
+      "baselineCommit": "snap-20261215-165503-prompt-end-4d-1",
+      "baselineReference": {
+        "raw": "snap-20261215-165503-prompt-end-4d-1",
+        "kind": "local-snapshot",
+        "gitCommitSha": null,
+        "localSnapshotId": "snap-20261215-165503-prompt-end-4d-1"
+      },
+      "scope": [
+        "I-02",
+        "DEP-OBS-01",
+        "PRIVACY-CLEANUP",
+        "CI-SHA-PINNING",
+        "STORE-OBS-02"
+      ],
+      "deferredFindings": [
+        "I-02-LIVE-HOST",
+        "I-01",
+        "REV-OBS-01",
+        "STORE-OBS-03",
+        "ARCH-OBS-01"
+      ],
+      "harnessGate": "passed"
     }
   }
 }

@@ -1,0 +1,919 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4d-2-compatibility-and-publication-hygiene",
+  "generatedAt": "2026-12-16T13:51:09.971Z",
+  "repository": "maniesh-NR/YouTube-Feed-Summariser",
+  "targetBranch": "main",
+  "version": "2.12.0",
+  "suggestedCommitMessage": "security: sanitize publication artifacts, remediate dependencies and verify browser compatibility",
+  "publicationStatus": "publication-pending",
+  "remoteCiStatus": "historical-3e-only",
+  "compatibility4d2Status": "sandbox-verified-host-compat-pending",
+  "releaseApproved": false,
+  "candidateIdentity": {
+    "schemaVersion": "1.0.0",
+    "sourceManifestDigest": "981fc44298e23b123f27b73a24f86f4d73431195b5b434a27e3c9bf9d8523f85",
+    "sourceFileCount": 162,
+    "excludedPatterns": [
+      "node_modules/**",
+      "dist/**",
+      "coverage/**",
+      ".git/**",
+      ".playwright-cli/**",
+      ".tempmediaStorage/**",
+      ".aistudio/**",
+      "sandbox-storage/backups/**",
+      "sandbox-storage/quarantine/**",
+      "public/assets/aistudio/**",
+      "sandbox-storage/memory/state.json",
+      "sandbox-storage/memory/episodes.jsonl",
+      "sandbox-storage/reviews/consensus-ledger.json",
+      "sandbox-storage/reviews/**/PUBLICATION_MANIFEST.json",
+      "sandbox-storage/reviews/**/RECOVERY_METADATA.md"
+    ],
+    "lockfilePath": "bun.lock",
+    "lockfileSha256": "6757d8c30bded2aa714d1de35e813c004ee17f5589d8261da6eda11bee6fae7f",
+    "packageVersion": "2.12.0",
+    "gitRepositoryPresent": false,
+    "gitCommitSha": null,
+    "gitDirty": null,
+    "localCheckpointId": "snap-20261216-135044-prompt-end-4d-2",
+    "localArchiveSha256": "69f10c4dd2a37c46d1be61824ea867ca4360e8e16271954b046d235c24dfc360",
+    "localWorkspaceDigest": "f852287d51f87785f0e4c21788da19c5600e60cd9db199d58781c592bb9b7c71",
+    "baselineReference": {
+      "raw": null,
+      "kind": "unspecified",
+      "gitCommitSha": null,
+      "localSnapshotId": null
+    },
+    "verificationTargetIdentity": "execution-4d-2-compatibility-and-publication-hygiene",
+    "evaluatedAt": "2026-12-16T13:51:09.970Z",
+    "publicationStatus": "publication-pending",
+    "remoteCiStatus": "historical-3e-only",
+    "releaseApprovalStatus": "blocked-pending-release-requirements"
+  },
+  "expectedRemoteCiWorkflow": {
+    "path": ".github/workflows/ci.yml",
+    "jobName": "Integrity, Lint, Build, Unit & Playwright E2E",
+    "shaPinnedActions": 4,
+    "gateCommand": "npm run harness:gate:release -- --no-write --report-out=coverage/ci-gate-report.json"
+  },
+  "requiredAcceptanceRecords": [
+    "sandbox-storage/memory/execution-manifest.json",
+    "sandbox-storage/memory/workflow-policy.json",
+    "sandbox-storage/reviews/execution-4d-1/EXECUTION_4D_1_ACCEPTANCE_CRITERIA.json",
+    "sandbox-storage/reviews/execution-4d-2/EXECUTION_4D_2_ACCEPTANCE_CRITERIA.json",
+    "sandbox-storage/reviews/execution-4d-2/PUBLICATION_PRIVACY_REPORT.md",
+    "sandbox-storage/reviews/execution-4d-2/COMPATIBILITY_MATRIX_RESULTS.md",
+    "sandbox-storage/reviews/execution-4d-2/HOST_ASSISTED_COMPATIBILITY_HANDOFF.md"
+  ],
+  "sanitizedReplacementFixtures": [
+    "src/utils/harness-verification.test.ts (synthesized fallback ledger/state when excluded in sterile checkout)",
+    "src/utils/userscript-helpers.test.ts (Test 38 temp backup fixture fallback; synthetic WATCH URL/API fixtures)",
+    "LIVE_SERVICE_RESULTS.md & test_ask_and_images.js (Big Buck Bunny public video + public Wikimedia search)"
+  ],
+  "privateQuarantineSummary": {
+    "quarantineDirectory": "sandbox-storage/quarantine/aistudio-attachments/",
+    "quarantinedFilesCount": 12,
+    "totalBytes": 8210130,
+    "manifestFile": "sandbox-storage/reviews/execution-4d-2/PRIVATE_QUARANTINE_MANIFEST.json",
+    "remoteHistoryDisclosure": "9 historical Oct/Nov attachments remain in Git commit 96d7d9d656e093f5e921202d89164b4861def19a on GitHub until owner rewrites history or pushes forward cleanup."
+  },
+  "privateBackupSummary": {
+    "backupDirectory": "sandbox-storage/backups/",
+    "latestSnapshotId": "snap-20261216-135044-prompt-end-4d-2",
+    "latestArchiveSha256": "69f10c4dd2a37c46d1be61824ea867ca4360e8e16271954b046d235c24dfc360",
+    "latestArchiveBytes": 1119675,
+    "excludedFromPublicManifest": true
+  },
+  "excludedPatterns": [
+    "node_modules/**",
+    "dist/**",
+    "coverage/**",
+    ".git/**",
+    ".playwright-cli/**",
+    ".tempmediaStorage/**",
+    ".aistudio/**",
+    "sandbox-storage/backups/**",
+    "sandbox-storage/quarantine/**",
+    "public/assets/aistudio/**",
+    "sandbox-storage/memory/state.json",
+    "sandbox-storage/memory/episodes.jsonl",
+    "sandbox-storage/reviews/consensus-ledger.json",
+    "sandbox-storage/reviews/**/PUBLICATION_MANIFEST.json",
+    "sandbox-storage/reviews/**/RECOVERY_METADATA.md"
+  ],
+  "publishableFilesCount": 162,
+  "publishableFiles": [
+    {
+      "path": ".env.example",
+      "bytes": 445,
+      "sha256": "b6d12c728de0aac8b0bc6239e53aa8088c1431bcb4f9a3d61e5e8a2df1c7c400"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "bytes": 1830,
+      "sha256": "70b7f838198c4806f776efa9d10ce55f516eadc23c6a8abc04c7cd0b264e8c35"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 205,
+      "sha256": "ffda63a3e50fa61612d8c8e6c50be76329b007821cc906f174311901e52f202f"
+    },
+    {
+      "path": "bun.lock",
+      "bytes": 65747,
+      "sha256": "6757d8c30bded2aa714d1de35e813c004ee17f5589d8261da6eda11bee6fae7f"
+    },
+    {
+      "path": "harness.js",
+      "bytes": 18071,
+      "sha256": "17b2626c5e257b6892fdecbc3da33bca958c1157baf5435aa9a6ae647ddfb43a"
+    },
+    {
+      "path": "index.html",
+      "bytes": 2289,
+      "sha256": "e76169b34493b7deb568c767d6350b4c0ee1f30dda729327492dbb7ca3e9d291"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1036,
+      "sha256": "a7b721d0231c9a1ec6aef82fd2db1b38f273ddcdf5a9d549f6af2e2c1df9324d"
+    },
+    {
+      "path": "metadata.json",
+      "bytes": 435,
+      "sha256": "a52ae913fca46701ef8ee24fc9c931a6cd8dedec0f34e5b71682555f2626db80"
+    },
+    {
+      "path": "package.json",
+      "bytes": 1656,
+      "sha256": "0a81ad783da61d342455ccf5f23c658878aefba5b1538fab8a8124ca4ff3466c"
+    },
+    {
+      "path": "PROJECT_MEMORY.md",
+      "bytes": 38494,
+      "sha256": "9f85c5737f03ed64a71e982bcbb9b6464da4ea33d18a66adb9fd47d2189de584"
+    },
+    {
+      "path": "README.md",
+      "bytes": 19065,
+      "sha256": "487cd7cea5648a5ee0df7c6d6f444f0ec5374c57d0fba3dfa955841308b2a6be"
+    },
+    {
+      "path": "run_all_tests.js",
+      "bytes": 2568,
+      "sha256": "5b53dc6ca0f5fc75629cb62915753886fe820cd6cc6260b28986a71711d7a7e1"
+    },
+    {
+      "path": "sandbox-storage/memory/decisions.json",
+      "bytes": 3929,
+      "sha256": "da79064ed6332a4d65e2d42b2cf6f6cb69cfeaa13597c9d558300652de752eed"
+    },
+    {
+      "path": "sandbox-storage/memory/execution-manifest.json",
+      "bytes": 7978,
+      "sha256": "7ba07ea441df3cd543c667e00288111966d31284f14f9f0b570159b3bbd1e6aa"
+    },
+    {
+      "path": "sandbox-storage/memory/roadmap.json",
+      "bytes": 9861,
+      "sha256": "47ac13946fc8afd9d37d138f24bfc05a76a45696ab480a25c9f83b23fe67b88c"
+    },
+    {
+      "path": "sandbox-storage/memory/workflow-policy.json",
+      "bytes": 2002,
+      "sha256": "c89ba2e5587a7cd651d566ebc3a4d9c913cd44fd428d4249f373a8a9e35c90a2"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/AUDIT_REPORT.md",
+      "bytes": 18806,
+      "sha256": "3485176fa5c41052c778b3d8075f261ccb4c0f86615e39f7b260c1a219af6ae8"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/EVIDENCE_REGISTER.md",
+      "bytes": 8604,
+      "sha256": "43eb047f11a3a0cbc96f418afa277baf73303f506b9abd401c934a796eab880e"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/EXECUTION_4A_R2_CLOSEOUT.md",
+      "bytes": 5863,
+      "sha256": "ae9a21d59262576b15628fba29fb584aa1b6e5dc4c8d45c417495df86066b9f7"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/FINDINGS_REGISTER.json",
+      "bytes": 16563,
+      "sha256": "4ac4727b64acc0533ed3d9e639f2c36c6f83cf13a8dec5d148ffad9f8196cb0f"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/LIMITATIONS.md",
+      "bytes": 3767,
+      "sha256": "4b8854dabbd5514cc7acc33c70a419b81cc504029afe5d1f51e82710a71d0bcb"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/RECOVERY_AND_PROVENANCE.md",
+      "bytes": 6040,
+      "sha256": "12e3285453f4be467ab8e2b296f587700a43c0abfe4b94ad2222e06c4a1b1105"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/REMEDIATION_ROADMAP.md",
+      "bytes": 7230,
+      "sha256": "fb4e108c61c54f8694171db83b0478933cf76cd8a014810fe877c8ab3506a16f"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/VERIFICATION_RESULTS.md",
+      "bytes": 5152,
+      "sha256": "29463f3a577a93680508f28610ae576c9037e6a4d0896afa70ff433b1f7a4623"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/EXECUTION_4B_ACCEPTANCE_CRITERIA.json",
+      "bytes": 2937,
+      "sha256": "3ac2d6a348e9fbfb08cdaba3d991b2c001afaf3ff8c146d558962c642200f572"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/EXECUTION_4B_JOURNAL.md",
+      "bytes": 7394,
+      "sha256": "e1f1b6e44651b55600ec3a96c79b3585ca8fd040beff07c3c7e295738963924f"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/EXECUTION_4B_PREFLIGHT_AND_BLOCKER.md",
+      "bytes": 4083,
+      "sha256": "b06bf5ff49897968e1cc7b372c7afc4fd10e1b7ec4571e1400d88d2800a84597"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/EXECUTION_4B_R2_FINAL_REPORT.md",
+      "bytes": 3750,
+      "sha256": "c9ffc63e5642cd4346157ee0340e84fdf8445a22b26cca76bb98126ae1c90290"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/H01_URL_SOURCE_TO_SINK_INVENTORY.md",
+      "bytes": 7499,
+      "sha256": "15dc0193b7a95fa760d4190ea97f3ed013c8d25d933ea1b52f7a47c838e630b0"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/H02_DEBUG_LOGGING_AND_TEST_SURFACE_AUDIT.md",
+      "bytes": 5376,
+      "sha256": "b675a4620b53e79ac1be7ff658b293cce1b9bdae1bc939f65be06a8a06ef4f24"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/M01_CONFIRMATION_DIALOG_DESIGN.md",
+      "bytes": 3428,
+      "sha256": "559950bf70df2126a8989b88774dc56edd95c96da21a7bf951041569c0b1aef8"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/RECOVERY_AND_PUBLICATION.md",
+      "bytes": 1564,
+      "sha256": "c73dd47ebc955d955def8aad5760e36d14c442a0e928fa0183b9900eef84ec1e"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4b/TEST_PLAN_AND_WC_OBS_01.md",
+      "bytes": 5667,
+      "sha256": "7c87b47325719a13728d0b01f944306cd97a6a52a9951d6ae5e65f3a9358d9c8"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-1/ADVERSARIAL_REVIEW.md",
+      "bytes": 5058,
+      "sha256": "16ef11e60222ff3c52d7f15dfabfe0bedd8d99d6759a9486a87c213bc5190a2e"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-1/ASYNC_WORKFLOW_INVENTORY.md",
+      "bytes": 10663,
+      "sha256": "ab48ddfebc24c0348019571a6bc96549e04a20e4a63580b44cfe22385c95f91f"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-1/EXECUTION_4C_1_ACCEPTANCE_CRITERIA.json",
+      "bytes": 6179,
+      "sha256": "6e18c7d09e025abe36f47f67b47fd4de9383ecb02861e046841ffaae7ed60438"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-1/EXECUTION_4C_1_FINAL_REPORT.md",
+      "bytes": 11058,
+      "sha256": "50a6b1d6ab2ae3147f9d8a79227b40a515d91812f5f8a8619c741f56686b273b"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-1/LIFECYCLE_OWNERSHIP_MATRIX.md",
+      "bytes": 8005,
+      "sha256": "fd5c44dfc6c6dc4c0bd36e21b6a6ecbe7a76d04a06dae6c3bd97093a9d893dc0"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-1/TEST_PLAN_AND_RESULTS.md",
+      "bytes": 3207,
+      "sha256": "69dfc6726849dbdad1c676288371694b5fdf0b33e55fef414b517c31c049e202"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/ADVERSARIAL_REVIEW.md",
+      "bytes": 5892,
+      "sha256": "9e50c5ad66f0aaa18e29b92a69662729fc33d6bb16e057d24f177e261e0890d5"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/BASELINE_AND_PREFLIGHT.md",
+      "bytes": 4406,
+      "sha256": "71594928d52f2b0956905930e74f06dba53b931d3238092250aa2c9a429d8b85"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/CARRIED_FORWARD_OBSERVATIONS_ASSESSMENT.md",
+      "bytes": 6695,
+      "sha256": "14828e7a09e1b936d99d2b9f3c34ff5338b19e5be2b5ff9e90bc8401e9b1e0dd"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/DIALOG_AND_OVERLAY_INVENTORY.md",
+      "bytes": 6038,
+      "sha256": "4912a20ff807a2274f1598ab729f8a5afec56713a0d92b10b80587c1277f4818"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/EXECUTION_4C_2_ACCEPTANCE_CRITERIA.json",
+      "bytes": 5379,
+      "sha256": "e45ee9588e99c16b68227ec56e428978101b3758aca2b82294a31b665684e312"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/EXECUTION_4C_2_FINAL_REPORT.md",
+      "bytes": 7711,
+      "sha256": "a80f292bf50781aca2b22a34ac30382e75c3496bb02e81e19b132c9ae0854233"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/M02_LIFECYCLE_AND_KEYBOARD_DESIGN.md",
+      "bytes": 6220,
+      "sha256": "fdcb01035ba9c80b44090efa9c185c63f3f6142756a4637fef7bc4b273351f6e"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/RENDER_TRIGGER_INVENTORY.md",
+      "bytes": 7130,
+      "sha256": "8f08c494e11fb535cd610df103415c677d785dc4c7a0a21f829272b82c632ed5"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-2/TEST_PLAN_AND_RESULTS.md",
+      "bytes": 4728,
+      "sha256": "21a9abb7406647dfb9be253d12a2c9df22719c517623bce0ddcb1a52c27da75b"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/ADVERSARIAL_REVIEW.md",
+      "bytes": 4193,
+      "sha256": "4f7d7403ee1b1d5c84bf802771d277b02c43b60dfdf6a97ff4d283f370836b88"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/BASELINE_AND_PREFLIGHT.md",
+      "bytes": 5100,
+      "sha256": "72e980819c5ff45b00e2f0b4103513e53e01b35dc0ab6c1de31f92719b017fb4"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/CARRIED_FORWARD_OBSERVATIONS_ASSESSMENT.md",
+      "bytes": 3608,
+      "sha256": "f933087c63feac8113a223d8e03e122b2ba59b5a97854af953cdb2cd0775faac"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/CHANGED_FILES_AND_PUBLICATION_MANIFEST.md",
+      "bytes": 3418,
+      "sha256": "1e44ced02ce3daa8a105ee414bf7923756ca245a9ff3846d24ba6d5a25f8aedb"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/EXECUTION_4C_3_ACCEPTANCE_CRITERIA.json",
+      "bytes": 6301,
+      "sha256": "71a9071d343756a89f64ce179b1195a22bca60054d1263baae31242cd1654f1e"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/EXECUTION_4C_3_FINAL_REPORT.md",
+      "bytes": 2753,
+      "sha256": "37ffbddc44f3ce2c08efc390c39651e25e1fa142a7f86dfc3c2081eeaf7342a9"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/EXECUTION_4C_3_JOURNAL.md",
+      "bytes": 4060,
+      "sha256": "1e1b3471c5c6ba9d4d595ba5de422f7710ed5465f70c75c726d7a0a072adcd10"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/M03_M04_REMEDIATION_AND_INVARIANTS.md",
+      "bytes": 8043,
+      "sha256": "81e252ba022575c78ca1da0ccb0672f74219b734fa4bc7dfcb0cd13e62e8eda2"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/MIGRATION_AND_COMPATIBILITY_SPEC.md",
+      "bytes": 7015,
+      "sha256": "c8d25ce9ff0a9ebe3aceca8d511f8e6ef7525215727d943fdfb83e1f5ca7c257"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/RETENTION_AND_EVICTION_DESIGN.md",
+      "bytes": 9465,
+      "sha256": "6d2a265f6443dc5cc6c4de2b9e8af04dccf2558a36ce31802bb49cf80a1399b2"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/STORAGE_NAMESPACE_INVENTORY.md",
+      "bytes": 13069,
+      "sha256": "ea5e8e29253a2340f2bce24924977f69b53415e7a0ce74e6d937775155d2bc76"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4c-3/TEST_PLAN_AND_RESULTS.md",
+      "bytes": 4875,
+      "sha256": "bfb6df916a1ba81a120bca74e4a6ecf36443043de87df77e6c21497acc835cb9"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/ADVERSARIAL_REVIEW.md",
+      "bytes": 8719,
+      "sha256": "ad197b0338d00b327d0d3398b1d6b3c44fa9aebadf6ffee5cd17643814aed7df"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/BASELINE_AND_PREFLIGHT.md",
+      "bytes": 4487,
+      "sha256": "035b1e47410c25363b1d9e37bcf6d21b4e4d7ec81ced80b1164d1a232f0ce408"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/CANDIDATE_IDENTITY_MODEL.md",
+      "bytes": 4007,
+      "sha256": "eef9b9e627c90b6d90c09e88dc5fd23bee385cacd5637d767b94d9e41d4c3759"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/CHANGED_FILES_AND_PUBLICATION_MANIFEST.md",
+      "bytes": 5707,
+      "sha256": "2e05328af2acc34433cf245846693175a60b3aab1a86815a16b8bedfb0bc3aa7"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/CI_AND_VERIFICATION_ARCHITECTURE_INVENTORY.md",
+      "bytes": 6077,
+      "sha256": "517625d492787a51bac92a5261d2af486f1ae8cb8e4ae549c92696c9b544837e"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/CI_REMEDIATION_AND_VERIFICATION.md",
+      "bytes": 2886,
+      "sha256": "1609bb87feb935c1c941bee6e12b8425a48cfb82bb12396e8eaa6316f8a4bc7f"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/COMPATIBILITY_TEST_MATRIX_4D2.md",
+      "bytes": 11243,
+      "sha256": "c964d6069ca507d3086ca14442bc5c952fcf403cf0e4442c2d5a24e547fcb3f8"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/CONSOLIDATED_FINDING_REGISTER.md",
+      "bytes": 7155,
+      "sha256": "9e3e6608bfa8e344ccc6f8fa6b4fd52bdcc6de1a0846a77db843fe7c42c4e428"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/CREDENTIAL_HANDLING_AND_PRIVACY_ASSESSMENT.md",
+      "bytes": 10963,
+      "sha256": "9ea59d92e2538b00d1ccf13c43b5de4385eea77651af48237535f03c301f49b3"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/DEPENDENCY_REVIEW.md",
+      "bytes": 5381,
+      "sha256": "c2dcc7374605d4fa29f7f79befd15a8f7c71498198fa7660c06082daa09482d5"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/DOCUMENTATION_RECONCILIATION.md",
+      "bytes": 3367,
+      "sha256": "e2ba1ed6a27d2456f3708cf168ba33a74a345a506320ddef14772919b051266f"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/EXECUTION_4D_1_ACCEPTANCE_CRITERIA.json",
+      "bytes": 7198,
+      "sha256": "f08e795ec19a8fa4c7b82bde9536306b1e58f063bd992be0f377a1d1b1a9a19c"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/EXECUTION_4D_1_FINAL_REPORT.md",
+      "bytes": 4808,
+      "sha256": "c0177713d99a255e6861bfe8af4b28123463dbedd66cec40d889c77da4bd2d16"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/EXECUTION_4D_1_JOURNAL.md",
+      "bytes": 3035,
+      "sha256": "8b1726a19e5aa6e7dcc2acde5edabdc904022c6fb125fc0b42e6317537c29b12"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/EXECUTION_AWARE_VERIFICATION_DESIGN.md",
+      "bytes": 3678,
+      "sha256": "25bf405f3afd1eff5f050022fbdbd3f5eff202415a4b859eed8b79532f075296"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/INTEGRITY_AND_BACKUP_REVIEW.md",
+      "bytes": 7108,
+      "sha256": "09cd32f3a8620f4d31a34f5d85d2afc89f22dfb70058e89f5c4b1ce6f8ab2df1"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/METADATA_AND_PACKAGE_PROVENANCE.md",
+      "bytes": 5532,
+      "sha256": "d5708802395c8cf88d4df582852c993c3e77650a5037b8bf9c0e3f74150ca3b5"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/RELEASE_ACCEPTANCE_CHECKLIST.md",
+      "bytes": 5008,
+      "sha256": "339bc69267152bcd35a97afb4a7da706b7baf19cff2fef95e76494304908a883"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/RESIDUAL_OBSERVATION_REGISTER.md",
+      "bytes": 12801,
+      "sha256": "362ae866fe5dcb59fdae8fa86ecf2958e6a01eb6ee0bc162c8aa29950c8e2571"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/TEST_PLAN_AND_RESULTS.md",
+      "bytes": 5991,
+      "sha256": "f95db6b2dd9867e6899d97f150074fc0edffa9c8e1db666f67124c1bf1c8cc61"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/ADVERSARIAL_REVIEW.md",
+      "bytes": 7591,
+      "sha256": "f643d01a287cd7aeebc7dee3271fd9d78900a2a6b5d20246fc3884e6e98756c4"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/ARCHIVE_SEPARATION_PLAN.md",
+      "bytes": 3158,
+      "sha256": "8eb3482d3f744cf20eb97f98e1fa8da01499c06fcea830e916d330cc7bc9e671"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/BASELINE_AND_PREFLIGHT.md",
+      "bytes": 2880,
+      "sha256": "973059cac26d9f1ebfdbc6b4e3d7277a26e31601fc7fdce48dcb7a3d4ba6bbe3"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/CHANGED_FILES_AND_PUBLICATION_MANIFEST.md",
+      "bytes": 7207,
+      "sha256": "6d4c18b29c89eb1fafc1943c085e22b6bac99a7c19ad2d8511e63d499accc51e"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/CI_ACTION_PROVENANCE.md",
+      "bytes": 1821,
+      "sha256": "a0599aeae5d19aa230c41ac1693713237559a38499cb972f55cb8957e04c16b2"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/CLEAN_PUBLICATION_STAGING_VERIFICATION.md",
+      "bytes": 4776,
+      "sha256": "d12dda862e9624c5f00dbb3de45b9132058b478372c4091e5bda4e88749fdbfa"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/COMPATIBILITY_MATRIX_RESULTS.md",
+      "bytes": 7612,
+      "sha256": "fbc0c8a7eadfdea77d49894543f3a5d3c169423fcf46fd526998758bb3d160c9"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/CREDENTIAL_HANDLING_AND_PRIVACY_ASSESSMENT.md",
+      "bytes": 4970,
+      "sha256": "691224d5acd84935494009307eed690a826d75a35dd8fa667d4f90a63c76a6fc"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/DEP_OBS_01_REMEDIATION.md",
+      "bytes": 2170,
+      "sha256": "5c44a5f5b68c14fad6ff029f8c80028649feb5f3ade5b57739965af5d3968719"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/ENVIRONMENT_CAPABILITIES.md",
+      "bytes": 3132,
+      "sha256": "e235d962c7a5155f931baa76b96dbeb4678160e0048ea0b4b85db5f1f1c01f7a"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/EXECUTION_4D_2_ACCEPTANCE_CRITERIA.json",
+      "bytes": 6567,
+      "sha256": "04f026dfc4515156baca6e8d01f62ef4b9acd4c9aa48a9b18127c6a001d30263"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/EXECUTION_4D_2_FINAL_REPORT.md",
+      "bytes": 2615,
+      "sha256": "fc147da65d8c29dd73952d9150522adddef52c7e9b19125dd099301449baed01"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/EXECUTION_4D_2_JOURNAL.md",
+      "bytes": 3419,
+      "sha256": "b6631138592f7c7fd5a8f4bc989566c009b9484dcc0582312530900c91b6d130"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/HOST_ASSISTED_COMPATIBILITY_HANDOFF.md",
+      "bytes": 5337,
+      "sha256": "d85bf4915b77289714fdec9a8e4907b3b67f533f66451437b84c524b8b10a589"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/LIVE_SERVICE_RESULTS.md",
+      "bytes": 4358,
+      "sha256": "e18ca6dbddea407b385977fdbe91ea6ab6ed9a3a1f352d6dd67c63de81661a11"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/PRIVATE_QUARANTINE_MANIFEST.json",
+      "bytes": 4286,
+      "sha256": "fb223a20017ec494eafc2e6f3a240a96f7551bed44b2a0c561c0a75587390351"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/PUBLICATION_PRIVACY_REPORT.md",
+      "bytes": 5265,
+      "sha256": "f5f300a760688503d9f3223b4f39a342ec73bb8db5b962da7c5a3ef0a9020741"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/RESIDUAL_OBSERVATION_REGISTER.md",
+      "bytes": 12685,
+      "sha256": "b2f82ce679bbdbb708470fd5bf184374e73c6701796981aebf6aad4d9f047d05"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/SANITIZED_ATTACHMENT_INVENTORY.md",
+      "bytes": 3055,
+      "sha256": "133c2f36c09c43c84246f4beb75d6437b8d09f7e666156c1b7898610304f0ed2"
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/TEST_PLAN_AND_RESULTS.md",
+      "bytes": 4054,
+      "sha256": "688b884b9faa92f598ec46ed878500f03fa02d135432203dfc2893761641b632"
+    },
+    {
+      "path": "sandbox-storage/reviews/multi-team-adversarial-audit-and-roadmap.md",
+      "bytes": 21382,
+      "sha256": "65e7daa9ba5a7a6b9873f5b757e934b7fb06426cdf0d2c14a06a38ea3f1f75d3"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-0-baseline-examination-assessment.json",
+      "bytes": 5743,
+      "sha256": "2ab88ee79f70481d66fc61c7a99958a97a958cc9898a5f8036b3227a4604d2d8"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-0-baseline-examination-assessment.md",
+      "bytes": 3335,
+      "sha256": "cc3018fcd4b05f22bb662d1e79ab860e33faf58f922c43b7b7144a2fa63d50cf"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-1-ask-pipeline-resilience-assessment.json",
+      "bytes": 5991,
+      "sha256": "6a1190c82aaef2676b7a0711ccc87a511becddab6011f2c3f462e41fbc931469"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-1-ask-pipeline-resilience-assessment.md",
+      "bytes": 3360,
+      "sha256": "b0ff9f45d690198aeab55059e1353c0c98ee7ad5b5004ae31ab68567b107005f"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-1a-autotitle-dearrow-hardening-assessment.json",
+      "bytes": 5736,
+      "sha256": "1d34a3f4056b5bba5dd0da5d178d6311179adf311a962d7318040717291c800b"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-1a-autotitle-dearrow-hardening-assessment.md",
+      "bytes": 1969,
+      "sha256": "6a1959f9513842580e1a08cb7ad87ee9d4c38945eb24ec2ddb6c40d912f936d2"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-1b-multi-team-audit-and-roadmap-assessment.json",
+      "bytes": 7121,
+      "sha256": "a92d9a0f2c0bbdc8c177de5eaf70fa949296a2dc58fdc2253d6c8ce39a24cb76"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-1b-multi-team-audit-and-roadmap-assessment.md",
+      "bytes": 1573,
+      "sha256": "708b6c49f3ec952de0d85488e638119acf3ca881b1d35479922e3896eb114268"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-2-dom-spa-storage-hardening-assessment.json",
+      "bytes": 5219,
+      "sha256": "4e78e867c329f4ac31e594079e0505ea46299f58f6bd1de1f8e20e45951d7432"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-2-dom-spa-storage-hardening-assessment.md",
+      "bytes": 3576,
+      "sha256": "37749bd42c6f3dfec714920daeb25a98be034c37f4fc54079d7ab08f766fc2ec"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-3-accessibility-keyboard-nav-assessment.json",
+      "bytes": 5252,
+      "sha256": "9f6d3a1f1f4294c3f32be764f90324c844e984bbb8afd18303a9dc76148a6836"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-3-accessibility-keyboard-nav-assessment.md",
+      "bytes": 1980,
+      "sha256": "62afdd00e56aca99ff5f0affdb03904dcdf00c6c577fa7e8989a9a9c96ff4789"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-4-architecture-and-ux-features-assessment.json",
+      "bytes": 6602,
+      "sha256": "011e6e9837497fc9539d465a57ea7721b1e6303edcac867740601bf4ab70a74b"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-4-architecture-and-ux-features-assessment.md",
+      "bytes": 2272,
+      "sha256": "a1e644fb91672e3dcc6951e5e8d1f30d3d71864f42ee62a38978ca39d446cc32"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-5-offline-export-bundle-assessment.json",
+      "bytes": 6077,
+      "sha256": "4c9fadfa1cd9860b456bd6ee67668fea15411021382d42c0df4ce1ca0e57d085"
+    },
+    {
+      "path": "sandbox-storage/reviews/stage-5-offline-export-bundle-assessment.md",
+      "bytes": 2504,
+      "sha256": "f2b4f9a2b9bd9cb809b9c4c50a59a71879248a5f0c93f87a51b68ec309b228f7"
+    },
+    {
+      "path": "scripts/adversarial-gate.mjs",
+      "bytes": 45081,
+      "sha256": "65bd7c8e541a8ae613a17eb62c452105cd1664853c14bde9a0890fd36aabdb0a"
+    },
+    {
+      "path": "scripts/e2e-runner.mjs",
+      "bytes": 9926,
+      "sha256": "e880332223fae96f3a618f40bd802147cc3e8698679048c784a3cec99648706f"
+    },
+    {
+      "path": "scripts/harness-memory.mjs",
+      "bytes": 9427,
+      "sha256": "50efcdfc1bc8617a68bfebfc7298ea80a19b2760517d2108a8ea3021842c47ce"
+    },
+    {
+      "path": "scripts/host-compat-verify.mjs",
+      "bytes": 13908,
+      "sha256": "f706a6f60547608b961bd46711ff91ead501d8041a530dbf3f05e6afb9eb8c6e"
+    },
+    {
+      "path": "scripts/release-integrity.mjs",
+      "bytes": 36019,
+      "sha256": "66c229351e027dcee8d8a3c154bfa0d20ae490e2c291a796525afccd43d54409"
+    },
+    {
+      "path": "scripts/run-host-compat.ps1",
+      "bytes": 1418,
+      "sha256": "d4323b8a31bb2728a54566469b4052397cba9762a55bad3c61b639574b3974c3"
+    },
+    {
+      "path": "scripts/sandbox-backup.mjs",
+      "bytes": 18098,
+      "sha256": "822990713fda3585f7ec6650f128f326380bf34472db734eb8348726d19bbdfc"
+    },
+    {
+      "path": "shim.js",
+      "bytes": 35026,
+      "sha256": "e3e00bcc7e38aa3861cd7386cf507ea236de6bed5d626c6402ab8c21efc26bb2"
+    },
+    {
+      "path": "src/App.tsx",
+      "bytes": 258527,
+      "sha256": "244de71e0c64cc9614fd7c94da2c3ed5b0b122069203559a9eb988b775c4011d"
+    },
+    {
+      "path": "src/components/FeedSimulatorGrid.tsx",
+      "bytes": 56935,
+      "sha256": "e34fc97a75b7d56b971b9114303d5eb8fccbf1f43f09dbcb098c98b187d363ae"
+    },
+    {
+      "path": "src/components/FloatingSummaryWindow.tsx",
+      "bytes": 158332,
+      "sha256": "2859dde2bd9f0b09cc5f9bb873c95dc2760b9d5ca631f5a721857c5f59fe2020"
+    },
+    {
+      "path": "src/components/HistoryDock.tsx",
+      "bytes": 28465,
+      "sha256": "4e26b129ebdbd977cfa38f7aef4b1dc127ad6fcc90e7664843503b6e78cc2ed2"
+    },
+    {
+      "path": "src/components/PodcastStudioPanel.tsx",
+      "bytes": 24590,
+      "sha256": "9ee1146f3546439cfd324cf88f5e988efaa0e14763d8097b48fbb47f06f30f75"
+    },
+    {
+      "path": "src/components/QuickMenuWindow.tsx",
+      "bytes": 9627,
+      "sha256": "bf2f0f4c0c855a87c392278ee8e39d48f535eef8e5b511bfc90c6809c3efc1e7"
+    },
+    {
+      "path": "src/components/ReadabilityModal.tsx",
+      "bytes": 20999,
+      "sha256": "5864ecdfb0fe73fae569fd1114c8287fc52523addc0c9a0310dd23ae6071fece"
+    },
+    {
+      "path": "src/components/ResponseRatingBar.tsx",
+      "bytes": 5989,
+      "sha256": "54339d92b7f8898431784569d3c3e716d6ee74db781634cb70cfa9588c72b0f1"
+    },
+    {
+      "path": "src/components/SettingsDocsTabs.tsx",
+      "bytes": 17509,
+      "sha256": "acaf94a28ba956cbf9f35ef74e85a2624cbdd7174478310c3e4c753df5d7734a"
+    },
+    {
+      "path": "src/components/SettingsModal.tsx",
+      "bytes": 128906,
+      "sha256": "f6058a652c6a75e217180a89aa8874f34c1a674283576d1d3c0b6efcb6238e9c"
+    },
+    {
+      "path": "src/components/SimulatorTypes.ts",
+      "bytes": 39931,
+      "sha256": "a8b23f77caeda0841aba8f237198f4954ccde0062409a75811800b36fd3ecc4e"
+    },
+    {
+      "path": "src/components/TimestampText.tsx",
+      "bytes": 2095,
+      "sha256": "b173fe36784622c27851a06d00879fb2035095fbf00f549a9c2bca8cfcf13427"
+    },
+    {
+      "path": "src/components/TtsControlBar.tsx",
+      "bytes": 15687,
+      "sha256": "c342b0a12fa5b38fd183bcd4e329588bfda3a09d56493e476cea7f5cd4242a64"
+    },
+    {
+      "path": "src/components/TtsWaveformVisualizer.tsx",
+      "bytes": 3767,
+      "sha256": "01981b4799e867a0fc319b031434259cc53abb5166fa07aae302180b33dfc572"
+    },
+    {
+      "path": "src/index.css",
+      "bytes": 3471,
+      "sha256": "5f32d3b47dfd39c8be3794ed07e1c6f0f87a8972c268f1e815dfa3ebbf4a37d1"
+    },
+    {
+      "path": "src/main.tsx",
+      "bytes": 159,
+      "sha256": "30d02ee59cb6576973dea4368093b2dcae692a40668f288fdbc66a114873fcd3"
+    },
+    {
+      "path": "src/utils/clipboard.test.ts",
+      "bytes": 3984,
+      "sha256": "695a74b62b4a358e3866863d39c20a11223962ec4daf85065d0d8b7bedeffe56"
+    },
+    {
+      "path": "src/utils/clipboard.ts",
+      "bytes": 3694,
+      "sha256": "69fe0fa9fbf02d7b7609ca6baf30df7b17f12a54fc5bf0c3c20adc3b52e8dae7"
+    },
+    {
+      "path": "src/utils/harness-verification.test.ts",
+      "bytes": 57704,
+      "sha256": "0b155d3e56ce9f6c684b6a3c3ca30c632b3f9dfccd9d2f3dedce3b27437dcc12"
+    },
+    {
+      "path": "src/utils/integration-contracts.test.ts",
+      "bytes": 73426,
+      "sha256": "ba5c53eb4316351a675176bc093ddb9a87622d5023b2fb7286a637d690f7d6dc"
+    },
+    {
+      "path": "src/utils/simulator-storage.ts",
+      "bytes": 40562,
+      "sha256": "6de701fae40651855cf30e61042e49f914a14f86dcd1a090dd07b52cd7ee91d1"
+    },
+    {
+      "path": "src/utils/userscript-helpers.test.ts",
+      "bytes": 464565,
+      "sha256": "37ebc455c8b8a494ce68b7d3dc70b60c013a5df4a3e164ab48452a5f3cb611fc"
+    },
+    {
+      "path": "src/utils/userscript-helpers.ts",
+      "bytes": 312304,
+      "sha256": "2523b86e12c83ea9471bc8b7135f75be04ad46dbffe5d44a75b2ab25bc676dd0"
+    },
+    {
+      "path": "test_ask_and_images.js",
+      "bytes": 25694,
+      "sha256": "9e25abb5b9247fedcc6ade6f63545eae442f6e1208616211360ad2e19b8a01cb"
+    },
+    {
+      "path": "test_cache_and_tabs.js",
+      "bytes": 15916,
+      "sha256": "2e03f3905fd72028caea33d0a8ee2474171ce55fd8815a573edd6d05f91229c0"
+    },
+    {
+      "path": "test_menu_and_ui.js",
+      "bytes": 458867,
+      "sha256": "3a80eaacc9e3f6417d9caf148d3ccec74ae372418d491be1efaf56f4ead6244c"
+    },
+    {
+      "path": "test_pipeline_and_api.js",
+      "bytes": 30629,
+      "sha256": "0fe17c80866623a289489757565b3b54a6f1426f4dcaa3861f88e916e9143a0b"
+    },
+    {
+      "path": "test_simulator_ui.js",
+      "bytes": 191539,
+      "sha256": "4dc8d9d4483241d7fc0b343b3cdcf9fe5076095f7d0a17e12706abaa41c8cd32"
+    },
+    {
+      "path": "tsconfig.json",
+      "bytes": 561,
+      "sha256": "cbc914147cc208c35cb5f6d405f0f0bc3c1c76ae76bf45bbc4f588b924492d2a"
+    },
+    {
+      "path": "update_memory.py",
+      "bytes": 2465,
+      "sha256": "0e42d4d304703ca1f191f820b0839414d40bf8ae27b63a5b3274761a3df3d613"
+    },
+    {
+      "path": "vite.config.ts",
+      "bytes": 705,
+      "sha256": "a7aa711292e5ad7eb10f7a17f5f34fbbf75c7b7c24d59cb0212c60bc493c3208"
+    },
+    {
+      "path": "watch.js",
+      "bytes": 9280,
+      "sha256": "9117bb455864ebf8c7942f6f36f8aaff896fc636a20df36a778c9a4c113fb29f"
+    },
+    {
+      "path": "WORKFLOW.md",
+      "bytes": 2606,
+      "sha256": "716c7f5d1beb5f9b320bdf811eb5dd9b464e8568d1e8b8ffad99bee8dffee60b"
+    },
+    {
+      "path": "youtube-feed-summariser.user.js",
+      "bytes": 1363345,
+      "sha256": "6e467017f9c009b8cba48fce231c9b4d2266c903888e2e15801e3e1989cca290"
+    },
+    {
+      "path": "YouTube-Feed-Summariser/LICENSE",
+      "bytes": 1036,
+      "sha256": "a7b721d0231c9a1ec6aef82fd2db1b38f273ddcdf5a9d549f6af2e2c1df9324d"
+    },
+    {
+      "path": "YouTube-Feed-Summariser/README.md",
+      "bytes": 795,
+      "sha256": "05881ebdf9914debe75ae2b5606c55ff1ee41f4d531c309fcbbc625ff2887b6f"
+    },
+    {
+      "path": "YouTube-Feed-Summariser/TAGS.md",
+      "bytes": 49,
+      "sha256": "262f18d10ab3a25961c05ec2707f33ba58e8c5046509081091a32b8387d4b3fd"
+    }
+  ]
+}

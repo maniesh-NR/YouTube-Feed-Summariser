@@ -3,12 +3,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  BLOCKED_OR_INACTIVE_EXECUTION_STATUSES,
+  COMPLETABLE_EXECUTION_STATUSES,
+  classifyBaselineReference,
+  computeCandidateIdentity,
+  isPlainObject,
+  validateAcceptanceCriteriaRecord,
+  validateExecutionManifest,
+  verifyExecutionIntegrity,
+  verifyRecordedExecutionEvidence
+} from './release-integrity.mjs';
 
 const DEFAULT_ROOT = path.resolve(process.cwd());
 
 export const CHECK_STATUSES = ['passed', 'failed', 'skipped', 'unsupported', 'not_executed'];
 
 export const AUTOMATED_CHECK_MAP = {
+  'integrity:version-and-ci': 'integrity',
   'syntax:userscript': 'syntax',
   'unit:tsx-helpers': 'unit',
   'e2e:run_all_tests': 'e2e',
@@ -111,6 +123,7 @@ export const STAGE_SCHEMAS = {
 };
 
 export const EXECUTION_REQUIRED_CHECKS = [
+  'integrity:version-and-ci',
   'syntax:userscript',
   'unit:tsx-helpers',
   'e2e:run_all_tests',
@@ -450,7 +463,6 @@ export function normalizeLegacyStageRecord(stageRecord, roadmapStage = null) {
     };
   }
 
-  // Legacy schema (Stages 0-4): map recorded fields without inventing missing evidence
   const recordedAuto = stageRecord.automatedChecks || {};
   const satisfied = [];
   const failed = [];
@@ -482,7 +494,7 @@ export function normalizeLegacyStageRecord(stageRecord, roadmapStage = null) {
     provenance: 'legacy-ledger-pre-v1',
     evaluatedAt: stageRecord.evaluatedAt || null,
     consensusReached: Boolean(stageRecord.consensusReached),
-    fullyVerified: null, // Explicitly unknown in pre-v1 records lacking modern check accounting
+    fullyVerified: null,
     declaredRequiredChecks: declared,
     checkStatuses: {
       satisfied,
@@ -493,6 +505,50 @@ export function normalizeLegacyStageRecord(stageRecord, roadmapStage = null) {
       notRecordedInLegacyLedger: notRecorded
     },
     automatedChecks: recordedAuto
+  };
+}
+
+function makeBlockedGateResult({
+  error,
+  code,
+  targetMode,
+  executionId = null,
+  stageId = null,
+  errors = [],
+  candidateIdentity = null,
+  extra = {}
+}) {
+  return {
+    exitCode: 2,
+    blockedReason: code,
+    targetMode,
+    historicalStagePreserved: false,
+    persisted: false,
+    historicalEvidence: null,
+    error,
+    errors: errors.length > 0 ? errors : [error],
+    currentVerification: {
+      ...(executionId ? { executionId } : { stageId: stageId || 'unresolved' }),
+      targetMode,
+      fullyVerified: false,
+      consensusReached: false,
+      blockedReason: code,
+      errors: errors.length > 0 ? errors : [error],
+      ...(candidateIdentity ? { candidateIdentity } : {})
+    },
+    diagnostics: {
+      missingRoles: [],
+      nonApproved: [],
+      openCriticalFindings: [],
+      failedAutomatedChecks: [],
+      skippedAutomatedChecks: [],
+      failedRequiredChecks: [],
+      skippedRequiredChecks: [],
+      unsupportedRequiredChecks: [],
+      notExecutedRequiredChecks: [],
+      validationErrors: errors.length > 0 ? errors : [error]
+    },
+    ...extra
   };
 }
 
@@ -510,52 +566,214 @@ export function evaluateAdversarialGate(options = {}) {
   const state = readJson(statePath, {});
   const policy = readJson(policyPath, {});
   const roadmap = readJson(roadmapPath, { stages: [] });
-  const ledger = readJson(ledgerPath, { schemaVersion: '1.0.0', stages: {} });
+  const ledger = readJson(ledgerPath, { schemaVersion: '1.0.0', stages: {}, executions: {} });
 
-  const executionId = options.executionId ? String(options.executionId) : '';
-  const stageId = String(options.stageId || state.currentStageId || 'stage-0-baseline-examination');
+  // Target selection mode:
+  // - Historical Stage mode runs ONLY when options.stageId is explicitly requested without executionId / current / releaseCandidate.
+  // - Default bare invocation, --current, --release-candidate, and --execution=<id> ALL resolve strictly in execution-aware mode
+  //   (NEVER silently falling back to historical Stage 5!).
+  const explicitStageOnly =
+    Boolean(options.stageId) &&
+    !options.executionId &&
+    !options.current &&
+    !options.releaseCandidate;
+
+  const targetMode = explicitStageOnly ? 'historical-stage' : 'execution';
+  const now = options.now || new Date().toISOString();
+
+  let executionId = options.executionId ? String(options.executionId).trim() : '';
+  let manifestRes = null;
+  let manifestEntry = null;
+  let acceptanceRes = null;
+  let candidateIdentity = null;
+
+  if (targetMode === 'execution') {
+    manifestRes = validateExecutionManifest(rootDir, { storageRoot });
+    if (!manifestRes.ok || !manifestRes.manifest) {
+      return makeBlockedGateResult({
+        error: `GATE BLOCKED: Execution manifest invalid: ${manifestRes.errors.join('; ')}`,
+        code: 'invalid_execution_manifest',
+        targetMode,
+        executionId: executionId || null,
+        errors: manifestRes.errors
+      });
+    }
+
+    if (!executionId) {
+      executionId = String(manifestRes.manifest.activeExecutionId || '').trim();
+    }
+
+    if (!executionId || !isPlainObject(manifestRes.manifest.executions[executionId])) {
+      const msg = `GATE BLOCKED: Unknown or unregistered execution ID "${executionId || '(empty)'}" in execution-manifest.json (historical Stage 5 fallback is disabled).`;
+      return makeBlockedGateResult({
+        error: msg,
+        code: 'unknown_execution_id',
+        targetMode,
+        executionId: executionId || null,
+        errors: [msg]
+      });
+    }
+
+    manifestEntry = manifestRes.manifest.executions[executionId];
+    const execStatus = String(manifestEntry.status || '').toLowerCase();
+    const stateExecStatus = String(state?.executions?.[executionId]?.status || '').toLowerCase();
+    const ledgerExecStatus = String(ledger?.executions?.[executionId]?.status || '').toLowerCase();
+    const hasBlockedBlocker = Boolean(
+      state?.executions?.[executionId]?.blocker || ledger?.executions?.[executionId]?.blocker
+    );
+
+    if (
+      !execStatus ||
+      BLOCKED_OR_INACTIVE_EXECUTION_STATUSES.has(execStatus) ||
+      execStatus.startsWith('blocked') ||
+      execStatus.startsWith('halted') ||
+      execStatus.startsWith('partial') ||
+      execStatus.startsWith('superseded') ||
+      !COMPLETABLE_EXECUTION_STATUSES.has(execStatus) ||
+      BLOCKED_OR_INACTIVE_EXECUTION_STATUSES.has(stateExecStatus) ||
+      BLOCKED_OR_INACTIVE_EXECUTION_STATUSES.has(ledgerExecStatus) ||
+      hasBlockedBlocker
+    ) {
+      const msg = `GATE BLOCKED: Execution "${executionId}" has non-approvable status "${manifestEntry.status || stateExecStatus || ledgerExecStatus}" and cannot pass release/acceptance gate.`;
+      return makeBlockedGateResult({
+        error: msg,
+        code: 'blocked_or_partial_execution',
+        targetMode,
+        executionId,
+        errors: [msg]
+      });
+    }
+
+    if (
+      manifestEntry.version &&
+      manifestRes.manifest.authoritativeVersion &&
+      manifestEntry.version !== manifestRes.manifest.authoritativeVersion
+    ) {
+      const msg = `GATE BLOCKED: Execution "${executionId}" declares version "${manifestEntry.version}" != authoritativeVersion "${manifestRes.manifest.authoritativeVersion}".`;
+      return makeBlockedGateResult({
+        error: msg,
+        code: 'execution_version_mismatch',
+        targetMode,
+        executionId,
+        errors: [msg]
+      });
+    }
+
+    if (!manifestEntry.historicalPreManifestRecord || manifestEntry.acceptanceCriteriaPath) {
+      acceptanceRes = validateAcceptanceCriteriaRecord(rootDir, manifestEntry, {
+        storageRoot,
+        allowNonPassingCriteria: false
+      });
+      if (!acceptanceRes.ok) {
+        return makeBlockedGateResult({
+          error: `GATE BLOCKED: Acceptance criteria validation failed for "${executionId}": ${acceptanceRes.errors.join('; ')}`,
+          code: 'invalid_or_incomplete_acceptance_criteria',
+          targetMode,
+          executionId,
+          errors: acceptanceRes.errors
+        });
+      }
+    }
+
+    candidateIdentity = computeCandidateIdentity({
+      rootDir,
+      storageRoot,
+      baselineCommit: options.baselineCommit,
+      verificationTargetIdentity: executionId,
+      evaluatedAt: now
+    });
+
+    if (
+      options.expectedSourceDigest &&
+      String(options.expectedSourceDigest) !== candidateIdentity.sourceManifestDigest
+    ) {
+      const msg = `GATE BLOCKED: Candidate sourceManifestDigest mismatch (expected "${options.expectedSourceDigest}", actual "${candidateIdentity.sourceManifestDigest}").`;
+      return makeBlockedGateResult({
+        error: msg,
+        code: 'candidate_identity_mismatch',
+        targetMode,
+        executionId,
+        candidateIdentity,
+        errors: [msg]
+      });
+    }
+
+    if (options.verifyRecorded) {
+      const recCheck = verifyRecordedExecutionEvidence({ rootDir, storageRoot, executionId });
+      if (!recCheck.ok) {
+        return makeBlockedGateResult({
+          error: `GATE BLOCKED: Stale or unbound recorded evidence for "${executionId}": ${recCheck.errors.join('; ')}`,
+          code: 'stale_recorded_evidence',
+          targetMode,
+          executionId,
+          candidateIdentity,
+          errors: recCheck.errors
+        });
+      }
+    }
+  }
+
+  const stageId =
+    targetMode === 'historical-stage'
+      ? String(options.stageId)
+      : String(state.currentStageId || 'stage-0-baseline-examination');
+
   const assessmentPath = options.assessmentPath
     ? path.resolve(options.assessmentPath)
     : path.join(reviewsDir, `${stageId}-assessment.json`);
-  const assessment = options.assessment || readJson(assessmentPath, null);
+  const assessment = targetMode === 'historical-stage' ? (options.assessment || readJson(assessmentPath, null)) : null;
 
-  if (!executionId && !assessment) {
+  if (targetMode === 'historical-stage' && !assessment) {
     return {
       exitCode: 2,
+      targetMode,
       missingAssessment: true,
       assessmentPath: path.relative(rootDir, assessmentPath),
       error: `GATE BLOCKED: Missing adversarial assessment file at ${path.relative(rootDir, assessmentPath)}`
     };
   }
 
-  const stageObj = Array.isArray(roadmap?.stages)
-    ? roadmap.stages.find((s) => s.id === stageId) || null
-    : null;
-  const stageSchema = STAGE_SCHEMAS[stageId] || null;
+  const stageObj =
+    targetMode === 'historical-stage' && Array.isArray(roadmap?.stages)
+      ? roadmap.stages.find((s) => s.id === stageId) || null
+      : null;
+  const stageSchema = targetMode === 'historical-stage' ? STAGE_SCHEMAS[stageId] || null : null;
 
-  const declaredRequiredChecks = executionId
-    ? [...EXECUTION_REQUIRED_CHECKS]
-    : Array.isArray(stageObj?.requiredChecks)
-      ? stageObj.requiredChecks
-      : stageSchema?.requiredChecks || ['unit:tsx-helpers', 'e2e:run_all_tests', 'build:vite', 'lint:tsc'];
+  const declaredRequiredChecks =
+    targetMode === 'execution'
+      ? Array.isArray(manifestEntry?.requiredChecks) && manifestEntry.requiredChecks.length > 0
+        ? [...manifestEntry.requiredChecks]
+        : [...EXECUTION_REQUIRED_CHECKS]
+      : Array.isArray(stageObj?.requiredChecks)
+        ? stageObj.requiredChecks
+        : stageSchema?.requiredChecks || ['unit:tsx-helpers', 'e2e:run_all_tests', 'build:vite', 'lint:tsc'];
 
   const isReducedMode = Boolean(options.skipE2e || options.reduced);
   const verificationMode = isReducedMode ? 'reduced' : 'full';
-  const e2eRequiredByTarget = executionId
-    ? true
-    : declaredRequiredChecks.includes('e2e:run_all_tests') || Boolean(options.forceE2e);
+  const e2eRequiredByTarget =
+    targetMode === 'execution'
+      ? declaredRequiredChecks.includes('e2e:run_all_tests') || Boolean(options.forceE2e)
+      : declaredRequiredChecks.includes('e2e:run_all_tests') || Boolean(options.forceE2e);
 
   const requiredRoles = (policy?.adversarialConsensusPolicy?.roles || []).map((r) => r.id);
   const reviews = Array.isArray(assessment?.roleReviews) ? assessment.roleReviews : [];
 
-  const missingRoles = requiredRoles.filter((rid) => !reviews.some((rev) => rev.roleId === rid));
-  const nonApproved = reviews.filter((rev) => rev.verdict !== 'APPROVE').map((r) => `${r.roleId}:${r.verdict}`);
+  const missingRoles =
+    targetMode === 'historical-stage'
+      ? requiredRoles.filter((rid) => !reviews.some((rev) => rev.roleId === rid))
+      : [];
+  const nonApproved =
+    targetMode === 'historical-stage'
+      ? reviews.filter((rev) => rev.verdict !== 'APPROVE').map((r) => `${r.roleId}:${r.verdict}`)
+      : [];
   const openCriticalFindings = [];
-  for (const rev of reviews) {
-    for (const f of rev.findings || []) {
-      const sev = String(f.severity || '').toUpperCase();
-      if ((sev === 'BLOCKER' || sev === 'HIGH') && f.status !== 'resolved') {
-        openCriticalFindings.push(`${rev.roleId}:${f.id}:${sev}`);
+  if (targetMode === 'historical-stage') {
+    for (const rev of reviews) {
+      for (const f of rev.findings || []) {
+        const sev = String(f.severity || '').toUpperCase();
+        if ((sev === 'BLOCKER' || sev === 'HIGH') && f.status !== 'resolved') {
+          openCriticalFindings.push(`${rev.roleId}:${f.id}:${sev}`);
+        }
       }
     }
   }
@@ -564,6 +782,41 @@ export function evaluateAdversarialGate(options = {}) {
     typeof options.runCheck === 'function'
       ? options.runCheck
       : (key, cmd, args) => defaultRunCheck(cmd, args, rootDir);
+
+  let rawIntegrity;
+  if (declaredRequiredChecks.includes('integrity:version-and-ci')) {
+    if (typeof options.runIntegrityCheck === 'function') {
+      rawIntegrity = options.runIntegrityCheck();
+    } else {
+      const integ = verifyExecutionIntegrity({
+        rootDir,
+        storageRoot,
+        executionId,
+        requireArchives: Boolean(options.requireArchives)
+      });
+      rawIntegrity = {
+        ok: integ.ok,
+        skipped: false,
+        status: integ.ok ? 'passed' : 'failed',
+        durationMs: 0,
+        error: integ.errors.length > 0 ? integ.errors.join('\n') : undefined,
+        details: {
+          expectedVersion: integ.version.expectedVersion,
+          workflowOk: integ.workflow.ok,
+          backupArchivesChecked: integ.backup.archivesChecked,
+          requiredArtifactsChecked: integ.artifacts.checked.length
+        }
+      };
+    }
+  } else {
+    rawIntegrity = {
+      ok: false,
+      skipped: false,
+      status: 'not_executed',
+      durationMs: 0,
+      reason: 'Not declared for historical stage.'
+    };
+  }
 
   const [unitCmd, unitArgs] = resolveUnitRunner(rootDir);
 
@@ -589,7 +842,6 @@ export function evaluateAdversarialGate(options = {}) {
           reason: `Not required by stage "${stageId}" schema.`
         };
 
-  // Enforce process exit success and strict E2E structured summary validation
   const evaluatedRawE2e = rawE2e ? { ...rawE2e } : rawE2e;
   let e2eValidationError = null;
   let e2eInvalidField = null;
@@ -617,12 +869,12 @@ export function evaluateAdversarialGate(options = {}) {
     }
   }
 
-  const normalizeRawCheck = (res, required) => {
+  const normalizeRawCheck = (res) => {
     if (!res) {
       return {
         ok: false,
         skipped: false,
-        status: required ? 'not_executed' : 'not_executed',
+        status: 'not_executed',
         durationMs: 0
       };
     }
@@ -641,11 +893,12 @@ export function evaluateAdversarialGate(options = {}) {
   };
 
   const checks = {
-    syntax: normalizeRawCheck(rawSyntax, true),
-    unit: normalizeRawCheck(rawUnit, declaredRequiredChecks.includes('unit:tsx-helpers')),
-    lint: normalizeRawCheck(rawLint, declaredRequiredChecks.includes('lint:tsc')),
-    build: normalizeRawCheck(rawBuild, declaredRequiredChecks.includes('build:vite')),
-    e2e: normalizeRawCheck(evaluatedRawE2e, e2eRequiredByTarget)
+    integrity: normalizeRawCheck(rawIntegrity),
+    syntax: normalizeRawCheck(rawSyntax),
+    unit: normalizeRawCheck(rawUnit),
+    lint: normalizeRawCheck(rawLint),
+    build: normalizeRawCheck(rawBuild),
+    e2e: normalizeRawCheck(evaluatedRawE2e)
   };
 
   const browserEvidence = options.browserEvidence || {};
@@ -701,7 +954,7 @@ export function evaluateAdversarialGate(options = {}) {
     failedAutomatedChecks.length === 0 &&
     skippedAutomatedChecks.length === 0;
 
-  const targetKnown = Boolean(executionId || stageObj);
+  const targetKnown = targetMode === 'execution' ? Boolean(manifestEntry) : Boolean(stageObj);
   const allRequiredChecksSatisfied =
     targetKnown &&
     declaredRequiredChecks.length > 0 &&
@@ -715,38 +968,68 @@ export function evaluateAdversarialGate(options = {}) {
     allExecutedChecksPassed &&
     allRequiredChecksSatisfied;
 
-  const roleConsensusPassed = executionId
-    ? true
-    : missingRoles.length === 0 &&
-      reviews.length >= (policy?.adversarialConsensusPolicy?.minIndependentRoles || 3) &&
-      nonApproved.length === 0 &&
-      openCriticalFindings.length === 0 &&
-      Boolean(assessment?.roadmapExamined);
+  const executionAcceptanceOk =
+    targetMode === 'execution'
+      ? Boolean(manifestEntry) && (acceptanceRes ? acceptanceRes.ok : Boolean(manifestEntry.historicalPreManifestRecord))
+      : true;
+
+  const roleConsensusPassed =
+    targetMode === 'execution'
+      ? executionAcceptanceOk
+      : missingRoles.length === 0 &&
+        reviews.length >= (policy?.adversarialConsensusPolicy?.minIndependentRoles || 3) &&
+        nonApproved.length === 0 &&
+        openCriticalFindings.length === 0 &&
+        Boolean(assessment?.roadmapExamined);
 
   const consensusReached = roleConsensusPassed && fullyVerified;
 
-  const now = options.now || new Date().toISOString();
-  const historicalEvidence = executionId
-    ? null
-    : normalizeLegacyStageRecord(ledger.stages?.[stageId], stageObj);
+  const historicalEvidence =
+    targetMode === 'historical-stage'
+      ? normalizeLegacyStageRecord(ledger.stages?.[stageId], stageObj)
+      : null;
+
+  const resolvedScope =
+    options.scope || (Array.isArray(manifestEntry?.scope) ? manifestEntry.scope : undefined);
+  const resolvedDeferred =
+    options.deferredFindings ||
+    (Array.isArray(manifestEntry?.deferredFindings) ? manifestEntry.deferredFindings : undefined);
+
+  const baselineReference = options.baselineCommit
+    ? classifyBaselineReference(options.baselineCommit)
+    : undefined;
 
   const currentVerification = {
-    ...(executionId ? { executionId } : { stageId }),
+    ...(targetMode === 'execution' ? { executionId } : { stageId }),
+    targetMode,
     evaluatedAt: now,
     verificationMode,
     fullyVerified,
     consensusReached,
-    missingRoles: executionId ? [] : missingRoles,
-    nonApproved: executionId ? [] : nonApproved,
-    openCriticalFindings: executionId ? [] : openCriticalFindings,
-    rolesEvaluated: executionId
-      ? []
-      : reviews.map((r) => ({
-          roleId: r.roleId,
-          verdict: r.verdict,
-          findingsCount: (r.findings || []).length,
-          resolvedCount: (r.findings || []).filter((f) => f.status === 'resolved').length
-        })),
+    releaseApprovalStatus: 'blocked-pending-release-requirements',
+    ...(candidateIdentity ? { candidateIdentity } : {}),
+    ...(acceptanceRes
+      ? {
+          acceptanceCriteria: {
+            path: acceptanceRes.acceptancePath,
+            criteriaCount: acceptanceRes.criteriaCount,
+            nonPassingCriteria: acceptanceRes.nonPassingCriteria,
+            ok: acceptanceRes.ok
+          }
+        }
+      : {}),
+    missingRoles: targetMode === 'execution' ? [] : missingRoles,
+    nonApproved: targetMode === 'execution' ? [] : nonApproved,
+    openCriticalFindings: targetMode === 'execution' ? [] : openCriticalFindings,
+    rolesEvaluated:
+      targetMode === 'execution'
+        ? []
+        : reviews.map((r) => ({
+            roleId: r.roleId,
+            verdict: r.verdict,
+            findingsCount: (r.findings || []).length,
+            resolvedCount: (r.findings || []).filter((f) => f.status === 'resolved').length
+          })),
     requiredChecks: {
       declared: declaredRequiredChecks,
       satisfied: satisfiedRequiredChecks,
@@ -756,50 +1039,59 @@ export function evaluateAdversarialGate(options = {}) {
       notExecuted: notExecutedRequiredChecks
     },
     automatedChecks: Object.fromEntries(
-      Object.entries(checks).map(([k, v]) => [
-        k,
-        {
-          status: v.status,
-          ok: Boolean(v.ok && !v.skipped && v.status === 'passed'),
-          skipped: Boolean(v.skipped || v.status === 'skipped'),
-          durationMs: v.durationMs,
-          ...(k === 'unit' ? { summary: parseUnitSummary(v) } : {}),
-          ...(k === 'e2e' ? { summary: parseE2eSummary(v) } : {}),
-          ...(v.reason ? { reason: v.reason } : {})
-        }
-      ])
+      Object.entries(checks)
+        .filter(([k, v]) => targetMode === 'execution' || k !== 'integrity' || v.status !== 'not_executed')
+        .map(([k, v]) => [
+          k,
+          {
+            status: v.status,
+            ok: Boolean(v.ok && !v.skipped && v.status === 'passed'),
+            skipped: Boolean(v.skipped || v.status === 'skipped'),
+            durationMs: v.durationMs,
+            ...(k === 'unit' ? { summary: parseUnitSummary(v) } : {}),
+            ...(k === 'e2e' ? { summary: parseE2eSummary(v) } : {}),
+            ...(v.details ? { details: v.details } : {}),
+            ...(v.reason ? { reason: v.reason } : {})
+          }
+        ])
     )
   };
 
   const existingStageLedger = ledger.stages?.[stageId];
   const isCompletedHistoricalStage =
-    !executionId &&
+    targetMode === 'historical-stage' &&
     stageObj?.status === 'completed' &&
     Boolean(existingStageLedger);
   const shouldPersist =
     !options.noWrite &&
-    (Boolean(executionId) || !isCompletedHistoricalStage || Boolean(options.overwriteCompleted));
+    (targetMode === 'execution' || !isCompletedHistoricalStage || Boolean(options.overwriteCompleted));
 
   if (shouldPersist) {
-    if (executionId) {
+    if (targetMode === 'execution') {
       ledger.executions = ledger.executions || {};
       ledger.executions[executionId] = {
         ...currentVerification,
         ...(options.baselineCommit ? { baselineCommit: options.baselineCommit } : {}),
-        ...(Array.isArray(options.scope) ? { scope: options.scope } : {}),
-        ...(Array.isArray(options.deferredFindings) ? { deferredFindings: options.deferredFindings } : {}),
+        ...(baselineReference ? { baselineReference } : {}),
+        ...(Array.isArray(resolvedScope) ? { scope: resolvedScope } : {}),
+        ...(Array.isArray(resolvedDeferred) ? { deferredFindings: resolvedDeferred } : {}),
         harnessGate: consensusReached ? 'passed' : 'blocked'
       };
       writeJson(ledgerPath, ledger);
 
       const execRecord = {
         executionId,
+        status: consensusReached ? 'completed-locally-verified' : 'blocked-at-gate',
         ...(options.baselineCommit ? { baselineCommit: options.baselineCommit } : {}),
-        ...(Array.isArray(options.scope) ? { scope: options.scope } : {}),
-        ...(Array.isArray(options.deferredFindings) ? { deferredFindings: options.deferredFindings } : {}),
+        ...(baselineReference ? { baselineReference } : {}),
+        ...(Array.isArray(resolvedScope) ? { scope: resolvedScope } : {}),
+        ...(Array.isArray(resolvedDeferred) ? { deferredFindings: resolvedDeferred } : {}),
         evaluatedAt: now,
         consensusReached,
+        releaseApprovalStatus: 'blocked-pending-release-requirements',
+        candidateIdentity,
         verification: {
+          integrityCheck: checks.integrity.ok ? 'passed' : 'failed',
           unitTests: parseUnitSummary(checks.unit),
           e2eTests: parseE2eSummary(checks.e2e),
           build: checks.build.ok ? 'passed' : 'failed',
@@ -813,7 +1105,9 @@ export function evaluateAdversarialGate(options = {}) {
 
       const nextState = {
         ...state,
+        activeExecutionId: executionId,
         latestExecution: execRecord,
+        updatedAt: now,
         executions: {
           ...(state.executions || {}),
           [executionId]: execRecord
@@ -859,10 +1153,10 @@ export function evaluateAdversarialGate(options = {}) {
       JSON.stringify({
         ts: now,
         type: 'adversarial-gate',
-        stage: executionId || stageId,
+        stage: targetMode === 'execution' ? executionId : stageId,
         summary: consensusReached
-          ? `${executionId ? `Execution ${executionId}` : `Stage ${stageId}`} passed unanimous adversarial consensus and automated verification (${parseUnitSummary(checks.unit)}, ${parseE2eSummary(checks.e2e)}).`
-          : `${executionId ? `Execution ${executionId}` : `Stage ${stageId}`} BLOCKED at adversarial gate (mode=${verificationMode}, fullyVerified=${fullyVerified}, missingRoles=${missingRoles.join(',') || 'none'}, dissent=${nonApproved.join(',') || 'none'}, openCritical=${openCriticalFindings.join(',') || 'none'}, failedChecks=${failedAutomatedChecks.join(',') || 'none'}, skippedChecks=${skippedAutomatedChecks.join(',') || 'none'}, notExecutedRequired=${notExecutedRequiredChecks.join(',') || 'none'}, unsupportedRequired=${unsupportedRequiredChecks.join(',') || 'none'}).`
+          ? `${targetMode === 'execution' ? `Execution ${executionId}` : `Stage ${stageId}`} passed execution-aware verification (${parseUnitSummary(checks.unit)}, ${parseE2eSummary(checks.e2e)}).`
+          : `${targetMode === 'execution' ? `Execution ${executionId}` : `Stage ${stageId}`} BLOCKED at adversarial gate (mode=${verificationMode}, fullyVerified=${fullyVerified}, missingRoles=${missingRoles.join(',') || 'none'}, dissent=${nonApproved.join(',') || 'none'}, openCritical=${openCriticalFindings.join(',') || 'none'}, failedChecks=${failedAutomatedChecks.join(',') || 'none'}, skippedChecks=${skippedAutomatedChecks.join(',') || 'none'}, notExecutedRequired=${notExecutedRequiredChecks.join(',') || 'none'}, unsupportedRequired=${unsupportedRequiredChecks.join(',') || 'none'}).`
       }) + '\n',
       'utf8'
     );
@@ -870,7 +1164,8 @@ export function evaluateAdversarialGate(options = {}) {
 
   return {
     exitCode: consensusReached ? 0 : 2,
-    historicalStagePreserved: isCompletedHistoricalStage && !options.overwriteCompleted && !executionId,
+    targetMode,
+    historicalStagePreserved: isCompletedHistoricalStage && !options.overwriteCompleted && targetMode === 'historical-stage',
     persisted: shouldPersist,
     historicalEvidence,
     currentVerification,
@@ -896,6 +1191,11 @@ function main() {
   const result = evaluateAdversarialGate({
     stageId: args.stage,
     executionId: args.execution,
+    current: Boolean(args.current || args['release-candidate']),
+    releaseCandidate: Boolean(args['release-candidate']),
+    verifyRecorded: Boolean(args['verify-recorded']),
+    expectedSourceDigest: args['expected-source-digest'] ? String(args['expected-source-digest']) : undefined,
+    requireArchives: Boolean(args['require-archives']),
     storageRoot: args['storage-root'],
     baselineCommit: args['baseline-commit'] ? String(args['baseline-commit']) : undefined,
     scope: args.scope ? String(args.scope).split(',').map((s) => s.trim()).filter(Boolean) : undefined,
@@ -909,7 +1209,21 @@ function main() {
     overwriteCompleted: Boolean(args['overwrite-completed'])
   });
 
-  if (result.missingAssessment) {
+  if (args['report-out']) {
+    const outPath = path.resolve(DEFAULT_ROOT, String(args['report-out']));
+    writeJson(outPath, {
+      exitCode: result.exitCode,
+      targetMode: result.targetMode,
+      blockedReason: result.blockedReason || null,
+      error: result.error || null,
+      historicalStagePreserved: Boolean(result.historicalStagePreserved),
+      persisted: Boolean(result.persisted),
+      currentVerification: result.currentVerification,
+      diagnostics: result.diagnostics || null
+    });
+  }
+
+  if (result.missingAssessment || result.blockedReason) {
     console.error(result.error);
     process.exit(2);
   }
@@ -941,6 +1255,7 @@ function main() {
   console.log(
     JSON.stringify(
       {
+        targetMode: result.targetMode,
         historicalStagePreserved: result.historicalStagePreserved,
         persisted: result.persisted,
         historicalEvidence: result.historicalEvidence,

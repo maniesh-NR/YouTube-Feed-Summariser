@@ -1699,4 +1699,112 @@ test('F-10D.10: M-04 bounded retention, QuotaExceededError recovery, interrupted
   assert.equal(futEnv.gmStore.get('future_custom_key'), 'do_not_drop');
 });
 
+test('F-10D.11: 4D-2 Live WS setup frame never sends [object Object], handles outputTranscription, and STORE-OBS-02 enforces universal safe storage writes under version > 1', async () => {
+  // 1. Live WebSocket setup payload & outputTranscription extraction inside full userscript VM
+  const wsInstances: any[] = [];
+  class MockWebSocket {
+    readyState = 0;
+    sent: string[] = [];
+    closed = false;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: any) => any) | null = null;
+    onerror: ((err: any) => void) | null = null;
+    onclose: (() => void) | null = null;
+    constructor(public url: string) {
+      wsInstances.push(this);
+    }
+    send(payload: string) {
+      this.sent.push(payload);
+    }
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  const env = loadUserscriptVm({
+    webSocketCtor: MockWebSocket,
+    initialGmData: {
+      keys: [{ id: 'k1', name: 'Live', key: 'AIzaTestLiveKey' }]
+    }
+  });
+  const win = env.u.openForVideo({ videoId: 'LIVE_SETUP_4D2', title: 'Live Model Fix Check' });
+  win.status = 'done';
+  win.text = '## TL;DR\nSodium electrolyte stability.';
+  win.followUpMode = 'live';
+  win.liveFollowUpModel = 'gemini-3.8-live';
+  win.renderAll();
+
+  await win.startLiveFollowUpSession();
+  const ws = wsInstances[0];
+  assert.ok(ws);
+  ws.readyState = 1;
+  ws.onopen?.();
+  const setupObj = JSON.parse(ws.sent[0]);
+  assert.equal(setupObj.setup.model, 'models/gemini-3.8-live');
+  assert.equal(setupObj.setup.model.includes('[object Object]'), false);
+  assert.ok((setupObj.setup.systemInstruction?.parts?.[0]?.text || '').includes('Sodium electrolyte'));
+
+  win.composerTa.value = 'What about cycle life?';
+  const turnPromise = win.sendFollowUp();
+  await ws.onmessage?.({
+    data: JSON.stringify({
+      serverContent: {
+        outputTranscription: { text: 'Over 1,500 cycles at 45C.' },
+        turnComplete: true
+      }
+    })
+  });
+  await turnPromise;
+  assert.equal(win.turns[0].a, 'Over 1,500 cycles at 45C.');
+  win.close();
+
+  // 2. STORE-OBS-02 static invariant: zero unguarded GM_setValue/GM_deleteValue outside safeGmSet/safeGmDelete
+  const userscriptSrc = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
+  const lines = userscriptSrc.split(/\r?\n/);
+  const unguardedGmLines: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+    // Allow only inside safeGmSet/safeGmDelete implementation lines
+    if (/\b(?:GM_setValue|GM_deleteValue)\b/.test(lines[i])) {
+      const prevWindow = lines.slice(Math.max(0, i - 40), i + 1).join('\n');
+      if (!/function safeGmSet\b|function safeGmDelete\b/.test(prevWindow)) {
+        unguardedGmLines.push(lineNo);
+      }
+    }
+  }
+  assert.deepEqual(unguardedGmLines, [], 'Userscript must route all GM_setValue/GM_deleteValue calls through safeGmSet/safeGmDelete');
+
+  // 3. Simulator App.tsx must also route all localStorage writes through safeSimSetString/safeSimRemove/saveSimDraft
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.tsx'), 'utf8');
+  assert.equal(/\blocalStorage\.(?:setItem|removeItem)\b/.test(appSrc), false, 'src/App.tsx must not invoke raw localStorage.setItem/removeItem');
+
+  // 4. Future-schema version > 1 defers ALL preference & window persistence setters in userscript VM
+  let writeCountUnderFuture = 0;
+  const futEnv = loadUserscriptVm({
+    initialGmData: {
+      ytais_storage_schema: { version: 2, status: 'complete' },
+      keys: [{ id: 'kOrig', name: 'Orig', key: 'AIzaOrig' }]
+    },
+    onGmSet: (_k, _v, store) => {
+      writeCountUnderFuture++;
+      store.set(_k, _v);
+    }
+  });
+  writeCountUnderFuture = 0;
+  futEnv.u.saveStoredKeys([{ id: 'kNew', name: 'New', key: 'AIzaNew' }]);
+  futEnv.u.saveGlobalOpts({ fc: false });
+  futEnv.u.setLastModel('gemini-3.5-flash-lite');
+  futEnv.u.setChannelTitleRule('Some Channel', 'exempt');
+  const futWin = futEnv.u.openForVideo({ videoId: 'FUT_WIN_4D2', title: 'Future Window' });
+  futWin.commit();
+  futWin.close();
+  assert.equal(writeCountUnderFuture, 0, 'All userscript preference and window persistence writes defer when schema version > 1');
+});
+
+
 

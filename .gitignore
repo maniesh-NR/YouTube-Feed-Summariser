@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+.playwright-cli/
+.tempmediaStorage/
+.aistudio/
+sandbox-storage/backups/*.tar.gz
+sandbox-storage/quarantine/
+public/assets/aistudio/

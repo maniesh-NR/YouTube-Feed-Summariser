@@ -387,9 +387,13 @@ function main() {
   const excludes = policy?.backupPolicy?.excludes || [
     'node_modules',
     'dist',
+    'coverage',
     '.playwright-cli',
+    '.tempmediaStorage',
+    '.aistudio',
     '.git',
-    'sandbox-storage/backups'
+    'sandbox-storage/backups',
+    'sandbox-storage/quarantine'
   ];
   const maxRetained = policy?.backupPolicy?.maxRetainedSnapshots || 30;
   const index = readJson(INDEX_PATH, { backups: [] });

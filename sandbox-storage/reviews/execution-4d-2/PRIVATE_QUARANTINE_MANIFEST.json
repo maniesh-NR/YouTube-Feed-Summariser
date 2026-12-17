@@ -1,0 +1,109 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4d-2-compatibility-and-publication-hygiene",
+  "quarantineDirectory": "sandbox-storage/quarantine/aistudio-attachments",
+  "originalPublicDirectory": "public/assets/aistudio",
+  "originalDirectoryRemoved": true,
+  "totalQuarantinedFiles": 12,
+  "totalBytes": 8210130,
+  "retainedInPublishableTree": 0,
+  "retainedInDistBundle": 0,
+  "entries": [
+    {
+      "filename": "Paste_December_14__2026_-_10_42AM_8e7fec8c",
+      "bytes": 35125,
+      "sha256": "8e7fec8c41727077c7c67a814a68e5593d6be5df8375eb65cdb21ca3c9a55a5e",
+      "classification": "prompt-specification",
+      "containsPiiOrSessionConfig": false,
+      "status": "quarantined-excluded"
+    },
+    {
+      "filename": "Paste_December_15__2026_-_10_53PM_7a7e043f",
+      "bytes": 31449,
+      "sha256": "7a7e043fc5a546095ce84f34882058ef2974f3f3e3f67945fe494f51596b4a6a",
+      "classification": "prompt-specification",
+      "containsPiiOrSessionConfig": false,
+      "status": "quarantined-excluded"
+    },
+    {
+      "filename": "Paste_December_16__2026_-_7_20PM_288ba462",
+      "bytes": 33601,
+      "sha256": "288ba462de7ae1a6de79a93d9ed1214b288b785027f3b1b6b19e88bc8685727e",
+      "classification": "prompt-specification",
+      "containsPiiOrSessionConfig": false,
+      "status": "quarantined-excluded"
+    },
+    {
+      "filename": "Paste_November_03__2026_-_6_43PM_ba4065ed",
+      "bytes": 3263813,
+      "sha256": "ba4065ed390f1a074934e88f256a808cf3b496e7340dc6c3376b879e96af0e5e",
+      "classification": "authenticated-youtube-html-capture",
+      "containsPiiOrSessionConfig": true,
+      "status": "quarantined-excluded-history-flagged"
+    },
+    {
+      "filename": "Paste_November_04__2026_-_8_28PM_04533bdb",
+      "bytes": 3255714,
+      "sha256": "04533bdb5de4e2567a4deb78997a9918e933cb9ed7b9ef341e41891a10be3bd4",
+      "classification": "authenticated-youtube-html-capture",
+      "containsPiiOrSessionConfig": true,
+      "status": "quarantined-excluded-history-flagged"
+    },
+    {
+      "filename": "Paste_November_04__2026_-_8_33PM_e4d62a20",
+      "bytes": 487585,
+      "sha256": "e4d62a200b315dff8635d09fea6b08d5a2406e62b353b0c5ef90dcdba6b96c06",
+      "classification": "ui-text-capture",
+      "containsPiiOrSessionConfig": false,
+      "status": "quarantined-excluded"
+    },
+    {
+      "filename": "Paste_November_04__2026_-_8_35PM_d0e44ab0",
+      "bytes": 460361,
+      "sha256": "d0e44ab052c34c9bb93408b4a10924b8981bb065c9b828f619381d5530529052",
+      "classification": "ui-text-capture",
+      "containsPiiOrSessionConfig": false,
+      "status": "quarantined-excluded"
+    },
+    {
+      "filename": "Paste_October_26__2026_-_8_12PM_2c17fd44",
+      "bytes": 473195,
+      "sha256": "2c17fd4456f88237d728279e80486acb92cb2995294308a8f8fbb69f4056c7cf",
+      "classification": "youtube-html-capture-with-client-keys",
+      "containsPiiOrSessionConfig": true,
+      "status": "quarantined-excluded-history-flagged"
+    },
+    {
+      "filename": "Paste_October_26__2026_-_8_32AM_f3f27ec4",
+      "bytes": 44610,
+      "sha256": "f3f27ec476f3dd8eb69c79aa96c2e14224f3fee047375a7e182dabed1265fee3",
+      "classification": "youtube-html-capture-with-client-keys",
+      "containsPiiOrSessionConfig": true,
+      "status": "quarantined-excluded-history-flagged"
+    },
+    {
+      "filename": "Paste_October_28__2026_-_3_03PM_bb4eb4eb",
+      "bytes": 66366,
+      "sha256": "bb4eb4ebbbff01aca54a78f4f451c456ceabfb444c4e9dce0836355d2bd8ba6b",
+      "classification": "design-text-capture",
+      "containsPiiOrSessionConfig": false,
+      "status": "quarantined-excluded"
+    },
+    {
+      "filename": "Paste_October_29__2026_-_5_52PM_e9396afe",
+      "bytes": 53986,
+      "sha256": "e9396afe864bbc92296db8c8803284c09628b5ce60003f7a0c34a203a59bb9ad",
+      "classification": "youtube-html-capture-with-client-key",
+      "containsPiiOrSessionConfig": true,
+      "status": "quarantined-excluded-history-flagged"
+    },
+    {
+      "filename": "update_memory_fc1c8389.py",
+      "bytes": 2533,
+      "sha256": "fc1c838953757c163505be7089ec20a67f769e4f282cc836acf9d7591a2f35c6",
+      "classification": "duplicate-helper-script",
+      "containsPiiOrSessionConfig": false,
+      "status": "quarantined-excluded"
+    }
+  ]
+}

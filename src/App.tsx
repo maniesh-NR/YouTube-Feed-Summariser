@@ -181,7 +181,9 @@ import {
   saveSimChatTurns,
   saveSimClosedSummary,
   saveSimDraft,
-  saveSimPodcastEpisode
+  saveSimPodcastEpisode,
+  safeSimRemove,
+  safeSimSetString
 } from './utils/simulator-storage';
 
 export default function App() {
@@ -226,9 +228,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_compact_options_expanded', JSON.stringify(compactOptionsExpanded));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_compact_options_expanded', JSON.stringify(compactOptionsExpanded));
   }, [compactOptionsExpanded]);
 
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
@@ -448,9 +448,7 @@ export default function App() {
     root.dataset.appThemeMode = appThemeMode;
     root.dataset.appTheme = effectiveTheme;
     root.style.colorScheme = effectiveTheme;
-    try {
-      localStorage.setItem('yt_app_theme_mode', appThemeMode);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_app_theme_mode', appThemeMode);
   }, [appThemeMode, effectiveTheme]);
 
   const handleSetAppThemeMode = (nextMode: AppThemeMode) => {
@@ -487,10 +485,9 @@ export default function App() {
         root.style.setProperty(k, v);
       }
     }
-    try {
-      localStorage.setItem('yt_ui_formatting', JSON.stringify(uiFormatting));
-      localStorage.setItem('yt_gen_formatting', JSON.stringify(genFormatting));
-    } catch {}
+    const simStorage = getBrowserLocalStorage();
+    safeSimSetString(simStorage, 'yt_ui_formatting', JSON.stringify(uiFormatting));
+    safeSimSetString(simStorage, 'yt_gen_formatting', JSON.stringify(genFormatting));
   }, [uiFormatting, genFormatting]);
 
   const [uiAccentColor, setUiAccentColor] = useState<string>(() => {
@@ -514,9 +511,7 @@ export default function App() {
       }
       root.dataset.uiAccent = uiAccentColor || 'default';
     }
-    try {
-      localStorage.setItem('yt_ui_accent_color', uiAccentColor);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_ui_accent_color', uiAccentColor);
   }, [uiAccentColor, effectiveTheme]);
 
   const [continueAudioOnMinimize, setContinueAudioOnMinimize] = useState<boolean>(() => {
@@ -529,9 +524,7 @@ export default function App() {
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_continue_audio_on_minimize', String(continueAudioOnMinimize));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_continue_audio_on_minimize', String(continueAudioOnMinimize));
   }, [continueAudioOnMinimize]);
 
   const computeDefaultSettingsBounds = (vw: number, vh: number): WindowBounds => {
@@ -565,9 +558,7 @@ export default function App() {
     return computeDefaultSettingsBounds(vw, vh);
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_settings_bounds', JSON.stringify(settingsBounds));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_settings_bounds', JSON.stringify(settingsBounds));
   }, [settingsBounds]);
 
   const [historyBounds, setHistoryBounds] = useState<WindowBounds>(() => {
@@ -632,9 +623,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_history_tab_visibility', historyTabVisibility);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_history_tab_visibility', historyTabVisibility);
   }, [historyTabVisibility]);
 
   const [showHistoryBottomTab, setShowHistoryBottomTab] = useState<boolean>(() => {
@@ -645,9 +634,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_show_history_bottom_tab', String(showHistoryBottomTab));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_show_history_bottom_tab', String(showHistoryBottomTab));
   }, [showHistoryBottomTab]);
 
   const [historyPageScope, setHistoryPageScope] = useState<HistoryPageScope>(() => {
@@ -658,9 +645,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_history_page_scope', historyPageScope);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_history_page_scope', historyPageScope);
   }, [historyPageScope]);
 
   const [currentSimPage, setCurrentSimPage] = useState<string>(() => {
@@ -671,9 +656,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_sim_current_page', currentSimPage);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_sim_current_page', currentSimPage);
   }, [currentSimPage]);
 
   const [responseRatings, setResponseRatings] = useState<Record<string, ResponseRatingRecord>>(() => {
@@ -686,9 +669,7 @@ export default function App() {
   });
   const [openRatingNoteKey, setOpenRatingNoteKey] = useState<string | null>(null);
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_response_ratings', JSON.stringify(responseRatings));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_response_ratings', JSON.stringify(responseRatings));
   }, [responseRatings]);
 
   // FEAT-02 Per-Channel Auto-Title Rules persisted in localStorage
@@ -941,9 +922,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_summary_model', defaultSummaryModel);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_summary_model', defaultSummaryModel);
   }, [defaultSummaryModel]);
 
   const [defaultSummarySource, setDefaultSummarySource] = useState<'video' | 'text'>(() => {
@@ -954,9 +933,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_summary_source', defaultSummarySource);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_summary_source', defaultSummarySource);
   }, [defaultSummarySource]);
 
   const [outputLanguage, setOutputLanguage] = useState<string>(() => {
@@ -967,9 +944,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_output_language', normalizeOutputLanguage(outputLanguage));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_output_language', normalizeOutputLanguage(outputLanguage));
   }, [outputLanguage]);
 
   const [autoStartSummary, setAutoStartSummary] = useState<boolean>(() => {
@@ -980,9 +955,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_auto_start_summary', String(autoStartSummary));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_auto_start_summary', String(autoStartSummary));
   }, [autoStartSummary]);
 
   const [summaryDefaults, setSummaryDefaults] = useState<SummaryDefaultOpts>(() => {
@@ -1000,9 +973,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_summary_default_opts', JSON.stringify(summaryDefaults));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_summary_default_opts', JSON.stringify(summaryDefaults));
   }, [summaryDefaults]);
 
   const [defaultReadabilityTheme, setDefaultReadabilityTheme] = useState<'system' | 'light' | 'sepia' | 'dark'>(() => {
@@ -1014,9 +985,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_readability_theme', defaultReadabilityTheme);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_readability_theme', defaultReadabilityTheme);
   }, [defaultReadabilityTheme]);
 
   const [defaultSyncYouTubeTheme, setDefaultSyncYouTubeTheme] = useState<boolean>(() => {
@@ -1027,9 +996,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_sync_yt_theme', String(defaultSyncYouTubeTheme));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_sync_yt_theme', String(defaultSyncYouTubeTheme));
   }, [defaultSyncYouTubeTheme]);
 
   const [defaultPodcastHostCount, setDefaultPodcastHostCount] = useState<number>(() => {
@@ -1049,10 +1016,9 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_podcast_host_count', String(defaultPodcastHostCount));
-      localStorage.setItem('yt_default_podcast_hosts', JSON.stringify(defaultPodcastHosts));
-    } catch {}
+    const simStorage = getBrowserLocalStorage();
+    safeSimSetString(simStorage, 'yt_default_podcast_host_count', String(defaultPodcastHostCount));
+    safeSimSetString(simStorage, 'yt_default_podcast_hosts', JSON.stringify(defaultPodcastHosts));
   }, [defaultPodcastHostCount, defaultPodcastHosts]);
 
   const [podcastSynthesisMode, setPodcastSynthesisMode] = useState<PodcastSynthesisMode>(() => {
@@ -1063,9 +1029,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_podcast_synthesis_mode', podcastSynthesisMode);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_podcast_synthesis_mode', podcastSynthesisMode);
   }, [podcastSynthesisMode]);
 
   const [defaultPodcastRate, setDefaultPodcastRate] = useState<number>(() => {
@@ -1077,9 +1041,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_podcast_rate', String(defaultPodcastRate));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_podcast_rate', String(defaultPodcastRate));
   }, [defaultPodcastRate]);
 
   const [defaultSkipSilence, setDefaultSkipSilence] = useState<boolean>(() => {
@@ -1090,9 +1052,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_skip_silence', String(defaultSkipSilence));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_skip_silence', String(defaultSkipSilence));
   }, [defaultSkipSilence]);
 
   const [voiceInputEngine, setVoiceInputEngine] = useState<VoiceInputEngine>(() => {
@@ -1103,9 +1063,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_voice_input_engine', voiceInputEngine);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_voice_input_engine', voiceInputEngine);
   }, [voiceInputEngine]);
 
   const [defaultTtsVoice, setDefaultTtsVoice] = useState<string>(() => {
@@ -1116,9 +1074,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_tts_voice', defaultTtsVoice);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_tts_voice', defaultTtsVoice);
   }, [defaultTtsVoice]);
 
   const [defaultTtsRate, setDefaultTtsRate] = useState<number>(() => {
@@ -1130,9 +1086,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_tts_rate', String(defaultTtsRate));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_tts_rate', String(defaultTtsRate));
   }, [defaultTtsRate]);
 
   const [defaultTtsPitch, setDefaultTtsPitch] = useState<number>(() => {
@@ -1144,9 +1098,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('lastTtsPitch', String(defaultTtsPitch));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'lastTtsPitch', String(defaultTtsPitch));
   }, [defaultTtsPitch]);
 
   const [defaultTtsVolume, setDefaultTtsVolume] = useState<number>(() => {
@@ -1158,9 +1110,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_default_tts_volume', String(defaultTtsVolume));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_default_tts_volume', String(defaultTtsVolume));
   }, [defaultTtsVolume]);
 
   const [simApiKeys, setSimApiKeys] = useState<StoredApiKeyEntry[]>(() => {
@@ -1172,9 +1122,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_sim_api_keys', JSON.stringify(simApiKeys));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_sim_api_keys', JSON.stringify(simApiKeys));
   }, [simApiKeys]);
 
   const [customModels, setCustomModels] = useState<string[]>(() => {
@@ -1186,9 +1134,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_custom_models', JSON.stringify(customModels));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_custom_models', JSON.stringify(customModels));
   }, [customModels]);
 
   // Request 10: New Free Model & Feature Preferences
@@ -1200,9 +1146,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_decision_coordinator_enabled', String(decisionCoordinatorEnabled));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_decision_coordinator_enabled', String(decisionCoordinatorEnabled));
   }, [decisionCoordinatorEnabled]);
   const [decisionCoordinatorSessionUnavailable, setDecisionCoordinatorSessionUnavailable] = useState<boolean>(false);
 
@@ -1283,9 +1227,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_transcribe_model', transcribeModel);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_transcribe_model', transcribeModel);
   }, [transcribeModel]);
 
   const [translatedTranscriptEnabled, setTranslatedTranscriptEnabled] = useState<boolean>(() => {
@@ -1296,9 +1238,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_translated_transcript_enabled', String(translatedTranscriptEnabled));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_translated_transcript_enabled', String(translatedTranscriptEnabled));
   }, [translatedTranscriptEnabled]);
 
   const [translateModel, setTranslateModel] = useState<string>(() => {
@@ -1309,9 +1249,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_translate_model', translateModel);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_translate_model', translateModel);
   }, [translateModel]);
 
   const [translateTargetLang, setTranslateTargetLang] = useState<string>(() => {
@@ -1322,9 +1260,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_translate_target_lang', translateTargetLang);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_translate_target_lang', translateTargetLang);
   }, [translateTargetLang]);
 
   const [selectedTtsModel, setSelectedTtsModel] = useState<string>(() => {
@@ -1335,9 +1271,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_tts_model', selectedTtsModel);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_tts_model', selectedTtsModel);
   }, [selectedTtsModel]);
 
   const [liveFollowUpModel, setLiveFollowUpModel] = useState<string>(() => {
@@ -1348,9 +1282,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_live_followup_model', liveFollowUpModel);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_live_followup_model', liveFollowUpModel);
   }, [liveFollowUpModel]);
 
   const [customVoiceProfiles, setCustomVoiceProfiles] = useState<CustomVoiceProfile[]>(() => {
@@ -1362,9 +1294,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    try {
-      localStorage.setItem('yt_custom_voice_profiles', JSON.stringify(customVoiceProfiles));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_custom_voice_profiles', JSON.stringify(customVoiceProfiles));
   }, [customVoiceProfiles]);
 
   const [altTitleMode, setAltTitleMode] = useState<AltTitleGenerationMode>(() => {
@@ -1386,10 +1316,9 @@ export default function App() {
   const handleSetAltTitleMode = (nextMode: AltTitleGenerationMode) => {
     const normalized = normalizeAltTitleMode(nextMode);
     setAltTitleMode(normalized);
-    try {
-      localStorage.setItem('yt_alt_title_mode', normalized);
-      localStorage.setItem('yt_alt_titles_enabled', String(normalized === 'on'));
-    } catch {}
+    const simStorage = getBrowserLocalStorage();
+    safeSimSetString(simStorage, 'yt_alt_title_mode', normalized);
+    safeSimSetString(simStorage, 'yt_alt_titles_enabled', String(normalized === 'on'));
     setCardTitleModes((prev) => {
       const next: { [id: string]: 'original' | 'dearrow' | 'ai' } = {};
       for (const [id, m] of Object.entries(prev)) {
@@ -1410,9 +1339,7 @@ export default function App() {
   const handleSetChannelTitleRule = (channelName: string, rule: ChannelTitleRule) => {
     setChannelTitleRules((prev) => {
       const next = setChannelTitleRuleInMap(prev, channelName, rule);
-      try {
-        localStorage.setItem('yt_channel_title_rules', JSON.stringify(next));
-      } catch {}
+      safeSimSetString(getBrowserLocalStorage(), 'yt_channel_title_rules', JSON.stringify(next));
       return next;
     });
     // Clear manual single-card overrides on cards from this channel so the rule applies immediately
@@ -1432,9 +1359,7 @@ export default function App() {
   const handleSetDefaultSummaryPersona = (nextPersona: SummaryPersona) => {
     const normalized = normalizeSummaryPersona(nextPersona);
     setSummaryPersona(normalized);
-    try {
-      localStorage.setItem('yt_summary_persona', normalized);
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_summary_persona', normalized);
   };
 
   const handleSelectWindowPersona = (videoId: string, nextPersona: SummaryPersona) => {
@@ -1447,9 +1372,7 @@ export default function App() {
   const handleToggleFollowAlong = () => {
     setFollowAlong((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem('yt_follow_along', String(next));
-      } catch {}
+      safeSimSetString(getBrowserLocalStorage(), 'yt_follow_along', String(next));
       announceLive(next ? 'Transcript follow-along lock enabled' : 'Transcript follow-along lock paused');
       return next;
     });
@@ -1833,17 +1756,13 @@ export default function App() {
     setSummaryDefaults(DEFAULT_SUMMARY_OPTS);
     handleSetAltTitleMode('on');
     setChannelTitleRules({});
-    try {
-      localStorage.removeItem('yt_channel_title_rules');
-    } catch {}
+    safeSimRemove(getBrowserLocalStorage(), 'yt_channel_title_rules');
     setDefaultPodcastHostCount(2);
     setDefaultPodcastHosts(buildDefaultPodcastHosts(2));
     setPodcastSynthesisMode('gemini_tts');
     setDefaultPodcastRate(1.0);
     setFollowAlong(true);
-    try {
-      localStorage.setItem('yt_follow_along', 'true');
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'yt_follow_along', 'true');
     setDefaultSkipSilence(true);
     setVoiceInputEngine('browser');
     setDefaultTtsVoice('ai:Kore');
@@ -1949,9 +1868,7 @@ export default function App() {
     if (s.altTitleMode !== undefined) handleSetAltTitleMode(s.altTitleMode);
     if (s.channelTitleRules !== undefined) {
       setChannelTitleRules(s.channelTitleRules);
-      try {
-        localStorage.setItem('yt_channel_title_rules', JSON.stringify(s.channelTitleRules));
-      } catch {}
+      safeSimSetString(getBrowserLocalStorage(), 'yt_channel_title_rules', JSON.stringify(s.channelTitleRules));
     }
 
     if (s.defaultPodcastHostCount !== undefined) {
@@ -1969,9 +1886,7 @@ export default function App() {
 
     if (s.followAlong !== undefined) {
       setFollowAlong(s.followAlong);
-      try {
-        localStorage.setItem('yt_follow_along', String(s.followAlong));
-      } catch {}
+      safeSimSetString(getBrowserLocalStorage(), 'yt_follow_along', String(s.followAlong));
     }
     if (s.defaultSkipSilence !== undefined) setDefaultSkipSilence(s.defaultSkipSilence);
     if (s.voiceInputEngine !== undefined) setVoiceInputEngine(s.voiceInputEngine);
@@ -3474,9 +3389,7 @@ export default function App() {
         : 1.0;
     ttsPitchRef.current = { ...ttsPitchRef.current, [id]: clamped };
     setTtsPitch((prev) => ({ ...prev, [id]: clamped }));
-    try {
-      localStorage.setItem('lastTtsPitch', String(clamped));
-    } catch {}
+    safeSimSetString(getBrowserLocalStorage(), 'lastTtsPitch', String(clamped));
     if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
       activeUtteranceRef.current.pitch = clamped;
     }
@@ -3546,9 +3459,7 @@ export default function App() {
         if (resLife.hasTranscript) {
           setComposerText((prev) => {
             const next = (prev[videoId] ? prev[videoId] + ' ' : '') + resLife.transcript;
-            try {
-              localStorage.setItem('yt_summariser_draft_' + videoId, next);
-            } catch {}
+            saveSimDraft(getBrowserLocalStorage(), videoId, next, Object.keys(openWindowsRef.current));
             return { ...prev, [videoId]: next };
           });
           showTtsToast('Voice captured', videoId);
@@ -5074,8 +4985,44 @@ export default function App() {
       <header className="border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] sticky top-0 z-[25] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-4 lg:gap-8">
         <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
           <span className="font-display font-bold text-base sm:text-lg tracking-tight text-[var(--md-sys-color-on-surface)] whitespace-nowrap shrink-0 flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center flex-shrink-0">
+            <span
+              tabIndex={0}
+              aria-label="YouTube Feed Summariser v2.12.0 version and capabilities"
+              aria-describedby="ytais-header-capabilities-tooltip"
+              className="relative group w-8 h-8 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center flex-shrink-0 cursor-help focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]"
+            >
               <Sparkles className="w-4 h-4" />
+              <div
+                id="ytais-header-capabilities-tooltip"
+                role="tooltip"
+                className="pointer-events-none invisible opacity-0 translate-y-1 group-hover:visible group-hover:opacity-100 group-hover:translate-y-0 group-focus-visible:visible group-focus-visible:opacity-100 group-focus-visible:translate-y-0 transition-all duration-150 absolute left-0 top-full mt-2.5 w-[min(21rem,calc(100vw-2rem))] rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] shadow-xl p-3.5 whitespace-normal text-left z-30"
+              >
+                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[var(--md-sys-color-outline-variant)]/70">
+                  <span className="font-sans text-xs font-semibold text-[var(--md-sys-color-on-surface)]">
+                    YouTube Feed Summariser
+                  </span>
+                  <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                    v2.12.0
+                  </span>
+                </div>
+                <p className="font-sans text-[11px] font-normal leading-snug text-[var(--md-sys-color-on-surface-variant)] mb-2">
+                  Gemini-powered Tampermonkey &amp; Violentmonkey userscript + interactive simulator:
+                </p>
+                <ul className="font-sans text-[11px] font-normal leading-snug space-y-1.5 text-[var(--md-sys-color-on-surface)]">
+                  <li>
+                    <strong className="font-semibold">Summaries &amp; Personas:</strong> Executive, Technical, Study &amp; Timeline briefs, &gt;45m chapter chunking, citations &amp; AI diagrams.
+                  </li>
+                  <li>
+                    <strong className="font-semibold">DeArrow-Aware Titles:</strong> Non-clickbait AI titles (&le; 150 chars), per-channel rules, heatmap frames &amp; AI labels.
+                  </li>
+                  <li>
+                    <strong className="font-semibold">TTS &amp; Podcast Studio:</strong> Natural Neural TTS (0.85x&ndash;1.5x) &amp; 2&ndash;6 host interactive podcasts with voice/text Q&amp;A.
+                  </li>
+                  <li>
+                    <strong className="font-semibold">Transcripts &amp; Offline Export:</strong> Translation, search-grounded fact-check, Readability &amp; Markdown/Obsidian/JSON/PDF.
+                  </li>
+                </ul>
+              </div>
             </span>
             <span>YouTube Feed Summariser</span>
           </span>

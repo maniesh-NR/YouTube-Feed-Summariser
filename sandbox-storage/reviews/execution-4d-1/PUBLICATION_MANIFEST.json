@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4d-1-release-engineering-and-governance",
+  "repository": "maniesh-NR/YouTube-Feed-Summariser",
+  "targetBranch": "main",
+  "authoritativeVersion": "2.12.0",
+  "publicationStatus": "publication-pending",
+  "remoteCiStatus": "historical-3e-only",
+  "releaseApprovalStatus": "blocked-pending-release-requirements",
+  "historicalRemoteBaseline": {
+    "commitSha": "96d7d9d656e093f5e921202d89164b4861def19a",
+    "executionId": "execution-3e-tts-findings",
+    "ciRunId": "48043809781",
+    "date": "2026-12-08"
+  },
+  "candidateIdentity": {
+    "sourceManifestDigest": "141fbacd29861062d0311c090dbe7c4cdf127c84c2062921f3fc0dcf49b798cb",
+    "sourceFileCount": 140,
+    "lockfilePath": "bun.lock",
+    "lockfileSha256": "281400e90649b6f7d2f8b192b048f8e6bd621005d5f03d95d0b3e98f6ec7e660",
+    "adoptedLocalBaselineSnapshotId": "snap-20261214-201004-prompt-end-4c-3",
+    "preExecutionSnapshotId": "snap-20261215-162632-pre-4d-1",
+    "finalSnapshotId": "snap-20261215-165503-prompt-end-4d-1",
+    "finalSnapshotArchiveSha256": "f012baa512cf172257e13ab88e4ee846e4cf5a479dbfd015bc37103f282cf575",
+    "finalSnapshotWorkspaceDigest": "7d8511d94bc6961e76062fd2ed34420eaa9dd18f54f900556a93feeb2e5616a8",
+    "finalSnapshotBytes": 15929992,
+    "finalSnapshotFileCount": 274
+  },
+  "suggestedCommitMessage": "ci: enforce execution-aware verification and reconcile release documentation",
+  "verificationSummary": {
+    "unitTests": "167/167 passed",
+    "e2eTests": "1246/1246 passed across 5/5 suites",
+    "integrityCheck": "passed",
+    "syntaxCheck": "passed",
+    "lintTsc": "passed",
+    "buildVite": "passed"
+  },
+  "prePublicationOwnerChecklist": [
+    "Review and add sandbox-storage/backups/*.tar.gz (30 archives / 394.80 MiB), .tempmediaStorage/, .playwright-cli/, coverage/, and .aistudio/ to .gitignore or exclude before GitHub push.",
+    "Review and remove/scrub 3 flagged legacy HTML attachments containing YouTube USER_ACCOUNT_NAME & public web-client keys: public/assets/aistudio/Paste_October_29__2026_-_5_52PM_e9396afe, Paste_November_03__2026_-_6_43PM_ba4065ed, Paste_November_04__2026_-_8_28PM_04533bdb.",
+    "Push published tree to maniesh-NR/YouTube-Feed-Summariser (main) via AI Studio / authenticated owner environment (never fabricate SHA in sandbox).",
+    "Verify green GitHub Actions CI run (.github/workflows/ci.yml -> harness:gate:release) on the exact pushed commit SHA.",
+    "Execute Execution 4D-2 compatibility & live-service verification matrix (COMPATIBILITY_TEST_MATRIX_4D2.md).",
+    "Review DEP-OBS-01 (GHSA-37g9-w4hg-h9qr on unused template @google/genai -> ws@8.22.0), I-01 BYO-key security acceptance, and obtain independent external review signoff (REV-OBS-01) before release approval."
+  ]
+}

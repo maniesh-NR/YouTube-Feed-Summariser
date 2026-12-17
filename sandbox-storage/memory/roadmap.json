@@ -1,5 +1,7 @@
 {
   "currentStageId": "stage-5-offline-export-bundle",
+  "executionManifestPath": "sandbox-storage/memory/execution-manifest.json",
+  "historicalStageTrackNote": "Stages 0-5 represent the completed legacy stage roadmap track; post-Stage-5 remediation and release executions (3B through 4D-1) are governed via sandbox-storage/memory/execution-manifest.json.",
   "stages": [
     {
       "id": "stage-0-baseline-examination",

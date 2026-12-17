@@ -1411,7 +1411,7 @@
         modified = true;
       }
       if (modified) {
-        try { GM_setValue('cache_index', cacheIdx); } catch (_) {}
+        safeGmSet('cache_index', cacheIdx, { retryWithEviction: false });
       }
     }
     if (freedCount < 5) {
@@ -1429,7 +1429,7 @@
         podModified = true;
       }
       if (podModified) {
-        try { GM_setValue('pod_index', podIdx); } catch (_) {}
+        safeGmSet('pod_index', podIdx, { retryWithEviction: false });
       }
     }
     if (freedCount < 5) {
@@ -1445,7 +1445,7 @@
         altModified = true;
       }
       if (altModified) {
-        try { GM_setValue('alt_title_index', altIdx); } catch (_) {}
+        safeGmSet('alt_title_index', altIdx, { retryWithEviction: false });
       }
     }
     return freedCount;
@@ -4099,8 +4099,8 @@
       const legacy = GM_getValue('gemini_api_key', null);
       if (legacy && typeof legacy === 'string' && legacy.trim()) {
         keys = [{ id: 'k_' + Math.random().toString(36).slice(2, 8), name: 'Default', key: legacy.trim() }];
-        GM_setValue('keys', keys);
-        GM_deleteValue('gemini_api_key');
+        safeGmSet('keys', keys);
+        safeGmDelete('gemini_api_key');
       } else {
         keys = [];
       }
@@ -4109,7 +4109,7 @@
   }
 
   function saveStoredKeys(keys) {
-    GM_setValue('keys', keys);
+    safeGmSet('keys', keys);
   }
 
   function getGlobalOpts() {
@@ -4119,9 +4119,9 @@
   }
 
   function saveGlobalOpts(opts) {
-    GM_setValue('opts', Object.assign({}, DEFAULT_OPTS, opts || {}, {
+    safeGmSet('opts', Object.assign({}, DEFAULT_OPTS, opts || {}, {
       autoFactCheck: normalizeAutoFactCheckSetting(opts?.autoFactCheck)
-    }));
+    }), { retryWithEviction: false });
   }
 
   function getAutoStart() {
@@ -4129,7 +4129,7 @@
   }
 
   function setAutoStart(val) {
-    GM_setValue('autoStart', Boolean(val));
+    safeGmSet('autoStart', Boolean(val), { retryWithEviction: false });
   }
 
   function getLastModel() {
@@ -4137,7 +4137,7 @@
   }
 
   function setLastModel(m) {
-    GM_setValue('lastModel', m);
+    safeGmSet('lastModel', m, { retryWithEviction: false });
   }
 
   function getLastKeyId() {
@@ -4145,7 +4145,7 @@
   }
 
   function setLastKeyId(id) {
-    GM_setValue('lastKeyId', id);
+    safeGmSet('lastKeyId', id, { retryWithEviction: false });
   }
 
   function getLastSource() {
@@ -4153,7 +4153,7 @@
   }
 
   function setLastSource(s) {
-    GM_setValue('lastSource', s);
+    safeGmSet('lastSource', s, { retryWithEviction: false });
   }
 
   function getCustomModels() {
@@ -4166,13 +4166,13 @@
     const list = getCustomModels();
     if (!list.includes(clean)) {
       list.push(clean);
-      GM_setValue('customModels', list);
+      safeGmSet('customModels', list, { retryWithEviction: false });
     }
   }
 
   function removeCustomModel(id) {
     const list = getCustomModels().filter((m) => m !== id);
-    GM_setValue('customModels', list);
+    safeGmSet('customModels', list, { retryWithEviction: false });
     return list;
   }
 
@@ -4187,7 +4187,7 @@
 
   function setOutputLanguage(lang) {
     const norm = normalizeOutputLanguage(lang);
-    GM_setValue('output_language', norm);
+    safeGmSet('output_language', norm, { retryWithEviction: false });
     CONFIG.outputLanguage = norm;
     return norm;
   }
@@ -4197,7 +4197,7 @@
   }
 
   function setLastTtsVoice(v) {
-    GM_setValue('lastTtsVoice', v);
+    safeGmSet('lastTtsVoice', v, { retryWithEviction: false });
   }
 
   function getLastTtsVolume() {
@@ -4207,7 +4207,7 @@
 
   function setLastTtsVolume(v) {
     const vol = typeof v === 'number' && !isNaN(v) ? Math.max(0, Math.min(1, v)) : 1.0;
-    GM_setValue('lastTtsVolume', vol);
+    safeGmSet('lastTtsVolume', vol, { retryWithEviction: false });
   }
 
   function getLastTtsRate() {
@@ -4217,7 +4217,7 @@
 
   function setLastTtsRate(r) {
     const rate = typeof r === 'number' && !isNaN(r) ? Math.max(0.5, Math.min(2.0, r)) : 1.0;
-    GM_setValue('lastTtsRate', rate);
+    safeGmSet('lastTtsRate', rate, { retryWithEviction: false });
   }
 
   function clampPitch(val) {
@@ -4233,7 +4233,7 @@
 
   function setLastTtsPitch(p) {
     const pitch = clampPitch(p);
-    GM_setValue('lastTtsPitch', pitch);
+    safeGmSet('lastTtsPitch', pitch, { retryWithEviction: false });
   }
 
   function computeWaveformAmplitudes(options) {
@@ -4275,7 +4275,7 @@
   }
 
   function setLastReadabilityTheme(theme) {
-    GM_setValue('lastReadabilityTheme', theme);
+    safeGmSet('lastReadabilityTheme', theme, { retryWithEviction: false });
   }
 
   function detectYouTubeTheme(doc) {
@@ -4312,7 +4312,7 @@
   }
 
   function setLastSyncYouTubeTheme(val) {
-    GM_setValue('sync_yt_theme', Boolean(val));
+    safeGmSet('sync_yt_theme', Boolean(val), { retryWithEviction: false });
   }
 
   function normalizeAppThemeMode(val) {
@@ -4425,7 +4425,7 @@
 
   function setUiFormattingPrefs(partialOrFull) {
     const merged = normalizeUiFormattingPrefs({ ...getUiFormattingPrefs(), ...(partialOrFull || {}) });
-    GM_setValue('ui_formatting_prefs', merged);
+    safeGmSet('ui_formatting_prefs', merged, { retryWithEviction: false });
     applyShadowAppTheme();
     return merged;
   }
@@ -4437,7 +4437,7 @@
   function setGeneratedTextPrefs(partialOrFull) {
     const prev = getGeneratedTextPrefs();
     const merged = normalizeGeneratedTextPrefs({ ...prev, ...(partialOrFull || {}) });
-    GM_setValue('gen_formatting_prefs', merged);
+    safeGmSet('gen_formatting_prefs', merged, { retryWithEviction: false });
     applyShadowAppTheme();
     if (prev.richFormatting !== merged.richFormatting) {
       for (const win of getOpenWindows()) {
@@ -4448,8 +4448,8 @@
   }
 
   function resetFormattingPrefs() {
-    GM_setValue('ui_formatting_prefs', { ...DEFAULT_UI_FORMATTING_PREFS });
-    GM_setValue('gen_formatting_prefs', { ...DEFAULT_GENERATED_TEXT_PREFS });
+    safeGmSet('ui_formatting_prefs', { ...DEFAULT_UI_FORMATTING_PREFS }, { retryWithEviction: false });
+    safeGmSet('gen_formatting_prefs', { ...DEFAULT_GENERATED_TEXT_PREFS }, { retryWithEviction: false });
     applyShadowAppTheme();
     for (const win of getOpenWindows()) {
       win.renderBody();
@@ -5195,22 +5195,34 @@ ${clipped}
     };
   }
 
-  function buildLiveFollowUpSetupPayload(modelId, opts = {}) {
-    const cleanModel = String(modelId || FREE_LIVE_MODELS[0]).replace(/^models\//, '').trim();
+  function buildLiveFollowUpSetupPayload(modelIdOrOpts, opts = {}) {
+    const hasOptsObjArg = Boolean(modelIdOrOpts && typeof modelIdOrOpts === 'object' && !Array.isArray(modelIdOrOpts));
+    const resolvedOpts = hasOptsObjArg ? modelIdOrOpts : (opts || {});
+    const rawModel = hasOptsObjArg ? (modelIdOrOpts.model || modelIdOrOpts.modelId || FREE_LIVE_MODELS[0]) : modelIdOrOpts;
+    const cleanModel = String(rawModel || FREE_LIVE_MODELS[0]).replace(/^models\//, '').trim() || FREE_LIVE_MODELS[0];
     const isExtendedThinking = cleanModel.includes('extended-thinking');
     const genConfig = {
       responseModalities: ['AUDIO'],
       speechConfig: {
         voiceConfig: {
-          prebuiltVoiceConfig: { voiceName: String(opts.voiceName || 'Kore').trim() || 'Kore' }
+          prebuiltVoiceConfig: { voiceName: String(resolvedOpts.voiceName || 'Kore').trim() || 'Kore' }
         }
       }
     };
     if (isExtendedThinking) {
       genConfig.thinkingConfig = {
-        thinkingLevel: String(opts.thinkingLevel || 'medium').trim() || 'medium'
+        thinkingLevel: String(resolvedOpts.thinkingLevel || 'medium').trim() || 'medium'
       };
     }
+    const baseInstruction =
+      String(resolvedOpts.systemInstruction || '').trim() ||
+      'You are having a concise, factual real-time voice conversation about a YouTube video. Cite timestamps [MM:SS] when helpful and skip sponsor segments.';
+    const extraParts = [];
+    if (!String(resolvedOpts.systemInstruction || '').trim()) {
+      if (resolvedOpts.title) extraParts.push(`Video title: ${String(resolvedOpts.title).slice(0, 200)}`);
+      if (resolvedOpts.summaryContext) extraParts.push(`Summary context: ${String(resolvedOpts.summaryContext).slice(0, 4000)}`);
+    }
+    const fullInstruction = extraParts.length > 0 ? `${baseInstruction}\n\n${extraParts.join('\n')}` : baseInstruction;
     return {
       setup: {
         model: `models/${cleanModel}`,
@@ -5220,9 +5232,7 @@ ${clipped}
         systemInstruction: {
           parts: [
             {
-              text:
-                String(opts.systemInstruction || '').trim() ||
-                'You are having a concise, factual real-time voice conversation about a YouTube video. Cite timestamps [MM:SS] when helpful and skip sponsor segments.'
+              text: fullInstruction
             }
           ]
         }
@@ -5888,13 +5898,13 @@ ${clipped}
 
   function setAppThemeMode(mode) {
     const normalized = normalizeAppThemeMode(mode);
-    GM_setValue('app_theme_mode', normalized);
+    safeGmSet('app_theme_mode', normalized, { retryWithEviction: false });
     return applyShadowAppTheme();
   }
 
   function setUiAccentColor(hex) {
     const normalized = normalizeAccentColorHex(hex);
-    GM_setValue('ui_accent_color', normalized);
+    safeGmSet('ui_accent_color', normalized, { retryWithEviction: false });
     applyShadowAppTheme();
     return normalized;
   }
@@ -5937,8 +5947,8 @@ ${clipped}
 
   function setAltTitleMode(mode) {
     const normalized = normalizeAltTitleMode(mode);
-    GM_setValue('alt_title_mode', normalized);
-    GM_setValue('alt_titles_enabled', normalized !== 'off');
+    safeGmSet('alt_title_mode', normalized, { retryWithEviction: false });
+    safeGmSet('alt_titles_enabled', normalized !== 'off', { retryWithEviction: false });
     if (shadowRoot) {
       const altCheckboxes = shadowRoot.querySelectorAll('.yt-alt-titles-setting-checkbox');
       for (const cb of altCheckboxes) {
@@ -5959,8 +5969,8 @@ ${clipped}
 
   function setAltTitlesEnabled(val) {
     const enabled = Boolean(val);
-    GM_setValue('alt_titles_enabled', enabled);
-    GM_setValue('alt_title_mode', enabled ? 'on' : 'off');
+    safeGmSet('alt_titles_enabled', enabled, { retryWithEviction: false });
+    safeGmSet('alt_title_mode', enabled ? 'on' : 'off', { retryWithEviction: false });
     if (shadowRoot) {
       const altCheckboxes = shadowRoot.querySelectorAll('.yt-alt-titles-setting-checkbox');
       for (const cb of altCheckboxes) {
@@ -6057,7 +6067,7 @@ ${clipped}
     } else {
       delete next[key];
     }
-    GM_setValue('channel_title_rules', next);
+    safeGmSet('channel_title_rules', next, { retryWithEviction: false });
     if (typeof refreshAllFeedCardTitles === 'function') {
       refreshAllFeedCardTitles();
     }
@@ -6163,7 +6173,7 @@ ${clipped}
 
   function setDefaultSummaryPersona(persona) {
     const normalized = normalizeSummaryPersona(persona);
-    GM_setValue('summary_persona', normalized);
+    safeGmSet('summary_persona', normalized, { retryWithEviction: false });
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-persona-select, .yt-settings-persona-select').forEach((sel) => {
         if (sel.value !== normalized) sel.value = normalized;
@@ -7044,9 +7054,9 @@ ${clipped}
 
   function setShowHistoryBottomTab(val) {
     const enabled = Boolean(val);
-    GM_setValue('show_history_bottom_tab', enabled);
+    safeGmSet('show_history_bottom_tab', enabled, { retryWithEviction: false });
     if (enabled && getHistoryTabVisibility() === 'never') {
-      GM_setValue('history_tab_visibility', 'always');
+      safeGmSet('history_tab_visibility', 'always', { retryWithEviction: false });
     }
     if (typeof updateDockHistoryTab === 'function') {
       updateDockHistoryTab();
@@ -7068,7 +7078,7 @@ ${clipped}
 
   function setHistoryPageScope(scope) {
     const norm = normalizeHistoryPageScope(scope);
-    GM_setValue('history_page_scope', norm);
+    safeGmSet('history_page_scope', norm, { retryWithEviction: false });
     if (typeof updateDockHistoryTab === 'function') {
       updateDockHistoryTab();
     }
@@ -7087,11 +7097,11 @@ ${clipped}
 
   function setHistoryTabVisibility(val) {
     const normalized = normalizeHistoryTabVisibility(val);
-    GM_setValue('history_tab_visibility', normalized);
+    safeGmSet('history_tab_visibility', normalized, { retryWithEviction: false });
     if (normalized === 'never') {
-      GM_setValue('show_history_bottom_tab', false);
+      safeGmSet('show_history_bottom_tab', false, { retryWithEviction: false });
     } else if (!getShowHistoryBottomTab()) {
-      GM_setValue('show_history_bottom_tab', true);
+      safeGmSet('show_history_bottom_tab', true, { retryWithEviction: false });
     }
     if (typeof updateDockHistoryTab === 'function') {
       updateDockHistoryTab();
@@ -7331,7 +7341,7 @@ ${clipped}
 
   function setLastWindowBounds(bounds) {
     if (!bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') return;
-    GM_setValue('lastWindowBounds', bounds);
+    safeGmSet('lastWindowBounds', bounds, { retryWithEviction: false });
   }
 
   function getLastHistoryBounds() {
@@ -7344,7 +7354,7 @@ ${clipped}
 
   function setLastHistoryBounds(bounds) {
     if (!bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') return;
-    GM_setValue('lastHistoryBounds', bounds);
+    safeGmSet('lastHistoryBounds', bounds, { retryWithEviction: false });
   }
 
   function getLastQuickMenuBounds() {
@@ -7357,7 +7367,7 @@ ${clipped}
 
   function setLastQuickMenuBounds(bounds) {
     if (!bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') return;
-    GM_setValue('lastQuickMenuBounds', bounds);
+    safeGmSet('lastQuickMenuBounds', bounds, { retryWithEviction: false });
   }
 
   function getLastSettingsBounds() {
@@ -7370,7 +7380,7 @@ ${clipped}
 
   function setLastSettingsBounds(bounds) {
     if (!bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') return;
-    GM_setValue('lastSettingsBounds', bounds);
+    safeGmSet('lastSettingsBounds', bounds, { retryWithEviction: false });
   }
 
   function attachFloatingWindowInteractions({
@@ -9941,7 +9951,7 @@ ${clipped}
     const clean = FREE_TRANSCRIBE_MODELS.includes(String(modelId || '').trim())
       ? String(modelId).trim()
       : CONFIG.transcribeModel;
-    GM_setValue('transcribe_model', clean);
+    safeGmSet('transcribe_model', clean, { retryWithEviction: false });
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-transcribe-model-select').forEach((sel) => {
         if (sel.value !== clean) sel.value = clean;
@@ -9956,7 +9966,7 @@ ${clipped}
 
   function setTranslatedTranscriptEnabled(val) {
     const enabled = Boolean(val);
-    GM_setValue('translated_transcript_enabled', enabled);
+    safeGmSet('translated_transcript_enabled', enabled, { retryWithEviction: false });
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-translated-transcript-checkbox').forEach((cb) => {
         cb.checked = enabled;
@@ -9971,7 +9981,7 @@ ${clipped}
 
   function setTranslateTargetLang(lang) {
     const clean = normalizeOutputLanguage(lang);
-    GM_setValue('translate_target_lang', clean);
+    safeGmSet('translate_target_lang', clean, { retryWithEviction: false });
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-translate-lang-select, .yt-translate-default-lang-select').forEach((sel) => {
         if (sel.value !== clean) sel.value = clean;
@@ -9989,7 +9999,7 @@ ${clipped}
     const clean = FREE_TRANSLATE_MODELS.includes(String(modelId || '').trim())
       ? String(modelId).trim()
       : CONFIG.translateModel;
-    GM_setValue('translate_model', clean);
+    safeGmSet('translate_model', clean, { retryWithEviction: false });
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-translate-model-select').forEach((sel) => {
         if (sel.value !== clean) sel.value = clean;
@@ -10007,7 +10017,7 @@ ${clipped}
     const clean = FREE_TTS_MODELS.includes(String(modelId || '').trim())
       ? String(modelId).trim()
       : CONFIG.ttsModel;
-    GM_setValue('tts_model', clean);
+    safeGmSet('tts_model', clean, { retryWithEviction: false });
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-tts-model-select').forEach((sel) => {
         if (sel.value !== clean) sel.value = clean;
@@ -10022,7 +10032,7 @@ ${clipped}
 
   function setCustomVoiceProfiles(list) {
     const clean = normalizeCustomVoiceProfiles(list);
-    GM_setValue('custom_voice_profiles', clean);
+    safeGmSet('custom_voice_profiles', clean, { retryWithEviction: false });
     for (const win of getOpenWindows()) {
       if (win.ttsVoiceSelect) win.populateTtsVoices(win.ttsVoiceSelect);
     }
@@ -10038,7 +10048,7 @@ ${clipped}
     const clean = FREE_LIVE_MODELS.includes(String(modelId || '').trim())
       ? String(modelId).trim()
       : CONFIG.liveModel;
-    GM_setValue('live_followup_model', clean);
+    safeGmSet('live_followup_model', clean, { retryWithEviction: false });
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-live-model-select, .yt-live-followup-model-select').forEach((sel) => {
         if (sel.value !== clean) sel.value = clean;
@@ -10053,7 +10063,7 @@ ${clipped}
 
   function setDecisionCoordinatorEnabled(val) {
     const enabled = Boolean(val);
-    GM_setValue('decision_coordinator_enabled', enabled);
+    safeGmSet('decision_coordinator_enabled', enabled, { retryWithEviction: false });
     if (shadowRoot) {
       shadowRoot.querySelectorAll('.yt-opt-decision-coordinator-checkbox').forEach((cb) => {
         cb.checked = enabled;
@@ -10246,7 +10256,7 @@ ${clipped}
 
   function setDefaultPodcastHostCount(count) {
     const safe = normalizePodcastHostCount(count);
-    GM_setValue('podcast_host_count', safe);
+    safeGmSet('podcast_host_count', safe, { retryWithEviction: false });
     return safe;
   }
 
@@ -10257,7 +10267,7 @@ ${clipped}
 
   function setPodcastDefaultRate(r) {
     const val = typeof r === 'number' && Number.isFinite(r) ? Math.max(0.75, Math.min(2.0, Math.round(r * 100) / 100)) : 1.0;
-    GM_setValue('podcast_default_rate', val);
+    safeGmSet('podcast_default_rate', val, { retryWithEviction: false });
     return val;
   }
 
@@ -10273,7 +10283,7 @@ ${clipped}
 
   function setPodcastSynthesisMode(mode) {
     const norm = normalizePodcastSynthesisMode(mode);
-    GM_setValue('podcast_synthesis_mode', norm);
+    safeGmSet('podcast_synthesis_mode', norm, { retryWithEviction: false });
     return norm;
   }
 
@@ -10287,7 +10297,7 @@ ${clipped}
       Array.isArray(hosts) && hosts.length >= 2 ? hosts.length : getDefaultPodcastHostCount(),
       hosts
     );
-    GM_setValue('podcast_default_hosts', normalized);
+    safeGmSet('podcast_default_hosts', normalized, { retryWithEviction: false });
     return normalized;
   }
 
@@ -11136,7 +11146,7 @@ ${clipped}
 
   function setVoiceInputEngine(engine) {
     const norm = normalizeVoiceInputEngine(engine);
-    GM_setValue('voice_input_engine', norm);
+    safeGmSet('voice_input_engine', norm, { retryWithEviction: false });
     if (typeof activeWindows !== 'undefined' && activeWindows) {
       for (const win of activeWindows.values()) {
         if (!win || win.closed) continue;
@@ -11156,7 +11166,7 @@ ${clipped}
 
   function setFollowAlongLock(val) {
     const enabled = Boolean(val);
-    GM_setValue('yt_follow_along', enabled);
+    safeGmSet('yt_follow_along', enabled, { retryWithEviction: false });
     for (const win of getOpenWindows()) {
       win.followAlong = enabled;
       if (win.transcriptFollowBtn) {
@@ -11173,7 +11183,7 @@ ${clipped}
 
   function setContinueAudioOnMinimize(val) {
     const enabled = normalizeContinueAudioOnMinimize(val);
-    GM_setValue('continue_audio_on_minimize', enabled);
+    safeGmSet('continue_audio_on_minimize', enabled, { retryWithEviction: false });
     if (!enabled && typeof activeWindows !== 'undefined' && activeWindows) {
       for (const win of activeWindows.values()) {
         if (win && !win.closed && !win.isOpen) {
@@ -11191,15 +11201,14 @@ ${clipped}
   }
 
   function clearAltTitlesCache() {
-    const all = GM_listValues();
+    const all = safeGmList();
     let cleared = 0;
     for (const k of all) {
       if (k.startsWith('alt_title:')) {
-        GM_deleteValue(k);
-        cleared++;
+        if (safeGmDelete(k)) cleared++;
       }
     }
-    GM_setValue('alt_title_index', {});
+    safeGmSet('alt_title_index', {}, { retryWithEviction: false });
     altTitlesMemoryCache.clear();
     aiMadeMemoryCache.clear();
     for (const card of document.querySelectorAll('[data-ytais-processed="true"]')) {
@@ -11222,20 +11231,20 @@ ${clipped}
     setLastReadabilityTheme(CONFIG.defaultReadabilityTheme || 'system');
     setLastSyncYouTubeTheme(true);
     setAltTitleMode('on');
-    GM_setValue('channel_title_rules', {});
+    safeGmSet('channel_title_rules', {}, { retryWithEviction: false });
     setDefaultSummaryPersona('executive');
     setDefaultPodcastHostCount(CONFIG.podcastDefaultHostCount || 2);
     setPodcastDefaultRate(1.0);
     setPodcastSynthesisMode('gemini_tts');
     setContinueAudioOnMinimize(true);
-    GM_deleteValue('podcast_default_hosts');
+    safeGmDelete('podcast_default_hosts');
     setVoiceInputEngine('browser');
     setTranscribeModel(CONFIG.transcribeModel);
     setTranslatedTranscriptEnabled(false);
     setTranslateTargetLang('Spanish');
     setTranslateModel(CONFIG.translateModel);
     setSelectedTtsModel(CONFIG.ttsModel);
-    GM_deleteValue('custom_voice_profiles');
+    safeGmDelete('custom_voice_profiles');
     setLiveFollowUpModel(CONFIG.liveModel);
     setDecisionCoordinatorEnabled(true);
     resetDecisionCoordinatorSession();
@@ -11334,7 +11343,7 @@ ${clipped}
     const s = parsed.settings;
 
     if (s.customModels !== undefined) {
-      GM_setValue('customModels', s.customModels);
+      safeGmSet('customModels', s.customModels, { retryWithEviction: false });
     }
     if (s.appThemeMode !== undefined) setAppThemeMode(s.appThemeMode);
     if (s.uiAccentColor !== undefined) setUiAccentColor(s.uiAccentColor);
@@ -11366,7 +11375,7 @@ ${clipped}
 
     if (s.altTitleMode !== undefined) setAltTitleMode(s.altTitleMode);
     if (s.channelTitleRules !== undefined) {
-      GM_setValue('channel_title_rules', s.channelTitleRules);
+      safeGmSet('channel_title_rules', s.channelTitleRules, { retryWithEviction: false });
     }
 
     if (s.defaultPodcastHostCount !== undefined) {
@@ -16319,9 +16328,9 @@ Return JSON with exact placement instructions:
 
     commit(quiet = false) {
       if (this.closed) return;
-      GM_setValue('win:' + this.videoId, this.toRecord());
+      safeGmSet('win:' + this.videoId, this.toRecord());
       if (!quiet) {
-        GM_setValue('sync_ping', { id: this.videoId, tab: TAB_ID, t: Date.now(), n: Math.random() });
+        safeGmSet('sync_ping', { id: this.videoId, tab: TAB_ID, t: Date.now(), n: Math.random() }, { retryWithEviction: false });
       }
     }
 
@@ -16959,8 +16968,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         windowMonitorTimer = null;
       }
       if (!fromSync) {
-        GM_deleteValue('win:' + this.videoId);
-        GM_setValue('sync_ping', { id: this.videoId, tab: TAB_ID, t: Date.now(), n: Math.random() });
+        safeGmDelete('win:' + this.videoId);
+        safeGmSet('sync_ping', { id: this.videoId, tab: TAB_ID, t: Date.now(), n: Math.random() }, { retryWithEviction: false });
       }
       updateDockHistoryTab();
     }
@@ -20642,8 +20651,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       const liveModel = this.liveFollowUpModel || getLiveFollowUpModel();
       const summaryCtx = (this.translatedText && this.translationActive ? this.translatedText : this.text || '').slice(0, 6000);
-      const setupPayload = buildLiveFollowUpSetupPayload({
-        model: liveModel,
+      const setupPayload = buildLiveFollowUpSetupPayload(liveModel, {
         title: this.title,
         summaryContext: summaryCtx
       });
@@ -20707,6 +20715,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
                 audio.volume = this.ttsVolume;
                 audio.play().catch(() => {});
               }
+            }
+            if (!textChunk && parsed?.serverContent?.outputTranscription?.text) {
+              textChunk += String(parsed.serverContent.outputTranscription.text);
             }
 
             if (waiterIsCurrent) {
@@ -37070,6 +37081,10 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       safeGmGet,
       safeGmSet,
       safeGmDelete,
+      saveStoredKeys,
+      saveGlobalOpts,
+      setLastModel,
+      setChannelTitleRule,
       hasGenuineHarnessBinding: () => hasGenuineHarnessBinding,
       appliedTestConfig: Object.freeze({
         appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),

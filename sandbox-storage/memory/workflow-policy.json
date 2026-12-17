@@ -11,9 +11,13 @@
     "excludes": [
       "node_modules",
       "dist",
+      "coverage",
       ".playwright-cli",
+      ".tempmediaStorage",
+      ".aistudio",
       ".git",
-      "sandbox-storage/backups"
+      "sandbox-storage/backups",
+      "sandbox-storage/quarantine"
     ]
   },
   "harnessMemoryPolicy": {

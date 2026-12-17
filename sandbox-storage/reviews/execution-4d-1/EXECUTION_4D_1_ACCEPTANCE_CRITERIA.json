@@ -1,0 +1,131 @@
+{
+  "executionId": "execution-4d-1-release-engineering-and-governance",
+  "version": "2.12.0",
+  "scope": ["M-05", "GOV-OBS-01", "L-01", "L-02", "I-01", "I-02-PREP"],
+  "baselineSnapshot": "snap-20261214-201004-prompt-end-4c-3",
+  "preExecutionSnapshot": "snap-20261215-162632-pre-4d-1",
+  "publicationStatus": "publication-pending",
+  "remoteCiStatus": "historical-3e-only",
+  "releaseApproved": false,
+  "criteria": [
+    {
+      "id": "AC-4D1-01",
+      "finding": "M-05",
+      "title": "Execution-aware CI and gate target selection without silent Stage 5 fallback",
+      "status": "passed",
+      "evidence": "scripts/adversarial-gate.mjs resolves execution-manifest.json activeExecutionId on default/--current/--execution=<id> and blocks unknown/blocked/partial executions."
+    },
+    {
+      "id": "AC-4D1-02",
+      "finding": "M-05",
+      "title": "Historical Stage 5 verification preserved non-destructively when explicitly requested",
+      "status": "passed",
+      "evidence": "--stage=stage-5-offline-export-bundle (npm run harness:gate:historical) verifies Stage 5 read-only with historicalStagePreserved=true and persisted=false."
+    },
+    {
+      "id": "AC-4D1-03",
+      "finding": "GOV-OBS-01",
+      "title": "Candidate source identity and evidence binding across remote SHA, snapshots, lockfile, and sourceManifestDigest",
+      "status": "passed",
+      "evidence": "scripts/release-integrity.mjs computeCandidateIdentity(), classifyBaselineReference(), and --verify-recorded bind sourceManifestDigest + lockfileSha256 and reject stale evidence."
+    },
+    {
+      "id": "AC-4D1-04",
+      "finding": "M-05",
+      "title": "Mandatory local verification evidence executed and bound to current candidate",
+      "status": "passed",
+      "evidence": "integrity:version-and-ci, syntax:userscript, unit:tsx-helpers, e2e:run_all_tests, build:vite, lint:tsc declared requiredChecks in execution-manifest.json."
+    },
+    {
+      "id": "AC-4D1-05",
+      "finding": "M-05",
+      "title": "Strict failure propagation across gate checks, malformed manifests, and negative CLI tests",
+      "status": "passed",
+      "evidence": "harness-verification.test.ts 4D-1 regression tests verify exitCode=2 on unknown/blocked execution IDs, tampered digests, failed checks, and invalid acceptance records."
+    },
+    {
+      "id": "AC-4D1-06",
+      "finding": "M-05",
+      "title": "Structured E2E and unit test result validation preserved without weakening",
+      "status": "passed",
+      "evidence": "validateE2eStructuredSummary invariants (5/5 suites, 10 integer fields, 0 skipped/unsupported/notExecuted) preserved and tested."
+    },
+    {
+      "id": "AC-4D1-07",
+      "finding": "M-05,GOV-OBS-01",
+      "title": "Backup and required release integrity artifact verification without local-only CI dependencies",
+      "status": "passed",
+      "evidence": "INTEGRITY_AND_BACKUP_REVIEW.md documents 30 archives (390.05 MiB) and post-tar delta ordering; verifyExecutionIntegrity checks requiredArtifacts without requiring local tarballs in CI."
+    },
+    {
+      "id": "AC-4D1-08",
+      "finding": "M-05",
+      "title": "Hardened GitHub Actions CI workflow permissions, pinned Bun version, no secret-bearing PR patterns",
+      "status": "passed",
+      "evidence": ".github/workflows/ci.yml enforces permissions: contents: read, bun-version: 1.4.5, bun install --frozen-lockfile, verify:integrity, harness:gate:release --no-write, and upload-artifact@v4."
+    },
+    {
+      "id": "AC-4D1-09",
+      "finding": "L-01",
+      "title": "Metadata accuracy, package organization, historical YouTube-Feed-Summariser/ provenance, and dependency audit",
+      "status": "passed",
+      "evidence": "METADATA_AND_PACKAGE_PROVENANCE.md & DEPENDENCY_REVIEW.md document MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API, preserved MIT LICENSE parity, and isolated DEP-OBS-01 (GHSA-37g9-w4hg-h9qr on unused ws@8.22.0)."
+    },
+    {
+      "id": "AC-4D1-10",
+      "finding": "L-02",
+      "title": "Main documentation reconciled with actual implemented features, verification commands, and non-stale counts",
+      "status": "passed",
+      "evidence": "README.md, PROJECT_MEMORY.md, and DOCUMENTATION_RECONCILIATION.md cover all 14 behavior areas, updated verification commands, and explicit compatibility/release blockers."
+    },
+    {
+      "id": "AC-4D1-11",
+      "finding": "GOV-OBS-01,L-02",
+      "title": "Governance reconciliation distinguishing local execution, publication, remote CI, and public release approval",
+      "status": "passed",
+      "evidence": "execution-manifest.json, roadmap.json, state.json, and consensus-ledger.json strictly separate local completion from publication-pending and blocked release approval."
+    },
+    {
+      "id": "AC-4D1-12",
+      "finding": "I-01",
+      "title": "Static credential-handling assessment and privacy/external-origin documentation without false masking claims",
+      "status": "passed",
+      "evidence": "CREDENTIAL_HANDLING_AND_PRIVACY_ASSESSMENT.md assesses REST header vs Live WSS ?key=, GM vs localStorage trust boundaries, redaction, opt-in exports, and flags 3 legacy attachment pastes."
+    },
+    {
+      "id": "AC-4D1-13",
+      "finding": "ALL",
+      "title": "Consolidated finding register and residual observation register covering SEC-OBS-01..05, GOV-OBS-01..02, ASYNC-OBS-01..04, REV-OBS-01, STORE-OBS-01..06, ARCH-OBS-01, WC-OBS-01, DEP-OBS-01",
+      "status": "passed",
+      "evidence": "CONSOLIDATED_FINDING_REGISTER.md and RESIDUAL_OBSERVATION_REGISTER.md classify every carried-forward item using the authoritative 7-state taxonomy."
+    },
+    {
+      "id": "AC-4D1-14",
+      "finding": "I-02",
+      "title": "Actionable 4D-2 compatibility verification matrix covering browsers, managers, DeArrow, live Gemini, and CSP/TT",
+      "status": "passed",
+      "evidence": "COMPATIBILITY_TEST_MATRIX_4D2.md details 19 environments (C-01..C-19) with venues, prereqs, credentials, pass/fail criteria, and release-blocking status."
+    },
+    {
+      "id": "AC-4D1-15",
+      "finding": "M-05,GOV-OBS-02",
+      "title": "Consolidated release acceptance framework explicitly blocking premature public release",
+      "status": "passed",
+      "evidence": "RELEASE_ACCEPTANCE_CHECKLIST.md defines all 14 mandatory release gates and locks public release as BLOCKED pending publication, remote CI, 4D-2, and independent review."
+    },
+    {
+      "id": "AC-4D1-16",
+      "finding": "L-02",
+      "title": "Historical records (Stages 0-5, Executions 1-4C-3, blocked 4B) preserved without rewriting past evidence",
+      "status": "passed",
+      "evidence": "Verified zero overwrites to consensus-ledger.json stages 0-5 or historical execution counts (including recovered 4C-2 152/152 & 1237/1237)."
+    },
+    {
+      "id": "AC-4D1-17",
+      "finding": "L-01",
+      "title": "Authoritative application version strictly locked at 2.12.0 across all surfaces",
+      "status": "passed",
+      "evidence": "verifyVersionConsistency() validates 2.12.0 across package.json, metadata.json, youtube-feed-summariser.user.js (@version & CONFIG.version), index.html meta, and execution-manifest.json."
+    }
+  ]
+}

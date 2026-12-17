@@ -5462,28 +5462,57 @@ export function buildLiveTranslateSetupPayload(targetLanguage: string): Record<s
 // --- REAL-TIME LIVE CONVERSATION PAYLOAD ---
 
 export function buildLiveFollowUpSetupPayload(
-  modelId: string,
+  modelIdOrOpts:
+    | string
+    | {
+        model?: string;
+        modelId?: string;
+        title?: string;
+        summaryContext?: string;
+        systemInstruction?: string;
+        voiceName?: string;
+        thinkingLevel?: string;
+      },
   opts: {
+    title?: string;
+    summaryContext?: string;
     systemInstruction?: string;
     voiceName?: string;
     thinkingLevel?: string;
   } = {}
 ): Record<string, any> {
-  const cleanModel = String(modelId || FREE_LIVE_MODELS[0]).replace(/^models\//, '').trim();
+  const resolvedOpts =
+    typeof modelIdOrOpts === 'object' && modelIdOrOpts !== null && !Array.isArray(modelIdOrOpts)
+      ? modelIdOrOpts
+      : (opts || {});
+  const rawModel =
+    typeof modelIdOrOpts === 'object' && modelIdOrOpts !== null && !Array.isArray(modelIdOrOpts)
+      ? (modelIdOrOpts.model || modelIdOrOpts.modelId || FREE_LIVE_MODELS[0])
+      : modelIdOrOpts;
+  const cleanModel = String(rawModel || FREE_LIVE_MODELS[0]).replace(/^models\//, '').trim() || FREE_LIVE_MODELS[0];
   const isExtendedThinking = cleanModel.includes('extended-thinking');
   const genConfig: Record<string, any> = {
     responseModalities: ['AUDIO'],
     speechConfig: {
       voiceConfig: {
-        prebuiltVoiceConfig: { voiceName: String(opts.voiceName || 'Kore').trim() || 'Kore' }
+        prebuiltVoiceConfig: { voiceName: String(resolvedOpts.voiceName || 'Kore').trim() || 'Kore' }
       }
     }
   };
   if (isExtendedThinking) {
     genConfig.thinkingConfig = {
-      thinkingLevel: String(opts.thinkingLevel || 'medium').trim() || 'medium'
+      thinkingLevel: String(resolvedOpts.thinkingLevel || 'medium').trim() || 'medium'
     };
   }
+  const baseInstruction =
+    String(resolvedOpts.systemInstruction || '').trim() ||
+    'You are having a concise, factual real-time voice conversation about a YouTube video. Cite timestamps [MM:SS] when helpful and skip sponsor segments.';
+  const extraParts: string[] = [];
+  if (!String(resolvedOpts.systemInstruction || '').trim()) {
+    if (resolvedOpts.title) extraParts.push(`Video title: ${String(resolvedOpts.title).slice(0, 200)}`);
+    if (resolvedOpts.summaryContext) extraParts.push(`Summary context: ${String(resolvedOpts.summaryContext).slice(0, 4000)}`);
+  }
+  const fullInstruction = extraParts.length > 0 ? `${baseInstruction}\n\n${extraParts.join('\n')}` : baseInstruction;
   return {
     setup: {
       model: `models/${cleanModel}`,
@@ -5493,9 +5522,7 @@ export function buildLiveFollowUpSetupPayload(
       systemInstruction: {
         parts: [
           {
-            text:
-              String(opts.systemInstruction || '').trim() ||
-              'You are having a concise, factual real-time voice conversation about a YouTube video. Cite timestamps [MM:SS] when helpful and skip sponsor segments.'
+            text: fullInstruction
           }
         ]
       }

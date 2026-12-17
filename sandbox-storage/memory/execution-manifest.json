@@ -1,0 +1,176 @@
+{
+  "schemaVersion": "1.0.0",
+  "repository": "maniesh-NR/YouTube-Feed-Summariser",
+  "targetBranch": "main",
+  "authoritativeVersion": "2.12.0",
+  "activeExecutionId": "execution-4d-2-compatibility-and-publication-hygiene",
+  "publicationState": {
+    "localGitInitialized": false,
+    "historicalRemoteCommitSha": "96d7d9d656e093f5e921202d89164b4861def19a",
+    "historicalRemoteCiRunId": "48043809781",
+    "historicalRemoteBaselineExecution": "execution-3e-tts-findings",
+    "publicationStatus": "publication-pending",
+    "remoteCiStatus": "historical-3e-only",
+    "compatibility4d2Status": "sandbox-verified-host-compat-pending",
+    "independentReviewStatus": "single-agent-self-review-only",
+    "releaseApprovalStatus": "blocked-pending-release-requirements"
+  },
+  "executions": {
+    "execution-3b-security-coordinator-regeneration": {
+      "executionId": "execution-3b-security-coordinator-regeneration",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["F-05", "F-01", "F-07"],
+      "historicalPreManifestRecord": true
+    },
+    "execution-3c-r1-tts-podcast-exclusivity": {
+      "executionId": "execution-3c-r1-tts-podcast-exclusivity",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["3C-AUD-01", "3C-AUD-02", "3C-AUD-04"],
+      "historicalPreManifestRecord": true
+    },
+    "execution-3d-verification-harness": {
+      "executionId": "execution-3d-verification-harness",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["F-09", "F-10"],
+      "historicalPreManifestRecord": true
+    },
+    "execution-3e-tts-findings": {
+      "executionId": "execution-3e-tts-findings",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["3C-AUD-03", "3C-R1-AUD-01", "3C-R1-AUD-02", "3C-R1-AUD-03", "3C-R1-AUD-04"],
+      "historicalRemoteCommitSha": "96d7d9d656e093f5e921202d89164b4861def19a",
+      "historicalRemoteCiRunId": "48043809781",
+      "historicalPreManifestRecord": true
+    },
+    "execution-4a-release-readiness-audit": {
+      "executionId": "execution-4a-release-readiness-audit",
+      "status": "completed-audit-only",
+      "version": "2.12.0",
+      "scope": ["RELEASE-READINESS-AUDIT", "H-01..H-04", "M-01..M-05", "L-01..L-02", "I-01..I-02"],
+      "historicalPreManifestRecord": true
+    },
+    "execution-4a-r1-audit-publication": {
+      "executionId": "execution-4a-r1-audit-publication",
+      "status": "halted-in-preflight-superseded",
+      "version": "2.12.0",
+      "scope": ["AUDIT-EVIDENCE-CORRECTION"],
+      "historicalPreManifestRecord": true
+    },
+    "execution-4a-r2-audit-reconstruction-and-preservation": {
+      "executionId": "execution-4a-r2-audit-reconstruction-and-preservation",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["4A-RECONSTRUCT", "FEATURE-PRESERVATION", "NON-DESTRUCTIVE-VERIFICATION", "PUBLICATION-PREP"],
+      "historicalPreManifestRecord": true
+    },
+    "execution-4b-security-and-production-hardening": {
+      "executionId": "execution-4b-security-and-production-hardening",
+      "status": "blocked-in-preflight",
+      "version": "2.12.0",
+      "scope": ["H-01", "H-02", "M-01", "WC-OBS-01", "AUDIT-DOC-CORRECTIONS"],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4b/EXECUTION_4B_ACCEPTANCE_CRITERIA.json"
+    },
+    "execution-4b-r2-local-baseline-and-security-remediation": {
+      "executionId": "execution-4b-r2-local-baseline-and-security-remediation",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["H-01", "H-02", "M-01", "WC-OBS-01"],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4b/EXECUTION_4B_ACCEPTANCE_CRITERIA.json"
+    },
+    "execution-4c-1-async-workflow-lifecycle": {
+      "executionId": "execution-4c-1-async-workflow-lifecycle",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["H-04"],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4c-1/EXECUTION_4C_1_ACCEPTANCE_CRITERIA.json"
+    },
+    "execution-4c-2-rendering-and-dialog-lifecycle": {
+      "executionId": "execution-4c-2-rendering-and-dialog-lifecycle",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["H-03", "M-02"],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4c-2/EXECUTION_4C_2_ACCEPTANCE_CRITERIA.json"
+    },
+    "execution-4c-3-storage-integrity-and-retention": {
+      "executionId": "execution-4c-3-storage-integrity-and-retention",
+      "status": "completed",
+      "version": "2.12.0",
+      "scope": ["M-03", "M-04", "ASYNC-OBS-02"],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4c-3/EXECUTION_4C_3_ACCEPTANCE_CRITERIA.json"
+    },
+    "execution-4d-1-release-engineering-and-governance": {
+      "executionId": "execution-4d-1-release-engineering-and-governance",
+      "status": "completed-locally-verified",
+      "version": "2.12.0",
+      "scope": ["M-05", "L-01", "L-02", "I-01", "I-02-PREP"],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4d-1/EXECUTION_4D_1_ACCEPTANCE_CRITERIA.json",
+      "requiredArtifacts": [
+        { "path": ".github/workflows/ci.yml" },
+        { "path": "package.json" },
+        { "path": "bun.lock" },
+        { "path": "metadata.json" },
+        { "path": "youtube-feed-summariser.user.js" },
+        { "path": "scripts/adversarial-gate.mjs" },
+        { "path": "scripts/release-integrity.mjs" },
+        { "path": "scripts/harness-memory.mjs" },
+        { "path": "README.md" },
+        { "path": "PROJECT_MEMORY.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-1/EXECUTION_4D_1_ACCEPTANCE_CRITERIA.json" }
+      ],
+      "requiredChecks": [
+        "integrity:version-and-ci",
+        "syntax:userscript",
+        "unit:tsx-helpers",
+        "e2e:run_all_tests",
+        "build:vite",
+        "lint:tsc"
+      ],
+      "deferredFindings": ["I-02-LIVE", "DEP-OBS-01", "ARCH-OBS-01"]
+    },
+    "execution-4d-2-compatibility-and-publication-hygiene": {
+      "executionId": "execution-4d-2-compatibility-and-publication-hygiene",
+      "status": "completed-locally-verified",
+      "version": "2.12.0",
+      "scope": ["I-02", "DEP-OBS-01", "PRIVACY-CLEANUP", "CI-SHA-PINNING", "STORE-OBS-02"],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4d-2/EXECUTION_4D_2_ACCEPTANCE_CRITERIA.json",
+      "requiredArtifacts": [
+        { "path": "package.json" },
+        { "path": "bun.lock" },
+        { "path": "metadata.json" },
+        { "path": "index.html" },
+        { "path": ".gitignore" },
+        { "path": ".github/workflows/ci.yml" },
+        { "path": "youtube-feed-summariser.user.js" },
+        { "path": "src/App.tsx" },
+        { "path": "src/utils/simulator-storage.ts" },
+        { "path": "src/utils/userscript-helpers.ts" },
+        { "path": "scripts/release-integrity.mjs" },
+        { "path": "scripts/adversarial-gate.mjs" },
+        { "path": "scripts/sandbox-backup.mjs" },
+        { "path": "scripts/host-compat-verify.mjs" },
+        { "path": "scripts/run-host-compat.ps1" },
+        { "path": "PROJECT_MEMORY.md" },
+        { "path": "README.md" },
+        { "path": "sandbox-storage/memory/execution-manifest.json" },
+        { "path": "sandbox-storage/memory/workflow-policy.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-2/EXECUTION_4D_2_ACCEPTANCE_CRITERIA.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-2/PUBLICATION_PRIVACY_REPORT.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-2/COMPATIBILITY_MATRIX_RESULTS.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-2/HOST_ASSISTED_COMPATIBILITY_HANDOFF.md" }
+      ],
+      "requiredChecks": [
+        "integrity:version-and-ci",
+        "syntax:userscript",
+        "unit:tsx-helpers",
+        "e2e:run_all_tests",
+        "build:vite",
+        "lint:tsc"
+      ],
+      "deferredFindings": ["I-02-LIVE-HOST", "I-01", "REV-OBS-01", "STORE-OBS-03", "ARCH-OBS-01"]
+    }
+  }
+}

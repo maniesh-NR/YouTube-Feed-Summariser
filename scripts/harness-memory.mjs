@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeLegacyStageRecord } from './adversarial-gate.mjs';
+import { computeCandidateIdentity, validateExecutionManifest } from './release-integrity.mjs';
 
 const DEFAULT_ROOT = path.resolve(process.cwd());
 
@@ -54,7 +55,9 @@ export function buildHarnessStatus(options = {}) {
   const state = readJson(statePath);
   const roadmap = readJson(roadmapPath);
   const policy = readJson(policyPath);
-  const ledger = readJson(ledgerPath, { stages: {} });
+  const ledger = readJson(ledgerPath, { stages: {}, executions: {} });
+  const manifestRes = validateExecutionManifest(rootDir, { storageRoot });
+  const manifest = manifestRes.manifest || null;
 
   const episodes = fs.existsSync(episodesPath)
     ? fs
@@ -69,9 +72,41 @@ export function buildHarnessStatus(options = {}) {
   const currentConsensus = ledger.stages?.[state.currentStageId] || null;
   const historicalEvidence = normalizeLegacyStageRecord(currentConsensus, curStageObj);
 
+  const executionIds = Object.keys(manifest?.executions || state.executions || {});
+  const executionsByStatus = {
+    completed: [],
+    active: [],
+    blocked: [],
+    halted: [],
+    partial: [],
+    other: []
+  };
+
+  for (const eid of executionIds) {
+    const mEntry = manifest?.executions?.[eid];
+    const st = String(mEntry?.status || state.executions?.[eid]?.status || 'completed').toLowerCase();
+    if (st === 'completed' || st === 'completed-locally-verified') executionsByStatus.completed.push(eid);
+    else if (st === 'active' || st === 'in_progress' || st === 'ready_for_verification') executionsByStatus.active.push(eid);
+    else if (st.startsWith('blocked')) executionsByStatus.blocked.push(eid);
+    else if (st.startsWith('halted')) executionsByStatus.halted.push(eid);
+    else if (st.startsWith('partial')) executionsByStatus.partial.push(eid);
+    else executionsByStatus.other.push(`${eid}:${st}`);
+  }
+
+  const candidateIdentity = computeCandidateIdentity({
+    rootDir,
+    storageRoot,
+    verificationTargetIdentity: manifest?.activeExecutionId || state.latestExecution?.executionId || null
+  });
+
+  const pubState = manifest?.publicationState || {};
+
   return {
     currentStageId: state.currentStageId,
     stageStatus: state.stageStatus,
+    activeExecutionId: manifest?.activeExecutionId || state.activeExecutionId || null,
+    authoritativeVersion: manifest?.authoritativeVersion || candidateIdentity.packageVersion,
+    executionManifestValid: manifestRes.ok,
     backupMode: policy?.backupPolicy?.mode || state.backupMode,
     consensusRule: policy?.adversarialConsensusPolicy?.consensusRule,
     consensusReachedForCurrentStage: Boolean(currentConsensus?.consensusReached),
@@ -82,6 +117,17 @@ export function buildHarnessStatus(options = {}) {
       normalizedLedger: historicalEvidence
     },
     currentExecution: state.latestExecution || null,
+    executionsSummary: executionsByStatus,
+    candidateIdentity,
+    releaseGovernanceStatus: {
+      publicationStatus: pubState.publicationStatus || 'publication-pending',
+      remoteCiStatus: pubState.remoteCiStatus || 'historical-3e-only',
+      historicalRemoteCommitSha: pubState.historicalRemoteCommitSha || '96d7d9d656e093f5e921202d89164b4861def19a',
+      historicalRemoteCiRunId: pubState.historicalRemoteCiRunId || '48043809781',
+      compatibility4d2Status: pubState.compatibility4d2Status || 'pending-after-4d-1',
+      independentReviewStatus: pubState.independentReviewStatus || 'single-agent-self-review-only',
+      releaseApprovalStatus: pubState.releaseApprovalStatus || 'blocked-pending-release-requirements'
+    },
     lastVerification: state.lastVerification,
     recentEpisodes: episodes.slice(-5)
   };

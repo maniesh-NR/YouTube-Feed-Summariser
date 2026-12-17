@@ -1,0 +1,121 @@
+{
+  "executionId": "execution-4d-2-compatibility-and-publication-hygiene",
+  "version": "2.12.0",
+  "scope": ["I-02", "DEP-OBS-01", "PRIVACY-CLEANUP", "CI-SHA-PINNING", "STORE-OBS-02"],
+  "baselineSnapshot": "snap-20261215-165503-prompt-end-4d-1",
+  "preExecutionSnapshot": "snap-20261216-125257-pre-4d-2",
+  "status": "sandbox-verified-host-compat-pending",
+  "sandboxWorkstreamStatus": "passed",
+  "fullHostCompatibilityCampaignStatus": "blocked-pending-host-environment",
+  "hostCompatibilityCompleted": false,
+  "publicationStatus": "publication-pending",
+  "remoteCiStatus": "historical-3e-only",
+  "releaseApproved": false,
+  "criteria": [
+    {
+      "id": "AC-4D2-01",
+      "finding": "BASELINE",
+      "title": "Verified 4D-1 checkpoint, 2.12.0 version lock, and pre-4D-2 snapshot before modifications",
+      "status": "passed",
+      "evidence": "Verified snap-20261215-165503-prompt-end-4d-1 (f012baa...) and created snap-20261216-125257-pre-4d-2 (277 files, fd8dbfb...)."
+    },
+    {
+      "id": "AC-4D2-02",
+      "finding": "PUB-OBS-01",
+      "title": "All 12 legacy public/assets/aistudio uploads privately quarantined and scrubbed from publishable tree & dist/",
+      "status": "passed",
+      "evidence": "Moved all 12 files (8,210,130 bytes) to sandbox-storage/quarantine/aistudio-attachments/, deleted public/assets/, and enforced verifyPublicationHygiene()."
+    },
+    {
+      "id": "AC-4D2-03",
+      "finding": "PUB-OBS-02",
+      "title": "Publication exclusions and backup archive separation enforced without deleting local recovery snapshots",
+      "status": "passed",
+      "evidence": "Updated .gitignore, workflow-policy.json, scripts/sandbox-backup.mjs, and scripts/release-integrity.mjs MANIFEST_EXCLUSION_PATTERNS."
+    },
+    {
+      "id": "AC-4D2-04",
+      "finding": "DEP-OBS-01",
+      "title": "Unused @google/genai dependency removed, bun.lock regenerated, and bun audit reports 0 advisories",
+      "status": "passed",
+      "evidence": "Removed @google/genai from package.json (2.12.0 unchanged), bun.lock sha256 6757d8..., bun why ws clean, bun audit --json returns {}."
+    },
+    {
+      "id": "AC-4D2-05",
+      "finding": "CI-SHA-PINNING",
+      "title": "All 4 GitHub Actions pinned to immutable 40-char commit SHAs with 0 workflowWarnings",
+      "status": "passed",
+      "evidence": "actions/checkout, actions/setup-node, oven-sh/setup-bun, actions/upload-artifact pinned to exact commit SHAs in .github/workflows/ci.yml (Test 4D-2.2)."
+    },
+    {
+      "id": "AC-4D2-06",
+      "finding": "I-02-SANDBOX",
+      "title": "Sandbox-accessible live Gemini REST/Models/WSS, Wikimedia Commons, and YouTube Watch/CSP checks executed and Live WebSocket bug fixed",
+      "status": "passed",
+      "evidence": "LIVE_SERVICE_RESULTS.md (71 models, 16/17 live, REST 200, invalid-key 400 scrubbed, Live WS setupComplete after object-arg/outputTranscription fix, Commons 3/3 CC, Watch CSP/TT)."
+    },
+    {
+      "id": "AC-4D2-07",
+      "finding": "I-02-MATRIX",
+      "title": "Complete C-01..C-19 matrix classified strictly with zero fabricated host passes",
+      "status": "passed",
+      "evidence": "COMPATIBILITY_MATRIX_RESULTS.md records 3 PASS (C-06, C-08, C-15), 8 PARTIAL, 8 BLOCKED; full host campaign explicitly remains pending (hostCompatibilityCompleted: false)."
+    },
+    {
+      "id": "AC-4D2-08",
+      "finding": "STORE-OBS-02",
+      "title": "Future-schema read-only deferral covers 100% of userscript GM_* and Simulator localStorage mutation paths",
+      "status": "passed",
+      "evidence": "All userscript GM_setValue/GM_deleteValue calls routed through safeGmSet/safeGmDelete and all App.tsx localStorage writes routed through safeSimSetString/safeSimRemove/saveSimDraft (Test 131 & F-10D.11)."
+    },
+    {
+      "id": "AC-4D2-09",
+      "finding": "I-02-HOST-HANDOFF",
+      "title": "Unified Windows and cross-platform host-assisted verification kit delivered with isolated profiles and no credential logging",
+      "status": "passed",
+      "evidence": "scripts/host-compat-verify.mjs, scripts/run-host-compat.ps1, and HOST_ASSISTED_COMPATIBILITY_HANDOFF.md."
+    },
+    {
+      "id": "AC-4D2-10",
+      "finding": "I-01",
+      "title": "Credential handling revalidated including authoritative Gemini ephemeral token assessment without premature risk waiver",
+      "status": "passed",
+      "evidence": "CREDENTIAL_HANDLING_AND_PRIVACY_ASSESSMENT.md documents REST/WSS/storage boundaries, v1alpha/auth_tokens contrast, and preserves owner release disposition."
+    },
+    {
+      "id": "AC-4D2-11",
+      "finding": "RECONCILE-OBS",
+      "title": "Residual observation register reconciled with ASYNC-OBS-02/03 provenance preserved and 7-state taxonomy applied",
+      "status": "passed",
+      "evidence": "sandbox-storage/reviews/execution-4d-2/RESIDUAL_OBSERVATION_REGISTER.md reconciles SEC-OBS-01..05, GOV-OBS-01..02, ASYNC-OBS-01..04, STORE-OBS-01..06, REV-OBS-01, ARCH-OBS-01, WC-OBS-01, DEP-OBS-01, PUB-OBS-01..02, I-01, I-02-LIVE."
+    },
+    {
+      "id": "AC-4D2-12",
+      "finding": "GOV-OBS-01",
+      "title": "Clean publication-directory simulation confirms reproducible sourceManifestDigest and clean checks without private archives or .git",
+      "status": "passed",
+      "evidence": "CLEAN_PUBLICATION_STAGING_VERIFICATION.md proves identical sourceManifestDigest, 0 quarantined/backup leaks, and passing frozen install, unit, lint, build, E2E, and gate in /tmp staging."
+    },
+    {
+      "id": "AC-4D2-13",
+      "finding": "REGRESSION",
+      "title": "Full syntax, integrity, unit/VM/contract, lint, build, E2E, and execution-aware gate pass after final tracked edits",
+      "status": "passed",
+      "evidence": "TEST_PLAN_AND_RESULTS.md records post-final-edit counts and passing release-integrity readback."
+    },
+    {
+      "id": "AC-4D2-14",
+      "finding": "L-01,L-02",
+      "title": "Version strictly locked at 2.12.0 across all surfaces; prior execution records 0-4D-1 preserved",
+      "status": "passed",
+      "evidence": "verifyVersionConsistency() validates 2.12.0 everywhere; Stage 5 & 1..4D-1 consensus/manifest history untouched."
+    },
+    {
+      "id": "AC-4D2-15",
+      "finding": "REV-OBS-01",
+      "title": "Single-agent self-adversarial review explicitly disclosed and public release remains blocked",
+      "status": "passed",
+      "evidence": "ADVERSARIAL_REVIEW.md documents 14-point critique; execution-manifest.json and acceptance JSON keep releaseApproved: false and publicationStatus: publication-pending."
+    }
+  ]
+}

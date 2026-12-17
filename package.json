@@ -14,10 +14,12 @@
     "backup": "node scripts/sandbox-backup.mjs",
     "backup:verify": "node scripts/sandbox-backup.mjs --verify latest",
     "harness:status": "node scripts/harness-memory.mjs status",
-    "harness:gate": "node scripts/adversarial-gate.mjs"
+    "harness:gate": "node scripts/adversarial-gate.mjs",
+    "harness:gate:release": "node scripts/adversarial-gate.mjs --current",
+    "harness:gate:historical": "node scripts/adversarial-gate.mjs --stage=stage-5-offline-export-bundle",
+    "verify:integrity": "node scripts/release-integrity.mjs"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "lucide-react": "^0.546.0",
