@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Unified Host-Assisted Compatibility Verification Runner (Execution 4D-2)
+ * Unified Host-Assisted Compatibility Verification Runner (Execution 4D-3B)
  *
  * Launches an isolated temporary browser profile (without touching personal browser
  * profiles), optionally runs non-destructive Gemini REST/Live API probes using an
@@ -36,7 +36,7 @@ const MATRIX_ITEMS = [
   { id: 'C-15', category: 'Wikimedia Commons', title: 'Live Wikimedia Commons Fallback (commons.wikimedia.org)', releaseBlocking: false },
   { id: 'C-16', category: 'Audio / Speech', title: 'Browser Speech Synthesis & Voice Recognition (speechSynthesis, SpeechRecognition)', releaseBlocking: true },
   { id: 'C-17', category: 'GM Storage Upgrade', title: 'Real Userscript-Manager Storage Migration, Quota & Upgrade Persistence', releaseBlocking: true },
-  { id: 'C-18', category: 'Clipboard & PDF', title: 'Clipboard & PDF / Readability Export', releaseBlocking: true },
+  { id: 'C-18', category: 'Clipboard & PDF', title: 'Clipboard (including Copy Markdown Bundle) & PDF / Readability Export', releaseBlocking: true },
   { id: 'C-19', category: 'Security / CSP / TT', title: 'Real YouTube CSP & Trusted Types Enforcement (enforce policy)', releaseBlocking: true }
 ];
 
@@ -215,11 +215,14 @@ async function main() {
   const interactive = Boolean(args.interactive);
   const probeGemini = Boolean(args['probe-gemini']);
   const launchTarget = typeof args.launch === 'string' ? args.launch : 'none';
+  const executionId = typeof args.execution === 'string' && args.execution.trim()
+    ? args.execution.trim()
+    : 'execution-4d-3b-host-compatibility';
   const outPath = path.resolve(
     process.cwd(),
     typeof args['report-out'] === 'string'
       ? args['report-out']
-      : 'sandbox-storage/reviews/execution-4d-2/HOST_COMPAT_RUN_RESULT.json'
+      : 'sandbox-storage/reviews/execution-4d-3b/HOST_COMPAT_RUN_RESULT.json'
   );
 
   const detectedBrowser = detectBrowserBinary(launchTarget === 'none' ? 'auto' : launchTarget);
@@ -273,7 +276,7 @@ async function main() {
 
   const summary = {
     schemaVersion: '1.0.0',
-    executionId: 'execution-4d-2-compatibility-and-publication-hygiene',
+    executionId,
     generatedAt: new Date().toISOString(),
     dryRun,
     hostPlatform: `${process.platform}-${process.arch}`,

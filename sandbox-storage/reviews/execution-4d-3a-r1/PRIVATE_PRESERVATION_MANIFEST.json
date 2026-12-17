@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation",
+  "evaluatedAt": "2026-12-17T10:03:00.000Z",
+  "preSessionResetDisclosure": {
+    "status": "prior-untracked-binaries-evicted-before-session-start",
+    "priorBackupTarballsExpectedCount": 30,
+    "priorBackupTarballsExpectedBytes": 397776513,
+    "priorBackupTarballsFoundAtSessionStart": 0,
+    "priorFinal4d2Snapshot": {
+      "id": "snap-20261216-135044-prompt-end-4d-2",
+      "entries": 169,
+      "bytes": 1119675,
+      "expectedSha256": "69f10c4dd2a37c46d1be61824ea867ca4360e8e16271954b046d235c24dfc360",
+      "presentOnDisk": false
+    },
+    "priorQuarantinedUploadsExpectedCount": 12,
+    "priorQuarantinedUploadsExpectedBytes": 8210130,
+    "priorQuarantinedUploadsFoundAtSessionStart": 0
+  },
+  "currentPreservationAssets": {
+    "preExecutionCheckpoint": {
+      "id": "snap-20261217-094526-pre-4d-3a-r1",
+      "archivePath": "sandbox-storage/backups/snap-20261217-094526-pre-4d-3a-r1.tar.gz",
+      "entries": 171,
+      "bytes": 1134087,
+      "workspaceDigest": "d4ccbc9f6f47731b301e98909fcb633dd5e52b55dc6e21fb8e95b97a328011b8",
+      "archiveSha256": "6539a807c7b1dbb1b138a7e55ce389d344b9968ca2a4f27133bc7942abf4f686",
+      "verified": true
+    },
+    "offBoxTransferBundle": {
+      "bundleFilename": "off-box-preservation-4d-3a-r1.tar.gz",
+      "bundlePath": "sandbox-storage/quarantine/off-box-transfer/off-box-preservation-4d-3a-r1.tar.gz",
+      "checksumFilePath": "sandbox-storage/quarantine/off-box-transfer/off-box-preservation-4d-3a-r1.tar.gz.sha256",
+      "inventoryPath": "sandbox-storage/quarantine/off-box-transfer/PRIVATE_PRESERVATION_INVENTORY.json",
+      "bytes": 1397953,
+      "sha256": "ed9dcfec5e17404e04a339f3365b9957693659243f151c155bd78f346bac3cb2",
+      "entriesCount": 120,
+      "verifiedReadBack": true,
+      "ownerTransferVerified": false,
+      "ownerTransferStatus": "off-box-bundle-built-owner-transfer-pending"
+    }
+  }
+}

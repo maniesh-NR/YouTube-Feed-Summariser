@@ -5,7 +5,7 @@ import { createServer } from 'vite';
 
 export async function runSimulatorUiTests() {
   console.log('\n--- Running Test Suite 5: React Simulator Parity, Accessibility & Mobile Stress ---');
-  const EXPECTED_TOTAL = 338;
+  const EXPECTED_TOTAL = 340;
   let passed = 0;
   let server;
   let browser;
@@ -225,13 +225,37 @@ export async function runSimulatorUiTests() {
 
     await winLong.locator('.yt-win-export-btn').click();
     assert.ok(await winLong.locator('.yt-export-md-btn').isVisible(), 'FEAT-06: Export menu exposes Markdown / Obsidian (.md) button');
+    assert.ok(await winLong.locator('.yt-export-copy-md-btn').isVisible(), 'Quick Action: Export menu exposes Copy Markdown Bundle button');
+    await winLong.evaluate(() => {
+      window.__ytaisLastCopiedMd = '';
+      try {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            writeText: async (txt) => {
+              window.__ytaisLastCopiedMd = String(txt);
+            }
+          }
+        });
+      } catch {}
+    });
+    await winLong.locator('.yt-export-copy-md-btn').click();
+    await page.waitForTimeout(40);
+    const simCopiedMd = await page.evaluate(() => window.__ytaisLastCopiedMd || '');
+    assert.ok(
+      simCopiedMd.startsWith('---\n') && simCopiedMd.includes('D_long_lecture') && (await page.locator('[data-ytais-live-region="true"]').textContent()) === 'Copied Obsidian Markdown bundle to clipboard',
+      'Quick Action: Clicking Copy Markdown Bundle copies full Obsidian Markdown to clipboard and updates live region'
+    );
+
+    await winLong.locator('.yt-win-export-btn').click();
     await winLong.locator('.yt-export-md-btn').click();
     assert.ok(await page.locator('[data-ytais-live-region="true"]').textContent() === 'Exported Obsidian Markdown bundle', 'FEAT-06: Clicking Export .md announces export completion');
 
     await winLong.locator('.yt-win-readability-btn').click();
     assert.ok(await winLong.locator('.yt-readability-export-md-btn').isVisible(), 'FEAT-06: Readability mode exposes Export .md button');
+    assert.ok(await winLong.locator('.yt-readability-copy-md-btn').isVisible(), 'Quick Action: Readability mode exposes Copy .md button');
     await winLong.locator('.yt-readability-exit-btn').click();
-    passed += 7;
+    passed += 9;
 
     // 6. Mobile narrow viewport (<400px) & multi-width TTS control bar scaling zero-overflow stress test
     // First check wide/desktop TTS fit

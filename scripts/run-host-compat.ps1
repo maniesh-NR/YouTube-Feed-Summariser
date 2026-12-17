@@ -1,4 +1,4 @@
-# PowerShell Wrapper for Unified Host-Assisted Compatibility Verification (Execution 4D-2)
+# PowerShell Wrapper for Unified Host-Assisted Compatibility Verification (Execution 4D-3B)
 # Launches an isolated browser session and invokes scripts/host-compat-verify.mjs
 # without mutating personal browser profiles or storing API keys in PowerShell history/files.
 
@@ -9,7 +9,7 @@ param(
   [switch]$ProbeGemini,
   [switch]$Interactive,
   [switch]$DryRun,
-  [string]$ReportOut = 'sandbox-storage/reviews/execution-4d-2/HOST_COMPAT_RUN_RESULT.json'
+  [string]$ReportOut = 'sandbox-storage/reviews/execution-4d-3b/HOST_COMPAT_RUN_RESULT.json'
 )
 
 $ErrorActionPreference = 'Stop'

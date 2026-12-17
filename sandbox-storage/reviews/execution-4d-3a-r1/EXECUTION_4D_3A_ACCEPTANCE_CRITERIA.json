@@ -1,0 +1,80 @@
+{
+  "executionId": "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation",
+  "version": "2.12.0",
+  "scope": [
+    "CI-OBS-01",
+    "CI-OBS-02",
+    "PUB-OBS-03",
+    "PRESERVATION-RECONCILIATION",
+    "HIST-EXPOSURE-ANALYSIS",
+    "COPY-MARKDOWN-QUICK-ACTION",
+    "4D-3B-HANDOFF"
+  ],
+  "remoteBaselineCommit": "fcecd4b6914546cf94cd0b2fc0d2cc06cd4d5081",
+  "remoteCiRunId": "49990356817",
+  "preExecutionSnapshot": "snap-20261217-094526-pre-4d-3a-r1",
+  "status": "completed-locally-verified",
+  "hostCompatibilityCompleted": false,
+  "publicationStatus": "publication-pending",
+  "remoteCiStatus": "failing-on-fcecd4b6-remediated-locally-push-pending",
+  "privateTransferStatus": "off-box-bundle-built-owner-transfer-pending",
+  "releaseApproved": false,
+  "criteria": [
+    {
+      "id": "AC-4D3A-01",
+      "finding": "PRESERVATION-PREFLIGHT",
+      "title": "Workspace preflight, pre-session loss audit, pre-4d-3a-r1 checkpoint, and off-box private bundle verified",
+      "status": "passed",
+      "evidence": "Verified snap-20261217-094526-pre-4d-3a-r1 (171 files, 6539a8...), built off-box-preservation-4d-3a-r1.tar.gz (120 files, 1,397,953 B, ed9dcf...) outside public manifest, and honestly disclosed absence of prior 30 tarballs / 12 uploads + pending owner transfer."
+    },
+    {
+      "id": "AC-4D3A-02",
+      "finding": "REMOTE-RECONCILIATION",
+      "title": "Remote main HEAD, CI run 49990356817, 162 manifest hashes, and all 12 extra remote paths independently reconciled",
+      "status": "passed",
+      "evidence": "REMOTE_BASELINE_RECONCILIATION.md, REMOTE_CI_EVIDENCE.json, and TRACKED_FILE_RECONCILIATION.json confirm HEAD fcecd4b6 (0 new commits), 162/162 manifest match, and identify tracked snap-20261115-084630-prompt-end-autotitle-dearrow.tar.gz (3,332,636 B)."
+    },
+    {
+      "id": "AC-4D3A-03",
+      "finding": "CI-OBS-01",
+      "title": "Backup CLI Test 38 metadata-without-archive CI failure reproduced, isolated to temp fixtures, and 4 layout regressions added",
+      "status": "passed",
+      "evidence": "CI_FAILURE_REPRODUCTION_AND_FIX.md documents isolated Test 38 + Test 132 (no metadata, metadata without archive, valid isolated archive, stale/malformed metadata)."
+    },
+    {
+      "id": "AC-4D3A-04",
+      "finding": "CI-OBS-02",
+      "title": "Gate failure diagnostics preserve middle-stream TAP failures cleanly with bounded output and strict secret scrubbing",
+      "status": "passed",
+      "evidence": "scripts/adversarial-gate.mjs extractFailureDiagnostics() + sanitizeDiagnosticText() verified by Tests 4D-3A.2 and 4D-3A.3 in GATE_OBSERVABILITY_REMEDIATION.md."
+    },
+    {
+      "id": "AC-4D3A-05",
+      "finding": "PUB-OBS-03",
+      "title": "Candidate identity separated from full Git-tracked and sanitized-export publication-tree hygiene checks in CI and locally",
+      "status": "passed",
+      "evidence": "scripts/release-integrity.mjs verifyPublicationTreeHygiene() + npm run verify:publication-tree + .github/workflows/ci.yml verified across local-workspace, git-tracked, sanitized-export, and git-add-f rejection Tests 4D-3A.4..6."
+    },
+    {
+      "id": "AC-4D3A-06",
+      "finding": "HIST-EXPOSURE-ANALYSIS",
+      "title": "Private forensic inspection of remote tracked archive and full commit history completed without exposing secrets",
+      "status": "passed",
+      "evidence": "SANITIZED_HISTORICAL_EXPOSURE_REGISTER.md records sanitized exposure counts for snap-20261115 (57 entries, 37 non-synthetic Google API key matches, 2 session HTML files) and 14/26 diff-touching commits plus owner rotation & git-filter-repo runbook."
+    },
+    {
+      "id": "AC-4D3A-07",
+      "finding": "COPY-MARKDOWN-QUICK-ACTION",
+      "title": "One-click Copy Markdown Bundle action implemented and verified in both Userscript and Simulator Export/Readability UI",
+      "status": "passed",
+      "evidence": ".yt-export-copy-md-btn, .yt-overflow-copy-md-btn, and .yt-readability-copy-md-btn implemented across youtube-feed-summariser.user.js, App.tsx, FloatingSummaryWindow.tsx, ReadabilityModal.tsx, Test 133, Playwright visual inspection, and E2E suites (1250/1250)."
+    },
+    {
+      "id": "AC-4D3A-08",
+      "finding": "CLEAN-STAGING-AND-HANDOFF",
+      "title": "Sanitized candidate packaged & verified across all layouts alongside updated 4D-3B handoff kit with 2.12.0 locked",
+      "status": "passed",
+      "evidence": "CLEAN_PUBLICATION_STAGING_VERIFICATION.md & HOST_ASSISTED_COMPATIBILITY_HANDOFF_UPDATED.md verify 2.12.0 consistency, isolated packaging outside workspace, 4D-3B C-01..C-19 updates, and honest REV-OBS-01 / publication-pending status."
+    }
+  ]
+}

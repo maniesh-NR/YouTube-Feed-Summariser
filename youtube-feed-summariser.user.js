@@ -2815,6 +2815,25 @@
     }
   }
 
+  async function copyMarkdownBundle(win) {
+    const content = formatAsExportMarkdown(win);
+    const copied = await copyTextSafely(content);
+    if (copied) {
+      if (win && typeof win.showTtsFeedback === 'function') {
+        win.showTtsFeedback('📋 Copied Markdown bundle');
+      } else if (typeof showGlobalToast === 'function') {
+        showGlobalToast('Copied Markdown bundle to clipboard');
+      }
+      announceLive('Copied Obsidian Markdown bundle to clipboard');
+    } else {
+      if (win && typeof win.showTtsFeedback === 'function') {
+        win.showTtsFeedback('Clipboard blocked; use Export (.md)');
+      }
+      announceLive('Clipboard write blocked');
+    }
+    return { ok: Boolean(copied), markdown: content };
+  }
+
   function exportAsPdf(win) {
     const isTranscript = win?.mode === 'transcript';
     const printIframe = document.createElement('iframe');
@@ -25036,8 +25055,28 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         )
       );
 
+      const itemCopyMd = h(
+        'button',
+        {
+          className: 'yt-export-item yt-export-copy-md-btn',
+          title: 'Copy entire Obsidian / Markdown bundle directly to clipboard',
+          onclick: () => {
+            this.closeWindowPopovers({ restoreFocus: false });
+            void this.copyAsMarkdown();
+          }
+        },
+        iconCopy(16),
+        h(
+          'div',
+          { className: 'yt-export-item-text' },
+          h('div', { className: 'yt-export-item-title' }, 'Copy Markdown Bundle to Clipboard'),
+          h('div', { className: 'yt-export-item-sub' }, 'One-click YAML frontmatter, timestamps, Q&A & ratings')
+        )
+      );
+
       popover.appendChild(itemTxt);
       popover.appendChild(itemMd);
+      popover.appendChild(itemCopyMd);
       popover.appendChild(itemPdf);
       popover.appendChild(itemJson);
       popover.appendChild(itemCopy);
@@ -25070,6 +25109,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     exportAsMarkdown() {
       downloadAsMarkdown(this);
+    }
+
+    copyAsMarkdown() {
+      return copyMarkdownBundle(this);
     }
 
     exportAsPdf() {
@@ -35538,6 +35581,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     position: absolute;
     z-index: 60;
     width: 290px;
+    max-height: calc(100% - 64px);
+    overflow-y: auto;
     background: #1f1f1f;
     border: 1px solid rgba(255, 255, 255, 0.15);
     border-radius: 12px;
@@ -36993,6 +37038,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     regenerateCardTitle,
     resetRecycledFeedCardState,
     exportAsPdf,
+    copyMarkdownBundle,
     activeWindows,
     isAbortError,
     createAbortError,

@@ -3,15 +3,17 @@
   "repository": "maniesh-NR/YouTube-Feed-Summariser",
   "targetBranch": "main",
   "authoritativeVersion": "2.12.0",
-  "activeExecutionId": "execution-4d-2-compatibility-and-publication-hygiene",
+  "activeExecutionId": "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation",
   "publicationState": {
     "localGitInitialized": false,
-    "historicalRemoteCommitSha": "96d7d9d656e093f5e921202d89164b4861def19a",
-    "historicalRemoteCiRunId": "48043809781",
-    "historicalRemoteBaselineExecution": "execution-3e-tts-findings",
+    "historicalRemoteCommitSha": "fcecd4b6914546cf94cd0b2fc0d2cc06cd4d5081",
+    "historicalRemoteCiRunId": "49990356817",
+    "historicalRemoteCiConclusion": "failure",
+    "historicalRemoteBaselineExecution": "execution-4d-2-compatibility-and-publication-hygiene",
     "publicationStatus": "publication-pending",
-    "remoteCiStatus": "historical-3e-only",
+    "remoteCiStatus": "failing-on-fcecd4b6-remediated-locally-push-pending",
     "compatibility4d2Status": "sandbox-verified-host-compat-pending",
+    "privateTransferStatus": "off-box-bundle-built-owner-transfer-pending",
     "independentReviewStatus": "single-agent-self-review-only",
     "releaseApprovalStatus": "blocked-pending-release-requirements"
   },
@@ -171,6 +173,60 @@
         "lint:tsc"
       ],
       "deferredFindings": ["I-02-LIVE-HOST", "I-01", "REV-OBS-01", "STORE-OBS-03", "ARCH-OBS-01"]
+    },
+    "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation": {
+      "executionId": "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation",
+      "status": "completed-locally-verified",
+      "version": "2.12.0",
+      "scope": [
+        "CI-OBS-01",
+        "CI-OBS-02",
+        "PUB-OBS-03",
+        "PRESERVATION-RECONCILIATION",
+        "HIST-EXPOSURE-ANALYSIS",
+        "COPY-MARKDOWN-QUICK-ACTION",
+        "4D-3B-HANDOFF"
+      ],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4d-3a-r1/EXECUTION_4D_3A_ACCEPTANCE_CRITERIA.json",
+      "requiredArtifacts": [
+        { "path": "package.json" },
+        { "path": "bun.lock" },
+        { "path": "metadata.json" },
+        { "path": "index.html" },
+        { "path": ".gitignore" },
+        { "path": ".github/workflows/ci.yml" },
+        { "path": "youtube-feed-summariser.user.js" },
+        { "path": "src/App.tsx" },
+        { "path": "src/components/FloatingSummaryWindow.tsx" },
+        { "path": "src/components/ReadabilityModal.tsx" },
+        { "path": "src/utils/userscript-helpers.ts" },
+        { "path": "scripts/release-integrity.mjs" },
+        { "path": "scripts/adversarial-gate.mjs" },
+        { "path": "scripts/sandbox-backup.mjs" },
+        { "path": "scripts/host-compat-verify.mjs" },
+        { "path": "scripts/run-host-compat.ps1" },
+        { "path": "PROJECT_MEMORY.md" },
+        { "path": "README.md" },
+        { "path": "sandbox-storage/memory/execution-manifest.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/EXECUTION_4D_3A_ACCEPTANCE_CRITERIA.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/REMOTE_BASELINE_RECONCILIATION.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/REMOTE_CI_EVIDENCE.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/TRACKED_FILE_RECONCILIATION.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/CI_FAILURE_REPRODUCTION_AND_FIX.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/GATE_OBSERVABILITY_REMEDIATION.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/PUBLICATION_TREE_HYGIENE_REMEDIATION.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/SANITIZED_HISTORICAL_EXPOSURE_REGISTER.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r1/HOST_ASSISTED_COMPATIBILITY_HANDOFF_UPDATED.md" }
+      ],
+      "requiredChecks": [
+        "integrity:version-and-ci",
+        "syntax:userscript",
+        "unit:tsx-helpers",
+        "e2e:run_all_tests",
+        "build:vite",
+        "lint:tsc"
+      ],
+      "deferredFindings": ["I-02-LIVE-HOST", "I-01", "REV-OBS-01", "HIST-EXPOSURE-REWRITE", "REMOTE-CI-RERUN", "OFF-BOX-OWNER-RECEIPT"]
     }
   }
 }

@@ -17,7 +17,8 @@
     "harness:gate": "node scripts/adversarial-gate.mjs",
     "harness:gate:release": "node scripts/adversarial-gate.mjs --current",
     "harness:gate:historical": "node scripts/adversarial-gate.mjs --stage=stage-5-offline-export-bundle",
-    "verify:integrity": "node scripts/release-integrity.mjs"
+    "verify:integrity": "node scripts/release-integrity.mjs",
+    "verify:publication-tree": "node scripts/release-integrity.mjs --publication-tree"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

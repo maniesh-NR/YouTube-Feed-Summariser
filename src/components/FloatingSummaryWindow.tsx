@@ -147,6 +147,7 @@ interface FloatingSummaryWindowProps {
   onExportPdf: () => void;
   onExportJson: () => void;
   onExportMarkdown: () => void;
+  onCopyMarkdown: () => void;
   onChangeWinMode: (mode: 'summary' | 'transcript' | 'podcast') => void;
   onChangeWinSource: (source: 'video' | 'text') => void;
   selectedModel: string;
@@ -403,6 +404,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
   onExportPdf,
   onExportJson,
   onExportMarkdown,
+  onCopyMarkdown,
   onChangeWinMode,
   onChangeWinSource,
   selectedModel,
@@ -1007,6 +1009,21 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                         </div>
                       </div>
                     </button>
+                    <button
+                      type="button"
+                      onClick={onCopyMarkdown}
+                      className="w-full text-left p-2 rounded-xl hover:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2.5 transition-colors yt-export-item yt-export-copy-md-btn cursor-pointer"
+                    >
+                      <Copy className="w-4 h-4 text-[var(--md-sys-color-primary)] flex-shrink-0" />
+                      <div>
+                        <div className="font-medium text-[var(--md-sys-color-on-surface)]">
+                          Copy Markdown Bundle
+                        </div>
+                        <div className="text-[10px] text-[var(--md-sys-color-on-surface-variant)]">
+                          Copy full Obsidian bundle to clipboard
+                        </div>
+                      </div>
+                    </button>
                   </div>
                 )}
               </div>
@@ -1104,6 +1121,17 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
                     type="button"
                     onClick={() => {
                       onCloseHeaderOverflow();
+                      onCopyMarkdown();
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2 cursor-pointer yt-overflow-copy-md-btn"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+                    <span>Copy Markdown Bundle</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCloseHeaderOverflow();
                       onOpenHistory();
                     }}
                     className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2 cursor-pointer"
@@ -1195,6 +1223,7 @@ export const FloatingSummaryWindow: React.FC<FloatingSummaryWindowProps> = ({
           onExportPdf={onExportPdf}
           onExportJson={onExportJson}
           onExportMarkdown={onExportMarkdown}
+          onCopyMarkdown={onCopyMarkdown}
           onSeekTimestamp={onSeekTimestamp}
         />
       ) : (

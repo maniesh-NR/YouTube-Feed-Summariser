@@ -1486,56 +1486,106 @@ test('37. FEAT-06 formatSummaryExportMarkdown creates self-contained Obsidian bu
 
 test('38. Backup CLI --diff and --restore --file verify snapshots and block path traversal', () => {
   const scriptPath = path.resolve(process.cwd(), 'scripts/sandbox-backup.mjs');
-  const hasWorkspaceSnapshot = fs.existsSync(path.resolve(process.cwd(), 'sandbox-storage/backups/latest.json'));
-  let execCwd = process.cwd();
-  let tmpBackupRepo: string | null = null;
+  const tmpBackupRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-backup-cli-ci-'));
 
   try {
-    if (!hasWorkspaceSnapshot) {
-      tmpBackupRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-backup-cli-ci-'));
-      fs.copyFileSync(path.resolve(process.cwd(), 'package.json'), path.join(tmpBackupRepo, 'package.json'));
-      fs.mkdirSync(path.join(tmpBackupRepo, 'sandbox-storage', 'memory'), { recursive: true });
-      fs.copyFileSync(
-        path.resolve(process.cwd(), 'sandbox-storage', 'memory', 'workflow-policy.json'),
-        path.join(tmpBackupRepo, 'sandbox-storage', 'memory', 'workflow-policy.json')
-      );
-      execFileSync('node', [scriptPath, '--stage=stage-5-offline-export-bundle', '--label=ci-fixture'], {
-        cwd: tmpBackupRepo,
-        encoding: 'utf8',
-        stdio: 'pipe'
-      });
-      execCwd = tmpBackupRepo;
-    }
+    fs.copyFileSync(path.resolve(process.cwd(), 'package.json'), path.join(tmpBackupRepo, 'package.json'));
+    fs.writeFileSync(path.join(tmpBackupRepo, 'README.md'), '# Isolated Backup Fixture\nversion=2.12.0\n', 'utf8');
+    fs.mkdirSync(path.join(tmpBackupRepo, 'sandbox-storage', 'memory'), { recursive: true });
+    fs.copyFileSync(
+      path.resolve(process.cwd(), 'sandbox-storage', 'memory', 'workflow-policy.json'),
+      path.join(tmpBackupRepo, 'sandbox-storage', 'memory', 'workflow-policy.json')
+    );
 
-    const diffRaw = execFileSync('node', [scriptPath, '--diff', 'latest'], { cwd: execCwd, encoding: 'utf8' });
-    const diffJson = JSON.parse(diffRaw);
-    assert.equal(diffJson.mode, 'snapshot-to-workspace');
-    assert.ok(diffJson.baseSnapshot.startsWith('snap-'));
-    assert.ok(typeof diffJson.summary?.unchanged === 'number' && diffJson.totalCompared > 0);
+    // 1. Backup creation inside isolated fixture (independent of workspace latest.json)
+    const createRaw = execFileSync(
+      'node',
+      [scriptPath, '--stage=stage-5-offline-export-bundle', '--label=ci-fixture'],
+      { cwd: tmpBackupRepo, encoding: 'utf8', stdio: 'pipe' }
+    );
+    const created = JSON.parse(createRaw);
+    assert.ok(created.id.startsWith('snap-'), 'Backup creation produces snapshot ID');
+    assert.equal(created.verified, true, 'Created backup archive verifies entry count');
+    assert.ok(/^[0-9a-f]{64}$/.test(created.archiveSha256), 'Backup produces SHA-256 digest');
 
+    // 2. SHA-256 verification
+    const verifyRaw = execFileSync('node', [scriptPath, '--verify', 'latest'], {
+      cwd: tmpBackupRepo,
+      encoding: 'utf8',
+      stdio: 'pipe'
+    });
+    const verifyJson = JSON.parse(verifyRaw);
+    assert.equal(verifyJson.verified, true);
+    assert.equal(verifyJson.archiveSha256, created.archiveSha256);
+
+    // 3. Snapshot-to-workspace diff (clean, then modified)
+    const diffCleanRaw = execFileSync('node', [scriptPath, '--diff', 'latest'], {
+      cwd: tmpBackupRepo,
+      encoding: 'utf8',
+      stdio: 'pipe'
+    });
+    const diffCleanJson = JSON.parse(diffCleanRaw);
+    assert.equal(diffCleanJson.mode, 'snapshot-to-workspace');
+    assert.equal(diffCleanJson.baseSnapshot, created.id);
+    assert.ok(typeof diffCleanJson.summary?.unchanged === 'number' && diffCleanJson.totalCompared > 0);
+    assert.equal(diffCleanJson.summary.modified, 0);
+
+    fs.writeFileSync(path.join(tmpBackupRepo, 'README.md'), '# Modified Fixture\nchanged=true\n', 'utf8');
+    const diffDirtyJson = JSON.parse(
+      execFileSync('node', [scriptPath, '--diff', 'latest'], { cwd: tmpBackupRepo, encoding: 'utf8', stdio: 'pipe' })
+    );
+    assert.equal(diffDirtyJson.summary.modified, 1);
+
+    // 4. Selective dry-run restoration
     const dryRestoreRaw = execFileSync(
       'node',
       [scriptPath, '--restore', 'latest', '--file=package.json', '--dry-run'],
-      { cwd: execCwd, encoding: 'utf8' }
+      { cwd: tmpBackupRepo, encoding: 'utf8', stdio: 'pipe' }
     );
     const dryRestoreJson = JSON.parse(dryRestoreRaw);
     assert.equal(dryRestoreJson.dryRun, true);
     assert.equal(dryRestoreJson.selectiveRestore, true);
     assert.equal(dryRestoreJson.file, 'package.json');
 
+    // 5. Path traversal rejection
     assert.throws(
       () =>
         execFileSync('node', [scriptPath, '--restore', 'latest', '--file=../../etc/passwd', '--dry-run'], {
-          cwd: execCwd,
+          cwd: tmpBackupRepo,
           stdio: 'pipe'
         }),
-      /Command failed/,
+      /Path traversal segment rejected|Command failed/,
       'Rejects parent directory traversal in --file'
     );
+
+    // 6. Missing archive handling (metadata present, .tar.gz absent — CI checkout layout)
+    const absArchive = path.join(tmpBackupRepo, created.archivePath);
+    fs.unlinkSync(absArchive);
+    assert.throws(
+      () =>
+        execFileSync('node', [scriptPath, '--diff', 'latest'], {
+          cwd: tmpBackupRepo,
+          encoding: 'utf8',
+          stdio: 'pipe'
+        }),
+      /Archive missing/,
+      'Missing referenced archive fails cleanly with explicit error'
+    );
+
+    // 7. Corrupted archive rejection
+    fs.writeFileSync(absArchive, 'corrupted-not-a-valid-gzip-tar-archive', 'utf8');
+    assert.throws(
+      () =>
+        execFileSync('node', [scriptPath, '--verify', 'latest'], {
+          cwd: tmpBackupRepo,
+          encoding: 'utf8',
+          stdio: 'pipe'
+        }),
+      /Checksum mismatch/,
+      'Corrupted archive fails SHA-256 verification'
+    );
   } finally {
-    if (tmpBackupRepo) {
-      fs.rmSync(tmpBackupRepo, { recursive: true, force: true });
-    }
+    fs.rmSync(tmpBackupRepo, { recursive: true, force: true });
   }
 });
 
@@ -10822,6 +10872,105 @@ test('131. 4D-2 Live FollowUp setup payload supports object & string signatures 
   assert.equal(storeMap.get('yt_ui_accent_color'), '#8ab4f8');
 });
 
+test('132. CI-OBS-01 Backup CLI regression coverage across no-metadata, missing-archive, valid-archive, and stale/malformed metadata layouts', () => {
+  const scriptPath = path.resolve(process.cwd(), 'scripts/sandbox-backup.mjs');
 
+  const makeIsolatedRepo = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-backup-reg-'));
+    fs.copyFileSync(path.resolve(process.cwd(), 'package.json'), path.join(dir, 'package.json'));
+    fs.mkdirSync(path.join(dir, 'sandbox-storage', 'memory'), { recursive: true });
+    fs.copyFileSync(
+      path.resolve(process.cwd(), 'sandbox-storage', 'memory', 'workflow-policy.json'),
+      path.join(dir, 'sandbox-storage', 'memory', 'workflow-policy.json')
+    );
+    return dir;
+  };
 
+  // A. No backup metadata present
+  const noMetaDir = makeIsolatedRepo();
+  try {
+    const listOut = JSON.parse(execFileSync('node', [scriptPath, '--list'], { cwd: noMetaDir, encoding: 'utf8', stdio: 'pipe' }));
+    assert.deepEqual(listOut.backups, []);
+    assert.throws(
+      () => execFileSync('node', [scriptPath, '--diff', 'latest'], { cwd: noMetaDir, encoding: 'utf8', stdio: 'pipe' }),
+      /Snapshot not found/
+    );
+  } finally {
+    fs.rmSync(noMetaDir, { recursive: true, force: true });
+  }
+
+  // B. Metadata present but referenced archive absent (exact GitHub CI checkout condition)
+  const metaOnlyDir = makeIsolatedRepo();
+  try {
+    fs.mkdirSync(path.join(metaOnlyDir, 'sandbox-storage', 'backups'), { recursive: true });
+    const fakeEntry = {
+      id: 'snap-20261216-135044-prompt-end-4d-2',
+      createdAt: '2026-12-16T13:50:45.223Z',
+      stageId: 'stage-5-offline-export-bundle',
+      archiveSha256: '69f10c4dd2a37c46d1be61824ea867ca4360e8e16271954b046d235c24dfc360',
+      archivePath: 'sandbox-storage/backups/snap-20261216-135044-prompt-end-4d-2.tar.gz'
+    };
+    fs.writeFileSync(path.join(metaOnlyDir, 'sandbox-storage', 'backups', 'latest.json'), JSON.stringify(fakeEntry, null, 2));
+    fs.writeFileSync(
+      path.join(metaOnlyDir, 'sandbox-storage', 'backups', 'index.json'),
+      JSON.stringify({ updatedAt: fakeEntry.createdAt, backups: [fakeEntry] }, null, 2)
+    );
+    assert.throws(
+      () => execFileSync('node', [scriptPath, '--verify', 'latest'], { cwd: metaOnlyDir, encoding: 'utf8', stdio: 'pipe' }),
+      /Archive missing/
+    );
+  } finally {
+    fs.rmSync(metaOnlyDir, { recursive: true, force: true });
+  }
+
+  // C. Metadata present with valid isolated archive
+  const validDir = makeIsolatedRepo();
+  try {
+    const rec = JSON.parse(
+      execFileSync('node', [scriptPath, '--stage=execution-4d-3a-r1', '--label=isolated-valid'], {
+        cwd: validDir,
+        encoding: 'utf8',
+        stdio: 'pipe'
+      })
+    );
+    const verified = JSON.parse(execFileSync('node', [scriptPath, '--verify', rec.id], { cwd: validDir, encoding: 'utf8', stdio: 'pipe' }));
+    assert.equal(verified.verified, true);
+    assert.equal(verified.id, rec.id);
+  } finally {
+    fs.rmSync(validDir, { recursive: true, force: true });
+  }
+
+  // D. Stale / malformed metadata (corrupt index.json and empty backups array)
+  const malformedDir = makeIsolatedRepo();
+  try {
+    fs.mkdirSync(path.join(malformedDir, 'sandbox-storage', 'backups'), { recursive: true });
+    fs.writeFileSync(path.join(malformedDir, 'sandbox-storage', 'backups', 'index.json'), '{broken-json', 'utf8');
+    fs.writeFileSync(path.join(malformedDir, 'sandbox-storage', 'backups', 'latest.json'), JSON.stringify({ id: 'snap-stale' }), 'utf8');
+    assert.throws(
+      () => execFileSync('node', [scriptPath, '--verify', 'latest'], { cwd: malformedDir, encoding: 'utf8', stdio: 'pipe' }),
+      /Snapshot not found/
+    );
+  } finally {
+    fs.rmSync(malformedDir, { recursive: true, force: true });
+  }
+});
+
+test('133. One-click Copy Markdown Bundle quick action works across Userscript and Simulator UI', () => {
+  const userscriptSrc = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const winSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8');
+  const readSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ReadabilityModal.tsx'), 'utf8');
+
+  assert.match(userscriptSrc, /async function copyMarkdownBundle\s*\(/);
+  assert.match(userscriptSrc, /yt-export-item yt-export-copy-md-btn/);
+  assert.match(userscriptSrc, /copyAsMarkdown\s*\(\)/);
+  assert.match(userscriptSrc, /max-height:\s*calc\(100%\s*-\s*64px\)/);
+
+  assert.match(appSrc, /const buildVideoMarkdownBundle\s*=/);
+  assert.match(appSrc, /const handleCopyMarkdown\s*=\s*async/);
+  assert.match(appSrc, /onCopyMarkdown=\{/);
+  assert.match(winSrc, /yt-export-copy-md-btn/);
+  assert.match(winSrc, /yt-overflow-copy-md-btn/);
+  assert.match(readSrc, /yt-readability-copy-md-btn/);
+});
 

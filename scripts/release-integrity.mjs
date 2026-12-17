@@ -432,6 +432,10 @@ export function verifyCiWorkflowConfig(rootDir = DEFAULT_ROOT) {
     errors.push('ci.yml must invoke repository integrity verification (verify:integrity).');
   }
 
+  if (!runCommands.some((r) => /verify:publication-tree|--publication-tree/.test(r))) {
+    errors.push('ci.yml must invoke publication-tree hygiene enforcement (verify:publication-tree).');
+  }
+
   // Must invoke execution-aware gate (either bare `harness:gate` now execution-aware or explicit `harness:gate:release` / `--execution=` / `--current`),
   // AND must NOT hardcode historical `--stage=stage-5-offline-export-bundle` as the primary release gate!
   const gateInvocations = runCommands.filter((r) => /harness:gate|adversarial-gate\.mjs/.test(r));
@@ -741,54 +745,111 @@ export const REQUIRED_GITIGNORE_PATTERNS = [
   'public/assets/aistudio/'
 ];
 
-export function verifyPublicationHygiene(rootDir = DEFAULT_ROOT) {
+export const APPROVED_GOVERNANCE_CLASSIFICATIONS = [
+  { pattern: /^sandbox-storage\/README\.md$/, classification: 'approved-governance-doc' },
+  { pattern: /^sandbox-storage\/backups\/index\.json$/, classification: 'approved-backup-metadata' },
+  { pattern: /^sandbox-storage\/backups\/latest\.json$/, classification: 'approved-backup-metadata' },
+  { pattern: /^sandbox-storage\/memory\/state\.json$/, classification: 'approved-governance-runtime-state' },
+  { pattern: /^sandbox-storage\/memory\/episodes\.jsonl$/, classification: 'approved-governance-runtime-log' },
+  { pattern: /^sandbox-storage\/reviews\/consensus-ledger\.json$/, classification: 'approved-governance-receipt' },
+  { pattern: /^sandbox-storage\/reviews\/execution-[^/]+\/PUBLICATION_MANIFEST\.json$/, classification: 'approved-publication-receipt' },
+  { pattern: /^sandbox-storage\/reviews\/execution-[^/]+\/RECOVERY_METADATA\.md$/, classification: 'approved-recovery-receipt' },
+  { pattern: /^sandbox-storage\/reviews\/execution-[^/]+\/EXECUTION_4D_3A_ACCEPTANCE_CRITERIA\.json$/, classification: 'approved-acceptance-record' }
+];
+
+export const PROHIBITED_PUBLICATION_CLASSIFICATIONS = [
+  { pattern: /^sandbox-storage\/backups\/.*\.tar\.gz$/i, classification: 'prohibited-backup-archive', localPrivateAllowed: true },
+  { pattern: /^sandbox-storage\/quarantine(?:\/|$)/, classification: 'prohibited-quarantine-artifact', localPrivateAllowed: true },
+  { pattern: /\.tar\.gz$/i, classification: 'prohibited-archive-bundle', localPrivateAllowed: false },
+  { pattern: /^public\/assets\/aistudio(?:\/|$)/, classification: 'prohibited-legacy-aistudio-upload', localPrivateAllowed: false },
+  { pattern: /^\.aistudio(?:\/|$)/, classification: 'prohibited-internal-aistudio-dir', localPrivateAllowed: true },
+  { pattern: /(?:^|\/)\.env(?:\.(?!example$|synthetic\.example$)[^/]+)?$/i, classification: 'prohibited-env-file', localPrivateAllowed: false },
+  { pattern: /^\.playwright-cli(?:\/|$)/, classification: 'prohibited-runtime-temp-dir', localPrivateAllowed: true },
+  { pattern: /^\.tempmediaStorage(?:\/|$)/, classification: 'prohibited-runtime-temp-dir', localPrivateAllowed: true },
+  { pattern: /(?:^|\/)Paste_[A-Za-z0-9_-]+$/, classification: 'prohibited-raw-attachment-capture', localPrivateAllowed: false },
+  { pattern: /(?:^|\/)(?:off-box-transfer|private-preservation-bundle|host-compat-raw)[^/]*$/i, classification: 'prohibited-private-bundle', localPrivateAllowed: false }
+];
+
+export function classifyPublicationPath(relPath, manifestSet) {
+  const normalized = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  for (const rule of PROHIBITED_PUBLICATION_CLASSIFICATIONS) {
+    if (rule.pattern.test(normalized)) {
+      return { path: normalized, status: 'prohibited', classification: rule.classification, localPrivateAllowed: rule.localPrivateAllowed };
+    }
+  }
+  if (manifestSet && manifestSet.has(normalized)) {
+    return { path: normalized, status: 'allowed', classification: 'source-manifest-file', localPrivateAllowed: true };
+  }
+  for (const rule of APPROVED_GOVERNANCE_CLASSIFICATIONS) {
+    if (rule.pattern.test(normalized)) {
+      return { path: normalized, status: 'allowed', classification: rule.classification, localPrivateAllowed: true };
+    }
+  }
+  return { path: normalized, status: 'unclassified', classification: 'unclassified-extra-path', localPrivateAllowed: false };
+}
+
+export function listAllWorkspaceFiles(rootDir, opts = {}) {
+  const root = path.resolve(rootDir);
+  const skipDirs = new Set(opts.skipDirs || ['node_modules', 'dist', 'coverage', '.git']);
+  const results = [];
+  const walk = (relDir) => {
+    const abs = relDir ? path.join(root, relDir) : root;
+    if (!fs.existsSync(abs)) return;
+    const entries = fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        if (skipDirs.has(ent.name) || skipDirs.has(rel)) continue;
+        walk(rel);
+      } else if (ent.isFile()) {
+        results.push(rel);
+      }
+    }
+  };
+  walk('');
+  return results;
+}
+
+export function listGitTrackedFiles(rootDir) {
+  const root = path.resolve(rootDir);
+  const gitDir = path.join(root, '.git');
+  if (!fs.existsSync(gitDir)) {
+    return { ok: false, gitRepositoryPresent: false, reason: 'git-unavailable-not-verified', files: [] };
+  }
+  try {
+    const out = execFileSync('git', ['ls-files', '-z'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 20 * 1024 * 1024
+    });
+    const files = out
+      .split('\0')
+      .map((p) => p.replace(/\\/g, '/').trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
+    return { ok: true, gitRepositoryPresent: true, reason: null, files };
+  } catch (err) {
+    return {
+      ok: false,
+      gitRepositoryPresent: true,
+      reason: `git-ls-files-failed: ${err?.message || 'unknown error'}`,
+      files: []
+    };
+  }
+}
+
+export function scanFilesForPublicationSecrets(rootDir, relPaths) {
   const root = path.resolve(rootDir);
   const errors = [];
-  const warnings = [];
-
-  // 1. Legacy AI Studio upload dir must not remain in publishable public/
-  const legacyUploadDir = path.join(root, 'public', 'assets', 'aistudio');
-  if (fs.existsSync(legacyUploadDir)) {
-    const walkCount = (dir) => {
-      let count = 0;
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory()) count += walkCount(path.join(dir, entry.name));
-        else if (entry.isFile()) count += 1;
-      }
-      return count;
-    };
-    const leftoverCount = walkCount(legacyUploadDir);
-    if (leftoverCount > 0) {
-      errors.push(`Publishable directory public/assets/aistudio still contains ${leftoverCount} file(s); quarantine outside public/.`);
-    }
-  }
-
-  // 2. Verify .gitignore excludes local archives, quarantine, and ephemeral tool dirs when .gitignore is present
-  const gitignorePath = path.join(root, '.gitignore');
-  if (fs.existsSync(gitignorePath)) {
-    const giLines = fs
-      .readFileSync(gitignorePath, 'utf8')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('#'));
-    for (const pat of REQUIRED_GITIGNORE_PATTERNS) {
-      if (!giLines.includes(pat)) {
-        errors.push(`.gitignore missing required publication exclusion "${pat}".`);
-      }
-    }
-  } else {
-    warnings.push('.gitignore not present in rootDir (skipped in minimal fixture mode).');
-  }
-
-  // 3. Scan collectManifestFiles for live private keys / raw session captures / non-synthetic API keys
-  const files = collectManifestFiles(root);
   const isSyntheticKey = (tok) => /Test|Dummy|Fake|Mock|Example|Sample|Invalid|Redacted|Valid|0000|1234|aaaa/i.test(tok);
 
-  for (const rel of files) {
-    if (rel.startsWith('sandbox-storage/reviews/') || rel.endsWith('.png') || rel.endsWith('.jpg') || rel.endsWith('.woff2')) {
+  for (const rel of relPaths) {
+    if (/\.(?:png|jpg|jpeg|webp|gif|ico|woff2?|ttf|gz|zip|tar)$/i.test(rel)) {
       continue;
     }
     const abs = path.join(root, rel);
+    if (!fs.existsSync(abs)) continue;
     let text;
     try {
       const buf = fs.readFileSync(abs);
@@ -811,17 +872,160 @@ export function verifyPublicationHygiene(rootDir = DEFAULT_ROOT) {
         break;
       }
     }
+    const urlKeyMatches = text.match(/[?&]key=(AIza[0-9A-Za-z_-]{20,})/g) || [];
+    for (const uMatch of urlKeyMatches) {
+      const tok = uMatch.split('=')[1] || '';
+      if (!isSyntheticKey(tok)) {
+        errors.push(`Publication hygiene failure: credentialed URL ?key= detected in "${rel}".`);
+        break;
+      }
+    }
     const isTestFile = rel.endsWith('.test.ts') || rel.startsWith('test_');
-    if (!isTestFile && /"(?:USER_ACCOUNT_NAME|DATASYNC_ID)"\s*:\s*"[^"]+"/.test(text)) {
+    if (!isTestFile && /"(?:USER_ACCOUNT_NAME|DATASYNC_ID|DELEGATED_SESSION_ID)"\s*:\s*"(?!\[REDACTED)[^"]+"/.test(text)) {
       errors.push(`Publication hygiene failure: raw YouTube session field detected in "${rel}".`);
+    }
+    if (!isTestFile && /\b(?:SAPISID|__Secure-3PAPISID)=[A-Za-z0-9_.-]{16,}/.test(text)) {
+      errors.push(`Publication hygiene failure: raw session cookie detected in "${rel}".`);
+    }
+    const rawYtdAppRx = new RegExp('<ytd' + '-app(?:>|\\s[^>]*>)', 'i');
+    const rawYtInitRx = new RegExp('ytInitialData\\s*=\\s*\\{[^}]{500,}');
+    if (!isTestFile && !rel.endsWith('.html') && (rawYtdAppRx.test(text) || rawYtInitRx.test(text))) {
+      errors.push(`Publication hygiene failure: raw authenticated YouTube DOM/payload capture detected in "${rel}".`);
     }
   }
 
+  return errors;
+}
+
+export function verifyPublicationTreeHygiene(rootDir = DEFAULT_ROOT, options = {}) {
+  const root = path.resolve(rootDir);
+  const errors = [];
+  const warnings = [];
+  const requestedMode = options.mode || 'auto';
+  const manifestList = collectManifestFiles(root);
+  const manifestSet = new Set(manifestList);
+
+  const gitRes = listGitTrackedFiles(root);
+  let effectiveMode = requestedMode;
+  if (requestedMode === 'auto') {
+    effectiveMode = gitRes.ok ? 'git-tracked' : 'local-workspace';
+  }
+
+  if (effectiveMode === 'git-tracked' && !gitRes.ok) {
+    return {
+      ok: false,
+      mode: 'git-tracked',
+      gitInspectionStatus: gitRes.reason || 'git-unavailable-not-verified',
+      checkedPathsCount: 0,
+      prohibitedPaths: [],
+      unclassifiedPaths: [],
+      approvedNonManifestPaths: [],
+      errors: [`Publication tree Git verification unavailable: ${gitRes.reason || 'no .git repository'}.`],
+      warnings
+    };
+  }
+
+  // Legacy upload directory check applies in ALL modes (even if untracked locally)
+  const legacyUploadDir = path.join(root, 'public', 'assets', 'aistudio');
+  if (fs.existsSync(legacyUploadDir)) {
+    const walkCount = (dir) => {
+      let count = 0;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) count += walkCount(path.join(dir, entry.name));
+        else if (entry.isFile()) count += 1;
+      }
+      return count;
+    };
+    const leftoverCount = walkCount(legacyUploadDir);
+    if (leftoverCount > 0) {
+      errors.push(`Publishable directory public/assets/aistudio still contains ${leftoverCount} file(s); quarantine outside public/.`);
+    }
+  }
+
+  // .gitignore baseline enforcement when present
+  const gitignorePath = path.join(root, '.gitignore');
+  if (fs.existsSync(gitignorePath)) {
+    const giLines = fs
+      .readFileSync(gitignorePath, 'utf8')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+    for (const pat of REQUIRED_GITIGNORE_PATTERNS) {
+      if (!giLines.includes(pat)) {
+        errors.push(`.gitignore missing required publication exclusion "${pat}".`);
+      }
+    }
+  } else if (effectiveMode !== 'sanitized-export') {
+    warnings.push('.gitignore not present in rootDir (skipped in minimal fixture mode).');
+  }
+
+  const pathsToInspect =
+    effectiveMode === 'git-tracked'
+      ? gitRes.files
+      : effectiveMode === 'sanitized-export'
+        ? listAllWorkspaceFiles(root, { skipDirs: ['node_modules', 'dist', 'coverage'] })
+        : listAllWorkspaceFiles(root, { skipDirs: ['node_modules', 'dist', 'coverage', '.git'] });
+
+  const prohibitedPaths = [];
+  const unclassifiedPaths = [];
+  const approvedNonManifestPaths = [];
+  const scannablePaths = [];
+
+  for (const rel of pathsToInspect) {
+    const cls = classifyPublicationPath(rel, manifestSet);
+    if (cls.status === 'prohibited') {
+      if (effectiveMode === 'local-workspace' && cls.localPrivateAllowed) {
+        continue;
+      }
+      prohibitedPaths.push({ path: rel, classification: cls.classification });
+      errors.push(`Publication-tree hygiene failure (${effectiveMode}): prohibited path "${rel}" [${cls.classification}].`);
+      continue;
+    }
+
+    if (cls.status === 'unclassified') {
+      if (effectiveMode === 'git-tracked' || effectiveMode === 'sanitized-export') {
+        unclassifiedPaths.push({ path: rel, classification: cls.classification });
+        errors.push(`Publication-tree hygiene failure (${effectiveMode}): unclassified non-manifest path "${rel}".`);
+      }
+      continue;
+    }
+
+    if (cls.classification !== 'source-manifest-file') {
+      approvedNonManifestPaths.push({ path: rel, classification: cls.classification });
+    }
+    scannablePaths.push(rel);
+  }
+
+  // Scan ALL scannable paths (explicitly INCLUDING sandbox-storage/reviews/** without blind exemption)
+  const secretErrors = scanFilesForPublicationSecrets(root, Array.from(new Set([...manifestList, ...scannablePaths])));
+  errors.push(...secretErrors);
+
   return {
     ok: errors.length === 0,
-    checkedFiles: files.length,
+    mode: effectiveMode,
+    gitInspectionStatus: gitRes.ok ? 'verified-git-ls-files' : gitRes.reason || 'non-git-directory-scan',
+    checkedPathsCount: pathsToInspect.length,
+    manifestFilesCount: manifestList.length,
+    prohibitedPaths,
+    unclassifiedPaths,
+    approvedNonManifestPaths,
     errors,
     warnings
+  };
+}
+
+export function verifyPublicationHygiene(rootDir = DEFAULT_ROOT, options = {}) {
+  const treeRes = verifyPublicationTreeHygiene(rootDir, options);
+  return {
+    ok: treeRes.ok,
+    mode: treeRes.mode,
+    gitInspectionStatus: treeRes.gitInspectionStatus,
+    checkedFiles: treeRes.checkedPathsCount,
+    prohibitedPaths: treeRes.prohibitedPaths,
+    unclassifiedPaths: treeRes.unclassifiedPaths,
+    approvedNonManifestPaths: treeRes.approvedNonManifestPaths,
+    errors: treeRes.errors,
+    warnings: treeRes.warnings
   };
 }
 
@@ -838,7 +1042,10 @@ export function verifyExecutionIntegrity(options = {}) {
     storageRoot,
     requireArchives: Boolean(options.requireArchives)
   });
-  const hygieneRes = verifyPublicationHygiene(rootDir);
+  const hygieneRes = verifyPublicationTreeHygiene(rootDir, {
+    mode: options.publicationMode || 'auto',
+    requireGit: Boolean(options.requireGit)
+  });
 
   let artifactRes = { ok: true, checked: [], errors: [] };
   const targetExecId = options.executionId || manifestRes.manifest?.activeExecutionId || null;
@@ -926,17 +1133,40 @@ export function verifyRecordedExecutionEvidence(options = {}) {
 function main() {
   const args = process.argv.slice(2);
   const requireArchives = args.includes('--require-archives');
+  const publicationTreeOnly = args.includes('--publication-tree');
+  const pubMode = args.find((a) => a.startsWith('--mode='))?.split('=')[1] || 'auto';
+  const targetDir = args.find((a) => a.startsWith('--root='))?.split('=')[1];
+  const rootDir = targetDir ? path.resolve(targetDir) : DEFAULT_ROOT;
   const checkRecordedIdx = args.findIndex((a) => a.startsWith('--verify-recorded'));
   const execArg = args.find((a) => a.startsWith('--execution='))?.split('=')[1];
 
+  if (publicationTreeOnly) {
+    const pubRes = verifyPublicationTreeHygiene(rootDir, { mode: pubMode });
+    const candidateIdentity = computeCandidateIdentity({ rootDir });
+    console.log(
+      JSON.stringify(
+        {
+          ok: pubRes.ok,
+          check: 'publication-tree-hygiene',
+          sourceManifestDigest: candidateIdentity.sourceManifestDigest,
+          ...pubRes
+        },
+        null,
+        2
+      )
+    );
+    process.exit(pubRes.ok ? 0 : 2);
+  }
+
   const integrity = verifyExecutionIntegrity({
-    rootDir: DEFAULT_ROOT,
+    rootDir,
     executionId: execArg,
-    requireArchives
+    requireArchives,
+    publicationMode: pubMode
   });
 
   const candidateIdentity = computeCandidateIdentity({
-    rootDir: DEFAULT_ROOT,
+    rootDir,
     verificationTargetIdentity: integrity.executionId
   });
 
@@ -946,7 +1176,7 @@ function main() {
       ? args[checkRecordedIdx].split('=')[1]
       : integrity.executionId;
     recordedCheck = verifyRecordedExecutionEvidence({
-      rootDir: DEFAULT_ROOT,
+      rootDir,
       executionId: rawVal
     });
   }

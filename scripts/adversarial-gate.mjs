@@ -163,6 +163,132 @@ export function parseArgs(argv) {
   return out;
 }
 
+export function sanitizeDiagnosticText(rawText) {
+  let text = String(rawText || '');
+  text = text.replace(/([?&]key=)[^&\s"'`]+/gi, '$1[REDACTED]');
+  text = text.replace(/(x-goog-api-key['":\s=]+)[^\s"'`,;]+/gi, '$1[REDACTED]');
+  text = text.replace(/(Authorization['":\s=]+(?:Bearer\s+)?)[^\s"'`,;]+/gi, '$1[REDACTED]');
+  text = text.replace(/(Cookie['":\s=]+)[^\r\n]+/gi, '$1[REDACTED_COOKIE]');
+  text = text.replace(/\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35})\b/g, '[REDACTED_TOKEN]');
+  text = text.replace(/Paste_[A-Za-z0-9_-]+/g, 'Paste_[REDACTED]');
+  text = text.replace(/<(?:!doctype|html|head|body|ytd-[a-z-]+)\b[\s\S]{0,2000}?(?:<\/(?:html|body|ytd-[a-z-]+)>|$)/gi, '[REDACTED_DOM_CAPTURE]');
+  text = text.replace(/(?:\/home\/[^/\s]+|\/Users\/[^/\s]+|C:\\Users\\[^\\\s]+)/g, '<USER_HOME>');
+  return text;
+}
+
+export function extractFailureDiagnostics(rawCombined, exitCode = 1, maxErrorChars = 7500) {
+  const sanitized = sanitizeDiagnosticText(rawCombined).trim();
+  const lines = sanitized.split(/\r?\n/);
+
+  const parseNum = (rx) => {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const m = lines[i].match(rx);
+      if (m) return Number(m[1]);
+    }
+    return null;
+  };
+
+  const totals = {
+    tests: parseNum(/^#\s*tests\s+(\d+)/),
+    pass: parseNum(/^#\s*pass\s+(\d+)/),
+    fail: parseNum(/^#\s*fail\s+(\d+)/),
+    skipped: parseNum(/^#\s*skipped\s+(\d+)/)
+  };
+
+  const failingTests = [];
+  const failureBlocks = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = line.match(/^\s*not ok\s+(\d+)\s*-\s*(.+)$/);
+    if (!m) continue;
+    const testIndex = Number(m[1]);
+    const testName = m[2].trim();
+    const blockLines = [line];
+    let assertionType = null;
+    let errorMessage = null;
+    let expectedVal = null;
+    let actualVal = null;
+    const stackLines = [];
+
+    let j = i + 1;
+    let inYaml = false;
+    while (j < lines.length && j <= i + 45) {
+      const next = lines[j];
+      if (/^\s*(?:ok|not ok)\s+\d+\s*-/.test(next) || /^#\s*tests\s+\d+/.test(next)) break;
+      blockLines.push(next);
+      if (/^\s*---\s*$/.test(next)) {
+        inYaml = true;
+      } else if (/^\s*\.\.\.\s*$/.test(next) && inYaml) {
+        j++;
+        break;
+      } else {
+        const unquote = (s) => s.replace(/^(['"])(.*)\1$/, '$2');
+        const errM = next.match(/^\s*error:\s*(.+)$/);
+        if (errM && !errorMessage) errorMessage = unquote(errM[1].trim());
+        const nameM = next.match(/^\s*name:\s*(.+)$/);
+        if (nameM && !assertionType) assertionType = unquote(nameM[1].trim());
+        const codeM = next.match(/^\s*code:\s*(.+)$/);
+        if (codeM && !assertionType) assertionType = unquote(codeM[1].trim());
+        const expM = next.match(/^\s*expected:\s*(.+)$/);
+        if (expM && expectedVal === null) expectedVal = expM[1].trim().slice(0, 240);
+        const actM = next.match(/^\s*actual:\s*(.+)$/);
+        if (actM && actualVal === null) actualVal = actM[1].trim().slice(0, 240);
+        if (/^\s*at\s+/.test(next) && stackLines.length < 6) {
+          stackLines.push(next.trim());
+        }
+      }
+      j++;
+    }
+
+    failingTests.push({
+      index: testIndex,
+      name: testName,
+      assertionType: assertionType || (errorMessage && errorMessage.includes('AssertionError') ? 'AssertionError' : 'Error'),
+      message: (errorMessage || 'Test failed').slice(0, 400),
+      expected: expectedVal,
+      actual: actualVal,
+      stack: stackLines
+    });
+    if (failureBlocks.length < 6) {
+      failureBlocks.push(blockLines.slice(0, 24).join('\n'));
+    }
+  }
+
+  let boundedError;
+  if (sanitized.length <= maxErrorChars) {
+    boundedError = sanitized;
+  } else if (failureBlocks.length > 0) {
+    const headerSummary = [
+      `Exit code: ${exitCode ?? 'unknown'}`,
+      totals.tests !== null ? `Totals: ${totals.pass ?? 0}/${totals.tests} passed (${totals.fail ?? failingTests.length} failed)` : null
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    const middle = failureBlocks.join('\n---\n').slice(0, Math.floor(maxErrorChars * 0.65));
+    const tailBudget = Math.max(800, maxErrorChars - headerSummary.length - middle.length - 80);
+    const tail = sanitized.slice(-tailBudget);
+    boundedError = `${headerSummary}\n=== Extracted Failing Test Details (${failingTests.length}) ===\n${middle}\n=== Output Tail ===\n${tail}`;
+    if (boundedError.length > maxErrorChars) {
+      boundedError = boundedError.slice(0, maxErrorChars);
+    }
+  } else {
+    const head = sanitized.slice(0, Math.floor(maxErrorChars * 0.3));
+    const tail = sanitized.slice(-(maxErrorChars - head.length - 10));
+    boundedError = `${head}\n...\n${tail}`;
+  }
+
+  return {
+    boundedError,
+    failureDetails: {
+      exitCode: typeof exitCode === 'number' ? exitCode : 1,
+      totals,
+      failingTests: failingTests.slice(0, 10),
+      totalFailingExtracted: failingTests.length,
+      truncated: sanitized.length > maxErrorChars
+    }
+  };
+}
+
 export function defaultRunCheck(cmd, args, rootDir = DEFAULT_ROOT) {
   const start = Date.now();
   try {
@@ -181,18 +307,18 @@ export function defaultRunCheck(cmd, args, rootDir = DEFAULT_ROOT) {
       stdout
     };
   } catch (err) {
+    const exitCode = typeof err?.status === 'number' ? err.status : 1;
     const combined = `${err.stdout || ''}\n${err.stderr || ''}\n${err.message || ''}`.trim();
-    const boundedError =
-      combined.length > 8000
-        ? `${combined.slice(0, 2500)}\n...\n${combined.slice(-5500)}`
-        : combined;
+    const { boundedError, failureDetails } = extractFailureDiagnostics(combined, exitCode);
     return {
       ok: false,
       skipped: false,
       status: 'failed',
+      exitCode,
       durationMs: Date.now() - start,
-      stdout: err.stdout ? String(err.stdout) : '',
-      error: boundedError
+      stdout: err.stdout ? sanitizeDiagnosticText(String(err.stdout)) : '',
+      error: boundedError,
+      failureDetails
     };
   }
 }
@@ -1050,6 +1176,7 @@ export function evaluateAdversarialGate(options = {}) {
             durationMs: v.durationMs,
             ...(k === 'unit' ? { summary: parseUnitSummary(v) } : {}),
             ...(k === 'e2e' ? { summary: parseE2eSummary(v) } : {}),
+            ...(v.failureDetails ? { failureDetails: v.failureDetails } : {}),
             ...(v.details ? { details: v.details } : {}),
             ...(v.reason ? { reason: v.reason } : {})
           }
@@ -1162,6 +1289,15 @@ export function evaluateAdversarialGate(options = {}) {
     );
   }
 
+  const failedCheckDetails = Object.fromEntries(
+    failedAutomatedChecks
+      .map((k) => [
+        k,
+        checks[k]?.failureDetails ||
+          extractFailureDiagnostics(checks[k]?.error || '', checks[k]?.exitCode ?? 1, 2000).failureDetails
+      ])
+  );
+
   return {
     exitCode: consensusReached ? 0 : 2,
     targetMode,
@@ -1180,6 +1316,7 @@ export function evaluateAdversarialGate(options = {}) {
       skippedRequiredChecks,
       unsupportedRequiredChecks,
       notExecutedRequiredChecks,
+      ...(Object.keys(failedCheckDetails).length > 0 ? { failedCheckDetails } : {}),
       ...(e2eInvalidField ? { e2eInvalidField } : {}),
       ...(e2eValidationError ? { e2eValidationError } : {})
     }

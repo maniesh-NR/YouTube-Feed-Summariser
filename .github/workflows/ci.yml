@@ -44,6 +44,9 @@ jobs:
       - name: Verify dependency lockfile consistency & release integrity
         run: npm run verify:integrity
 
+      - name: Verify Git-tracked publication tree hygiene (PUB-OBS-03)
+        run: npm run verify:publication-tree
+
       - name: Install Playwright Chromium browser & system dependencies
         run: npx --no-install playwright install --with-deps chromium
 

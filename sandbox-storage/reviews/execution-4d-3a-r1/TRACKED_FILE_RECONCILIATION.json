@@ -1,0 +1,119 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation",
+  "remoteCommitSha": "fcecd4b6914546cf94cd0b2fc0d2cc06cd4d5081",
+  "manifestBaselineExecution": "execution-4d-2-compatibility-and-publication-hygiene",
+  "manifestDigest": "981fc44298e23b123f27b73a24f86f4d73431195b5b434a27e3c9bf9d8523f85",
+  "counts": {
+    "remoteTrackedBlobs": 174,
+    "manifestFilesExpected": 162,
+    "manifestFilesMatched": 162,
+    "manifestFilesMissingFromRemote": 0,
+    "manifestHashMismatches": 0,
+    "extraRemoteBlobsTotal": 12,
+    "approvedGovernanceReceipts": 11,
+    "prohibitedTrackedPaths": 1,
+    "unclassifiedPaths": 0
+  },
+  "missingFromRemote": [],
+  "hashMismatches": [],
+  "extraRemoteFiles": [
+    {
+      "path": "sandbox-storage/backups/snap-20261115-084630-prompt-end-autotitle-dearrow.tar.gz",
+      "bytes": 3332636,
+      "gitBlob": "bcfb4e24751e27dd3d9e2b4830291112d093d97f",
+      "sha256": "6911f72a2323b117ac7fe7988d62585ebed99b630da6e6f92f510dc2235d3a1a",
+      "classification": "prohibited-backup-archive",
+      "publicationAllowed": false,
+      "reason": "Historical backup tarball tracked on HEAD; excluded policy violated and contains old public/assets/aistudio Paste captures."
+    },
+    {
+      "path": "sandbox-storage/README.md",
+      "bytes": 1439,
+      "gitBlob": "1081b9feb3ba62fb2abf15a74d5aee25db42a6a1",
+      "sha256": "1a6649ebcd2b34e054ce14ac85bb25d11c98afe7b3ee091fdb3513c213ea9c36",
+      "classification": "approved-governance-doc",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/backups/index.json",
+      "bytes": 17830,
+      "gitBlob": "5d1499a8313421702594cd9e74f5a6bbb13c528b",
+      "sha256": "cb574d433642972a1dbc3fc3345f3cc435e14f54e4b1a698a14346c2068cc343",
+      "classification": "approved-backup-metadata",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/backups/latest.json",
+      "bytes": 550,
+      "gitBlob": "c3345014f13a3d180eb3c6cb08b1bb0bbed7950c",
+      "sha256": "e3977375f1192c1811b6c6dfcdc49a85a5c4bc749eedd770f293f641e6ca9791",
+      "classification": "approved-backup-metadata",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/memory/episodes.jsonl",
+      "bytes": 25694,
+      "gitBlob": "71662b760b02a2b836ed4c620e26b8f2caad2910",
+      "sha256": "0cbb9b0991a65c508c3e9a52eb0d72f033ad4750b7fe72362b806c6ebb9be216",
+      "classification": "approved-governance-runtime-log",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/memory/state.json",
+      "bytes": 19622,
+      "gitBlob": "5a58dc49decfdb05d67ee4f844bb8e5242a5bcde",
+      "sha256": "ddf3c992fa2fd221a57c49c0cef6c509ff801b5b76d1aa0901ec59cef01a30d7",
+      "classification": "approved-governance-runtime-state",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/reviews/consensus-ledger.json",
+      "bytes": 37761,
+      "gitBlob": "cdc93e34bce29c82b5cca551a430105b85fa9961",
+      "sha256": "de4bb9228ff52d5126c3743855bf229aab51e225d0a92a32f21d3410cf8a0500",
+      "classification": "approved-governance-receipt",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4a/PUBLICATION_MANIFEST.json",
+      "bytes": 3951,
+      "gitBlob": "1bcbdbc494662187646623fcd71ebaaac7400868",
+      "sha256": "67a8c9654b4c79a37d6d0873caae41771e16e1bda145282c1caa7c06aa9beb1d",
+      "classification": "approved-publication-receipt",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/PUBLICATION_MANIFEST.json",
+      "bytes": 2788,
+      "gitBlob": "65a94b891a3e3813c82f49b76dcfa69ed4aed654",
+      "sha256": "3c3c6840a4659eee1f7de8c2a453e6267725b89865cf60000b88656046f6c580",
+      "classification": "approved-publication-receipt",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-1/RECOVERY_METADATA.md",
+      "bytes": 2457,
+      "gitBlob": "d26fd87fab3a61b188ca16b39141a49ab6a1151a",
+      "sha256": "fafd4d5449e3a69791b039c94bdd6af4c90bd113d12be35294f12b6f5d58d364",
+      "classification": "approved-recovery-receipt",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/PUBLICATION_MANIFEST.json",
+      "bytes": 35243,
+      "gitBlob": "a3a8d7c721f399625978d4f59567ffde09a936e9",
+      "sha256": "162a4ba4e41add11b94721255ea9a03d602e9e872f816070ddc7a5987dfe576d",
+      "classification": "approved-publication-receipt",
+      "publicationAllowed": true
+    },
+    {
+      "path": "sandbox-storage/reviews/execution-4d-2/RECOVERY_METADATA.md",
+      "bytes": 3485,
+      "gitBlob": "b3a5a323a889701e7791a4fb0a92e9751b772df4",
+      "sha256": "c5a543af0e41d72f152420a99e89993e7a2c660b2be251b55b83af5710abb09d",
+      "classification": "approved-recovery-receipt",
+      "publicationAllowed": true
+    }
+  ]
+}

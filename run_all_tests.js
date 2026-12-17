@@ -9,7 +9,7 @@ export const DEFAULT_E2E_SUITES = [
   {
     id: 'suite-1-menu-and-ui',
     name: 'Menu Integration & UI Mechanics',
-    expectedTotal: 808,
+    expectedTotal: 810,
     run: runMenuAndUiTests
   },
   {
@@ -33,7 +33,7 @@ export const DEFAULT_E2E_SUITES = [
   {
     id: 'suite-5-simulator-ui',
     name: 'React Simulator Parity, Accessibility & Mobile Stress',
-    expectedTotal: 338,
+    expectedTotal: 340,
     run: runSimulatorUiTests
   }
 ];

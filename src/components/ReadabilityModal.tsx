@@ -5,6 +5,7 @@ import {
   Download,
   Printer,
   FileCode,
+  Copy,
   CheckCircle2,
   Play,
   ExternalLink
@@ -49,6 +50,7 @@ interface ReadabilityModalProps {
   onExportPdf: () => void;
   onExportJson: () => void;
   onExportMarkdown: () => void;
+  onCopyMarkdown?: () => void;
   onSeekTimestamp: (tsStr: string, seconds: number) => void;
 }
 
@@ -75,6 +77,7 @@ export const ReadabilityModal: React.FC<ReadabilityModalProps> = ({
   onExportPdf,
   onExportJson,
   onExportMarkdown,
+  onCopyMarkdown,
   onSeekTimestamp
 }) => {
   const visualTheme: 'light' | 'sepia' | 'dark' =
@@ -295,6 +298,17 @@ export const ReadabilityModal: React.FC<ReadabilityModalProps> = ({
             <Download className="w-3.5 h-3.5" />
             <span>Export .md</span>
           </button>
+          {onCopyMarkdown && (
+            <button
+              type="button"
+              onClick={onCopyMarkdown}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-medium transition-colors yt-readability-copy-md-btn cursor-pointer ${themeControlCls}`}
+              title="Copy full Markdown / Obsidian bundle directly to clipboard"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy .md</span>
+            </button>
+          )}
         </div>
       </div>
 

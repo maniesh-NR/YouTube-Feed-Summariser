@@ -7,10 +7,13 @@ import { execFileSync } from 'node:child_process';
 import {
   E2E_SUMMARY_NUMERIC_FIELDS,
   STAGE_SCHEMAS,
+  defaultRunCheck,
   evaluateAdversarialGate,
+  extractFailureDiagnostics,
   normalizeLegacyStageRecord,
   parseE2eSummary,
   resolveUnitTestFiles,
+  sanitizeDiagnosticText,
   validateE2eStructuredSummary
 } from '../../scripts/adversarial-gate.mjs';
 import {
@@ -23,6 +26,7 @@ import {
   verifyCiWorkflowConfig,
   verifyExecutionIntegrity,
   verifyPublicationHygiene,
+  verifyPublicationTreeHygiene,
   verifyRecordedExecutionEvidence,
   verifyRequiredArtifacts,
   verifyVersionConsistency
@@ -93,6 +97,22 @@ function createTempStorageFixture() {
         executions: {}
       }, null, 2) + '\n'
     );
+  }
+  const realReviewsDir = path.join(realStorage, 'reviews');
+  if (fs.existsSync(realReviewsDir)) {
+    for (const ent of fs.readdirSync(realReviewsDir, { withFileTypes: true })) {
+      if (!ent.isDirectory() || !ent.name.startsWith('execution-')) continue;
+      const srcSub = path.join(realReviewsDir, ent.name);
+      const dstSub = path.join(tmpStorage, 'reviews', ent.name);
+      fs.mkdirSync(dstSub, { recursive: true });
+      for (const child of fs.readdirSync(srcSub)) {
+        if (child === 'PUBLICATION_MANIFEST.json' || child === 'RECOVERY_METADATA.md') continue;
+        const srcChild = path.join(srcSub, child);
+        if (fs.statSync(srcChild).isFile()) {
+          fs.copyFileSync(srcChild, path.join(dstSub, child));
+        }
+      }
+    }
   }
 
   for (const name of fs.readdirSync(path.join(realStorage, 'reviews'))) {
@@ -787,13 +807,28 @@ function createMiniCandidateRepoFixture() {
       JSON.stringify({ schemaVersion: '1.0.0', stages: {}, executions: {} }, null, 2) + '\n'
     );
   }
-  if (fs.existsSync(path.join(realRoot, 'sandbox-storage', 'reviews', 'execution-4d-2'))) {
-    fs.mkdirSync(path.join(storageRoot, 'reviews', 'execution-4d-2'), { recursive: true });
-    for (const child of fs.readdirSync(path.join(realRoot, 'sandbox-storage', 'reviews', 'execution-4d-2'))) {
+  const activeExec = miniManifest?.executions?.[miniManifest?.activeExecutionId];
+  for (const spec of activeExec?.requiredArtifacts || []) {
+    const rel = typeof spec === 'string' ? spec : spec?.path;
+    if (!rel) continue;
+    const srcArt = path.join(realRoot, rel);
+    const dstArt = path.join(repoDir, rel);
+    if (fs.existsSync(srcArt) && fs.statSync(srcArt).isFile()) {
+      fs.mkdirSync(path.dirname(dstArt), { recursive: true });
+      fs.copyFileSync(srcArt, dstArt);
+    }
+  }
+  const realReviewsRoot = path.join(realRoot, 'sandbox-storage', 'reviews');
+  for (const ent of fs.readdirSync(realReviewsRoot, { withFileTypes: true })) {
+    if (!ent.isDirectory() || !ent.name.startsWith('execution-')) continue;
+    const srcDir = path.join(realReviewsRoot, ent.name);
+    const dstDir = path.join(storageRoot, 'reviews', ent.name);
+    fs.mkdirSync(dstDir, { recursive: true });
+    for (const child of fs.readdirSync(srcDir)) {
       if (child !== 'PUBLICATION_MANIFEST.json' && child !== 'RECOVERY_METADATA.md') {
-        const srcChild = path.join(realRoot, 'sandbox-storage', 'reviews', 'execution-4d-2', child);
+        const srcChild = path.join(srcDir, child);
         if (fs.statSync(srcChild).isFile()) {
-          fs.copyFileSync(srcChild, path.join(storageRoot, 'reviews', 'execution-4d-2', child));
+          fs.copyFileSync(srcChild, path.join(dstDir, child));
         }
       }
     }
@@ -1289,4 +1324,250 @@ test('4D-2.2: verifyCiWorkflowConfig enforces zero warnings on 40-char SHA-pinne
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Execution 4D-3A-R1: CI-OBS-02 & PUB-OBS-03 Regression Suite
+// ---------------------------------------------------------------------------
+
+test('4D-3A.1 (CI-OBS-02): Adversarial gate retains failing middle-of-stream test identity, assertion, stack, exitCode, and totals while sanitizing secrets and DOM captures', () => {
+  // Build a >50 KB TAP stream where test #100 of 200 fails right in the middle
+  const tapLines: string[] = ['TAP version 13'];
+  for (let i = 1; i <= 200; i++) {
+    if (i === 100) {
+      tapLines.push('not ok 100 - 38. Isolated backup failure probe in middle of long run');
+      tapLines.push('  ---');
+      tapLines.push('  duration_ms: 42.5');
+      tapLines.push('  location: \'/home/devuser/work/src/utils/userscript-helpers.test.ts:1510:5\'');
+      tapLines.push('  failureType: \'testCodeFailure\'');
+      tapLines.push('  error: |-');
+      tapLines.push('    AssertionError [ERR_ASSERTION]: Archive missing at https://example.test/?key=AIzaSyMockLeakSecret12345678901234567');
+      tapLines.push('  name: \'AssertionError\'');
+      tapLines.push('  code: \'ERR_ASSERTION\'');
+      tapLines.push('  actual: \'missing-archive\'');
+      tapLines.push('  expected: \'valid-archive\'');
+      tapLines.push('  stack: |-');
+      tapLines.push('    TestContext.<anonymous> (/Users/devuser/project/src/utils/userscript-helpers.test.ts:1510:5)');
+      tapLines.push('    <ytd-app><div id="secret-dom">RAW DOM PAYLOAD</div></ytd-app>');
+      tapLines.push('  ...');
+    } else {
+      tapLines.push(`ok ${i} - Passing synthetic check #${i} ${'x'.repeat(230)}`);
+    }
+  }
+  tapLines.push('# tests 200');
+  tapLines.push('# pass 199');
+  tapLines.push('# fail 1');
+  tapLines.push('# skipped 0');
+  const rawTap = tapLines.join('\n');
+  assert.ok(rawTap.length > 48000, 'Fixture exceeds 45 KB');
+
+  const diag = extractFailureDiagnostics(rawTap, 1, 7500);
+  assert.ok(diag.boundedError.length <= 7500, 'Output stays within size budget');
+  assert.equal(diag.failureDetails.exitCode, 1);
+  assert.deepEqual(diag.failureDetails.totals, { tests: 200, pass: 199, fail: 1, skipped: 0 });
+  assert.equal(diag.failureDetails.totalFailingExtracted, 1);
+  assert.equal(diag.failureDetails.failingTests[0].index, 100);
+  assert.match(diag.failureDetails.failingTests[0].name, /38\. Isolated backup failure probe/);
+  assert.equal(diag.failureDetails.failingTests[0].assertionType, 'AssertionError');
+  assert.equal(diag.failureDetails.failingTests[0].actual, "'missing-archive'");
+  assert.equal(diag.failureDetails.failingTests[0].expected, "'valid-archive'");
+  assert.ok(diag.boundedError.includes('not ok 100 - 38. Isolated backup failure probe'));
+  // Ensure sensitive tokens, ?key=, DOM capture, and user home directories were redacted
+  assert.equal(diag.boundedError.includes('AIzaSyMockLeakSecret12345678901234567'), false);
+  assert.equal(diag.boundedError.includes('RAW DOM PAYLOAD'), false);
+  assert.equal(diag.boundedError.includes('/home/devuser/'), false);
+  assert.equal(diag.boundedError.includes('/Users/devuser/'), false);
+  assert.ok(diag.boundedError.includes('[REDACTED]') || diag.boundedError.includes('[REDACTED_TOKEN]'));
+  assert.ok(diag.boundedError.includes('[REDACTED_DOM_CAPTURE]'));
+  assert.ok(diag.boundedError.includes('<USER_HOME>'));
+
+  // Also test real failing child process via defaultRunCheck + evaluateAdversarialGate wiring
+  const tmpFailScript = path.join(os.tmpdir(), `yt-ci-obs02-${Date.now()}.mjs`);
+  fs.writeFileSync(
+    tmpFailScript,
+    `console.log('TAP version 13');
+for (let i = 1; i <= 150; i++) {
+  if (i === 77) {
+    console.log('not ok 77 - Middle Child Check Failure');
+    console.log('  ---');
+    console.log('  name: "AssertionError"');
+    console.log('  error: "Expected 1 to equal 2 with ghp_' + 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"');
+    console.log('  expected: "2"');
+    console.log('  actual: "1"');
+    console.log('  ...');
+  } else {
+    console.log('ok ' + i + ' - pad ' + 'a'.repeat(280));
+  }
+}
+console.log('# tests 150\\n# pass 149\\n# fail 1');
+process.exit(1);`
+  );
+  try {
+    const checkRes: any = defaultRunCheck('node', [tmpFailScript], process.cwd());
+    assert.equal(checkRes.ok, false);
+    assert.equal(checkRes.exitCode, 1);
+    assert.equal(checkRes.failureDetails.failingTests[0].index, 77);
+    assert.equal(checkRes.error.includes('AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'), false);
+
+    const { tmpDir, tmpStorage } = createTempStorageFixture();
+    try {
+      const gateRes: any = evaluateAdversarialGate({
+        storageRoot: tmpStorage,
+        noWrite: true,
+        runCheck: (key: string) => (key === 'unit' ? checkRes : makeAllPassCheckRunner()(key))
+      });
+      assert.equal(gateRes.exitCode, 2);
+      assert.equal(gateRes.currentVerification.automatedChecks.unit.failureDetails.failingTests[0].index, 77);
+      assert.equal(gateRes.diagnostics.failedCheckDetails.unit.totals.fail, 1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(tmpFailScript, { force: true });
+  }
+  assert.equal(sanitizeDiagnosticText('Cookie: SAPISID=abc\n').includes('SAPISID=abc'), false);
+});
+
+function initTempGitRepo(repoDir: string) {
+  execFileSync('git', ['init'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.name', 'Test Runner'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'pipe' });
+  execFileSync('git', ['commit', '-m', 'init fixture'], { cwd: repoDir, stdio: 'pipe' });
+}
+
+test('4D-3A.2 (PUB-OBS-03): Rejects prohibited archive already tracked in Git even when .gitignore excludes its path and sourceManifestDigest matches', () => {
+  const { repoDir, storageRoot } = createMiniCandidateRepoFixture();
+  try {
+    const cleanDigest = computeSourceManifestDigest(repoDir).sourceManifestDigest;
+    initTempGitRepo(repoDir);
+
+    // Clean git-tracked tree passes
+    const cleanGitRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'git-tracked' });
+    assert.equal(cleanGitRes.ok, true, `Clean git fixture should pass: ${cleanGitRes.errors.join('; ')}`);
+
+    // Force-track a prohibited backup tarball despite .gitignore excluding sandbox-storage/backups/*.tar.gz
+    const backupsDir = path.join(storageRoot, 'backups');
+    fs.mkdirSync(backupsDir, { recursive: true });
+    fs.writeFileSync(path.join(backupsDir, 'snap-20261115-084630-leaked.tar.gz'), 'prohibited-backup-tarball');
+    execFileSync('git', ['add', '-f', 'sandbox-storage/backups/snap-20261115-084630-leaked.tar.gz'], {
+      cwd: repoDir,
+      stdio: 'pipe'
+    });
+
+    // Source candidate digest STILL matches cleanly, yet publication-tree hygiene MUST reject it
+    assert.equal(computeSourceManifestDigest(repoDir).sourceManifestDigest, cleanDigest);
+    const leakedGitRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'auto' });
+    assert.equal(leakedGitRes.ok, false);
+    assert.equal(leakedGitRes.mode, 'git-tracked');
+    assert.ok(leakedGitRes.prohibitedPaths.some((p: any) => p.path.includes('snap-20261115-084630-leaked.tar.gz')));
+
+    const fullIntegrity: any = verifyExecutionIntegrity({ rootDir: repoDir, storageRoot });
+    assert.equal(fullIntegrity.ok, false);
+    assert.ok(fullIntegrity.errors.some((e: string) => e.includes('snap-20261115-084630-leaked.tar.gz')));
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('4D-3A.3 (PUB-OBS-03): Private local untracked archive does NOT trigger false failure in local-workspace or git-tracked modes', () => {
+  const { repoDir, storageRoot } = createMiniCandidateRepoFixture();
+  try {
+    const backupsDir = path.join(storageRoot, 'backups');
+    fs.mkdirSync(backupsDir, { recursive: true });
+    fs.writeFileSync(path.join(backupsDir, 'snap-local-private-checkpoint.tar.gz'), 'private-local-only');
+
+    // Local-workspace (no .git) permits ignored local backups
+    const localRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'local-workspace' });
+    assert.equal(localRes.ok, true, `Local workspace mode must allow local private backups: ${localRes.errors.join('; ')}`);
+
+    // Git-tracked repo where archive is untracked and gitignored also passes
+    initTempGitRepo(repoDir);
+    const gitRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'git-tracked' });
+    assert.equal(gitRes.ok, true, `Git-tracked mode ignores untracked gitignored backups: ${gitRes.errors.join('; ')}`);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('4D-3A.4 (PUB-OBS-03): Clean Git checkout with approved governance metadata passes even when latest.json references absent archive; non-git mode=' +
+  "'git-tracked' reports explicit unverified status", () => {
+  const { repoDir, storageRoot } = createMiniCandidateRepoFixture();
+  try {
+    // Non-git tree requested with mode='git-tracked' must NOT fabricate pass
+    const noGitRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'git-tracked' });
+    assert.equal(noGitRes.ok, false);
+    assert.equal(noGitRes.gitInspectionStatus, 'git-unavailable-not-verified');
+
+    // Add approved non-manifest governance files (including latest.json referencing an absent tarball)
+    fs.writeFileSync(path.join(storageRoot, 'README.md'), '# Governance Storage\n');
+    fs.mkdirSync(path.join(storageRoot, 'backups'), { recursive: true });
+    fs.writeFileSync(
+      path.join(storageRoot, 'backups', 'latest.json'),
+      JSON.stringify({ id: 'snap-absent', archiveSha256: 'a'.repeat(64), archivePath: 'sandbox-storage/backups/snap-absent.tar.gz' })
+    );
+    fs.writeFileSync(path.join(storageRoot, 'backups', 'index.json'), JSON.stringify({ backups: [] }));
+    fs.writeFileSync(path.join(storageRoot, 'reviews', 'execution-4d-2', 'PUBLICATION_MANIFEST.json'), '{}');
+    fs.writeFileSync(path.join(storageRoot, 'reviews', 'execution-4d-2', 'RECOVERY_METADATA.md'), '# recovery\n');
+
+    initTempGitRepo(repoDir);
+    const cleanRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'git-tracked' });
+    assert.equal(cleanRes.ok, true, `Approved governance metadata should pass: ${cleanRes.errors.join('; ')}`);
+    assert.ok(cleanRes.approvedNonManifestPaths.some((a: any) => a.path === 'sandbox-storage/README.md'));
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('4D-3A.5 (PUB-OBS-03): Sanitized export staging mode rejects non-manifest prohibited or unclassified files and scans review files without blind exemptions', () => {
+  const { repoDir, storageRoot } = createMiniCandidateRepoFixture();
+  try {
+    // Clean sanitized-export tree passes
+    const okStage: any = verifyPublicationTreeHygiene(repoDir, { mode: 'sanitized-export' });
+    assert.equal(okStage.ok, true, `Clean sanitized export failed: ${okStage.errors.join('; ')}`);
+
+    // Unclassified extra file rejected in sanitized-export
+    fs.writeFileSync(path.join(repoDir, 'sandbox-storage', 'stray-private-note.txt'), 'stray');
+    const strayRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'sanitized-export' });
+    assert.equal(strayRes.ok, false);
+    assert.ok(strayRes.unclassifiedPaths.some((u: any) => u.path === 'sandbox-storage/stray-private-note.txt'));
+    fs.rmSync(path.join(repoDir, 'sandbox-storage', 'stray-private-note.txt'));
+
+    // Archive file rejected in sanitized-export even if under sandbox-storage/backups/
+    fs.mkdirSync(path.join(storageRoot, 'backups'), { recursive: true });
+    fs.writeFileSync(path.join(storageRoot, 'backups', 'snap-export-leak.tar.gz'), 'leak');
+    const tarStageRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'sanitized-export' });
+    assert.equal(tarStageRes.ok, false);
+    assert.ok(tarStageRes.prohibitedPaths.some((p: any) => p.path.includes('snap-export-leak.tar.gz')));
+    fs.rmSync(path.join(storageRoot, 'backups'), { recursive: true, force: true });
+
+    // Review file containing raw YouTube session field MUST be caught (no blind sandbox-storage/reviews/ exemption!)
+    const leakedReview = path.join(storageRoot, 'reviews', 'execution-4d-2', 'RAW_LEAK_CHECK.md');
+    fs.writeFileSync(leakedReview, '{"USER_ACCOUNT_NAME":"private.user@example.org"}\n');
+    const reviewLeakRes: any = verifyPublicationTreeHygiene(repoDir, { mode: 'sanitized-export' });
+    assert.equal(reviewLeakRes.ok, false);
+    assert.ok(reviewLeakRes.errors.some((e: string) => e.includes('RAW_LEAK_CHECK.md')));
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test('4D-3A.6 (PUB-OBS-03): CI workflow validation rejects removal of verify:publication-tree enforcement step', () => {
+  const realWf: any = verifyCiWorkflowConfig(process.cwd());
+  assert.equal(realWf.ok, true, `Expected real ci.yml to pass: ${realWf.errors.join('; ')}`);
+  assert.equal(realWf.warnings.length, 0);
+
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-ci-pubtree-'));
+  try {
+    const wfPath = path.join(tmpRepo, '.github', 'workflows', 'ci.yml');
+    fs.mkdirSync(path.dirname(wfPath), { recursive: true });
+    const baseWf = fs.readFileSync(path.join(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf8');
+    fs.writeFileSync(wfPath, baseWf.replace('npm run verify:publication-tree', 'echo skipped-pub-tree'));
+    const missingPubStep = verifyCiWorkflowConfig(tmpRepo);
+    assert.equal(missingPubStep.ok, false);
+    assert.ok(missingPubStep.errors.some((e: string) => e.includes('verify:publication-tree')));
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
+
 

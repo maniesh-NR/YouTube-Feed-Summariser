@@ -5,7 +5,7 @@ import { createHarness } from './harness.js';
 
 export async function runMenuAndUiTests() {
   console.log('\n--- Running Test Suite 1: Menu Integration & UI Mechanics ---');
-  const EXPECTED_TOTAL = 808;
+  const EXPECTED_TOTAL = 810;
   let passed = 0;
   let harness = null;
 
@@ -3311,7 +3311,30 @@ export async function runMenuAndUiTests() {
       if (exportTriggerBtn) exportTriggerBtn.click();
       else win.openExportMenu();
       const hasExportMdBtn = Boolean(root?.querySelector('.yt-export-md-btn'));
+      const copyMdBtn = root?.querySelector('.yt-export-copy-md-btn');
+      const hasCopyMdBtn = Boolean(copyMdBtn);
       const mdBundle = helper.formatAsExportMarkdown(win);
+
+      const prevLastClip = window.__last_clipboard;
+      window.__last_clipboard = '';
+      let copiedMdPayload = '';
+      const prevGmClip = window.GM_setClipboard;
+      window.GM_setClipboard = (text) => {
+        copiedMdPayload = String(text);
+        window.__last_clipboard = copiedMdPayload;
+      };
+      if (copyMdBtn) {
+        copyMdBtn.click();
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      if (!copiedMdPayload && window.__last_clipboard) copiedMdPayload = String(window.__last_clipboard);
+      if (prevGmClip) window.GM_setClipboard = prevGmClip;
+      window.__last_clipboard = prevLastClip;
+      const popoverClosedAfterCopyMd = !root?.querySelector('.yt-export-popover');
+      const stripExportTs = (s) =>
+        String(s || '')
+          .replace(/^exported_at:\s*".*"$/m, 'exported_at: "<ts>"')
+          .replace(/\*Exported by YouTube Feed Summariser \(Gemini\) on [^*]+\*/m, '*Exported by YouTube Feed Summariser (Gemini) on <ts>*');
 
       win.toggleReadability();
       const hasReadabilityMdBtn = Boolean(root?.querySelector('.yt-readability-export-md-btn'));
@@ -3326,6 +3349,11 @@ export async function runMenuAndUiTests() {
         videoTimeAfterChap,
         secondChapActive,
         hasExportMdBtn,
+        hasCopyMdBtn,
+        copiedMdLen: copiedMdPayload.length,
+        mdBundleLen: mdBundle.length,
+        copiedMdMatchesBundle: stripExportTs(copiedMdPayload) === stripExportTs(mdBundle) && copiedMdPayload.startsWith('---\n'),
+        popoverClosedAfterCopyMd,
         hasReadabilityMdBtn,
         mdBundle
       };
@@ -3337,12 +3365,23 @@ export async function runMenuAndUiTests() {
     assert.equal(stage5Check.videoTimeAfterChap, 860, 'FEAT-04: Clicking chapter button seeks video player to 860s');
     assert.equal(stage5Check.secondChapActive, true, 'FEAT-04: Clicked chapter button highlights active state');
     assert.equal(stage5Check.hasExportMdBtn, true, 'FEAT-06: Export menu exposes Markdown/Obsidian (.md) button');
+    assert.equal(stage5Check.hasCopyMdBtn, true, 'Quick Action: Export menu exposes Copy Markdown Bundle button');
+    assert.equal(
+      stage5Check.copiedMdMatchesBundle && stage5Check.popoverClosedAfterCopyMd,
+      true,
+      `Quick Action: Clicking Copy Markdown Bundle copies full Obsidian bundle to clipboard and closes popover (${JSON.stringify({
+        copiedMdLen: stage5Check.copiedMdLen,
+        mdBundleLen: stage5Check.mdBundleLen,
+        copiedMdMatchesBundle: stage5Check.copiedMdMatchesBundle,
+        popoverClosedAfterCopyMd: stage5Check.popoverClosedAfterCopyMd
+      })})`
+    );
     assert.equal(stage5Check.hasReadabilityMdBtn, true, 'FEAT-06: Readability bar exposes Export .md button');
     assert.ok(stage5Check.mdBundle.startsWith('---\n'), 'FEAT-06: Exported Markdown bundle begins with YAML frontmatter');
     assert.ok(stage5Check.mdBundle.includes('100°C') && stage5Check.mdBundle.includes('$0.30/kg'), 'FEAT-06: Exported Markdown preserves Unicode math and currency');
     assert.ok(stage5Check.mdBundle.includes('[14:20](https://www.youtube.com/watch?v=STAGE5_LONG_01&t=860s)'), 'FEAT-06: Obsidian timestamp links include ?v=...&t=Xs');
     assert.ok(stage5Check.mdBundle.includes('## Follow-Up Q&A') && stage5Check.mdBundle.includes('## Quality Ratings & Notes') && stage5Check.mdBundle.includes('Clear chapter proof'), 'FEAT-06: Markdown bundle includes Q&A thread and saved ratings/notes');
-    passed += 11;
+    passed += 13;
 
     // 47. Home feed zero background /watch iframe autoplay + Route B silencer + TTS menu scaling across window & viewport resizes
     const noAutoplayAndTtsScaleCheck = await page.evaluate(async () => {

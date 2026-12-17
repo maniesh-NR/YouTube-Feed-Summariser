@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation",
+  "repository": "maniesh-NR/YouTube-Feed-Summariser",
+  "targetBranch": "main",
+  "verifiedRemoteHeadSha": "fcecd4b6914546cf94cd0b2fc0d2cc06cd4d5081",
+  "verifiedRemoteHeadCommittedAt": "2026-12-17T06:15:07+00:00",
+  "newCommitsSinceReportedBaseline": 0,
+  "totalCommitsInHistory": 26,
+  "ciRun": {
+    "runId": "49990356817",
+    "url": "https://github.com/maniesh-NR/YouTube-Feed-Summariser/actions/runs/49990356817",
+    "conclusion": "failure",
+    "gateExitCode": 2,
+    "checks": {
+      "frozenDependencyInstall": "PASS",
+      "releaseIntegrity": "PASS (missed tracked archive outside manifest)",
+      "candidateIdentity": "PASS (sourceManifestDigest 981fc44298e23b123f27b73a24f86f4d73431195b5b434a27e3c9bf9d8523f85)",
+      "syntax": "PASS",
+      "unitTests": "FAIL (170/171 — Backup CLI Test 38 metadata-without-archive defect)",
+      "lint": "PASS",
+      "build": "PASS",
+      "playwrightE2e": "PASS (1246/1246 across 5/5 suites)",
+      "adversarialGate": "FAIL (exit code 2)"
+    }
+  },
+  "remediationFindings": ["CI-OBS-01", "CI-OBS-02", "PUB-OBS-03"],
+  "remotePushExecutedIn4d3aR1": false,
+  "remoteCiReverifiedAfterFix": false
+}

@@ -2390,7 +2390,7 @@ export default function App() {
     }
   };
 
-  const handleExportMarkdown = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
+  const buildVideoMarkdownBundle = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast'): string => {
     const isTx = mode === 'transcript';
     const content = formatMathSymbolsInText(isTx ? video.transcript : video.summary);
     const mainKey = buildResponseRatingKey(video.id, isTx ? 'transcript' : 'summary', 'main');
@@ -2403,7 +2403,7 @@ export default function App() {
     const totalDur = parseTimestampToSeconds(video.duration || '0:00');
     const chapters = extractSummaryChapters(video.summary, [], totalDur);
 
-    const mdStr = formatSummaryExportMarkdown({
+    return formatSummaryExportMarkdown({
       videoId: video.id,
       videoTitle: video.title,
       channel: video.channel,
@@ -2432,6 +2432,10 @@ export default function App() {
         followUps: followUpRatings
       }
     });
+  };
+
+  const handleExportMarkdown = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
+    const mdStr = buildVideoMarkdownBundle(video, mode);
 
     const blob = new Blob([mdStr], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -2454,6 +2458,18 @@ export default function App() {
     }
     showTtsToast('Exported Obsidian Markdown (.md)', video.id);
     announceLive('Exported Obsidian Markdown bundle');
+  };
+
+  const handleCopyMarkdown = async (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
+    const mdStr = buildVideoMarkdownBundle(video, mode);
+    const res = await copyTextWithFallback(mdStr);
+    if (res.ok) {
+      showTtsToast('Copied Markdown bundle to clipboard', video.id);
+      announceLive('Copied Obsidian Markdown bundle to clipboard');
+    } else {
+      showTtsToast('Clipboard blocked; use Export Markdown (.md)', video.id);
+      announceLive('Clipboard write permission denied by browser');
+    }
   };
 
   const handleExportPdf = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
@@ -5329,6 +5345,10 @@ export default function App() {
                   onExportMarkdown={() => {
                     setExportMenuOpen((prev) => ({ ...prev, [videoId]: false }));
                     handleExportMarkdown(video, winState.mode);
+                  }}
+                  onCopyMarkdown={() => {
+                    setExportMenuOpen((prev) => ({ ...prev, [videoId]: false }));
+                    void handleCopyMarkdown(video, winState.mode);
                   }}
                   onChangeWinMode={(m) => {
                     if (m !== winState.mode) {
