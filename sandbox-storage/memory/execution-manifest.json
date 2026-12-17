@@ -3,17 +3,17 @@
   "repository": "maniesh-NR/YouTube-Feed-Summariser",
   "targetBranch": "main",
   "authoritativeVersion": "2.12.0",
-  "activeExecutionId": "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation",
+  "activeExecutionId": "execution-4d-3a-r2-recovery-security-and-ci-closure",
   "publicationState": {
     "localGitInitialized": false,
-    "historicalRemoteCommitSha": "fcecd4b6914546cf94cd0b2fc0d2cc06cd4d5081",
-    "historicalRemoteCiRunId": "49990356817",
+    "historicalRemoteCommitSha": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+    "historicalRemoteCiRunId": "50030480902",
     "historicalRemoteCiConclusion": "failure",
-    "historicalRemoteBaselineExecution": "execution-4d-2-compatibility-and-publication-hygiene",
+    "historicalRemoteBaselineExecution": "execution-4d-3a-r1-preservation-and-remote-ci-reconciliation",
     "publicationStatus": "publication-pending",
-    "remoteCiStatus": "failing-on-fcecd4b6-remediated-locally-push-pending",
+    "remoteCiStatus": "failing-on-f814b162-remediated-locally-pr-and-ci-pending",
     "compatibility4d2Status": "sandbox-verified-host-compat-pending",
-    "privateTransferStatus": "off-box-bundle-built-owner-transfer-pending",
+    "privateTransferStatus": "quarantine-recovery-verified-in-sandbox-off-box-download-pending",
     "independentReviewStatus": "single-agent-self-review-only",
     "releaseApprovalStatus": "blocked-pending-release-requirements"
   },
@@ -227,6 +227,74 @@
         "lint:tsc"
       ],
       "deferredFindings": ["I-02-LIVE-HOST", "I-01", "REV-OBS-01", "HIST-EXPOSURE-REWRITE", "REMOTE-CI-RERUN", "OFF-BOX-OWNER-RECEIPT"]
+    },
+    "execution-4d-3a-r2-recovery-security-and-ci-closure": {
+      "executionId": "execution-4d-3a-r2-recovery-security-and-ci-closure",
+      "status": "completed-locally-verified",
+      "version": "2.12.0",
+      "scope": [
+        "HISTORICAL-RECOVERY-WORKSTREAMS-AB",
+        "PUBLICATION-HYGIENE-SIMULATED-REMOVAL",
+        "DEP-SEC-VITE-GHSA-p4f5-76q4-ffq7",
+        "DEV-HOST-LOOPBACK-DEFAULT",
+        "WINDOWS-SCRIPT-PORTABILITY",
+        "CI-REGRESSION-CHECKS",
+        "4D-3C-PRIVACY-DECISION-BRIEF",
+        "4D-3B-OPENCODE-HANDOFF"
+      ],
+      "acceptanceCriteriaPath": "sandbox-storage/reviews/execution-4d-3a-r2/EXECUTION_4D_3A_R2_ACCEPTANCE_CRITERIA.json",
+      "requiredArtifacts": [
+        { "path": "package.json" },
+        { "path": "bun.lock" },
+        { "path": "vite.config.ts" },
+        { "path": ".gitignore" },
+        { "path": ".gitattributes" },
+        { "path": ".github/workflows/ci.yml" },
+        { "path": "youtube-feed-summariser.user.js" },
+        { "path": "test_simulator_ui.js" },
+        { "path": "src/utils/harness-verification.test.ts" },
+        { "path": "scripts/release-integrity.mjs" },
+        { "path": "scripts/adversarial-gate.mjs" },
+        { "path": "scripts/sandbox-backup.mjs" },
+        { "path": "scripts/harness-memory.mjs" },
+        { "path": "PROJECT_MEMORY.md" },
+        { "path": "README.md" },
+        { "path": "sandbox-storage/memory/execution-manifest.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/EXECUTION_4D_3A_R2_ACCEPTANCE_CRITERIA.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/BASELINE_AND_PREFLIGHT.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/RECOVERY_ACCOUNTING.json" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/SANITIZED_RECOVERY_REPORT.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/PRIVATE_PRESERVATION_RECEIPT.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/PUBLICATION_HYGIENE_REMEDIATION.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/DEPENDENCY_SECURITY_REMEDIATION.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/CI_REGRESSION_VERIFICATION.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/WINDOWS_PORTABILITY_REPORT.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/TEST_PLAN_AND_RESULTS.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/REMOTE_CI_VERIFICATION.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/HISTORICAL_PRIVACY_DECISION.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/HOST_COMPATIBILITY_HANDOFF.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/EXECUTION_4D_3B_OPENCODE_PROMPT.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/EXECUTION_JOURNAL.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/RECOVERY_AND_RESUME.md" },
+        { "path": "sandbox-storage/reviews/execution-4d-3a-r2/EXECUTION_4D_3A_R2_FINAL_REPORT.md" }
+      ],
+      "requiredChecks": [
+        "integrity:version-and-ci",
+        "syntax:userscript",
+        "unit:tsx-helpers",
+        "e2e:run_all_tests",
+        "build:vite",
+        "lint:tsc"
+      ],
+      "deferredFindings": [
+        "WINDOWS-HOST-PREFLIGHT",
+        "GITHUB-PR-PUSH-AND-REMOTE-CI",
+        "I-02-LIVE-HOST",
+        "I-01",
+        "REV-OBS-01",
+        "4D-3C-HIST-EXPOSURE-DECISION",
+        "OFF-BOX-OWNER-TRANSFER"
+      ]
     }
   }
 }

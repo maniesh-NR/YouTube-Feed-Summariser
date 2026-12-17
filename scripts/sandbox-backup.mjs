@@ -122,7 +122,8 @@ function validateSafeRelPath(rawRel) {
     throw new Error(`Path traversal segment rejected: ${rawRel}`);
   }
   const resolved = path.resolve(ROOT, trimmed);
-  if (!resolved.startsWith(ROOT + path.sep)) {
+  const relFromRoot = path.relative(ROOT, resolved);
+  if (!relFromRoot || relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) {
     throw new Error(`Resolved path escapes workspace root: ${rawRel}`);
   }
   return { rel: segments.join('/'), resolved };
@@ -148,8 +149,8 @@ function resolveVerifiedSnapshot(index, refId) {
 function listArchiveMembers(archivePath) {
   return execFileSync('tar', ['-tzf', archivePath], { encoding: 'utf8', maxBuffer: 25 * 1024 * 1024 })
     .trim()
-    .split('\n')
-    .map((line) => line.replace(/^\.\//, ''))
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\\/g, '/').replace(/^\.\//, '').trim())
     .filter(Boolean);
 }
 
@@ -159,8 +160,8 @@ function computeLineDelta(baseBuf, targetBuf) {
   if (sampleA.includes(0) || sampleB.includes(0)) {
     return { binary: true, addedLines: null, removedLines: null };
   }
-  const linesA = baseBuf ? baseBuf.toString('utf8').split('\n') : [];
-  const linesB = targetBuf ? targetBuf.toString('utf8').split('\n') : [];
+  const linesA = baseBuf ? baseBuf.toString('utf8').split(/\r?\n/) : [];
+  const linesB = targetBuf ? targetBuf.toString('utf8').split(/\r?\n/) : [];
   if (!baseBuf) return { binary: false, addedLines: linesB.length, removedLines: 0 };
   if (!targetBuf) return { binary: false, addedLines: 0, removedLines: linesA.length };
 
@@ -303,7 +304,7 @@ function runDiffCommand(index, excludes, baseRef, targetRef) {
       changes
     };
   } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }
 
@@ -371,7 +372,7 @@ function runSelectiveRestoreCommand(index, snapRef, rawRelFile, dryRun) {
       changed: wouldChange
     };
   } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }
 
@@ -484,7 +485,8 @@ function main() {
   // Verify archive readability immediately
   const archivedEntries = execFileSync('tar', ['-tzf', archiveAbs], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
     .trim()
-    .split('\n')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
     .filter(Boolean);
   const stat = fs.statSync(archiveAbs);
   const archiveSha256 = sha256File(archiveAbs);

@@ -1,0 +1,68 @@
+{
+  "executionId": "execution-4d-3a-r2-recovery-security-and-ci-closure",
+  "version": "2.12.0",
+  "scope": [
+    "HISTORICAL-RECOVERY-WORKSTREAMS-AB",
+    "PUBLICATION-HYGIENE-SIMULATED-REMOVAL",
+    "DEP-SEC-VITE-GHSA-p4f5-76q4-ffq7",
+    "DEV-HOST-LOOPBACK-DEFAULT",
+    "WINDOWS-SCRIPT-PORTABILITY",
+    "CI-REGRESSION-CHECKS",
+    "4D-3C-PRIVACY-DECISION-BRIEF",
+    "4D-3B-OPENCODE-HANDOFF"
+  ],
+  "remoteBaselineCommit": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+  "remoteCiRunId": "50030480902",
+  "preExecutionSnapshot": "snap-20261217-103030-pre-4d-3a-r2",
+  "status": "completed-locally-verified",
+  "classification": "LOCALLY VERIFIED — REMOTE CI PENDING",
+  "hostCompatibilityCompleted": false,
+  "publicationStatus": "publication-pending",
+  "remoteCiStatus": "failing-on-f814b162-remediated-locally-pr-and-ci-pending",
+  "privateTransferStatus": "quarantine-recovery-verified-in-sandbox-off-box-download-pending",
+  "releaseApproved": false,
+  "criteria": [
+    {
+      "id": "AC-4D3A-R2-01",
+      "finding": "PREFLIGHT-AND-CHECKPOINTS",
+      "title": "Pre-execution backup checkpoint created and remote main f814b162 / CI run 50030480902 independently reconciled",
+      "status": "passed",
+      "evidence": "Verified snap-20261217-103030-pre-4d-3a-r2 (189 entries, c9c623...), confirmed remote main HEAD f814b162 (27 commits), reproduced exit code 2 failure on tracked snap-20261115 tarball, and documented Linux AI Studio sandbox boundaries honestly in BASELINE_AND_PREFLIGHT.md."
+    },
+    {
+      "id": "AC-4D3A-R2-02",
+      "finding": "HISTORICAL-RECOVERY-WORKSTREAMS-AB",
+      "title": "Pre-cleanup Git bundle and recoverable historical backup archives / AI Studio attachments extracted, hashed, and quarantined privately",
+      "status": "passed",
+      "evidence": "Built and verified repo-history-pre-cleanup.bundle (426,039,661 B), recovered 25/30 backup archives (347,810,462 B, 0 unsafe tar members) and 10/12 AI Studio attachments (8,143,288 B) into excluded sandbox-storage/quarantine/recovered-history/ with honest accounting of 5+2 unavailable post-reset items."
+    },
+    {
+      "id": "AC-4D3A-R2-03",
+      "finding": "DEP-SEC-VITE-GHSA-p4f5-76q4-ffq7",
+      "title": "Vite and Rolldown upgraded past GHSA-p4f5-76q4-ffq7 with dev server defaulting to 127.0.0.1 outside sandboxes and 0 audit advisories",
+      "status": "passed",
+      "evidence": "Upgraded vite 8.3.5 -> 8.4.4 (rolldown 1.5.1), regenerated bun.lock, achieved bun audit --json -> {} (exit 0), configured vite.config.ts resolveDefaultDevHost() to 127.0.0.1 outside managed sandboxes, and verified via Test 4D-3A-R2.1."
+    },
+    {
+      "id": "AC-4D3A-R2-04",
+      "finding": "WINDOWS-PORTABILITY",
+      "title": "Cross-platform Windows portability audit completed with npm.cmd/npx.cmd, CRLF, entrypoint, clean script, and .gitattributes hardening",
+      "status": "passed",
+      "evidence": "Hardened scripts/adversarial-gate.mjs, scripts/sandbox-backup.mjs, scripts/release-integrity.mjs, scripts/harness-memory.mjs, test_simulator_ui.js, package.json clean script, and .gitattributes (LF eol), verified by Test 4D-3A-R2.2."
+    },
+    {
+      "id": "AC-4D3A-R2-05",
+      "finding": "PUBLICATION-HYGIENE-AND-CI-REGRESSIONS",
+      "title": "Clean candidate, simulated git rm --cached checkout, sanitized export, and tracked-archive rejection verified alongside Copy Markdown Bundle regressions",
+      "status": "passed",
+      "evidence": "Verified clean simulated git checkout against remote f814b162 with git rm --cached exiting 0, sterile sanitized-export build/test passing, negative tracked-archive exiting 2, and full 182/182 unit + 1250/1250 E2E passing."
+    },
+    {
+      "id": "AC-4D3A-R2-06",
+      "finding": "4D-3C-DECISION-AND-4D-3B-HANDOFF",
+      "title": "All sanitized 4D-3A-R2 deliverables, Workstream J 4D-3C owner decision brief, and 4D-3B + PR completion prompt authored without exposing secrets",
+      "status": "passed",
+      "evidence": "Wrote all sanitized deliverables under sandbox-storage/reviews/execution-4d-3a-r2/, verified zero scanner violations across reviews/source, and prepared ready-to-paste EXECUTION_4D_3B_OPENCODE_PROMPT.md."
+    }
+  ]
+}

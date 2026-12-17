@@ -12,12 +12,15 @@ import {
   extractFailureDiagnostics,
   normalizeLegacyStageRecord,
   parseE2eSummary,
+  resolveProcessSpec,
   resolveUnitTestFiles,
   sanitizeDiagnosticText,
   validateE2eStructuredSummary
 } from '../../scripts/adversarial-gate.mjs';
 import {
   classifyBaselineReference,
+  classifyPublicationPath,
+  collectManifestFiles,
   computeCandidateIdentity,
   computeSourceManifestDigest,
   validateAcceptanceCriteriaRecord,
@@ -33,6 +36,7 @@ import {
 } from '../../scripts/release-integrity.mjs';
 import { buildHarnessStatus } from '../../scripts/harness-memory.mjs';
 import { normalizeSuiteOutcome, runE2eSuites } from '../../scripts/e2e-runner.mjs';
+import { resolveDefaultDevHost } from '../../vite.config.ts';
 
 function createTempStorageFixture() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-harness-f09-'));
@@ -752,7 +756,7 @@ test('F-09.12: Strict E2E summary schema validator enforces required fields, int
 function createMiniCandidateRepoFixture() {
   const realRoot = process.cwd();
   const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-mini-repo-4d1-'));
-  for (const f of ['package.json', 'bun.lock', 'metadata.json', 'index.html', 'youtube-feed-summariser.user.js', 'README.md', 'PROJECT_MEMORY.md', '.gitignore']) {
+  for (const f of ['package.json', 'bun.lock', 'metadata.json', 'index.html', 'youtube-feed-summariser.user.js', 'README.md', 'PROJECT_MEMORY.md', '.gitignore', '.gitattributes']) {
     if (fs.existsSync(path.join(realRoot, f))) {
       fs.copyFileSync(path.join(realRoot, f), path.join(repoDir, f));
     }
@@ -1569,5 +1573,108 @@ test('4D-3A.6 (PUB-OBS-03): CI workflow validation rejects removal of verify:pub
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Execution 4D-3A-R2: Vite Security & Windows Portability Regression Tests
+// ---------------------------------------------------------------------------
+
+function compareSemverTuple(a: string, b: string): number {
+  const pa = a.split('-')[0].split('.').map((n) => Number(n) || 0);
+  const pb = b.split('-')[0].split('.').map((n) => Number(n) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+test('4D-3A-R2.1 (DEP-SEC): Vite & Rolldown versions patch GHSA-p4f5-76q4-ffq7 and dev server defaults to loopback 127.0.0.1 outside sandboxes', () => {
+  const root = process.cwd();
+  const vitePkg = JSON.parse(fs.readFileSync(path.join(root, 'node_modules', 'vite', 'package.json'), 'utf8'));
+  const rolldownPkgPath = path.join(root, 'node_modules', 'rolldown', 'package.json');
+  assert.ok(compareSemverTuple(vitePkg.version, '8.3.7') >= 0, `Vite ${vitePkg.version} must be >= 8.3.7 to patch GHSA-p4f5-76q4-ffq7`);
+  if (fs.existsSync(rolldownPkgPath)) {
+    const rolldownPkg = JSON.parse(fs.readFileSync(rolldownPkgPath, 'utf8'));
+    assert.ok(compareSemverTuple(rolldownPkg.version, '1.2.17') >= 0, `Rolldown ${rolldownPkg.version} must be >= 1.2.17`);
+  }
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.equal(pkg.scripts.dev.includes('0.0.0.0'), false, 'Default package.json dev script must not hardcode --host=0.0.0.0');
+  assert.ok(pkg.scripts['dev:local']?.includes('127.0.0.1'), 'package.json exposes explicit loopback dev:local script');
+  assert.equal(pkg.dependencies.vite, '^8.4.4');
+
+  // Loopback default outside cloud sandbox env markers
+  assert.equal(resolveDefaultDevHost({}), '127.0.0.1');
+  assert.equal(resolveDefaultDevHost({ VITE_DEV_HOST: '127.0.0.1', APPLET_ID: 'sandbox' }), '127.0.0.1');
+  assert.equal(resolveDefaultDevHost({ APPLET_ID: 'sandbox' }), '0.0.0.0');
+
+  const simTestSrc = fs.readFileSync(path.join(root, 'test_simulator_ui.js'), 'utf8');
+  assert.ok(simTestSrc.includes("host: '127.0.0.1'"), 'Playwright simulator server binds strictly to 127.0.0.1');
+});
+
+test('4D-3A-R2.2 (WIN-PORT): Windows npm/npx command resolution, backslash path hygiene, CRLF diagnostics, and cross-platform scripts behave consistently', () => {
+  const npmWin = resolveProcessSpec('npm', ['run', 'lint'], 'win32');
+  assert.equal(npmWin.command, 'npm.cmd');
+  assert.equal(npmWin.shell, true);
+  assert.deepEqual(npmWin.args, ['run', 'lint']);
+
+  const npxWin = resolveProcessSpec('npx', ['--yes', 'tsx'], 'win32');
+  assert.equal(npxWin.command, 'npx.cmd');
+  assert.equal(npxWin.shell, true);
+
+  const nodeWin = resolveProcessSpec('node', ['run_all_tests.js'], 'win32');
+  assert.equal(nodeWin.command, 'node');
+  assert.equal(nodeWin.shell, false);
+
+  const npmLinux = resolveProcessSpec('npm', ['run', 'lint'], 'linux');
+  assert.equal(npmLinux.command, 'npm');
+  assert.equal(npmLinux.shell, false);
+
+  // Windows backslash paths normalize cleanly in publication hygiene classifier & home redaction
+  const winBackslashArchive = classifyPublicationPath('sandbox-storage\\backups\\snap-test.tar.gz', new Set());
+  assert.equal(winBackslashArchive.status, 'prohibited');
+  assert.equal(winBackslashArchive.classification, 'prohibited-backup-archive');
+
+  const redactedWinHome = sanitizeDiagnosticText('Error in C:\\Users\\ExampleOwner\\repo\\script.mjs');
+  assert.equal(redactedWinHome.includes('ExampleOwner'), false);
+  assert.ok(redactedWinHome.includes('<USER_HOME>'));
+
+  // CRLF TAP output parsing matches LF cleanly
+  const crlfDiag = extractFailureDiagnostics(
+    'TAP version 13\r\nnot ok 2 - Windows CRLF test\r\n  ---\r\n  name: "AssertionError"\r\n  error: "boom"\r\n  ...\r\n# tests 2\r\n# pass 1\r\n# fail 1\r\n',
+    1,
+    4000
+  );
+  assert.equal(crlfDiag.failureDetails.totalFailingExtracted, 1);
+  assert.equal(crlfDiag.failureDetails.failingTests[0].index, 2);
+
+  // Top-level .gitattributes enforces consistent LF hashes & clean script uses cross-platform Node fs.rmSync
+  const gitattributes = fs.readFileSync(path.join(process.cwd(), '.gitattributes'), 'utf8');
+  assert.ok(gitattributes.includes('* text=auto eol=lf'));
+  const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
+  assert.equal(pkg.scripts.clean.startsWith('rm '), false);
+
+  // test_simulator_ui.js uses fileURLToPath instead of file://${process.argv[1]}
+  const simTestSrc = fs.readFileSync(path.join(process.cwd(), 'test_simulator_ui.js'), 'utf8');
+  assert.equal(simTestSrc.includes('file://${process.argv[1]}'), false);
+  assert.ok(simTestSrc.includes('fileURLToPath(import.meta.url)'));
+});
+
+test('4D-3A-R2.3 (PRIV-GOV): Quarantine recovery assets stay excluded from source manifest and governance acceptance records classify cleanly', () => {
+  const manifestFiles = collectManifestFiles(process.cwd());
+  assert.equal(
+    manifestFiles.some((p: string) => p.startsWith('sandbox-storage/quarantine/') || p.endsWith('.bundle') || p.endsWith('.tar.gz')),
+    false,
+    'Private recovery bundles, tarballs, and quarantine files must never enter source manifest'
+  );
+
+  const acClass = classifyPublicationPath('sandbox-storage/reviews/execution-4d-3a-r2/EXECUTION_4D_3A_R2_ACCEPTANCE_CRITERIA.json', new Set());
+  assert.equal(acClass.status, 'allowed');
+  assert.equal(acClass.classification, 'approved-acceptance-record');
+
+  const qClass = classifyPublicationPath('sandbox-storage/quarantine/recovered-history/repo-history-pre-cleanup.bundle', new Set());
+  assert.equal(qClass.status, 'prohibited');
+  assert.equal(qClass.classification, 'prohibited-quarantine-artifact');
+});
+
 
 

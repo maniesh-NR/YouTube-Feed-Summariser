@@ -63,7 +63,7 @@ export function buildHarnessStatus(options = {}) {
     ? fs
         .readFileSync(episodesPath, 'utf8')
         .trim()
-        .split('\n')
+        .split(/\r?\n/)
         .filter(Boolean)
         .map((l) => JSON.parse(l))
     : [];
@@ -236,9 +236,12 @@ function main() {
   process.exit(1);
 }
 
-const isEntrypoint =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+const isEntrypoint = (() => {
+  if (!process.argv[1]) return false;
+  const argvPath = path.resolve(process.argv[1]);
+  const modPath = path.resolve(fileURLToPath(import.meta.url));
+  return process.platform === 'win32' ? argvPath.toLowerCase() === modPath.toLowerCase() : argvPath === modPath;
+})();
 
 if (isEntrypoint) {
   main();

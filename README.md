@@ -2,7 +2,7 @@
 
 A Chromium/Firefox browser **userscript** (`youtube-feed-summariser.user.js`) paired with an interactive **React 19 + Vite 8 Simulator** for testing and previewing features without an active YouTube session. It brings dockable Gemini video summaries, transcripts, non-clickbait title & representative frame replacement, multi-host podcasts, fact-checking, live voice Q&A, and offline exports directly onto YouTube feeds and watch pages.
 
-> **Release & Compatibility Status (`v2.12.0`):** Local implementation and automated verification through **Execution 4D-3A-R1** run cleanly in headless Chromium / Node harnesses (including `CI-OBS-01`, `CI-OBS-02`, and `PUB-OBS-03` publication-tree hygiene enforcement), **but public distribution release remains BLOCKED** pending clean publication of remediated commits to GitHub (plus removal of the tracked historical backup archive on `main` & credential rotation/history rewrite), passing remote GitHub Actions CI, **Execution 4D-3B** real browser / Tampermonkey / Violentmonkey / live Gemini compatibility verification, off-box private preservation confirmation, and independent review signoff (`REV-OBS-01`).
+> **Release & Compatibility Status (`v2.12.0`):** Local implementation and automated verification through **Execution 4D-3A-R2** run cleanly in headless Chromium / Node harnesses (`CI-OBS-01`, `CI-OBS-02`, `PUB-OBS-03`, `vite@8.4.4` / `GHSA-p4f5-76q4-ffq7` remediation, loopback `127.0.0.1` dev host default, and Windows portability hardening), **but public distribution release remains BLOCKED** pending Windows/GitHub push & PR CI closure (`f814b162` still carries tracked `snap-20261115` until pushed), **Execution 4D-3B** real browser / Tampermonkey / Violentmonkey / live Gemini compatibility verification, off-box private archive confirmation, historical cleanup decision (**Execution 4D-3C**), and independent review signoff (`REV-OBS-01`).
 
 > **Package & Provenance Note (`L-01`):**
 > - All active runtime code lives in `/youtube-feed-summariser.user.js` (browser userscript), `/src/utils/userscript-helpers.ts` (shared helper core), and `/src` (Vite React Simulator).
@@ -143,7 +143,9 @@ bun install --frozen-lockfile
 ### Package Scripts (`package.json`)
 | Command | Action | Purpose |
 |---|---|---|
-| `npm run dev` | `vite --port=3000 --host=0.0.0.0` | Start interactive React Simulator on port `3000` |
+| `npm run dev` | `vite --port=3000` | Start interactive React Simulator on port `3000` (binds `127.0.0.1` locally; `0.0.0.0` only inside managed sandboxes or via `dev:aistudio`) |
+| `npm run dev:local` | `vite --port=3000 --host=127.0.0.1` | Explicitly bind local Simulator dev server to loopback `127.0.0.1` |
+| `npm run dev:aistudio` | `vite --port=3000 --host=0.0.0.0` | Explicit container/proxy host binding for managed AI Studio preview |
 | `npm run build` | `vite build` | Build production Simulator bundle into `dist/` |
 | `npm run preview` | `vite preview` | Preview built Simulator |
 | `npm run lint` | `tsc --noEmit` | Run TypeScript type check |
@@ -163,15 +165,15 @@ bun install --frozen-lockfile
 ## Testing, CI & Acceptance Governance
 
 1. **Automated Unit, VM Parity, Integration Contracts & Infrastructure Tests (`npm run test:unit`):**
-   - Covers `src/utils/clipboard.test.ts`, `src/utils/userscript-helpers.test.ts`, `src/utils/harness-verification.test.ts` (including execution-aware gate, candidate identity, CI SHA pinning, `CI-OBS-01`/`02` observability, `PUB-OBS-03` publication-tree hygiene, and failure-propagation checks), and `src/utils/integration-contracts.test.ts`.
+   - Covers `src/utils/clipboard.test.ts`, `src/utils/userscript-helpers.test.ts`, `src/utils/harness-verification.test.ts` (including execution-aware gate, candidate identity, CI SHA pinning, `CI-OBS-01`/`02` observability, `PUB-OBS-03` publication-tree hygiene, Vite security/loopback default, Windows portability contracts, and failure-propagation checks), and `src/utils/integration-contracts.test.ts`.
    - Run `npm run test:unit` / `npm run test:all` for live counts.
 2. **Execution-Aware Verification Gate (`npm run harness:gate` / `harness:gate:release`):**
-   - Resolves `activeExecutionId` from `sandbox-storage/memory/execution-manifest.json` (`execution-4d-3a-r1-preservation-and-remote-ci-reconciliation`), computes deterministic `candidateIdentity.sourceManifestDigest` + `lockfileSha256`, validates version lock (`2.12.0`), publication hygiene, acceptance criteria (`EXECUTION_4D_3A_ACCEPTANCE_CRITERIA.json`), and required artifacts, surfaces bounded mid-stream failure diagnostics (`CI-OBS-02`), and executes `syntax`, `unit`, `lint`, `build`, and all `5` Playwright Chromium E2E suites without `--skip-e2e`.
+   - Resolves `activeExecutionId` from `sandbox-storage/memory/execution-manifest.json` (`execution-4d-3a-r2-recovery-security-and-ci-closure`), computes deterministic `candidateIdentity.sourceManifestDigest` + `lockfileSha256`, validates version lock (`2.12.0`), publication hygiene, acceptance criteria (`EXECUTION_4D_3A_R2_ACCEPTANCE_CRITERIA.json`), and required artifacts, surfaces bounded mid-stream failure diagnostics (`CI-OBS-02`), and executes `syntax`, `unit`, `lint`, `build`, and all `5` Playwright Chromium E2E suites without `--skip-e2e`.
    - Use `--verify-recorded` or `--expected-source-digest=<sha256>` to detect stale verification evidence after file edits.
 3. **GitHub Actions CI (`.github/workflows/ci.yml`):**
    - Enforces `permissions: contents: read`, immutable 40-char commit-SHA-pinned actions (`actions/checkout`, `actions/setup-node`, `oven-sh/setup-bun`, `actions/upload-artifact`), pinned `bun-version: '1.4.5'`, `bun install --frozen-lockfile`, `npm run verify:integrity`, `npm run verify:publication-tree`, `npm run harness:status`, `npm run harness:gate:release -- --no-write --report-out=coverage/ci-gate-report.json`, and diagnostic artifact upload (`if: always()`). Does **not** require local-only backup archives or real Gemini keys.
 4. **Host-Assisted Real Browser & Extension Verification (`scripts/host-compat-verify.mjs` / `scripts/run-host-compat.ps1`):**
-   - Launches an isolated temporary profile without accessing personal browser data or logging API keys to disk/history; tracks `C-01..C-19` host verification in `sandbox-storage/reviews/execution-4d-3a-r1/HOST_ASSISTED_COMPATIBILITY_HANDOFF_UPDATED.md` (**Execution 4D-3B**).
+   - Launches an isolated temporary profile without accessing personal browser data or logging API keys to disk/history; tracks `C-01..C-19` host verification in `sandbox-storage/reviews/execution-4d-3a-r2/HOST_COMPATIBILITY_HANDOFF.md` (**Execution 4D-3B**).
 
 ---
 
@@ -179,6 +181,6 @@ bun install --frozen-lockfile
 
 - **Storage/key isolation on update:** Always preserve `@name` and `@namespace` when updating `.user.js`.
 - **Byte-budget eviction approximation:** Storage quota budgeting uses `JSON.stringify().length` character counts rather than UTF-8 byte encoding (heavy CJK/emoji caches may measure smaller than UTF-8 storage bytes).
-- **Local vs. Remote Release State:** Absence of `.git` in this sandbox means Git commit SHAs bind only upon owner GitHub publication; `.tar.gz` archives (`sandbox-storage/backups/`) and quarantined raw uploads (`sandbox-storage/quarantine/`) are excluded via `.gitignore` and provide local recovery only, not off-box durability. Remote `main` (`fcecd4b6914546cf94cd0b2fc0d2cc06cd4d5081`) still retains `snap-20261115-084630-prompt-end-autotitle-dearrow.tar.gz` at `HEAD` and in git history; see `sandbox-storage/reviews/execution-4d-3a-r1/SANITIZED_HISTORICAL_EXPOSURE_REGISTER.md` for remediation.
-- **Browser / API Compatibility Boundary:** Headless mocked Playwright tests do not verify real Tampermonkey/Violentmonkey `@grant`/`GM_xmlhttpRequest.abort()` behavior, Firefox/Safari speech engines, or Chromium/Firefox extension DeArrow races — see `sandbox-storage/reviews/execution-4d-2/COMPATIBILITY_MATRIX_RESULTS.md` and `sandbox-storage/reviews/execution-4d-3a-r1/HOST_ASSISTED_COMPATIBILITY_HANDOFF_UPDATED.md`.
+- **Local vs. Remote Release State:** Absence of `.git` in this sandbox means Git commit SHAs bind only upon owner GitHub publication; `.tar.gz` archives (`sandbox-storage/backups/`), `sandbox-storage/quarantine/`, and `.aistudio/` stay excluded via `.gitignore` and rejected by `verify:publication-tree` if ever tracked or staged. Remote `main` (`f814b1621b126715ae4ad055b18f4ae393fbcc60`) still retains `snap-20261115-084630-prompt-end-autotitle-dearrow.tar.gz` at `HEAD` and in git history; see `sandbox-storage/reviews/execution-4d-3a-r2/HISTORICAL_PRIVACY_DECISION.md` and `REMOTE_CI_VERIFICATION.md` for Windows PR completion and **Execution 4D-3C** cleanup options.
+- **Browser / API Compatibility Boundary:** Headless mocked Playwright tests do not verify real Tampermonkey/Violentmonkey `@grant`/`GM_xmlhttpRequest.abort()` behavior, Firefox/Safari speech engines, or Chromium/Firefox extension DeArrow races — see `sandbox-storage/reviews/execution-4d-2/COMPATIBILITY_MATRIX_RESULTS.md` and `sandbox-storage/reviews/execution-4d-3a-r2/HOST_COMPATIBILITY_HANDOFF.md`.
 - **Container HMR Disabled:** `vite.config.ts` disables HMR when `DISABLE_HMR=true`. Restart the dev server to preview Simulator updates.

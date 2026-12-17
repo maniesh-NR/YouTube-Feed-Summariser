@@ -1511,6 +1511,162 @@
         "OFF-BOX-OWNER-RECEIPT"
       ],
       "harnessGate": "passed"
+    },
+    "execution-4d-3a-r2-recovery-security-and-ci-closure": {
+      "executionId": "execution-4d-3a-r2-recovery-security-and-ci-closure",
+      "targetMode": "execution",
+      "evaluatedAt": "2026-12-17T10:47:01.061Z",
+      "verificationMode": "full",
+      "fullyVerified": true,
+      "consensusReached": true,
+      "releaseApprovalStatus": "blocked-pending-release-requirements",
+      "candidateIdentity": {
+        "schemaVersion": "1.0.0",
+        "sourceManifestDigest": "0178c6ca7592bdc257b338e88e19ac05fac4e32b4c46d1b72376eed226cada7b",
+        "sourceFileCount": 196,
+        "excludedPatterns": [
+          "node_modules/**",
+          "dist/**",
+          "coverage/**",
+          ".git/**",
+          ".playwright-cli/**",
+          ".tempmediaStorage/**",
+          ".aistudio/**",
+          "sandbox-storage/backups/**",
+          "sandbox-storage/quarantine/**",
+          "public/assets/aistudio/**",
+          "sandbox-storage/memory/state.json",
+          "sandbox-storage/memory/episodes.jsonl",
+          "sandbox-storage/reviews/consensus-ledger.json",
+          "sandbox-storage/reviews/**/PUBLICATION_MANIFEST.json",
+          "sandbox-storage/reviews/**/RECOVERY_METADATA.md"
+        ],
+        "lockfilePath": "bun.lock",
+        "lockfileSha256": "d1f4a07b1b30966c50ad581b437104c5aefe3c3db649da5640f8fff41371e8e2",
+        "packageVersion": "2.12.0",
+        "gitRepositoryPresent": false,
+        "gitCommitSha": null,
+        "gitDirty": null,
+        "localCheckpointId": "snap-20261217-104629-prompt-end-4d-3a-r2",
+        "localArchiveSha256": "6fac0896eae26a2d3816fcf899a6db46e1120c7f56feb6ba03d74378f62f9b54",
+        "localWorkspaceDigest": "c1345d38a5f90bce12311ab8912cf69863b320cd147687dd294ac24a6e57ced0",
+        "baselineReference": {
+          "raw": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+          "kind": "git-commit",
+          "gitCommitSha": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+          "localSnapshotId": null
+        },
+        "verificationTargetIdentity": "execution-4d-3a-r2-recovery-security-and-ci-closure",
+        "evaluatedAt": "2026-12-17T10:47:01.061Z",
+        "publicationStatus": "publication-pending",
+        "remoteCiStatus": "failing-on-f814b162-remediated-locally-pr-and-ci-pending",
+        "releaseApprovalStatus": "blocked-pending-release-requirements"
+      },
+      "acceptanceCriteria": {
+        "path": "sandbox-storage/reviews/execution-4d-3a-r2/EXECUTION_4D_3A_R2_ACCEPTANCE_CRITERIA.json",
+        "criteriaCount": 6,
+        "nonPassingCriteria": [],
+        "ok": true
+      },
+      "missingRoles": [],
+      "nonApproved": [],
+      "openCriticalFindings": [],
+      "rolesEvaluated": [],
+      "requiredChecks": {
+        "declared": [
+          "integrity:version-and-ci",
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "satisfied": [
+          "integrity:version-and-ci",
+          "syntax:userscript",
+          "unit:tsx-helpers",
+          "e2e:run_all_tests",
+          "build:vite",
+          "lint:tsc"
+        ],
+        "failed": [],
+        "skipped": [],
+        "unsupported": [],
+        "notExecuted": []
+      },
+      "automatedChecks": {
+        "integrity": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 0,
+          "details": {
+            "expectedVersion": "2.12.0",
+            "workflowOk": true,
+            "backupArchivesChecked": 1,
+            "requiredArtifactsChecked": 33
+          }
+        },
+        "syntax": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 189
+        },
+        "unit": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 10877,
+          "summary": "passed (182/182)"
+        },
+        "lint": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 2691
+        },
+        "build": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 1809
+        },
+        "e2e": {
+          "status": "passed",
+          "ok": true,
+          "skipped": false,
+          "durationMs": 228481,
+          "summary": "passed (1250/1250 across 5/5 suites)"
+        }
+      },
+      "baselineCommit": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+      "baselineReference": {
+        "raw": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+        "kind": "git-commit",
+        "gitCommitSha": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+        "localSnapshotId": null
+      },
+      "scope": [
+        "HISTORICAL-RECOVERY-WORKSTREAMS-AB",
+        "PUBLICATION-HYGIENE-SIMULATED-REMOVAL",
+        "DEP-SEC-VITE-GHSA-p4f5-76q4-ffq7",
+        "DEV-HOST-LOOPBACK-DEFAULT",
+        "WINDOWS-SCRIPT-PORTABILITY",
+        "CI-REGRESSION-CHECKS",
+        "4D-3C-PRIVACY-DECISION-BRIEF",
+        "4D-3B-OPENCODE-HANDOFF"
+      ],
+      "deferredFindings": [
+        "WINDOWS-HOST-PREFLIGHT",
+        "GITHUB-PR-PUSH-AND-REMOTE-CI",
+        "I-02-LIVE-HOST",
+        "I-01",
+        "REV-OBS-01",
+        "4D-3C-HIST-EXPOSURE-DECISION",
+        "OFF-BOX-OWNER-TRANSFER"
+      ],
+      "harnessGate": "passed"
     }
   }
 }

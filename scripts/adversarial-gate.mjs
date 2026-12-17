@@ -289,21 +289,37 @@ export function extractFailureDiagnostics(rawCombined, exitCode = 1, maxErrorCha
   };
 }
 
+export function resolveProcessSpec(cmd, args, platform = process.platform) {
+  const cleanCmd = String(cmd || '');
+  const cleanArgs = Array.isArray(args) ? [...args] : [];
+  if (platform === 'win32' && /^(?:npm|npx|bun|yarn|pnpm)$/i.test(cleanCmd)) {
+    const winCmd = cleanCmd.toLowerCase().endsWith('.cmd') || cleanCmd.toLowerCase().endsWith('.exe')
+      ? cleanCmd
+      : cleanCmd.toLowerCase() === 'bun'
+        ? 'bun'
+        : `${cleanCmd}.cmd`;
+    return { command: winCmd, args: cleanArgs, shell: cleanCmd.toLowerCase() !== 'bun' };
+  }
+  return { command: cleanCmd, args: cleanArgs, shell: false };
+}
+
 export function defaultRunCheck(cmd, args, rootDir = DEFAULT_ROOT) {
   const start = Date.now();
   try {
-    const stdout = execFileSync(cmd, args, {
+    const spec = resolveProcessSpec(cmd, args);
+    const stdout = execFileSync(spec.command, spec.args, {
       cwd: rootDir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 25 * 1024 * 1024
+      maxBuffer: 25 * 1024 * 1024,
+      ...(spec.shell ? { shell: true } : {})
     });
     return {
       ok: true,
       skipped: false,
       status: 'passed',
       durationMs: Date.now() - start,
-      outputTail: stdout.trim().split('\n').slice(-8).join('\n'),
+      outputTail: stdout.trim().split(/\r?\n/).slice(-8).join('\n'),
       stdout
     };
   } catch (err) {
@@ -1405,9 +1421,12 @@ function main() {
   process.exit(result.exitCode);
 }
 
-const isEntrypoint =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+const isEntrypoint = (() => {
+  if (!process.argv[1]) return false;
+  const argvPath = path.resolve(process.argv[1]);
+  const modPath = path.resolve(fileURLToPath(import.meta.url));
+  return process.platform === 'win32' ? argvPath.toLowerCase() === modPath.toLowerCase() : argvPath === modPath;
+})();
 
 if (isEntrypoint) {
   main();

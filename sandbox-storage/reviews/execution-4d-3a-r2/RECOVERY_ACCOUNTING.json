@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4d-3a-r2-recovery-security-and-ci-closure",
+  "recordedAt": "2026-12-17T02:40:00.000Z",
+  "remoteBaselineCommit": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+  "quarantineLocation": "sandbox-storage/quarantine/recovered-history",
+  "gitHistoryBundle": {
+    "path": "sandbox-storage/quarantine/recovered-history/repo-history-pre-cleanup.bundle",
+    "bytes": 426039661,
+    "sha256": "19e1beaf736342ef9a8c8be50ba351b6018bff0d5f4ec864bb711d4c1c10e2ac",
+    "totalCommitsReachable": 27,
+    "distinctTarGzBlobsFound": 63,
+    "verifiedWithGitBundleVerify": true,
+    "verifyResult": "exit 0 (git bundle verify inside bare repo; 8 refs)"
+  },
+  "backupArchives": {
+    "expectedCount": 30,
+    "expectedBytesTotal": 397776513,
+    "recoveredHashVerifiedCount": 25,
+    "recoveredBytesTotal": 347810462,
+    "unsafeTarMemberCount": 0,
+    "unavailableCount": 5,
+    "unavailableBytesTotal": 49966051,
+    "unavailableIds": [
+      "snap-20261215-162632-pre-4d-1",
+      "snap-20261215-165503-prompt-end-4d-1",
+      "snap-20261216-125257-pre-4d-2",
+      "snap-20261216-133413-prompt-end",
+      "snap-20261216-135044-prompt-end-4d-2"
+    ],
+    "unavailabilityReason": "Created locally after remote commit 3c3440ae3b66061230cbf31479a3a353285fa2fc and omitted from remote main; lost during prior sandbox reset and not recoverable from public Git history or current workspace."
+  },
+  "aiStudioAttachments": {
+    "expectedCount": 12,
+    "manifestDeclaredHeaderTotalBytes": 8210130,
+    "manifestEntrySumTotalBytes": 8208338,
+    "headerVsEntryByteDiscrepancyNote": "Prior PRIVATE_QUARANTINE_MANIFEST.json header recorded 8210130 bytes while exact sum of its 12 entry sizes is 8208338 bytes (1792-byte difference).",
+    "recoveredHashVerifiedCount": 10,
+    "recoveredBytesTotal": 8143288,
+    "unavailableCount": 2,
+    "unavailableBytesTotal": 65050,
+    "unavailableFiles": [
+      {
+        "filename": "Paste_December_15__2026_-_10_53PM_7a7e043f",
+        "classification": "prompt-specification",
+        "expectedBytes": 31449,
+        "expectedSha256": "7a7e043fc5a546095ce84f34882058ef2974f3f3e3f67945fe494f51596b4a6a"
+      },
+      {
+        "filename": "Paste_December_16__2026_-_7_20PM_288ba462",
+        "classification": "prompt-specification",
+        "expectedBytes": 33601,
+        "expectedSha256": "288ba462de7ae1a6de79a93d9ed1214b288b785027f3b1b6b19e88bc8685727e"
+      }
+    ],
+    "sanitizedForensicSummary": {
+      "ownerGeminiApiKeysDetected": 0,
+      "authenticatedYoutubeHtmlCapturesRecovered": 2,
+      "youtubeWebClientKeyPatternMatchesInCaptures": 18,
+      "queryParameterizedGoogleApiKeyUrlsDetected": 1,
+      "duplicateHelperScriptsRecovered": 1
+    }
+  },
+  "sha256ChecksumsFile": "sandbox-storage/quarantine/recovered-history/RECOVERY_SHA256SUMS.txt",
+  "sha256EntryCount": 36
+}

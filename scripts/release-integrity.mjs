@@ -754,7 +754,8 @@ export const APPROVED_GOVERNANCE_CLASSIFICATIONS = [
   { pattern: /^sandbox-storage\/reviews\/consensus-ledger\.json$/, classification: 'approved-governance-receipt' },
   { pattern: /^sandbox-storage\/reviews\/execution-[^/]+\/PUBLICATION_MANIFEST\.json$/, classification: 'approved-publication-receipt' },
   { pattern: /^sandbox-storage\/reviews\/execution-[^/]+\/RECOVERY_METADATA\.md$/, classification: 'approved-recovery-receipt' },
-  { pattern: /^sandbox-storage\/reviews\/execution-[^/]+\/EXECUTION_4D_3A_ACCEPTANCE_CRITERIA\.json$/, classification: 'approved-acceptance-record' }
+  { pattern: /^sandbox-storage\/reviews\/execution-[^/]+\/EXECUTION_4D_3A_ACCEPTANCE_CRITERIA\.json$/, classification: 'approved-acceptance-record' },
+  { pattern: /^sandbox-storage\/reviews\/execution-[^/]+\/EXECUTION_[^/]+_ACCEPTANCE_CRITERIA\.json$/, classification: 'approved-acceptance-record' }
 ];
 
 export const PROHIBITED_PUBLICATION_CLASSIFICATIONS = [
@@ -1206,9 +1207,12 @@ function main() {
   process.exit(ok ? 0 : 2);
 }
 
-const isEntrypoint =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+const isEntrypoint = (() => {
+  if (!process.argv[1]) return false;
+  const argvPath = path.resolve(process.argv[1]);
+  const modPath = path.resolve(fileURLToPath(import.meta.url));
+  return process.platform === 'win32' ? argvPath.toLowerCase() === modPath.toLowerCase() : argvPath === modPath;
+})();
 
 if (isEntrypoint) {
   main();

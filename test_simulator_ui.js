@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
@@ -3144,7 +3146,14 @@ export async function runSimulatorUiTests() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isDirectCli = (() => {
+  if (!process.argv[1]) return false;
+  const argvPath = path.resolve(process.argv[1]);
+  const modPath = path.resolve(fileURLToPath(import.meta.url));
+  return process.platform === 'win32' ? argvPath.toLowerCase() === modPath.toLowerCase() : argvPath === modPath;
+})();
+
+if (isDirectCli) {
   runSimulatorUiTests()
     .then(() => process.exit(0))
     .catch((err) => {

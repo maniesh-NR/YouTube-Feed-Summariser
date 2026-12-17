@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "1.0.0",
+  "executionId": "execution-4d-3a-r2-recovery-security-and-ci-closure",
+  "version": "2.12.0",
+  "classification": "LOCALLY VERIFIED — REMOTE CI PENDING",
+  "generatedAt": "2026-12-17T10:47:00.000Z",
+  "repository": "https://github.com/maniesh-NR/YouTube-Feed-Summariser",
+  "targetBranch": "main",
+  "remoteBaselineCommitSha": "f814b1621b126715ae4ad055b18f4ae393fbcc60",
+  "remoteCiRunId": "50030480902",
+  "remoteCiBaselineConclusion": "failure",
+  "candidateIdentity": {
+    "sourceManifestDigest": "0178c6ca7592bdc257b338e88e19ac05fac4e32b4c46d1b72376eed226cada7b",
+    "sourceFileCount": 196,
+    "lockfilePath": "bun.lock",
+    "lockfileSha256": "d1f4a07b1b30966c50ad581b437104c5aefe3c3db649da5640f8fff41371e8e2",
+    "packageVersion": "2.12.0"
+  },
+  "checkpoints": {
+    "preExecutionSnapshotId": "snap-20261217-103030-pre-4d-3a-r2",
+    "preExecutionArchiveSha256": "c9c6232c02dec4d906abbcde3a2b0f8ad14fb4f736ec4ebf6ca23f2008cf3f7b",
+    "preExecutionBytes": 1178239,
+    "closeoutSnapshotId": "snap-20261217-104629-prompt-end-4d-3a-r2",
+    "closeoutArchiveSha256": "6fac0896eae26a2d3816fcf899a6db46e1120c7f56feb6ba03d74378f62f9b54",
+    "closeoutBytes": 1202889,
+    "closeoutEntriesCount": 207,
+    "closeoutWorkspaceDigest": "c1345d38a5f90bce12311ab8912cf69863b320cd147687dd294ac24a6e57ced0"
+  },
+  "verificationSummary": {
+    "bunAuditAdvisories": 0,
+    "unitTests": "passed (182/182)",
+    "e2eTests": "passed (1250/1250 across 5/5 suites)",
+    "ciGateReportSha256": "a9d61b6c340cb66eef57a7986511ba4274cb008adf44b7bc9a1cacf20172d06a",
+    "releaseApproved": false,
+    "hostCompatibilityCompleted": false,
+    "publicationStatus": "publication-pending",
+    "remoteCiStatus": "failing-on-f814b162-remediated-locally-pr-and-ci-pending",
+    "privateTransferStatus": "quarantine-recovery-verified-in-sandbox-off-box-download-pending"
+  }
+}
