@@ -1,0 +1,68 @@
+{
+  "executionId": "execution-4d-3a-r4-definitive-publication-and-ci-closure",
+  "version": "2.12.0",
+  "scope": [
+    "TRANSCRIPT-HIGHLIGHT-VERIFICATION",
+    "DEFINITIVE-UNTRACK-VERIFICATION",
+    "MINIMAL-CORRECTIVE-BRANCH",
+    "DURABLE-PRESERVATION-CP0-CP5",
+    "ATTACHMENT-DISCREPANCY-RESOLUTION",
+    "R3-EVIDENCE-RECONCILIATION",
+    "4D-3B-HANDOFF"
+  ],
+  "remoteBaselineCommit": "64570a9343358d5eca89499d24ed471aa808d00f",
+  "remoteCiRunId": "50058409228",
+  "preExecutionSnapshot": "snap-20261217-134550-prompt-end-4d-3a-r3",
+  "status": "completed-locally-verified",
+  "classification": "BLOCKED — SPECIFIC EXTERNAL DEPENDENCY",
+  "localCandidateStatus": "CORRECTIVE CANDIDATE VERIFIED — PENDING WINDOWS PUSH AND DRAFT PR",
+  "hostCompatibilityCompleted": false,
+  "publicationStatus": "publication-pending",
+  "remoteCiStatus": "failing-on-64570a93-remediated-locally-pr-and-ci-pending",
+  "privateTransferStatus": "quarantine-recovery-verified-in-sandbox-off-box-download-pending",
+  "releaseApproved": false,
+  "criteria": [
+    {
+      "id": "AC-4D3A-R4-01",
+      "finding": "TRANSCRIPT-SEARCH-HIGHLIGHTING",
+      "title": "Text highlighting for matched search terms inside active transcript window verified across userscript and simulator",
+      "status": "passed",
+      "evidence": "Verified appendTranscriptHighlightedText with mark.yt-transcript-highlight and active cycling in youtube-feed-summariser.user.js, and mark tags with custom styling and match counter in FloatingSummaryWindow.tsx."
+    },
+    {
+      "id": "AC-4D3A-R4-02",
+      "finding": "MINIMAL-CORRECTIVE-BRANCH",
+      "title": "Minimal corrective commit untracking snap-20261115 tarball verified to pass verify:integrity and publication-tree checks",
+      "status": "passed",
+      "evidence": "Simulated minimal branch fix/4d-3a-r3-publication-hygiene-closure containing solely git rm --cached of snap-20261115; confirmed verify:integrity, verify:publication-tree, and harness:status all exit 0, preserving candidate digest fa5aeb11... cleanly."
+    },
+    {
+      "id": "AC-4D3A-R4-03",
+      "finding": "ATTACHMENT-SIZE-DISCREPANCY-RESOLUTION",
+      "title": "Historical preservation verified and 1,792-byte attachment discrepancy mathematically resolved",
+      "status": "passed",
+      "evidence": "Verified repo-history-pre-cleanup.bundle (426,039,661 B), 25 backups, 10 attachments; resolved 1,792 bytes as exact delta between declared header in historical PRIVATE_QUARANTINE_MANIFEST.json (8,210,130 B) and true sum of 12 entries (8,208,338 B)."
+    },
+    {
+      "id": "AC-4D3A-R4-04",
+      "finding": "REMOTE-CI-FAILURE-DIAGNOSIS",
+      "title": "Failure of CI run 50058409228 at Step 6 diagnosed and draft PR publication runbook established",
+      "status": "passed",
+      "evidence": "Diagnosed Step 6 exit code 2 as git-tracked snap-20261115 archive in publication-tree scan; provided complete Windows OpenCode commands to commit untrack, push candidate branch, and open draft PR."
+    },
+    {
+      "id": "AC-4D3A-R4-05",
+      "finding": "LOCAL-AND-PORTABILITY-VERIFICATION",
+      "title": "Vite 8.4.4, Rolldown 1.5.1, loopback dev host, 182 unit tests, and 1250 Playwright E2E checks verified",
+      "status": "passed",
+      "evidence": "Confirmed 0 bun audit advisories, frozen lockfile consistency, TypeScript lint zero errors, 182/182 unit tests pass, and 1250/1250 Playwright E2E checks pass across 5/5 suites."
+    },
+    {
+      "id": "AC-4D3A-R4-06",
+      "finding": "DURABLE-CHECKPOINTS-AND-4D-3B-HANDOFF",
+      "title": "Checkpoints CP0-CP5, R3 evidence reconciliation, and ready-to-paste Execution 4D-3B prompt established",
+      "status": "passed",
+      "evidence": "Preserved checkpoint lineage, registered execution-4d-3a-r4 in execution-manifest.json, authored all 19 closeout sections, and updated EXECUTION_4D_3B_OPENCODE_PROMPT.md."
+    }
+  ]
+}
