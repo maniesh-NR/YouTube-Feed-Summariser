@@ -2867,22 +2867,32 @@ export async function runSimulatorUiTests() {
     await win28.locator('.yt-turn-edit-btn').first().click();
     await win28.locator('.yt-turn-edit-input').focus();
     await page.keyboard.press('Escape');
-    const turnEditCanceledWithoutMinimize28 =
-      (await win28.locator('.yt-turn-edit-input').count()) === 0 &&
-      (await win28.isVisible()) &&
-      (await page.evaluate(() => document.activeElement?.classList.contains('yt-turn-edit-btn')));
+    // Editing state commits before the requestAnimationFrame that restores focus.
+    // Wait for observable postconditions, without reissuing Escape or forcing focus.
+    await win28.locator('.yt-turn-edit-input').waitFor({ state: 'detached', timeout: 5000 });
+    assert.equal(await win28.isVisible(), true, 'Sim Section 28 (M-02): Escape from inline edit preserves the open summary window');
+    await win28.locator('.yt-turn-edit-btn').first()
+      .and(win28.locator('.yt-turn-edit-btn:focus'))
+      .waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(
+      await win28.locator('.yt-turn-edit-btn').first().evaluate((button) => document.activeElement === button),
+      true,
+      'Sim Section 28 (M-02): Escape from inline edit restores focus to the original edit button'
+    );
+    assert.equal(await win28.locator('.yt-turn-edit-input').count(), 0, 'Sim Section 28 (M-02): Inline editor remains detached after focus restoration');
+    assert.equal(await win28.isVisible(), true, 'Sim Section 28 (M-02): Summary remains visible after edit focus restoration');
+
     await win28.locator('.yt-win-export-btn').click();
     await win28.locator('.yt-export-popover').waitFor({ state: 'visible' });
     await page.keyboard.press('Escape');
-    const popoverClosedWithoutMinimize28 =
-      (await win28.locator('.yt-export-popover').count()) === 0 && (await win28.isVisible());
+    await win28.locator('.yt-export-popover').waitFor({ state: 'detached', timeout: 5000 });
+    assert.equal(await win28.isVisible(), true, 'Sim Section 28 (M-02): Escape dismisses the Export popover without minimizing the summary window');
 
     // Open image preview lightbox if visual present -> verify portaled under body & Escape closes only lightbox
-    let lightboxPortalOk28 = true;
     const imgBtnCount28 = await win28.locator('.yt-ai-image-card button').count();
     if (imgBtnCount28 > 0) {
       await win28.locator('.yt-ai-image-card button').first().click();
-      await page.locator('.yt-image-lightbox-scrim').waitFor({ state: 'visible' });
+      await page.locator('.yt-image-lightbox-scrim').waitFor({ state: 'visible', timeout: 5000 });
       const portalInfo28 = await page.evaluate(() => {
         const scrim = document.querySelector('.yt-image-lightbox-scrim');
         return {
@@ -2890,15 +2900,14 @@ export async function runSimulatorUiTests() {
           zIndex: scrim ? parseInt(window.getComputedStyle(scrim).zIndex || '0', 10) : 0
         };
       });
+      assert.equal(portalInfo28.parentIsBody, true, 'Sim Section 28 (M-02): Image lightbox is portaled directly under document.body');
+      assert.ok(portalInfo28.zIndex >= 120 && portalInfo28.zIndex <= 139, `Sim Section 28 (M-02): Image lightbox uses z-index tier 120–139 (actual: ${portalInfo28.zIndex})`);
       await page.keyboard.press('Escape');
-      await page.locator('.yt-image-lightbox-scrim').waitFor({ state: 'detached' });
-      lightboxPortalOk28 = portalInfo28.parentIsBody && portalInfo28.zIndex >= 120 && portalInfo28.zIndex <= 139 && (await win28.isVisible());
+      await page.locator('.yt-image-lightbox-scrim').waitFor({ state: 'detached', timeout: 5000 });
+      assert.equal(await win28.isVisible(), true, 'Sim Section 28 (M-02): Escape dismisses the image lightbox without minimizing the summary window');
+    } else {
+      console.log('Section 28.3: No image card in this fixture; existing dedicated lightbox coverage remains in Section 26.');
     }
-    assert.equal(
-      turnEditCanceledWithoutMinimize28 && popoverClosedWithoutMinimize28 && lightboxPortalOk28,
-      true,
-      'Sim Section 28 (M-02): Turn edit, popover, and portaled lightbox Escape dismissal preserve open summary window'
-    );
 
     // 28.4 Escape closes active window, and Escape dismisses QuickMenu even when zero summary windows are open
     await page.keyboard.press('Escape');
