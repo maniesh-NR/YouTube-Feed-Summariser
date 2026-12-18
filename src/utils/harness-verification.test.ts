@@ -1403,7 +1403,8 @@ for (let i = 1; i <= 150; i++) {
   }
 }
 console.log('# tests 150\\n# pass 149\\n# fail 1');
-process.exit(1);`
+// Allow piped stdout to drain before the expected nonzero exit.
+process.exitCode = 1;`
   );
   try {
     const checkRes: any = defaultRunCheck('node', [tmpFailScript], process.cwd());
