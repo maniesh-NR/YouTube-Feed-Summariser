@@ -1,7 +1,7 @@
 {
   "executionId": "execution-4c-1-async-workflow-lifecycle",
   "scope": "H-04",
-  "versionLocked": "2.12.0",
+  "versionLocked": "2.13.0",
   "baselineSnapshot": "snap-20261212-040026-pre-4c-1",
   "historicalRemoteSha": "96d7d9d656e093f5e921202d89164b4861def19a",
   "targetStatus": "EXECUTION 4C-1 COMPLETE — LOCALLY VERIFIED — PUBLICATION PENDING",

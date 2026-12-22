@@ -1230,7 +1230,7 @@ test('4D-1.10: CLI subprocess integration verifies real exit codes for verify:in
   });
   const integrityJson = JSON.parse(integrityOut);
   assert.equal(integrityJson.ok, true);
-  assert.equal(integrityJson.version.expectedVersion, '2.12.0');
+  assert.equal(integrityJson.version.expectedVersion, '2.13.0');
 
   const expectExit2 = (args: string[], expectedSubstr: string) => {
     let failedExitCode: number | null = null;
@@ -1253,7 +1253,7 @@ test('4D-1.10: CLI subprocess integration verifies real exit codes for verify:in
 test('4D-1.11: harness-memory status exposes activeExecutionId, candidateIdentity, executionsSummary, and blocked releaseGovernanceStatus', () => {
   const status: any = buildHarnessStatus({ rootDir: process.cwd() });
   const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'sandbox-storage', 'memory', 'execution-manifest.json'), 'utf8'));
-  assert.equal(status.authoritativeVersion, '2.12.0');
+  assert.equal(status.authoritativeVersion, '2.13.0');
   assert.equal(status.activeExecutionId, manifest.activeExecutionId);
   assert.equal(status.executionManifestValid, true);
   assert.ok(status.candidateIdentity.sourceManifestDigest && status.candidateIdentity.sourceManifestDigest.length === 64);

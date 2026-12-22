@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "output": "youtube-feed-summariser.user.js",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "modules": [
     {
       "path": "userscript/src/00-core-bootstrap-and-overlay.js",

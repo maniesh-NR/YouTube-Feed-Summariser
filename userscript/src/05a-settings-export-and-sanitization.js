@@ -321,7 +321,7 @@
       format: SETTINGS_EXPORT_FORMAT,
       version: SETTINGS_EXPORT_VERSION,
       exportedAt: (options && options.exportedAt) || new Date().toISOString(),
-      appVersion: (options && options.appVersion) || '2.12.0',
+      appVersion: (options && options.appVersion) || '2.13.0',
       includesApiKeys: includeKeys,
       settings
     };

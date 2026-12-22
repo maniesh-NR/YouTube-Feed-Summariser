@@ -34,6 +34,10 @@ import {
   computeDefaultWindowBounds,
   classifyWindowSizeTier,
   getAdaptiveWindowFlags,
+  computeSnapWindowBounds,
+  computeTiledWindowLayouts,
+  formatBatchSummaryExportMarkdown,
+  formatBatchSummaryExportJson,
   normalizeAltTitlesEnabled,
   resolveFeedCardTitleMode,
   resolveNextFeedCardTitleModeOnToggle,
@@ -8310,8 +8314,16 @@ test('102. F-06: Truthful Voice Input rejects Gemini/unsupported/denied/error st
 test('103. F-06 & F-08 contract checks: zero __yt_mock_voice_text fallback in production files and truthful Settings labels', () => {
   const userscriptSrc = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
-  const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8');
-  const floatSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8');
+  const settingsDir = path.resolve(process.cwd(), 'src/components/settings');
+  const settingsFiles = fs.existsSync(settingsDir)
+    ? fs.readdirSync(settingsDir).map((f) => fs.readFileSync(path.join(settingsDir, f), 'utf8')).join('\n')
+    : '';
+  const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8') + '\n' + settingsFiles;
+  const summaryWindowDir = path.resolve(process.cwd(), 'src/components/summary-window');
+  const summaryWindowFiles = fs.existsSync(summaryWindowDir)
+    ? fs.readdirSync(summaryWindowDir).map((f) => fs.readFileSync(path.join(summaryWindowDir, f), 'utf8')).join('\n')
+    : '';
+  const floatSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8') + '\n' + summaryWindowFiles;
   const podSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/PodcastStudioPanel.tsx'), 'utf8');
 
   assert.equal(userscriptSrc.includes('__yt_mock_voice_text'), false, 'Userscript must not read __yt_mock_voice_text');
@@ -9818,12 +9830,16 @@ test('119. H-01 Userscript VM parity, DOM link/fallback sinks, in-shadow image l
 test('120. H-01 source-to-sink guardrails hold across Userscript and Simulator without version drift', () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
   const userscript = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
-  const floatingWin = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8');
+  const summaryWindowDir = path.resolve(process.cwd(), 'src/components/summary-window');
+  const summaryWindowFiles = fs.existsSync(summaryWindowDir)
+    ? fs.readdirSync(summaryWindowDir).map((f) => fs.readFileSync(path.join(summaryWindowDir, f), 'utf8')).join('\n')
+    : '';
+  const floatingWin = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8') + '\n' + summaryWindowFiles;
   const historyDock = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDock.tsx'), 'utf8');
   const readability = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ReadabilityModal.tsx'), 'utf8');
 
-  assert.equal(pkg.version, '2.12.0');
-  assert.ok(userscript.includes('// @version      2.12.0'));
+  assert.equal(pkg.version, '2.13.0');
+  assert.ok(userscript.includes('// @version      2.13.0'));
 
   // Zero bare window.open(imgData.url...) or window.open(..., '_blank') without noopener
   assert.equal(/window\.open\(\s*imgData\.url/.test(userscript), false, 'No direct window.open(imgData.url)');
@@ -10039,18 +10055,22 @@ test('124. M-01 Userscript non-blocking confirm dialog (Escape priority, focus t
   assert.equal(shadow.querySelector('.yt-confirm-dialog-scrim'), null, 'Closing History cleans up open confirm dialog');
 });
 
-test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with 2.12.0 version lock', () => {
+test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with 2.13.0 version lock', () => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
   const meta = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'metadata.json'), 'utf8'));
   const userscript = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
   const confirmModalSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ConfirmDialogModal.tsx'), 'utf8');
   const historyDock = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDock.tsx'), 'utf8');
-  const settingsModal = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8');
+  const settingsDir = path.resolve(process.cwd(), 'src/components/settings');
+  const settingsFiles = fs.existsSync(settingsDir)
+    ? fs.readdirSync(settingsDir).map((f) => fs.readFileSync(path.join(settingsDir, f), 'utf8')).join('\n')
+    : '';
+  const settingsModal = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8') + '\n' + settingsFiles;
 
-  assert.equal(pkg.version, '2.12.0');
+  assert.equal(pkg.version, '2.13.0');
   assert.ok(String(meta.name || '').length > 0);
-  assert.ok(userscript.includes('// @version      2.12.0'));
+  assert.ok(userscript.includes('// @version      2.13.0'));
 
   // Zero native confirm() anywhere in runtime code
   for (const [label, src] of [
@@ -10354,7 +10374,7 @@ test('128. H-03 / M-02 architectural wiring across userscript and Simulator comp
   assert.ok(userscript.includes('pruneDisconnectedOverlays'));
   assert.ok(userscript.includes('if (win.closed) return;'));
 
-  assert.ok(winSrc.includes('createPortal('), 'Simulator lightbox portals to document.body');
+  assert.ok(winSrc.includes('<Portal mount={document.body}>'), 'Simulator lightbox portals to document.body');
   assert.ok(winSrc.includes("computeTieredOverlayZIndex('lightbox'"));
   assert.ok(appSrc.includes('resolveEscapeDismissTarget'));
   assert.ok(appSrc.includes('resolveFocusTrapStep'));
@@ -10961,7 +10981,11 @@ test('132. CI-OBS-01 Backup CLI regression coverage across no-metadata, missing-
 test('133. One-click Copy Markdown Bundle quick action works across Userscript and Simulator UI', () => {
   const userscriptSrc = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
-  const winSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8');
+  const summaryWindowDir = path.resolve(process.cwd(), 'src/components/summary-window');
+  const summaryWindowFiles = fs.existsSync(summaryWindowDir)
+    ? fs.readdirSync(summaryWindowDir).map((f) => fs.readFileSync(path.join(summaryWindowDir, f), 'utf8')).join('\n')
+    : '';
+  const winSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8') + '\n' + summaryWindowFiles;
   const readSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ReadabilityModal.tsx'), 'utf8');
 
   assert.match(userscriptSrc, /async function copyMarkdownBundle\s*\(/);
@@ -10975,5 +10999,122 @@ test('133. One-click Copy Markdown Bundle quick action works across Userscript a
   assert.match(winSrc, /yt-export-copy-md-btn/);
   assert.match(winSrc, /yt-overflow-copy-md-btn/);
   assert.match(readSrc, /yt-readability-copy-md-btn/);
+});
+
+test('134. Window Snap Presets and Multi-Window Tiling layouts compute deterministic clamped bounds', () => {
+  const desktopViewport = { width: 1440, height: 900 };
+  const mobileViewport = { width: 390, height: 844 };
+
+  // Snap tests (Desktop)
+  const leftSnap = computeSnapWindowBounds('left', desktopViewport);
+  assert.ok(leftSnap.left >= 12, 'Left snap has margin');
+  assert.ok(leftSnap.width > 600, 'Left snap takes roughly half width on desktop');
+  assert.equal(leftSnap.top, 12);
+
+  const rightSnap = computeSnapWindowBounds('right', desktopViewport);
+  assert.ok(rightSnap.left > leftSnap.width, 'Right snap is placed to the right of left snap');
+
+  const fullSnap = computeSnapWindowBounds('full', desktopViewport);
+  assert.ok(fullSnap.width >= 1400, 'Full snap expands to usable width');
+
+  // Snap tests (Mobile reflows horizontally to top/bottom stacks)
+  const mobileLeftSnap = computeSnapWindowBounds('left', mobileViewport);
+  const mobileRightSnap = computeSnapWindowBounds('right', mobileViewport);
+  assert.equal(mobileLeftSnap.left, mobileRightSnap.left, 'Mobile snaps span full width');
+  assert.ok(mobileRightSnap.top > mobileLeftSnap.top, 'Mobile right snap stacks below left snap');
+
+  // Multi-window tiling layouts
+  const winIds = ['v1', 'v2', 'v3', 'v4'];
+  const gridLayout = computeTiledWindowLayouts(winIds, 'grid_2x2', desktopViewport);
+  assert.equal(Object.keys(gridLayout).length, 4);
+  assert.ok(gridLayout.v1.left < gridLayout.v2.left, 'v1 is on the left col, v2 on the right');
+  assert.ok(gridLayout.v3.top > gridLayout.v1.top, 'v3 is on the bottom row');
+
+  const splitLayout = computeTiledWindowLayouts(['v1', 'v2'], 'split_2', desktopViewport);
+  assert.equal(Object.keys(splitLayout).length, 2);
+  assert.ok(splitLayout.v1.width > 650);
+  assert.ok(splitLayout.v2.left > splitLayout.v1.left);
+
+  const cascadeLayout = computeTiledWindowLayouts(winIds, 'cascade', desktopViewport);
+  assert.equal(Object.keys(cascadeLayout).length, 4);
+  assert.ok(cascadeLayout.v2.left > cascadeLayout.v1.left, 'Cascade steps rightward');
+  assert.ok(cascadeLayout.v2.top > cascadeLayout.v1.top, 'Cascade steps downward');
+
+  const focusLayout = computeTiledWindowLayouts(winIds, 'focus_stack', desktopViewport);
+  assert.equal(Object.keys(focusLayout).length, 4);
+  assert.ok(focusLayout.v1.width > focusLayout.v2.width, 'Focus window gets dominant width');
+});
+
+test('135. Batch Summary Export formats Obsidian Markdown and JSON with metadata, follow-ups, and TOC', () => {
+  const sampleItems = [
+    {
+      videoId: 'v_alpha',
+      title: 'Deep Dive into AI Systems',
+      channel: 'Tech Channel',
+      duration: '18:45',
+      mode: 'summary',
+      source: 'video',
+      model: 'gemini-3.8-flash',
+      persona: 'executive',
+      summary: '## [01:23] Introduction\nKey points on AI architecture.\n## [08:45] Core Models\nScaling laws explained.',
+      factCheck: 'All citations verified with 98% accuracy.',
+      followUpQuestions: [
+        {
+          question: 'What was the conclusion?',
+          answer: 'The system achieves low latency at scale.',
+          model: 'gemini-3.8-flash'
+        }
+      ],
+      timestamp: 1700000000000
+    },
+    {
+      videoId: 'v_beta',
+      title: 'Quantum Computing Update',
+      channel: 'Science Daily',
+      duration: '12:10',
+      mode: 'summary',
+      source: 'video',
+      model: 'gemini-3.8-pro',
+      persona: 'academic',
+      summary: 'Quantum error correction advances.',
+      timestamp: 1700000050000
+    }
+  ];
+
+  // 1. Markdown batch export
+  const md = formatBatchSummaryExportMarkdown(sampleItems, {
+    scopeLabel: 'Selected Windows',
+    filterQuery: 'AI',
+    exportedAt: '2026-12-22T14:00:00.000Z'
+  });
+
+  assert.ok(md.includes('batch_export: true'), 'Frontmatter contains batch_export flag');
+  assert.ok(md.includes('item_count: 2'), 'Frontmatter item count matches');
+  assert.ok(md.includes('scope: "Selected Windows"'));
+  assert.ok(md.includes('filter_query: "AI"'));
+  assert.ok(md.includes('# Batch Summary Export — Selected Windows (2)'));
+  assert.ok(md.includes('1. **Deep Dive into AI Systems** — Tech Channel · summary · `gemini-3.8-flash`'));
+  assert.ok(md.includes('2. **Quantum Computing Update** — Science Daily · summary · `gemini-3.8-pro`'));
+  assert.ok(md.includes('## 1. Deep Dive into AI Systems'));
+  assert.ok(md.includes('### Fact-Check & Verification'));
+  assert.ok(md.includes('#### Q1: What was the conclusion?'));
+  assert.ok(md.includes('[01:23](https://www.youtube.com/watch?v=v_alpha&t=83s)'), 'Timestamps are linkified');
+
+  // 2. JSON batch export
+  const jsonStr = formatBatchSummaryExportJson(sampleItems, {
+    scopeLabel: 'Filtered History',
+    filterQuery: 'AI',
+    exportedAt: '2026-12-22T14:00:00.000Z'
+  });
+
+  const parsed = JSON.parse(jsonStr);
+  assert.equal(parsed.format, 'youtube-feed-summariser-batch');
+  assert.equal(parsed.version, '2.13.0');
+  assert.equal(parsed.count, 2);
+  assert.equal(parsed.filterQuery, 'AI');
+  assert.equal(parsed.items[0].videoId, 'v_alpha');
+  assert.equal(parsed.items[0].videoUrl, 'https://www.youtube.com/watch?v=v_alpha');
+  assert.equal(parsed.items[0].followUpQuestions.length, 1);
+  assert.equal(parsed.items[1].videoId, 'v_beta');
 });
 

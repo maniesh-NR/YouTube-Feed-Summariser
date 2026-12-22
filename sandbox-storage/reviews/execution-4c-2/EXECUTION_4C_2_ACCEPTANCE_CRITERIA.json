@@ -1,6 +1,6 @@
 {
   "execution": "execution-4c-2-rendering-and-dialog-lifecycle",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "scope": ["H-03", "M-02"],
   "baselineSnapshot": "snap-20261213-042545-prompt-end-4c-1",
   "preExecutionSnapshot": "snap-20261213-053932-pre-4c-2",

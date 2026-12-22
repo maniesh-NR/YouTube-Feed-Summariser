@@ -1,5 +1,5 @@
 import tailwindcss from '@tailwindcss/vite';
-import react from '@vitejs/plugin-react';
+import solidPlugin from 'vite-plugin-solid';
 import path from 'path';
 import {defineConfig} from 'vite';
 
@@ -12,7 +12,7 @@ export function resolveDefaultDevHost(env: Record<string, string | undefined> = 
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [solidPlugin(), tailwindcss()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

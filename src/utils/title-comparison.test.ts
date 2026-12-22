@@ -1,12 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_SAVED_SANDBOX_PRESETS,
+  SANDBOX_PRESETS_STORAGE_KEY,
+  TITLE_SANDBOX_PRESETS,
   analyzeClickbaitSignals,
   computeTitleComparisonMetrics,
   computeTitleWordDiff,
   computeWordJaccardSimilarity,
+  deleteSandboxPreset,
+  evaluateTitleSandbox,
+  formatTitleComparisonSummary,
+  hasTitleComparisonChange,
+  loadSavedSandboxPresets,
+  normalizeSandboxInput,
+  persistSavedSandboxPresets,
+  saveSandboxPreset,
   tokenizeComparisonWords,
-  type TitleComparableVideo
+  type TitleComparableVideo,
+  type TitleSandboxPreset
 } from './title-comparison';
 
 const BASE_OPTS = {
@@ -215,3 +227,155 @@ test('computeTitleWordDiff tracks exact kept, removed, and added tokens includin
     ['128-Core', 'Processor']
   );
 });
+
+test('hasTitleComparisonChange filters to videos whose active displayed title differs from original', () => {
+  const dearrowMetrics = computeTitleComparisonMetrics(SUBSTANTIVE_DEARROW_VIDEO, BASE_OPTS);
+  assert.equal(hasTitleComparisonChange(dearrowMetrics), true);
+
+  const formatCopyAiMetrics = computeTitleComparisonMetrics(FORMAT_COPY_VIDEO, BASE_OPTS);
+  assert.equal(hasTitleComparisonChange(formatCopyAiMetrics), true);
+
+  const musicMetrics = computeTitleComparisonMetrics(MUSIC_VIDEO, BASE_OPTS);
+  assert.equal(hasTitleComparisonChange(musicMetrics), false);
+
+  const manualOrigMetrics = computeTitleComparisonMetrics(SUBSTANTIVE_DEARROW_VIDEO, {
+    ...BASE_OPTS,
+    manualOverride: 'original'
+  });
+  assert.equal(hasTitleComparisonChange(manualOrigMetrics), false);
+
+  const musicManualAiMetrics = computeTitleComparisonMetrics(MUSIC_VIDEO, {
+    ...BASE_OPTS,
+    manualOverride: 'ai'
+  });
+  assert.equal(hasTitleComparisonChange(musicManualAiMetrics), true);
+
+  const identicalDearrow = computeTitleComparisonMetrics(
+    {
+      ...SUBSTANTIVE_DEARROW_VIDEO,
+      title: 'New RISC-V Server Processor Announced',
+      originalTitle: 'New RISC-V Server Processor Announced',
+      dearrowTitle: 'New RISC-V Server Processor Announced'
+    },
+    { ...BASE_OPTS, altTitleMode: 'off', altTitlesEnabled: false }
+  );
+  assert.equal(hasTitleComparisonChange(identicalDearrow), false);
+});
+
+test('formatTitleComparisonSummary outputs Markdown summary with decision trace, titles, and diff stats', () => {
+  const m = computeTitleComparisonMetrics(SUBSTANTIVE_DEARROW_VIDEO, BASE_OPTS);
+  const report = formatTitleComparisonSummary(m, {
+    origToDearrow: computeTitleWordDiff(m.originalTitle, m.dearrowFormatted),
+    origToAi: computeTitleWordDiff(m.originalTitle, m.aiTitleDisplay),
+    dearrowToAi: computeTitleWordDiff(m.dearrowFormatted, m.aiTitleDisplay)
+  });
+
+  assert.match(report, /## Title Comparison: Tech Frontier \(D_clickbait_chip\)/);
+  assert.match(report, /Active winner: DEARROW/);
+  assert.match(report, /DeArrow verdict: Substantive rewrite/);
+  assert.match(report, /Channel rule: Default/);
+  assert.match(report, /Creator Original \[Clickbait,/);
+  assert.match(report, /DeArrow Crowd \[Clean,/);
+  assert.match(report, /AI Summary Title \[Clean,/);
+  assert.match(report, /Original → DeArrow: \+\d+ -\d+ \d+ kept \(\d+%\)/);
+  assert.match(report, /DeArrow → AI Title: \+\d+ -\d+ \d+ kept \(\d+%\)/);
+
+  const missingReport = formatTitleComparisonSummary(
+    computeTitleComparisonMetrics(MUSIC_VIDEO, BASE_OPTS),
+    null
+  );
+  assert.match(missingReport, /DeArrow Crowd: Unavailable/);
+  assert.match(missingReport, /Original → DeArrow: N\/A/);
+});
+
+test('evaluateTitleSandbox evaluates presets, custom rules, and 150-char limits cleanly', () => {
+  const substantive = TITLE_SANDBOX_PRESETS.find((p) => p.id === 'substantive')!;
+  const formatCopy = TITLE_SANDBOX_PRESETS.find((p) => p.id === 'format_copy')!;
+  const music = TITLE_SANDBOX_PRESETS.find((p) => p.id === 'music_exempt')!;
+
+  const r1 = evaluateTitleSandbox(substantive.input);
+  assert.equal(r1.metrics.effectiveDisplayMode, 'dearrow');
+  assert.equal(r1.metrics.dearrowVerdict, 'substantive_rewrite');
+  assert.ok(r1.diffs.origToDearrow && r1.diffs.origToDearrow.stats.added > 0);
+
+  // Switching channel rule to force_ai overrides DeArrow
+  const r1Forced = evaluateTitleSandbox({ ...substantive.input, channelRule: 'force_ai' });
+  assert.equal(r1Forced.metrics.effectiveDisplayMode, 'ai');
+  assert.equal(r1Forced.activeTitle, substantive.input.aiTitle);
+
+  // Format-copy DeArrow yields to Auto-AI
+  const r2 = evaluateTitleSandbox(formatCopy.input);
+  assert.equal(r2.metrics.dearrowVerdict, 'format_copy');
+  assert.equal(r2.metrics.effectiveDisplayMode, 'ai');
+
+  // Music exemption keeps original title
+  const r3 = evaluateTitleSandbox(music.input);
+  assert.equal(r3.metrics.effectiveDisplayMode, 'original');
+  assert.equal(r3.activeTitle, music.input.originalTitle);
+
+  // Over-length AI title flags aiWithinLimit false
+  const rLong = evaluateTitleSandbox({
+    ...substantive.input,
+    channelRule: 'force_ai',
+    aiTitle: 'A'.repeat(165)
+  });
+  assert.equal(rLong.metrics.aiWithinLimit, false);
+});
+
+test('sandbox preset helpers normalize, persist, upsert, cap, and delete scenarios cleanly', () => {
+  const mem: Record<string, string> = {};
+  const storage = {
+    getItem: (k: string) => (k in mem ? mem[k] : null),
+    setItem: (k: string, v: string) => {
+      mem[k] = v;
+    }
+  };
+
+  assert.equal(normalizeSandboxInput(null), null);
+  assert.equal(normalizeSandboxInput('bad'), null);
+  const norm = normalizeSandboxInput({
+    channel: 'My Channel',
+    originalTitle: 'OMG!!',
+    dearrowTitle: 'Measured benchmarks',
+    aiTitle: 'Detailed benchmark breakdown',
+    altTitleMode: 'unknown',
+    channelRule: 'force_ai'
+  });
+  assert.equal(norm?.altTitleMode, 'on');
+  assert.equal(norm?.channelRule, 'force_ai');
+
+  // Empty/blank label is ignored
+  const baseInput = TITLE_SANDBOX_PRESETS[0].input;
+  assert.deepEqual(saveSandboxPreset([], '   ', baseInput, 100), []);
+
+  // Save new preset + persist + reload
+  const list1 = saveSandboxPreset([], '  Benchmarks V1  ', { ...baseInput, channelRule: 'force_ai' }, 1000);
+  assert.equal(list1.length, 1);
+  assert.equal(list1[0].label, 'Benchmarks V1');
+  assert.equal(list1[0].input.channelRule, 'force_ai');
+  assert.equal(persistSavedSandboxPresets(list1, storage), true);
+  const loaded = loadSavedSandboxPresets(storage);
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].id, list1[0].id);
+  assert.equal(loaded[0].input.channelRule, 'force_ai');
+
+  // Case-insensitive upsert updates existing preset instead of duplicating
+  const updated = saveSandboxPreset(list1, 'benchmarks v1', { ...baseInput, isMusic: true }, 2000);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].id, list1[0].id);
+  assert.equal(updated[0].input.isMusic, true);
+
+  // Respects MAX_SAVED_SANDBOX_PRESETS cap and tolerates invalid stored JSON
+  let capped: TitleSandboxPreset[] = [];
+  for (let i = 0; i < MAX_SAVED_SANDBOX_PRESETS + 4; i++) {
+    capped = saveSandboxPreset(capped, `Scenario ${i}`, baseInput, 3000 + i);
+  }
+  assert.equal(capped.length, MAX_SAVED_SANDBOX_PRESETS);
+
+  const afterDelete = deleteSandboxPreset(updated, list1[0].id);
+  assert.deepEqual(afterDelete, []);
+
+  mem[SANDBOX_PRESETS_STORAGE_KEY] = '{bad-json';
+  assert.deepEqual(loadSavedSandboxPresets(storage), []);
+});
+

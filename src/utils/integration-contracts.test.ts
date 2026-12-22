@@ -468,7 +468,7 @@ test('F-10A.2: Userscript consumes lexical capability bootstrap before AskSemaph
   assert.equal(u.CONFIG.askConcurrency, 1);
   assert.equal(u.CONFIG.askSendEventsMs, 180);
   assert.equal(u.CONFIG.askSendTimeoutMs, 1900);
-  assert.equal(u.CONFIG.version, '2.12.0', 'Non-allowlisted CONFIG fields remain immutable against bootstrap');
+  assert.equal(u.CONFIG.version, '2.13.0', 'Non-allowlisted CONFIG fields remain immutable against bootstrap');
   assert.equal(u.CONFIG.debug, false, 'H-02: Production CONFIG.debug defaults false even if bootstrap attempts debug=true');
   assert.equal(u.askLimiter.max, 1, 'askLimiter instantiated with bootstrapped CONFIG.askConcurrency');
   assert.deepEqual(Array.from(u.appliedTestConfig.rejectedKeys).sort(), ['debug', 'version']);
@@ -1423,8 +1423,10 @@ test('F-10D.6: H-04 submitPodcastInteraction enforces opSeq/episodeId/mode owner
 test('F-10D.7: H-03 / M-02 AUD-08 1:1 verbatim helper mirror and SummaryWindow incremental renderAll VM contract', () => {
   const userscriptPath = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
   const helpersPath = path.resolve(process.cwd(), 'src/utils/userscript-helpers.ts');
+  const overlayHelpersPath = path.resolve(process.cwd(), 'src/utils/helpers/overlay-dialogs.ts');
   const userscriptSrc = fs.readFileSync(userscriptPath, 'utf8');
-  const helpersSrc = fs.readFileSync(helpersPath, 'utf8');
+  const helpersSrc =
+    fs.readFileSync(helpersPath, 'utf8') + '\n' + fs.readFileSync(overlayHelpersPath, 'utf8');
 
   const requiredSymbols = [
     'DIALOG_Z_INDEX_TIERS',

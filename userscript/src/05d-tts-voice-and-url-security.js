@@ -1028,7 +1028,7 @@
     const includeApiKeys = Boolean(options.includeApiKeys);
     return buildSettingsExportPayload(buildUserscriptSettingsSnapshot(), {
       includeApiKeys,
-      appVersion: '2.12.0'
+      appVersion: '2.13.0'
     });
   }
 

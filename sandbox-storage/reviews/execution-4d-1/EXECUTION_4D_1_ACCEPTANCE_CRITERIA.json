@@ -1,6 +1,6 @@
 {
   "executionId": "execution-4d-1-release-engineering-and-governance",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "scope": ["M-05", "GOV-OBS-01", "L-01", "L-02", "I-01", "I-02-PREP"],
   "baselineSnapshot": "snap-20261214-201004-prompt-end-4c-3",
   "preExecutionSnapshot": "snap-20261215-162632-pre-4d-1",

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Feed Summariser (Gemini)
 // @namespace    local.yt-feed-summariser
-// @version      2.12.0
+// @version      2.13.0
 // @description  Adds dockable Gemini video summaries, transcripts, alternative descriptive thumbnail titles, and global TTS keyboard shortcuts to YouTube feeds without opening videos.
 // @match        https://www.youtube.com/*
 // @noframes
@@ -69,7 +69,7 @@
 
   // --- CONFIGURATION ---
   const CONFIG = {
-    version: '2.12.0',
+    version: '2.13.0',
     textModels: [
       'gemini-3.8-flash',
       'gemini-3.5-flash-lite',

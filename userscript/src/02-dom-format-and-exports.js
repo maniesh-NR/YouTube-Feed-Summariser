@@ -789,7 +789,7 @@
 
     const payload = {
       generator: 'YouTube Feed Summariser (Gemini)',
-      version: '2.12.0',
+      version: '2.13.0',
       exportedAt: new Date().toISOString(),
       metadata: {
         videoId: win.videoId,

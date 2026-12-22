@@ -1,6 +1,6 @@
 {
   "name": "YouTube Feed Summariser (Gemini)",
-  "description": "Tampermonkey and Violentmonkey userscript v2.12.0 with dockable Gemini video summaries, DeArrow-aware non-clickbait titles paired with representative frame and heatmap thumbnails, interactive transcripts, multi-host podcasts, and Readability/Markdown/JSON exports.",
+  "description": "Tampermonkey and Violentmonkey userscript v2.13.0 with dockable Gemini video summaries, DeArrow-aware non-clickbait titles paired with representative frame and heatmap thumbnails, interactive transcripts, multi-host podcasts, and Readability/Markdown/JSON exports.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

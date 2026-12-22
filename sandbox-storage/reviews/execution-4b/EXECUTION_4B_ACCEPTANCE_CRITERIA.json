@@ -4,7 +4,7 @@
   "supersedes": "execution-4b-security-and-production-hardening",
   "repository": "maniesh-NR/YouTube-Feed-Summariser",
   "branch": "main",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "status": "locally-verified-publication-pending",
   "publishedBaseline": {
     "remoteMainHead": "96d7d9d656e093f5e921202d89164b4861def19a",

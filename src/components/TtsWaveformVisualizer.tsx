@@ -1,14 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import { createEffect, onCleanup } from 'solid-js';
 import { computeWaveformAmplitudes, type EffectiveTheme } from '../utils/userscript-helpers';
 
-export function TtsWaveformVisualizer({
-  isPlaying,
-  volume,
-  pitch,
-  rate,
-  compact = false,
-  effectiveTheme = 'light'
-}: {
+export function TtsWaveformVisualizer(props: {
   isPlaying: boolean;
   volume: number;
   pitch: number;
@@ -16,14 +9,20 @@ export function TtsWaveformVisualizer({
   compact?: boolean;
   effectiveTheme?: EffectiveTheme;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  let canvasEl: HTMLCanvasElement | undefined;
 
-  useEffect(() => {
-    let animId: number;
+  createEffect(() => {
+    const isPlaying = props.isPlaying;
+    const volume = props.volume;
+    const pitch = props.pitch;
+    const rate = props.rate;
+    const effectiveTheme = props.effectiveTheme ?? 'light';
+
+    let animId = 0;
     let boundaryPulse = 0;
 
     const render = () => {
-      const cvs = canvasRef.current;
+      const cvs = canvasEl;
       if (cvs) {
         const ctx = cvs.getContext('2d');
         if (ctx) {
@@ -97,25 +96,27 @@ export function TtsWaveformVisualizer({
       render();
     }
 
-    return () => {
+    onCleanup(() => {
       if (animId) cancelAnimationFrame(animId);
-    };
-  }, [isPlaying, volume, pitch, rate, effectiveTheme]);
+    });
+  });
 
   return (
     <div
-      className={`inline-flex items-center px-1.5 py-0.5 rounded-lg border transition-all min-w-0 max-w-full yt-tts-waveform-wrap ${
-        isPlaying
+      class={`inline-flex items-center px-1.5 py-0.5 rounded-lg border transition-all min-w-0 max-w-full yt-tts-waveform-wrap ${
+        props.isPlaying
           ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/40 shadow-xs'
           : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface)] opacity-80'
       }`}
-      title={isPlaying ? 'Dynamic audio waveform: Active speech synthesis amplitude' : 'Dynamic audio waveform: Speech idle'}
+      title={props.isPlaying ? 'Dynamic audio waveform: Active speech synthesis amplitude' : 'Dynamic audio waveform: Speech idle'}
     >
       <canvas
-        ref={canvasRef}
+        ref={(el) => {
+          canvasEl = el;
+        }}
         width={68}
         height={18}
-        className={`${compact ? 'w-[48px]' : 'w-[68px]'} h-[18px] block yt-tts-waveform-canvas`}
+        class={`${props.compact ? 'w-[48px]' : 'w-[68px]'} h-[18px] block yt-tts-waveform-canvas`}
       />
     </div>
   );

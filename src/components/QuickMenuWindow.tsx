@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { Clock, GripVertical, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { For, Show, createEffect, onCleanup } from 'solid-js';
+import { Clock, GripVertical, SlidersHorizontal, Sparkles, X } from 'lucide-solid';
 import {
   computeTieredOverlayZIndex,
   resolveOverlayAriaAttrs,
@@ -14,10 +14,10 @@ interface QuickMenuWindowProps {
   closedSummariesCount: number;
   onClose: () => void;
   onFocus: () => void;
-  onStartDrag: (e: React.MouseEvent) => void;
-  onStartResize: (dir: ResizeDirection) => (e: React.MouseEvent) => void;
-  onResizeKeyDown: (dir: ResizeDirection) => (e: React.KeyboardEvent) => void;
-  onGripKeyDown: (e: React.KeyboardEvent) => void;
+  onStartDrag: (e: MouseEvent) => void;
+  onStartResize: (dir: ResizeDirection) => (e: MouseEvent) => void;
+  onResizeKeyDown: (dir: ResizeDirection) => (e: KeyboardEvent) => void;
+  onGripKeyDown: (e: KeyboardEvent) => void;
   onOpenHistory: () => void;
   onOpenSettings: () => void;
 }
@@ -38,42 +38,29 @@ const QUICK_RESIZE_HANDLES: Array<{
   { dir: 'se', orientation: 'horizontal', label: 'Resize quick menu bottom-right corner', cls: 'right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-se' }
 ];
 
-export const QuickMenuWindow: React.FC<QuickMenuWindowProps> = ({
-  open,
-  bounds,
-  zIndex,
-  closedSummariesCount,
-  onClose,
-  onFocus,
-  onStartDrag,
-  onStartResize,
-  onResizeKeyDown,
-  onGripKeyDown,
-  onOpenHistory,
-  onOpenSettings
-}) => {
-  const firstActionRef = useRef<HTMLButtonElement | null>(null);
-  const wasOpenRef = useRef(false);
-  const openerElRef = useRef<HTMLElement | null>(null);
+export function QuickMenuWindow(props: QuickMenuWindowProps) {
+  let firstActionEl: HTMLButtonElement | undefined;
+  let wasOpen = false;
+  let openerEl: HTMLElement | null = null;
 
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
-      wasOpenRef.current = true;
-      openerElRef.current =
+  createEffect(() => {
+    const open = props.open;
+    if (open && !wasOpen) {
+      wasOpen = true;
+      openerEl =
         typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
       const raf = requestAnimationFrame(() => {
         try {
-          firstActionRef.current?.focus();
+          firstActionEl?.focus();
         } catch {}
       });
-      return () => cancelAnimationFrame(raf);
-    }
-    if (!open && wasOpenRef.current) {
-      wasOpenRef.current = false;
-      const opener = openerElRef.current;
-      openerElRef.current = null;
+      onCleanup(() => cancelAnimationFrame(raf));
+    } else if (!open && wasOpen) {
+      wasOpen = false;
+      const opener = openerEl;
+      openerEl = null;
       requestAnimationFrame(() => {
         if (
           document.querySelector(
@@ -98,127 +85,129 @@ export const QuickMenuWindow: React.FC<QuickMenuWindowProps> = ({
         }
       });
     }
-  }, [open]);
+  });
 
-  if (!open) return null;
-
-  const tieredQuickMenuZ = computeTieredOverlayZIndex('quick_menu', Math.max(0, zIndex - 70), 'simulator');
+  const tieredQuickMenuZ = () =>
+    computeTieredOverlayZIndex('quick_menu', Math.max(0, props.zIndex - 70), 'simulator');
   const quickMenuAria = resolveOverlayAriaAttrs('quick_menu', 'simulator');
 
   return (
-    <div
-      tabIndex={-1}
-      style={{
-        left: `${bounds.left}px`,
-        top: `${bounds.top}px`,
-        width: `${bounds.width}px`,
-        height: `${bounds.height}px`,
-        zIndex: tieredQuickMenuZ,
-        fontFamily: 'var(--yt-ui-font, var(--font-sans))',
-        fontSize: 'var(--yt-ui-font-size, 14px)'
-      }}
-      onMouseDown={onFocus}
-      role={quickMenuAria.role}
-      aria-modal={quickMenuAria.ariaModal}
-      aria-label="YouTube Summariser Quick Menu"
-      className="fixed bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-[22px] shadow-2xl flex flex-col overflow-hidden text-[var(--md-sys-color-on-surface)] yt-quick-menu-box yt-floating-window"
-    >
-      {QUICK_RESIZE_HANDLES.map((h) => (
-        <div
-          key={h.dir}
-          role="separator"
-          tabIndex={0}
-          data-resize-dir={h.dir}
-          aria-orientation={h.orientation}
-          aria-label={h.label}
-          onMouseDown={onStartResize(h.dir)}
-          onKeyDown={onResizeKeyDown(h.dir)}
-          className={`absolute focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary)]/25 transition-colors yt-resize-handle ${h.cls}`}
-        />
-      ))}
-
-      {/* Draggable Titlebar */}
+    <Show when={props.open}>
       <div
-        onMouseDown={onStartDrag}
-        className="px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2 cursor-move select-none yt-win-header"
-        title="Drag header to move quick menu"
+        tabindex={-1}
+        style={{
+          left: `${props.bounds.left}px`,
+          top: `${props.bounds.top}px`,
+          width: `${props.bounds.width}px`,
+          height: `${props.bounds.height}px`,
+          'z-index': tieredQuickMenuZ(),
+          'font-family': 'var(--yt-ui-font, var(--font-sans))',
+          'font-size': 'var(--yt-ui-font-size, 14px)'
+        }}
+        onMouseDown={() => props.onFocus()}
+        role={quickMenuAria.role}
+        aria-modal={quickMenuAria.ariaModal}
+        aria-label="YouTube Summariser Quick Menu"
+        class="fixed bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-[22px] shadow-2xl flex flex-col overflow-hidden text-[var(--md-sys-color-on-surface)] yt-quick-menu-box yt-floating-window"
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <For each={QUICK_RESIZE_HANDLES}>
+          {(h) => (
+            <div
+              role="separator"
+              tabindex={0}
+              data-resize-dir={h.dir}
+              aria-orientation={h.orientation}
+              aria-label={h.label}
+              onMouseDown={props.onStartResize(h.dir)}
+              onKeyDown={props.onResizeKeyDown(h.dir)}
+              class={`absolute focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary)]/25 transition-colors yt-resize-handle ${h.cls}`}
+            />
+          )}
+        </For>
+
+        <div
+          onMouseDown={(e) => props.onStartDrag(e)}
+          class="px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2 cursor-move select-none yt-win-header"
+          title="Drag header to move quick menu"
+        >
+          <div class="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              tabindex={0}
+              onKeyDown={(e) => props.onGripKeyDown(e)}
+              onClick={(e) => e.stopPropagation()}
+              class="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] cursor-grab active:cursor-grabbing yt-win-drag-grip"
+              aria-label="Move quick menu with arrow keys"
+            >
+              <GripVertical class="w-4 h-4" />
+            </button>
+            <Sparkles class="w-4 h-4 text-[var(--md-sys-color-primary)] flex-shrink-0" />
+            <span class="font-semibold text-sm truncate">Summariser Menu</span>
+          </div>
+
           <button
             type="button"
-            tabIndex={0}
-            onKeyDown={onGripKeyDown}
-            onClick={(e) => e.stopPropagation()}
-            className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] cursor-grab active:cursor-grabbing yt-win-drag-grip"
-            aria-label="Move quick menu with arrow keys"
+            onClick={() => props.onClose()}
+            class="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors yt-win-btn yt-win-close-btn cursor-pointer"
+            title="Close Quick Menu"
+            aria-label="Close Quick Menu"
           >
-            <GripVertical className="w-4 h-4" />
+            <X class="w-4 h-4" />
           </button>
-          <Sparkles className="w-4 h-4 text-[var(--md-sys-color-primary)] flex-shrink-0" />
-          <span className="font-semibold text-sm truncate">Summariser Menu</span>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors yt-win-btn yt-win-close-btn cursor-pointer"
-          title="Close Quick Menu"
-          aria-label="Close Quick Menu"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Menu Actions */}
-      <div className="p-3.5 overflow-y-auto space-y-2.5 flex-1">
-        <button
-          ref={firstActionRef}
-          type="button"
-          onClick={() => {
-            onClose();
-            onOpenHistory();
-          }}
-          className="w-full text-left p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] transition-colors flex items-center justify-between gap-3 cursor-pointer yt-quick-open-history-btn"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center flex-shrink-0">
-              <Clock className="w-4 h-4" />
+        <div class="p-3.5 overflow-y-auto space-y-2.5 flex-1">
+          <button
+            ref={(el) => {
+              firstActionEl = el;
+            }}
+            type="button"
+            onClick={() => {
+              props.onClose();
+              props.onOpenHistory();
+            }}
+            class="w-full text-left p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] transition-colors flex items-center justify-between gap-3 cursor-pointer yt-quick-open-history-btn"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-9 h-9 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center flex-shrink-0">
+                <Clock class="w-4 h-4" />
+              </span>
+              <div class="min-w-0">
+                <div class="font-semibold text-xs text-[var(--md-sys-color-on-surface)] truncate">
+                  Previous Summaries
+                </div>
+                <div class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+                  Browse, search &amp; reopen cached runs
+                </div>
+              </div>
+            </div>
+            <span class="text-xs font-mono tabular-nums font-semibold text-[var(--md-sys-color-primary)] flex-shrink-0">
+              {props.closedSummariesCount}
             </span>
-            <div className="min-w-0">
-              <div className="font-semibold text-xs text-[var(--md-sys-color-on-surface)] truncate">
-                Previous Summaries
-              </div>
-              <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
-                Browse, search &amp; reopen cached runs
-              </div>
-            </div>
-          </div>
-          <span className="text-xs font-mono tabular-nums font-semibold text-[var(--md-sys-color-primary)] flex-shrink-0">
-            {closedSummariesCount}
-          </span>
-        </button>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            onOpenSettings();
-          }}
-          className="w-full text-left p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] transition-colors flex items-center gap-3 cursor-pointer yt-quick-open-settings-btn"
-        >
-          <span className="w-9 h-9 rounded-full bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] flex items-center justify-center flex-shrink-0">
-            <SlidersHorizontal className="w-4 h-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="font-semibold text-xs text-[var(--md-sys-color-on-surface)] truncate">
-              Settings &amp; Formatting
+          <button
+            type="button"
+            onClick={() => {
+              props.onClose();
+              props.onOpenSettings();
+            }}
+            class="w-full text-left p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] transition-colors flex items-center gap-3 cursor-pointer yt-quick-open-settings-btn"
+          >
+            <span class="w-9 h-9 rounded-full bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] flex items-center justify-center flex-shrink-0">
+              <SlidersHorizontal class="w-4 h-4" />
+            </span>
+            <div class="min-w-0">
+              <div class="font-semibold text-xs text-[var(--md-sys-color-on-surface)] truncate">
+                Settings &amp; Formatting
+              </div>
+              <div class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+                Theme, UI fonts &amp; summary formatting
+              </div>
             </div>
-            <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
-              Theme, UI fonts &amp; summary formatting
-            </div>
-          </div>
-        </button>
+          </button>
+        </div>
       </div>
-    </div>
+    </Show>
   );
-};
+}

@@ -6,8 +6,8 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 
 export async function runSimulatorUiTests() {
-  console.log('\n--- Running Test Suite 5: React Simulator Parity, Accessibility & Mobile Stress ---');
-  const EXPECTED_TOTAL = 364;
+  console.log('\n--- Running Test Suite 5: SolidJS Simulator Parity, Accessibility & Mobile Stress ---');
+  const EXPECTED_TOTAL = 376;
   let passed = 0;
   let server;
   let browser;
@@ -3323,14 +3323,124 @@ export async function runSimulatorUiTests() {
     assert.equal(posAfterArrow32, posAfterNext32, 'Sim Section 32.7: ArrowRight keyboard shortcut steps to next video');
     await page.keyboard.press('ArrowLeft');
 
+    // 32.8 Changed-only filter narrows visible list and Copy diff summary copies cleanly
+    const allPosText32 = (await cmpModal32.getByTestId('title-comparison-position').textContent())?.trim() || '';
+    const allTotal32 = Number((allPosText32.split('/')[1] || '0').trim());
+    await cmpModal32.getByTestId('compare-filter-changed').click();
+    const changedPressed32 = await cmpModal32.getByTestId('compare-filter-changed').getAttribute('aria-pressed');
+    assert.equal(changedPressed32, 'true', 'Sim Section 32.8: Changed-only filter sets aria-pressed=true');
+    const changedPosText32 = (await cmpModal32.getByTestId('title-comparison-position').textContent())?.trim() || '';
+    const changedTotal32 = Number((changedPosText32.split('/')[1] || '0').trim());
+    assert.ok(
+      changedTotal32 > 0 && changedTotal32 < allTotal32,
+      `Sim Section 32.8: Changed-only filter hides unchanged videos (${changedTotal32} < ${allTotal32})`
+    );
+    await cmpModal32.getByTestId('compare-filter-changed').click();
+
+    await cmpModal32.getByTestId('compare-copy-diff-summary').click();
+    await cmpModal32.getByTestId('compare-copy-diff-summary').filter({ hasText: 'Copied!' }).waitFor({ timeout: 3000 });
+    const copyBtnText32 = (await cmpModal32.getByTestId('compare-copy-diff-summary').textContent())?.trim() || '';
+    assert.ok(
+      copyBtnText32.includes('Copied!'),
+      `Sim Section 32.8: Copy diff summary button confirms copy (got "${copyBtnText32}")`
+    );
+
+    // 32.9 Live Sandbox tests custom titles, presets, and DeArrow rule overrides
+    await cmpModal32.getByTestId('compare-view-sandbox').click();
+    const sandbox32 = cmpModal32.getByTestId('title-comparison-sandbox');
+    await sandbox32.waitFor({ state: 'visible' });
+    const defaultTrace32 = (await sandbox32.getByTestId('sandbox-result-trace').textContent()) || '';
+    assert.ok(
+      defaultTrace32.includes('Winning Title: DEARROW'),
+      `Sim Section 32.9: Default sandbox preset selects DeArrow winner (got "${defaultTrace32}")`
+    );
+
+    await sandbox32.getByTestId('sandbox-preset-format_copy').click();
+    const formatTrace32 = (await sandbox32.getByTestId('sandbox-result-trace').textContent()) || '';
+    assert.ok(
+      formatTrace32.includes('Winning Title: AI') && formatTrace32.includes('Format-only copy'),
+      `Sim Section 32.9: Format-copy preset switches winner to AI (got "${formatTrace32}")`
+    );
+
+    await sandbox32.getByTestId('sandbox-preset-substantive').click();
+    await sandbox32.locator('[data-sandbox-rule="force_ai"]').click();
+    const forcedTrace32 = (await sandbox32.getByTestId('sandbox-result-trace').textContent()) || '';
+    assert.ok(
+      forcedTrace32.includes('Winning Title: AI'),
+      `Sim Section 32.9: Always AI rule overrides DeArrow in sandbox (got "${forcedTrace32}")`
+    );
+
+    await sandbox32.getByTestId('sandbox-input-ai').fill('Custom factual benchmark title for sandbox check');
+    const customActiveTitle32 = (await sandbox32.getByTestId('sandbox-active-title').textContent())?.trim() || '';
+    assert.equal(
+      customActiveTitle32,
+      'Custom factual benchmark title for sandbox check',
+      'Sim Section 32.9: Editing AI title input updates winning title live'
+    );
+
+    await sandbox32.getByTestId('sandbox-toggle-music').check();
+    const forcedMusicTrace32 = (await sandbox32.getByTestId('sandbox-result-trace').textContent()) || '';
+    assert.ok(
+      forcedMusicTrace32.includes('Winning Title: AI') &&
+        forcedMusicTrace32.includes('overrides default music exemption'),
+      `Sim Section 32.9: Always AI rule overrides music exemption with accurate reason (got "${forcedMusicTrace32}")`
+    );
+
+    await sandbox32.locator('[data-sandbox-rule="default"]').click();
+    const musicTrace32 = (await sandbox32.getByTestId('sandbox-result-trace').textContent()) || '';
+    assert.ok(
+      musicTrace32.includes('Winning Title: ORIGINAL'),
+      `Sim Section 32.9: Music video toggle exempts title back to ORIGINAL under Default rule (got "${musicTrace32}")`
+    );
+
+    // 32.10 Custom Sandbox Preset Persistence across Reload
+    await sandbox32.getByTestId('sandbox-save-name').fill('Saved Music Case');
+    await sandbox32.getByTestId('sandbox-save-btn').click();
+    await sandbox32.getByTestId('sandbox-saved-presets').waitFor({ state: 'visible' });
+    const savedBtn32 = sandbox32.locator('[data-preset-label="Saved Music Case"]');
+    assert.equal(await savedBtn32.count(), 1, 'Sim Section 32.10: Saving custom sandbox preset displays chip');
+
+    // Reload page and reopen Title Comparison -> Sandbox -> verify saved preset persists
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid^="card-compare-titles-"]').first().waitFor({ state: 'visible' });
+    await page.locator('[data-testid^="card-compare-titles-"]').first().click();
+    const cmpModalReload32 = page.getByTestId('title-comparison-modal');
+    await cmpModalReload32.waitFor({ state: 'visible' });
+    await cmpModalReload32.getByTestId('compare-view-sandbox').click();
+    const sandboxReload32 = cmpModalReload32.getByTestId('title-comparison-sandbox');
+    await sandboxReload32.waitFor({ state: 'visible' });
+    const savedChipReload32 = sandboxReload32.locator('[data-preset-label="Saved Music Case"]');
+    assert.equal(await savedChipReload32.count(), 1, 'Sim Section 32.10: Custom sandbox preset persists across reload');
+
+    // Click saved chip to restore custom values even after switching preset
+    await sandboxReload32.getByTestId('sandbox-preset-substantive').click();
+    await savedChipReload32.click();
+    const reloadedActiveTitle32 = (await sandboxReload32.getByTestId('sandbox-active-title').textContent())?.trim() || '';
+    assert.equal(
+      reloadedActiveTitle32,
+      'THIS GPU CHANGES EVERYTHING!! 🤯',
+      'Sim Section 32.10: Clicking saved sandbox preset restores custom rule state'
+    );
+
+    // Delete saved preset and confirm removal persists in storage
+    const savedTestId32 = (await savedChipReload32.getAttribute('data-testid')) || '';
+    const savedId32 = savedTestId32.replace('sandbox-saved-preset-', '');
+    await sandboxReload32.getByTestId(`sandbox-delete-preset-${savedId32}`).click();
+    assert.equal(
+      await sandboxReload32.locator('[data-preset-label="Saved Music Case"]').count(),
+      0,
+      'Sim Section 32.10: Deleting saved sandbox preset removes chip'
+    );
+
     // Press Escape to close modal & verify focus/dismissal
     await page.keyboard.press('Escape');
-    await cmpModal32.waitFor({ state: 'hidden' });
+    await cmpModalReload32.waitFor({ state: 'hidden' });
 
     // Clean up test prefs/rules and check zero errors
     await page.evaluate(() => {
       localStorage.removeItem('yt_sim_feed_search_prefs_v1');
       localStorage.removeItem('yt_channel_title_rules');
+      localStorage.removeItem('yt_sim_title_sandbox_presets_v1');
     });
     page.off('pageerror', onPageErr32);
     page.off('console', onConsoleErr32);
@@ -3339,7 +3449,7 @@ export async function runSimulatorUiTests() {
       0,
       `Sim Section 32: Zero console/page errors across filter persistence & title comparison modal (${simErrors32.join('; ')})`
     );
-    passed += 19;
+    passed += 31;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
     const total = passed + notExecuted;

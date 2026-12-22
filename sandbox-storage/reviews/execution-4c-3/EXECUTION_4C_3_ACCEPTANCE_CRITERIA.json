@@ -1,6 +1,6 @@
 {
   "execution": "execution-4c-3-storage-integrity-and-retention",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "scope": ["M-03", "M-04", "ASYNC-OBS-02"],
   "baselineSnapshot": "snap-20261213-105502-prompt-end-4c-2",
   "preExecutionSnapshot": "snap-20261214-041410-pre-4c-3",

@@ -1,9 +1,11 @@
-import React from 'react';
-import { ThumbsUp, ThumbsDown } from 'lucide-react';
+import { Show } from 'solid-js';
+import { ThumbsUp, ThumbsDown } from 'lucide-solid';
 import {
   buildResponseRatingKey,
   type ResponseRatingRecord
 } from '../utils/userscript-helpers';
+
+type Setter<T> = (val: T | ((prev: T) => T)) => void;
 
 interface ResponseRatingBarProps {
   videoId: string;
@@ -14,7 +16,7 @@ interface ResponseRatingBarProps {
   theme?: 'system' | 'light' | 'sepia' | 'dark';
   responseRatings: Record<string, ResponseRatingRecord>;
   openRatingNoteKey: string | null;
-  setOpenRatingNoteKey: React.Dispatch<React.SetStateAction<string | null>>;
+  setOpenRatingNoteKey: Setter<string | null>;
   onRateResponse: (
     videoId: string,
     targetType: 'summary' | 'transcript' | 'followup',
@@ -25,109 +27,103 @@ interface ResponseRatingBarProps {
   onShowToast: (msg: string, targetVideoId?: string | null) => void;
 }
 
-export const ResponseRatingBar: React.FC<ResponseRatingBarProps> = ({
-  videoId,
-  targetType,
-  targetId = 'main',
-  label = 'Rate this summary',
-  compact = false,
-  responseRatings,
-  openRatingNoteKey,
-  setOpenRatingNoteKey,
-  onRateResponse,
-  onShowToast
-}) => {
-  const key = buildResponseRatingKey(videoId, targetType, targetId);
-  const current = responseRatings[key];
+export function ResponseRatingBar(props: ResponseRatingBarProps) {
+  const targetId = () => props.targetId ?? 'main';
+  const label = () => props.label ?? 'Rate this summary';
+  const compact = () => Boolean(props.compact);
+  const key = () => buildResponseRatingKey(props.videoId, props.targetType, targetId());
+  const current = () => props.responseRatings[key()];
 
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] yt-rating-bar ${
-        compact ? 'px-2.5 py-1.5 text-[11px] mt-1.5 compact' : 'px-3.5 py-2.5 text-xs mt-4'
+      class={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] yt-rating-bar ${
+        compact() ? 'px-2.5 py-1.5 text-[11px] mt-1.5 compact' : 'px-3.5 py-2.5 text-xs mt-4'
       }`}
-      data-rating-target={targetType}
-      data-rating-id={targetId}
+      data-rating-target={props.targetType}
+      data-rating-id={targetId()}
     >
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="font-medium yt-rating-label">{label}</span>
-        <div className="flex items-center gap-1.5">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="font-medium yt-rating-label">{label()}</span>
+        <div class="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => onRateResponse(videoId, targetType, 'up', targetId)}
-            aria-pressed={current?.rating === 'up'}
+            onClick={() => props.onRateResponse(props.videoId, props.targetType, 'up', targetId())}
+            aria-pressed={current()?.rating === 'up'}
             data-rating="up"
             title="Helpful response (Thumbs Up)"
-            className={`inline-flex items-center gap-1 rounded-full border font-medium transition-colors cursor-pointer yt-rating-btn yt-rating-up ${
-              compact ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'
+            class={`inline-flex items-center gap-1 rounded-full border font-medium transition-colors cursor-pointer yt-rating-btn yt-rating-up ${
+              compact() ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'
             } ${
-              current?.rating === 'up'
+              current()?.rating === 'up'
                 ? 'bg-[var(--md-sys-color-success-container)] text-[var(--md-sys-color-on-success-container)] border-[var(--md-sys-color-success)] active'
                 : 'bg-[var(--md-sys-color-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)]'
             }`}
           >
-            <ThumbsUp className={compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+            <ThumbsUp class={compact() ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
             <span>Helpful</span>
           </button>
           <button
             type="button"
-            onClick={() => onRateResponse(videoId, targetType, 'down', targetId)}
-            aria-pressed={current?.rating === 'down'}
+            onClick={() => props.onRateResponse(props.videoId, props.targetType, 'down', targetId())}
+            aria-pressed={current()?.rating === 'down'}
             data-rating="down"
             title="Needs improvement (Thumbs Down)"
-            className={`inline-flex items-center gap-1 rounded-full border font-medium transition-colors cursor-pointer yt-rating-btn yt-rating-down ${
-              compact ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'
+            class={`inline-flex items-center gap-1 rounded-full border font-medium transition-colors cursor-pointer yt-rating-btn yt-rating-down ${
+              compact() ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'
             } ${
-              current?.rating === 'down'
+              current()?.rating === 'down'
                 ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] border-[var(--md-sys-color-error)] active'
                 : 'bg-[var(--md-sys-color-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)]'
             }`}
           >
-            <ThumbsDown className={compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+            <ThumbsDown class={compact() ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
             <span>Not helpful</span>
           </button>
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        {current && (
-          <span className="text-[11px] font-medium text-[var(--md-sys-color-primary)] yt-rating-status">
-            {current.rating === 'up' ? 'Rated Helpful' : 'Feedback saved'}
-          </span>
-        )}
+      <div class="flex items-center gap-2">
+        <Show when={current()}>
+          {(rec) => (
+            <span class="text-[11px] font-medium text-[var(--md-sys-color-primary)] yt-rating-status">
+              {rec().rating === 'up' ? 'Rated Helpful' : 'Feedback saved'}
+            </span>
+          )}
+        </Show>
         <button
           type="button"
-          onClick={() => setOpenRatingNoteKey((prev) => (prev === key ? null : key))}
-          className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] underline cursor-pointer yt-rating-note-toggle"
+          onClick={() => props.setOpenRatingNoteKey((prev) => (prev === key() ? null : key()))}
+          class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] underline cursor-pointer yt-rating-note-toggle"
         >
-          {openRatingNoteKey === key ? 'Hide note' : current?.note ? 'Edit note' : 'Add note'}
+          {props.openRatingNoteKey === key() ? 'Hide note' : current()?.note ? 'Edit note' : 'Add note'}
         </button>
       </div>
 
-      {openRatingNoteKey === key && (
-        <div className="w-full flex items-center gap-2 pt-1.5 border-t border-[var(--md-sys-color-outline-variant)]">
+      <Show when={props.openRatingNoteKey === key()}>
+        <div class="w-full flex items-center gap-2 pt-1.5 border-t border-[var(--md-sys-color-outline-variant)]">
           <input
             type="text"
-            defaultValue={current?.note || ''}
+            value={current()?.note || ''}
             placeholder="Optional feedback note..."
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
-                const val = (e.currentTarget as HTMLInputElement).value.trim();
-                onRateResponse(videoId, targetType, current?.rating || 'up', targetId, val);
-                setOpenRatingNoteKey(null);
-                onShowToast('✓ Rating feedback saved', videoId);
+                const val = e.currentTarget.value.trim();
+                props.onRateResponse(props.videoId, props.targetType, current()?.rating || 'up', targetId(), val);
+                props.setOpenRatingNoteKey(null);
+                props.onShowToast('✓ Rating feedback saved', props.videoId);
               }
             }}
             onBlur={(e) => {
               const val = e.currentTarget.value.trim();
-              if (val || current?.note) {
-                onRateResponse(videoId, targetType, current?.rating || 'up', targetId, val);
+              if (val || current()?.note) {
+                props.onRateResponse(props.videoId, props.targetType, current()?.rating || 'up', targetId(), val);
               }
             }}
-            className="flex-1 bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1 text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-rating-note-input"
+            class="flex-1 bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1 text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-rating-note-input"
           />
         </div>
-      )}
+      </Show>
     </div>
   );
-};
+}

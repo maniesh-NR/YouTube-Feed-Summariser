@@ -1,15 +1,18 @@
 import {
   buildResponseRatingKey,
   extractSummaryChapters,
+  formatBatchSummaryExportJson,
+  formatBatchSummaryExportMarkdown,
   formatMathSymbolsInText,
   formatSummaryExportJson,
   formatSummaryExportMarkdown,
   getActiveFollowUpVersion,
   parseTimestampToSeconds,
   safeWatchUrl,
+  type BatchExportItemInput,
   type ResponseRatingRecord
 } from './userscript-helpers';
-import type { ChatTurn, MockVideo } from '../components/SimulatorTypes';
+import { parseEditorialBlocks, type ChatTurn, type HistoryItem, type MockVideo } from '../components/SimulatorTypes';
 
 export function sanitizeExportFilenameBase(title: string): string {
   return String(title || 'export')
@@ -169,4 +172,152 @@ export function buildSimulatorMarkdownExport(params: {
       followUps: followUpRatings
     }
   });
+}
+
+const PRINTABLE_EXPORT_CSS = `
+  @page { margin: 16mm 14mm; size: auto; }
+  body { font-family: Georgia, Charter, serif; font-size: 11pt; line-height: 1.65; color: #111; max-width: 780px; margin: 0 auto; padding: 10px; }
+  .header { border-bottom: 2px solid #222; padding-bottom: 12px; margin-bottom: 20px; }
+  .badge { display: inline-block; font-family: sans-serif; font-size: 8pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; background: #eee; padding: 2px 8px; border-radius: 4px; margin-bottom: 6px; }
+  h1 { font-size: 18pt; margin: 0 0 6px 0; font-family: sans-serif; }
+  .meta { font-size: 9pt; color: #555; font-family: sans-serif; margin-bottom: 4px; }
+  h2 { font-size: 13pt; margin-top: 22px; margin-bottom: 8px; border-bottom: 1px solid #ddd; padding-bottom: 4px; font-family: sans-serif; }
+  h3 { font-size: 11.5pt; margin-top: 16px; margin-bottom: 6px; font-family: sans-serif; }
+  p { margin: 0 0 10px 0; }
+  ul { margin: 0 0 12px 0; padding-left: 24px; }
+  li { margin-bottom: 4px; }
+  .footer { margin-top: 30px; border-top: 1px solid #eee; padding-top: 10px; font-size: 8pt; color: #888; text-align: center; font-family: sans-serif; }
+`;
+
+export function buildSimulatorPrintableDocument(
+  doc: Document,
+  video: MockVideo,
+  isTx: boolean
+): boolean {
+  let head = doc.head || doc.querySelector('head');
+  if (!head && doc.documentElement) {
+    head = doc.createElement('head');
+    doc.documentElement.appendChild(head);
+  }
+  let body = doc.body || doc.querySelector('body');
+  if (!body && doc.documentElement) {
+    body = doc.createElement('body');
+    doc.documentElement.appendChild(body);
+  }
+  if (!head || !body) return false;
+
+  while (head.firstChild) head.removeChild(head.firstChild);
+  while (body.firstChild) body.removeChild(body.firstChild);
+
+  const safeTitle = String(video.title || 'Export');
+  const titleEl = doc.createElement('title');
+  titleEl.textContent = safeTitle;
+  head.appendChild(titleEl);
+  try {
+    doc.title = safeTitle;
+  } catch {}
+
+  const style = doc.createElement('style');
+  style.textContent = PRINTABLE_EXPORT_CSS;
+  head.appendChild(style);
+
+  const headerDiv = doc.createElement('div');
+  headerDiv.className = 'header';
+  const badge = doc.createElement('div');
+  badge.className = 'badge';
+  badge.textContent = isTx ? 'YouTube Transcript' : 'YouTube Video Summary';
+  headerDiv.appendChild(badge);
+
+  const h1 = doc.createElement('h1');
+  h1.textContent = safeTitle;
+  headerDiv.appendChild(h1);
+
+  const meta = doc.createElement('div');
+  meta.className = 'meta';
+  meta.textContent = `Channel: ${video.channel} · Video ID: ${video.id} · Exported: ${new Date().toLocaleDateString()}`;
+  headerDiv.appendChild(meta);
+  body.appendChild(headerDiv);
+
+  const blocks = parseEditorialBlocks(isTx ? video.transcript : video.summary);
+  let curList: HTMLUListElement | null = null;
+  for (const b of blocks) {
+    if (b.type === 'heading') {
+      if (curList) { body.appendChild(curList); curList = null; }
+      const h2 = doc.createElement('h2');
+      h2.textContent = b.text;
+      body.appendChild(h2);
+    } else if (b.type === 'subheading') {
+      if (curList) { body.appendChild(curList); curList = null; }
+      const h3 = doc.createElement('h3');
+      h3.textContent = b.text;
+      body.appendChild(h3);
+    } else if (b.type === 'bullet') {
+      if (!curList) curList = doc.createElement('ul');
+      const li = doc.createElement('li');
+      li.textContent = b.text;
+      curList.appendChild(li);
+    } else {
+      if (curList) { body.appendChild(curList); curList = null; }
+      const p = doc.createElement('p');
+      p.textContent = b.text;
+      body.appendChild(p);
+    }
+  }
+  if (curList) body.appendChild(curList);
+
+  const footer = doc.createElement('div');
+  footer.className = 'footer';
+  footer.textContent = 'Exported from YouTube Feed Summariser (Gemini)';
+  body.appendChild(footer);
+  return true;
+}
+
+export function historyItemsToBatchInputs(
+  items: HistoryItem[],
+  turnsByVideoId?: Record<string, ChatTurn[]>
+): BatchExportItemInput[] {
+  return (items || []).map((item) => {
+    const turns = turnsByVideoId?.[item.id] || [];
+    return {
+      videoId: item.id,
+      title: item.title,
+      channel: item.channel,
+      duration: item.duration,
+      mode: item.mode,
+      persona: item.persona || 'executive',
+      model: item.model || 'gemini-3.8-flash',
+      summary: item.summary,
+      transcript: item.transcript,
+      timestamp: item.timestamp,
+      citations: [
+        {
+          uri: safeWatchUrl(item.id) || 'https://www.youtube.com/',
+          title: `${item.title} [YouTube]`
+        }
+      ],
+      followUpQuestions: turns.map((t) => {
+        const activeVer = getActiveFollowUpVersion(t);
+        return {
+          question: formatMathSymbolsInText(activeVer.question),
+          answer: formatMathSymbolsInText(activeVer.answer),
+          model: activeVer.model,
+          sources: t.sources
+        };
+      })
+    };
+  });
+}
+
+export function buildSimulatorBatchMarkdownExport(
+  items: BatchExportItemInput[],
+  options?: { filterQuery?: string; scopeLabel?: string; exportedAt?: string }
+): string {
+  return formatBatchSummaryExportMarkdown(items, options);
+}
+
+export function buildSimulatorBatchJsonExport(
+  items: BatchExportItemInput[],
+  options?: { filterQuery?: string; scopeLabel?: string; exportedAt?: string }
+): string {
+  return formatBatchSummaryExportJson(items, options);
 }

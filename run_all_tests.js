@@ -32,15 +32,15 @@ export const DEFAULT_E2E_SUITES = [
   },
   {
     id: 'suite-5-simulator-ui',
-    name: 'React Simulator Parity, Accessibility & Mobile Stress',
-    expectedTotal: 364,
+    name: 'SolidJS Simulator Parity, Accessibility & Mobile Stress',
+    expectedTotal: 376,
     run: runSimulatorUiTests
   }
 ];
 
 async function main() {
   console.log('===============================================================');
-  console.log(' YouTube Feed Summariser (Gemini) v2.12.0 — Acceptance Test Suite');
+  console.log(' YouTube Feed Summariser (Gemini) v2.13.0 — Acceptance Test Suite');
   console.log('===============================================================\n');
 
   const summary = await runE2eSuites(DEFAULT_E2E_SUITES);

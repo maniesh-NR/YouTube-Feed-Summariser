@@ -1,6 +1,6 @@
 {
   "executionId": "execution-4d-2-compatibility-and-publication-hygiene",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "scope": ["I-02", "DEP-OBS-01", "PRIVACY-CLEANUP", "CI-SHA-PINNING", "STORE-OBS-02"],
   "baselineSnapshot": "snap-20261215-165503-prompt-end-4d-1",
   "preExecutionSnapshot": "snap-20261216-125257-pre-4d-2",
