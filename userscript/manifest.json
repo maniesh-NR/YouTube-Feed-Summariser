@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0.0",
+  "output": "youtube-feed-summariser.user.js",
+  "version": "2.12.0",
+  "modules": [
+    {
+      "path": "userscript/src/00-core-bootstrap-and-overlay.js",
+      "lineCount": 678
+    },
+    {
+      "path": "userscript/src/01-storage-and-retention.js",
+      "lineCount": 809
+    },
+    {
+      "path": "userscript/src/02-dom-format-and-exports.js",
+      "lineCount": 1755
+    },
+    {
+      "path": "userscript/src/03-podcast-and-persistence.js",
+      "lineCount": 2141
+    },
+    {
+      "path": "userscript/src/04-frames-features-and-window-bounds.js",
+      "lineCount": 2876
+    },
+    {
+      "path": "userscript/src/05a-settings-export-and-sanitization.js",
+      "lineCount": 445
+    },
+    {
+      "path": "userscript/src/05b-transcript-parsing-and-alt-titles.js",
+      "lineCount": 1173
+    },
+    {
+      "path": "userscript/src/05c-cache-prefs-and-podcast-store.js",
+      "lineCount": 445
+    },
+    {
+      "path": "userscript/src/05d-tts-voice-and-url-security.js",
+      "lineCount": 1129
+    },
+    {
+      "path": "userscript/src/05e-async-gemini-media-and-transcript-fetch.js",
+      "lineCount": 2614
+    },
+    {
+      "path": "userscript/src/06-renderer-media-and-producer.js",
+      "lineCount": 1737
+    },
+    {
+      "path": "userscript/src/07a-overlay-and-window-shell.js",
+      "lineCount": 1986
+    },
+    {
+      "path": "userscript/src/07b-window-toolbar-and-tts.js",
+      "lineCount": 1984
+    },
+    {
+      "path": "userscript/src/07c-window-composer-and-followups.js",
+      "lineCount": 1813
+    },
+    {
+      "path": "userscript/src/07d-window-body-and-transcript.js",
+      "lineCount": 1320
+    },
+    {
+      "path": "userscript/src/07e-window-podcast-readability-and-exports.js",
+      "lineCount": 2251
+    },
+    {
+      "path": "userscript/src/08-dialogs-menus-and-chrome.js",
+      "lineCount": 3384
+    },
+    {
+      "path": "userscript/src/09-alt-titles-and-feed.js",
+      "lineCount": 3280
+    },
+    {
+      "path": "userscript/src/10-styles-and-shadow-root.js",
+      "lineCount": 4059
+    },
+    {
+      "path": "userscript/src/11-events-sync-and-init.js",
+      "lineCount": 1288
+    }
+  ]
+}

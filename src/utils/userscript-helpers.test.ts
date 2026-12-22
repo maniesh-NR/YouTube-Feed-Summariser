@@ -10044,6 +10044,7 @@ test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with
   const meta = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'metadata.json'), 'utf8'));
   const userscript = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const confirmModalSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ConfirmDialogModal.tsx'), 'utf8');
   const historyDock = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDock.tsx'), 'utf8');
   const settingsModal = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8');
 
@@ -10055,6 +10056,7 @@ test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with
   for (const [label, src] of [
     ['youtube-feed-summariser.user.js', userscript],
     ['src/App.tsx', appSrc],
+    ['src/components/ConfirmDialogModal.tsx', confirmModalSrc],
     ['src/components/HistoryDock.tsx', historyDock],
     ['src/components/SettingsModal.tsx', settingsModal]
   ] as const) {
@@ -10063,8 +10065,9 @@ test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with
 
   assert.ok(userscript.includes('showShadowConfirmDialog'));
   assert.ok(userscript.includes('closeActiveConfirmDialog'));
-  assert.ok(appSrc.includes('role="alertdialog"'));
-  assert.ok(appSrc.includes('sim-confirm-dialog-scrim'));
+  assert.ok(appSrc.includes('<ConfirmDialogModal'));
+  assert.ok(confirmModalSrc.includes('role="alertdialog"'));
+  assert.ok(confirmModalSrc.includes('sim-confirm-dialog-scrim'));
   assert.ok(historyDock.includes('onClearAllHistory(e.currentTarget)'));
   assert.ok(settingsModal.includes('onClearAllHistory(e.currentTarget)'));
 });

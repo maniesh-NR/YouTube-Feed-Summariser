@@ -7,7 +7,7 @@ import { createServer } from 'vite';
 
 export async function runSimulatorUiTests() {
   console.log('\n--- Running Test Suite 5: React Simulator Parity, Accessibility & Mobile Stress ---');
-  const EXPECTED_TOTAL = 340;
+  const EXPECTED_TOTAL = 364;
   let passed = 0;
   let server;
   let browser;
@@ -3136,6 +3136,210 @@ export async function runSimulatorUiTests() {
       `Sim Section 30 (M-03 / M-04): Zero console/page errors across reload persistence, clear & recovery flows (${simErrors30.join('; ')})`
     );
     passed += 4;
+
+    // =========================================================================
+    // 31. MOCK FEED KEYWORD SEARCH INPUT & EMPTY STATE
+    // =========================================================================
+    const searchInput31 = page.getByTestId('feed-search-input');
+    await searchInput31.waitFor({ state: 'visible' });
+    const totalCardsBefore31 = await page.locator('[data-card-video-id]').count();
+    assert.ok(totalCardsBefore31 >= 6, 'Sim Section 31.1: Simulator displays all mock videos before filtering');
+
+    await searchInput31.fill('Webb');
+    const filteredIds31 = await page.locator('[data-card-video-id]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-card-video-id'))
+    );
+    assert.deepEqual(
+      filteredIds31,
+      ['D_space_webb'],
+      'Sim Section 31.2: Keyword search filters mock videos down to matching card'
+    );
+    const countText31 = (await page.getByTestId('feed-search-count').textContent()) || '';
+    assert.ok(
+      countText31.includes(`Showing 1 of ${totalCardsBefore31}`),
+      `Sim Section 31.2: Live count reflects filtered subset (${countText31})`
+    );
+
+    await searchInput31.fill('zzzznonexistent999');
+    await page.getByTestId('feed-search-empty').waitFor({ state: 'visible' });
+    assert.equal(
+      await page.locator('[data-card-video-id]').count(),
+      0,
+      'Sim Section 31.3: Non-matching query displays empty state with 0 video cards'
+    );
+
+    await page.getByTestId('feed-search-empty-clear').click();
+    assert.equal(
+      await searchInput31.inputValue(),
+      '',
+      'Sim Section 31.4: Empty-state Clear search button resets keyword input'
+    );
+    assert.equal(
+      await page.locator('[data-card-video-id]').count(),
+      totalCardsBefore31,
+      'Sim Section 31.4: Clearing search restores all mock videos'
+    );
+    passed += 5;
+
+    // =========================================================================
+    // 32. PERSISTED FEED FILTERS/SORT & DEARROW/AI TITLE COMPARISON MODAL
+    // =========================================================================
+    const simErrors32 = [];
+    const onPageErr32 = (err) => simErrors32.push(`pageerror:${err?.message || err}`);
+    const onConsoleErr32 = (msg) => {
+      if (msg.type() === 'error') simErrors32.push(`console:${msg.text()}`);
+    };
+    page.on('pageerror', onPageErr32);
+    page.on('console', onConsoleErr32);
+
+    // Ensure clean starting prefs
+    await page.evaluate(() => {
+      localStorage.removeItem('yt_sim_feed_search_prefs_v1');
+      localStorage.removeItem('yt_channel_title_rules');
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+
+    const topicSel32 = page.getByTestId('feed-topic-filter');
+    const typeSel32 = page.getByTestId('feed-type-filter');
+    const sortSel32 = page.getByTestId('feed-sort-select');
+    const searchIn32 = page.getByTestId('feed-search-input');
+
+    // 32.1 Sort by longest duration & shortest duration reorders cards
+    await sortSel32.selectOption('duration_desc');
+    const longestFirstIds = await page.locator('[data-card-video-id]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-card-video-id'))
+    );
+    assert.equal(
+      longestFirstIds[0],
+      'D_long_lecture',
+      `Sim Section 32.1: Sorting by duration_desc places longest lecture first (got ${longestFirstIds[0]})`
+    );
+
+    await sortSel32.selectOption('views_desc');
+    const mostViewedFirstIds = await page.locator('[data-card-video-id]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-card-video-id'))
+    );
+    assert.ok(
+      mostViewedFirstIds.length >= 6 && mostViewedFirstIds[0] === 'D_music_exempt',
+      `Sim Section 32.1: Sorting by views_desc places highest-view music video first (got ${mostViewedFirstIds[0]})`
+    );
+
+    // 32.2 Combine type filter (dearrow) + search query + sort and verify reload persistence
+    await typeSel32.selectOption('dearrow');
+    await searchIn32.fill('aerogel');
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-card-video-id]').length === 1
+    );
+    await page.reload({ waitUntil: 'networkidle' });
+
+    const persistedAfterReload32 = await page.evaluate(() => ({
+      raw: localStorage.getItem('yt_sim_feed_search_prefs_v1'),
+      cards: Array.from(document.querySelectorAll('[data-card-video-id]')).map((el) =>
+        el.getAttribute('data-card-video-id')
+      )
+    }));
+    assert.deepEqual(
+      persistedAfterReload32.cards,
+      ['D_dearrow_format_copy'],
+      'Sim Section 32.2: Persisted feed search/filter/sort restores filtered card across reload'
+    );
+    const parsedPrefs32 = JSON.parse(persistedAfterReload32.raw || '{}');
+    assert.equal(parsedPrefs32.typeFilter, 'dearrow', 'Sim Section 32.2: Persists typeFilter');
+    assert.equal(parsedPrefs32.sortBy, 'views_desc', 'Sim Section 32.2: Persists sortBy');
+    assert.equal(parsedPrefs32.query, 'aerogel', 'Sim Section 32.2: Persists query');
+
+    // 32.3 Reset filters restores full card list and clears active prefs
+    await page.getByTestId('feed-filters-reset').click();
+    assert.equal(await searchIn32.inputValue(), '', 'Sim Section 32.3: Reset clears keyword input');
+    assert.equal(await typeSel32.inputValue(), 'all', 'Sim Section 32.3: Reset clears type filter');
+    assert.equal(await topicSel32.inputValue(), 'all', 'Sim Section 32.3: Reset clears topic filter');
+    assert.equal(await sortSel32.inputValue(), 'default', 'Sim Section 32.3: Reset restores default sort');
+    assert.ok((await page.locator('[data-card-video-id]').count()) >= 6, 'Sim Section 32.3: Reset restores all cards');
+
+    // 32.4 Open DeArrow & AI Title Comparison Modal from per-card Compare button
+    const formatCopyCard32 = page.locator('[data-card-video-id="D_dearrow_format_copy"]');
+    await formatCopyCard32.getByTestId('card-compare-titles-btn').click();
+    const cmpModal32 = page.getByTestId('title-comparison-modal');
+    await cmpModal32.waitFor({ state: 'visible' });
+
+    const traceText32 = (await cmpModal32.getByTestId('title-comparison-trace').textContent()) || '';
+    assert.ok(
+      traceText32.includes('Format-only copy') && traceText32.includes('Active Winner: AI'),
+      `Sim Section 32.4: Comparison modal flags DeArrow format-only copy and Auto-AI winner (got "${traceText32}")`
+    );
+    assert.ok(
+      (await cmpModal32.getByTestId('compare-col-original').isVisible()) &&
+        (await cmpModal32.getByTestId('compare-col-dearrow').isVisible()) &&
+        (await cmpModal32.getByTestId('compare-col-ai').isVisible()),
+      'Sim Section 32.4: Comparison modal renders all 3 title columns'
+    );
+
+    // 32.5 Switch mode to Original inside modal and verify card reflects it
+    await cmpModal32.getByTestId('compare-apply-original').click();
+    const traceAfterOrig32 = (await cmpModal32.getByTestId('title-comparison-trace').textContent()) || '';
+    assert.ok(
+      traceAfterOrig32.includes('Active Winner: ORIGINAL'),
+      'Sim Section 32.5: Clicking Use Original updates active winner trace'
+    );
+
+    // Switch video inside modal to D_clickbait_chip and test channel rule toggle
+    await cmpModal32.getByTestId('title-comparison-video-select').selectOption('D_clickbait_chip');
+    await cmpModal32.locator('[data-compare-rule-option="force_ai"]').click();
+    const traceAfterRule32 = (await cmpModal32.getByTestId('title-comparison-trace').textContent()) || '';
+    assert.ok(
+      traceAfterRule32.includes('Active Winner: AI') && traceAfterRule32.includes('Always AI'),
+      `Sim Section 32.5: Toggling channel rule to Always AI updates decision trace (got "${traceAfterRule32}")`
+    );
+
+    // 32.6 Toggle Diff Highlights view and verify removed/added token spans
+    await cmpModal32.getByTestId('compare-view-diff').click();
+    const diffView32 = cmpModal32.getByTestId('title-comparison-diff-view');
+    await diffView32.waitFor({ state: 'visible' });
+    const diffCard32 = diffView32.getByTestId('diff-orig-dearrow');
+    const removedCount32 = await diffCard32.locator('[data-diff-kind="removed"]').count();
+    const addedCount32 = await diffCard32.locator('[data-diff-kind="added"]').count();
+    assert.ok(
+      removedCount32 >= 1 && addedCount32 >= 1,
+      `Sim Section 32.6: Diff Highlights view renders removed/added tokens (removed=${removedCount32}, added=${addedCount32})`
+    );
+    assert.ok(
+      (await diffView32.getByTestId('diff-orig-ai').isVisible()) &&
+        (await diffView32.getByTestId('diff-dearrow-ai').isVisible()),
+      'Sim Section 32.6: Diff Highlights view renders all 3 comparison diff cards'
+    );
+    await cmpModal32.getByTestId('compare-view-side-by-side').click();
+    await cmpModal32.getByTestId('compare-col-original').waitFor({ state: 'visible' });
+
+    // 32.7 Prev/Next navigation buttons, position counter, and ArrowLeft/ArrowRight keys
+    const posBefore32 = (await cmpModal32.getByTestId('title-comparison-position').textContent())?.trim() || '';
+    await cmpModal32.getByTestId('title-comparison-next').click();
+    const posAfterNext32 = (await cmpModal32.getByTestId('title-comparison-position').textContent())?.trim() || '';
+    assert.notEqual(posAfterNext32, posBefore32, 'Sim Section 32.7: Next button advances comparison position');
+    await cmpModal32.getByTestId('title-comparison-prev').click();
+    const posAfterPrev32 = (await cmpModal32.getByTestId('title-comparison-position').textContent())?.trim() || '';
+    assert.equal(posAfterPrev32, posBefore32, 'Sim Section 32.7: Prev button returns to original comparison position');
+    await page.keyboard.press('ArrowRight');
+    const posAfterArrow32 = (await cmpModal32.getByTestId('title-comparison-position').textContent())?.trim() || '';
+    assert.equal(posAfterArrow32, posAfterNext32, 'Sim Section 32.7: ArrowRight keyboard shortcut steps to next video');
+    await page.keyboard.press('ArrowLeft');
+
+    // Press Escape to close modal & verify focus/dismissal
+    await page.keyboard.press('Escape');
+    await cmpModal32.waitFor({ state: 'hidden' });
+
+    // Clean up test prefs/rules and check zero errors
+    await page.evaluate(() => {
+      localStorage.removeItem('yt_sim_feed_search_prefs_v1');
+      localStorage.removeItem('yt_channel_title_rules');
+    });
+    page.off('pageerror', onPageErr32);
+    page.off('console', onConsoleErr32);
+    assert.equal(
+      simErrors32.length,
+      0,
+      `Sim Section 32: Zero console/page errors across filter persistence & title comparison modal (${simErrors32.join('; ')})`
+    );
+    passed += 19;
 
     const notExecuted = Math.max(0, EXPECTED_TOTAL - passed);
     const total = passed + notExecuted;

@@ -31997,6 +31997,30 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     user-select: none;
     transition: background 0.2s, border-color 0.2s;
   }
+  @media (max-width: 640px) {
+    .yt-dock {
+      left: 12px;
+      right: 12px;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      justify-content: flex-end;
+      max-width: calc(100vw - 24px);
+      overflow-x: auto;
+      pointer-events: none;
+    }
+    .yt-dock-tab {
+      pointer-events: auto;
+      height: 36px;
+      min-width: 0;
+      border-radius: 999px;
+      border-bottom: 1px solid var(--md-sys-color-outline-variant);
+      padding: 0 12px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.28);
+    }
+    .yt-dock-history-tab {
+      flex: 0 0 auto;
+      border-bottom: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.45));
+    }
+  }
   .yt-dock-tab.audio-playing {
     border-color: var(--md-sys-color-primary);
     background: var(--md-sys-color-primary-container);

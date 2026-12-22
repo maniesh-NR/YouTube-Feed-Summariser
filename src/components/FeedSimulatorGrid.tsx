@@ -12,7 +12,12 @@ import {
   FileText,
   Music,
   Shield,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Search,
+  X,
+  Scale,
+  ArrowUpDown,
+  RotateCcw
 } from 'lucide-react';
 import {
   applyAiMadePrefix,
@@ -31,6 +36,23 @@ import {
   type ResolvedVideoFrameSelection,
   type SummaryPersona
 } from '../utils/userscript-helpers';
+import {
+  collectFeedTopics,
+  DEFAULT_FEED_SEARCH_PREFS,
+  FEED_SEARCH_PREFS_STORAGE_KEY,
+  filterAndSortMockVideos,
+  hasActiveFeedSearchPrefs,
+  normalizeFeedSearchPrefs,
+  normalizeFeedSortOption,
+  normalizeFeedTypeFilter,
+  type FeedSearchPrefs
+} from '../utils/feed-search';
+import {
+  getBrowserLocalStorage,
+  safeSimGetString,
+  safeSimSetString
+} from '../utils/simulator-storage';
+import { TitleComparisonModal } from './TitleComparisonModal';
 import {
   getLocalFramePreviewDataUri,
   getLocalOriginalThumbnailDataUri,
@@ -65,6 +87,7 @@ interface FeedSimulatorGridProps {
   cardTitleModes: Record<string, 'original' | 'dearrow' | 'ai'>;
   cardFrameSelections?: Record<string, ResolvedVideoFrameSelection>;
   onToggleCardTitle: (videoId: string, video: MockVideo, allowMusicManual?: boolean) => void;
+  onApplyCardTitleMode?: (video: MockVideo, mode: 'original' | 'dearrow' | 'ai') => void;
   onRegenerateCardTitle: (videoId: string, video: MockVideo) => void;
   activeMenuId: string | null;
   setActiveMenuId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -99,12 +122,52 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
   cardTitleModes,
   cardFrameSelections = {},
   onToggleCardTitle,
+  onApplyCardTitleMode,
   onRegenerateCardTitle,
   activeMenuId,
   setActiveMenuId,
   onOpenVideoWindow
 }) => {
   const [hoveredAiThumbId, setHoveredAiThumbId] = React.useState<string | null>(null);
+  const [compareModalVideoId, setCompareModalVideoId] = React.useState<string | null>(null);
+  const [feedSearchPrefs, setFeedSearchPrefs] = React.useState<FeedSearchPrefs>(() => {
+    try {
+      const raw = safeSimGetString(getBrowserLocalStorage(), FEED_SEARCH_PREFS_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_FEED_SEARCH_PREFS };
+      return normalizeFeedSearchPrefs(JSON.parse(raw));
+    } catch {
+      return { ...DEFAULT_FEED_SEARCH_PREFS };
+    }
+  });
+  const feedSearchInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  React.useEffect(() => {
+    safeSimSetString(
+      getBrowserLocalStorage(),
+      FEED_SEARCH_PREFS_STORAGE_KEY,
+      JSON.stringify(feedSearchPrefs)
+    );
+  }, [feedSearchPrefs]);
+
+  const availableTopics = React.useMemo(() => collectFeedTopics(videos), [videos]);
+  const filteredVideos = React.useMemo(
+    () => filterAndSortMockVideos(videos, feedSearchPrefs),
+    [videos, feedSearchPrefs]
+  );
+  const hasActiveSearch = hasActiveFeedSearchPrefs(feedSearchPrefs);
+  const updateFeedPrefs = (patch: Partial<FeedSearchPrefs>) => {
+    setFeedSearchPrefs((prev) => normalizeFeedSearchPrefs({ ...prev, ...patch }));
+  };
+  const resetFeedPrefs = () => {
+    setFeedSearchPrefs({ ...DEFAULT_FEED_SEARCH_PREFS });
+  };
+  const handleApplyModeFallback = (video: MockVideo, mode: 'original' | 'dearrow' | 'ai') => {
+    if (onApplyCardTitleMode) {
+      onApplyCardTitleMode(video, mode);
+    } else {
+      onToggleCardTitle(video.id, video, Boolean(video.isMusic));
+    }
+  };
   const isVideoPage = isYouTubeVideoPage(currentSimPage);
   const watchVideoIdMatch = /[?&]v=([^&#]+)/.exec(currentSimPage || '');
   const activeWatchVideoId = watchVideoIdMatch ? watchVideoIdMatch[1] : (videos[0]?.id || '');
@@ -401,14 +464,14 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
           </button>
 
           {/* Summary Persona Default */}
-          <label className="flex items-center gap-2 bg-[var(--md-sys-color-surface-container-high)] px-3.5 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] text-xs">
+          <label className="flex items-center gap-2 max-w-full min-w-0 bg-[var(--md-sys-color-surface-container-high)] px-3.5 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] text-xs">
             <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] flex-shrink-0" />
             <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium whitespace-nowrap">Persona:</span>
             <select
               aria-label="Default Summary Persona"
               value={summaryPersona}
               onChange={(e) => onSetSummaryPersona(normalizeSummaryPersona(e.target.value))}
-              className="m3-select bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2.5 py-0.5 text-xs focus:outline-none cursor-pointer yt-global-persona-select"
+              className="m3-select min-w-0 flex-1 max-w-full bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2.5 py-0.5 text-xs focus:outline-none cursor-pointer yt-global-persona-select"
             >
               {(Object.keys(SUMMARY_PERSONA_PRESETS) as SummaryPersona[]).map((key) => (
                 <option
@@ -423,7 +486,7 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
           </label>
 
           {/* History Dock Tab Visibility Setting */}
-          <label className="flex items-center gap-2 bg-[var(--md-sys-color-surface-container-high)] px-3.5 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] text-xs">
+          <label className="flex items-center gap-2 max-w-full min-w-0 bg-[var(--md-sys-color-surface-container-high)] px-3.5 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] text-xs">
             <Clock className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] flex-shrink-0" />
             <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium whitespace-nowrap">
               History tab:
@@ -432,7 +495,7 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
               aria-label="History dock tab visibility"
               value={historyTabVisibility}
               onChange={(e) => onSetHistoryTabVisibility(normalizeHistoryTabVisibility(e.target.value))}
-              className="m3-select bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2.5 py-0.5 text-xs focus:outline-none cursor-pointer yt-history-visibility-select"
+              className="m3-select min-w-0 flex-1 max-w-full truncate bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2.5 py-0.5 text-xs focus:outline-none cursor-pointer yt-history-visibility-select"
             >
               <option
                 value="always"
@@ -454,6 +517,18 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
               </option>
             </select>
           </label>
+
+          {/* Launch DeArrow & AI Title Comparison Lab */}
+          <button
+            type="button"
+            data-testid="open-title-comparison-btn"
+            onClick={() => setCompareModalVideoId(activeWatchVideo?.id || videos[0]?.id || null)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+            title="Compare Original, DeArrow, and AI titles side-by-side"
+          >
+            <Scale className="w-3.5 h-3.5" />
+            <span>Compare Titles</span>
+          </button>
         </div>
       </div>
 
@@ -649,9 +724,175 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
         );
       })()}
 
+      {/* Mock Feed Keyword Search, Filter & Sort Bar (Persisted) */}
+      <div className="bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-[20px] px-4 py-3 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-xl">
+            <label htmlFor="sim-feed-search-input" className="sr-only">
+              Filter mock videos by keyword
+            </label>
+            <Search
+              className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              ref={feedSearchInputRef}
+              id="sim-feed-search-input"
+              type="text"
+              role="searchbox"
+              data-testid="feed-search-input"
+              value={feedSearchPrefs.query}
+              onChange={(e) => updateFeedPrefs({ query: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && feedSearchPrefs.query) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  updateFeedPrefs({ query: '' });
+                }
+              }}
+              placeholder="Filter mock videos by title, channel, or topic..."
+              className="w-full pl-10 pr-9 py-2 rounded-full bg-[var(--md-sys-color-surface-container-high)] text-sm text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] border border-[var(--md-sys-color-outline-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] transition-colors"
+            />
+            {feedSearchPrefs.query.length > 0 && (
+              <button
+                type="button"
+                data-testid="feed-search-clear"
+                onClick={() => {
+                  updateFeedPrefs({ query: '' });
+                  feedSearchInputRef.current?.focus();
+                }}
+                aria-label="Clear mock video search"
+                title="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label className="flex items-center gap-1.5 max-w-full min-w-0 bg-[var(--md-sys-color-surface-container-high)] px-3 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)]">
+              <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium whitespace-nowrap">
+                Topic:
+              </span>
+              <select
+                aria-label="Filter mock videos by topic"
+                data-testid="feed-topic-filter"
+                value={feedSearchPrefs.topic}
+                onChange={(e) => updateFeedPrefs({ topic: e.target.value })}
+                className="m3-select min-w-0 flex-1 max-w-full truncate bg-transparent text-[var(--md-sys-color-on-surface)] text-xs font-medium focus:outline-none cursor-pointer"
+              >
+                <option value="all" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">
+                  All topics
+                </option>
+                {availableTopics.map((topic) => (
+                  <option
+                    key={topic}
+                    value={topic}
+                    className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
+                  >
+                    {topic}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center gap-1.5 bg-[var(--md-sys-color-surface-container-high)] px-3 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)]">
+              <span className="text-[var(--md-sys-color-on-surface-variant)] font-medium whitespace-nowrap">
+                Type:
+              </span>
+              <select
+                aria-label="Filter mock videos by type"
+                data-testid="feed-type-filter"
+                value={feedSearchPrefs.typeFilter}
+                onChange={(e) => updateFeedPrefs({ typeFilter: normalizeFeedTypeFilter(e.target.value) })}
+                className="m3-select bg-transparent text-[var(--md-sys-color-on-surface)] text-xs font-medium focus:outline-none cursor-pointer"
+              >
+                <option value="all" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">All videos</option>
+                <option value="dearrow" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Has DeArrow</option>
+                <option value="ai_generated" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">AI-made</option>
+                <option value="has_heatmap" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Most Replayed</option>
+                <option value="clickbait" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Clickbait original</option>
+                <option value="music" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Music</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-1.5 bg-[var(--md-sys-color-surface-container-high)] px-3 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)]">
+              <ArrowUpDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] flex-shrink-0" aria-hidden="true" />
+              <select
+                aria-label="Sort mock videos"
+                data-testid="feed-sort-select"
+                value={feedSearchPrefs.sortBy}
+                onChange={(e) => updateFeedPrefs({ sortBy: normalizeFeedSortOption(e.target.value) })}
+                className="m3-select bg-transparent text-[var(--md-sys-color-on-surface)] text-xs font-medium focus:outline-none cursor-pointer"
+              >
+                <option value="default" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Default order</option>
+                <option value="views_desc" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Most viewed</option>
+                <option value="duration_desc" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Longest duration</option>
+                <option value="duration_asc" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Shortest duration</option>
+                <option value="title_asc" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Title A–Z</option>
+                <option value="channel_asc" className="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">Channel A–Z</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 text-xs text-[var(--md-sys-color-on-surface-variant)]">
+          <span data-testid="feed-search-count" className="tabular-nums font-medium">
+            {hasActiveSearch
+              ? `Showing ${filteredVideos.length} of ${videos.length} mock videos`
+              : `Showing all ${videos.length} mock videos`}
+            {feedSearchPrefs.sortBy !== 'default' ? ` · Sorted` : ''}
+          </span>
+          {hasActiveSearch && (
+            <button
+              type="button"
+              data-testid="feed-filters-reset"
+              onClick={() => {
+                resetFeedPrefs();
+                feedSearchInputRef.current?.focus();
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--md-sys-color-primary)] hover:underline cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset filters</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Video Cards Grid */}
+      {filteredVideos.length === 0 ? (
+        <div
+          data-testid="feed-search-empty"
+          className="bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-[24px] p-8 text-center space-y-3"
+        >
+          <p className="text-sm font-medium text-[var(--md-sys-color-on-surface)]">
+            {feedSearchPrefs.query.trim()
+              ? <>No matching mock videos found for &ldquo;{feedSearchPrefs.query.trim()}&rdquo;</>
+              : 'No mock videos match the selected filters'}
+          </p>
+          <p className="text-xs text-[var(--md-sys-color-on-surface-variant)]">
+            Try another keyword, clear topic/type filters, or reset all feed filters.
+          </p>
+          <div>
+            <button
+              type="button"
+              data-testid="feed-search-empty-clear"
+              onClick={() => {
+                resetFeedPrefs();
+                feedSearchInputRef.current?.focus();
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Clear search</span>
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {videos.map((video) => {
+        {filteredVideos.map((video) => {
           const {
             decision,
             displayTitle,
@@ -950,6 +1191,20 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
                         <Music className="w-3.5 h-3.5" />
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      data-testid="card-compare-titles-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCompareModalVideoId(video.id);
+                      }}
+                      title={`Compare Original, DeArrow & AI titles for ${video.channel}`}
+                      aria-label={`Compare titles for ${video.channel}`}
+                      className="inline-flex items-center justify-center p-1 rounded-full transition-colors border yt-compare-titles-btn flex-shrink-0 cursor-pointer bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-primary)] hover:border-[var(--md-sys-color-primary)]/40"
+                    >
+                      <Scale className="w-3.5 h-3.5" />
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-1.5 text-xs text-[var(--md-sys-color-on-surface-variant)] mt-1">
@@ -1052,6 +1307,24 @@ export const FeedSimulatorGrid: React.FC<FeedSimulatorGridProps> = ({
           );
         })}
       </div>
+      )}
+
+      <TitleComparisonModal
+        isOpen={Boolean(compareModalVideoId)}
+        videos={videos}
+        selectedVideoId={compareModalVideoId || videos[0]?.id || ''}
+        onSelectVideoId={setCompareModalVideoId}
+        onClose={() => setCompareModalVideoId(null)}
+        dearrowSimulated={dearrowSimulated}
+        altTitlesEnabled={altTitlesEnabled}
+        altTitleMode={altTitleMode}
+        channelTitleRules={channelTitleRules}
+        cardTitleModes={cardTitleModes}
+        dearrowToggledOriginal={dearrowToggledOriginal}
+        onApplyCardMode={handleApplyModeFallback}
+        onRegenerateCardTitle={onRegenerateCardTitle}
+        onSetChannelTitleRule={onSetChannelTitleRule}
+      />
     </>
   );
 };

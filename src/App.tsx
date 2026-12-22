@@ -1,15 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { AppHeader } from './components/AppHeader';
+import { ConfirmDialogModal } from './components/ConfirmDialogModal';
 import {
-  Sparkles,
-  Copy,
-  Check,
-  Terminal,
-  Play,
-  FileCode,
-  Info,
-  Clock,
-  SlidersHorizontal
-} from 'lucide-react';
+  computeDefaultHistoryBounds,
+  computeDefaultQuickMenuBounds,
+  computeDefaultSettingsBounds,
+  synthesizeSimulatorVideoSummaryTitle
+} from './utils/simulator-title-synth';
+import {
+  buildSimulatorJsonExport,
+  buildSimulatorMarkdownExport,
+  buildSimulatorTxtExport,
+  sanitizeExportFilenameBase,
+  triggerTextFileDownload
+} from './utils/simulator-exports';
 import {
   cleanTextForSpeech,
   parseTranscriptCues,
@@ -326,70 +330,7 @@ export default function App() {
     return () => observer.disconnect();
   }, [activeTab]);
 
-  const synthesizeVideoSummaryTitle = (
-    video: MockVideo,
-    isAiTagged: boolean,
-    regenSeq = 0
-  ): string => {
-    const cleanTranscript = stripSponsorAndPromoFromText(video.transcript || '') || (video.transcript || '');
-    const cueCount = parseTranscriptCues(cleanTranscript).cues.length;
-    const shouldSynthesizeFromTranscript =
-      regenSeq > 0 || cueCount >= 5 || !video.aiTitle;
-
-    if (shouldSynthesizeFromTranscript) {
-      // Query a large multi-window transcript overview (up to 16,000 chars) rather than just initial cues
-      const largeWindow = sampleTranscriptForOverview(cleanTranscript, 16000);
-      const maxTitleChars = 148;
-      const baseTitle =
-        cueCount >= 5 || !video.aiTitle
-          ? sanitizeGeneratedAltTitle(
-              extractDescriptiveTitleFromTranscript(largeWindow, { maxChars: maxTitleChars, variantIndex: 0 }) ||
-                extractDescriptiveTitleFromTranscript(video.summary || '', { maxChars: maxTitleChars, variantIndex: 0 }) ||
-                video.aiTitle ||
-                video.title,
-              video.originalTitle || video.title,
-              { isAiGenerated: isAiTagged }
-            )
-          : applyAiMadePrefix(video.aiTitle || video.title, isAiTagged);
-
-      const representative =
-        extractDescriptiveTitleFromTranscript(largeWindow, { maxChars: maxTitleChars, variantIndex: regenSeq }) ||
-        extractDescriptiveTitleFromTranscript(video.summary || '', { maxChars: maxTitleChars, variantIndex: regenSeq }) ||
-        video.aiTitle ||
-        video.title;
-      let candidate = sanitizeGeneratedAltTitle(representative, video.originalTitle || video.title, {
-        isAiGenerated: isAiTagged
-      });
-      if (regenSeq > 0 && candidate === baseTitle && video.summary) {
-        const altSummary = extractDescriptiveTitleFromTranscript(video.summary, {
-          maxChars: maxTitleChars,
-          variantIndex: regenSeq
-        });
-        if (altSummary) {
-          const summaryCandidate = sanitizeGeneratedAltTitle(altSummary, video.originalTitle || video.title, {
-            isAiGenerated: isAiTagged
-          });
-          if (summaryCandidate && summaryCandidate !== candidate) {
-            candidate = summaryCandidate;
-          }
-        }
-      }
-      if (regenSeq > 0 && candidate === baseTitle) {
-        const shifted = extractDescriptiveTitleFromTranscript(largeWindow, {
-          maxChars: maxTitleChars,
-          variantIndex: regenSeq + 1
-        });
-        if (shifted) {
-          candidate = sanitizeGeneratedAltTitle(shifted, video.originalTitle || video.title, {
-            isAiGenerated: isAiTagged
-          });
-        }
-      }
-      return candidate;
-    }
-
-    return applyAiMadePrefix(video.aiTitle || video.title, isAiTagged);
-  };
+  const synthesizeVideoSummaryTitle = synthesizeSimulatorVideoSummaryTitle;
 
   const effectiveVideos = React.useMemo(
     () =>
@@ -527,22 +468,6 @@ export default function App() {
     safeSimSetString(getBrowserLocalStorage(), 'yt_continue_audio_on_minimize', String(continueAudioOnMinimize));
   }, [continueAudioOnMinimize]);
 
-  const computeDefaultSettingsBounds = (vw: number, vh: number): WindowBounds => {
-    const w = Math.min(780, Math.max(360, vw - 40));
-    const h = Math.min(680, Math.max(340, vh - 96));
-    return clampWindowBounds(
-      {
-        left: Math.max(16, Math.round((vw - w) / 2)),
-        top: Math.max(48, Math.round((vh - h) / 2)),
-        width: w,
-        height: h
-      },
-      { width: vw, height: vh },
-      360,
-      340
-    );
-  };
-
   const [settingsBounds, setSettingsBounds] = useState<WindowBounds>(() => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -564,27 +489,12 @@ export default function App() {
   const [historyBounds, setHistoryBounds] = useState<WindowBounds>(() => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const w = Math.min(720, Math.max(340, vw - 40));
-    const h = Math.min(580, Math.max(320, vh - 120));
-    return clampWindowBounds(
-      {
-        left: Math.max(16, Math.round((vw - w) / 2)),
-        top: Math.max(84, Math.round((vh - h) / 2)),
-        width: w,
-        height: h
-      },
-      { width: vw, height: vh }
-    );
+    return computeDefaultHistoryBounds(vw, vh);
   });
   const [quickMenuBounds, setQuickMenuBounds] = useState<WindowBounds>(() => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    return clampWindowBounds(
-      { left: 20, top: 68, width: 360, height: 240 },
-      { width: vw, height: vh },
-      240,
-      200
-    );
+    return computeDefaultQuickMenuBounds(vw, vh);
   });
   const [historyZIndex, setHistoryZIndex] = useState(() => computeTieredOverlayZIndex('history', 0, 'simulator'));
   const [quickMenuZIndex, setQuickMenuZIndex] = useState(() => computeTieredOverlayZIndex('quick_menu', 0, 'simulator'));
@@ -1484,6 +1394,12 @@ export default function App() {
     );
   };
 
+  const handleApplyCardTitleMode = (video: MockVideo, mode: 'original' | 'dearrow' | 'ai') => {
+    setCardTitleModes((prev) => ({ ...prev, [video.id]: mode }));
+    setDearrowToggledOriginal((prev) => ({ ...prev, [video.id]: false }));
+    announceLive(`Title mode set to ${mode} for ${video.channel}`);
+  };
+
   const handleRegenerateCardTitle = (videoId: string, video: MockVideo) => {
     setRegeneratedTitleSeqMap((prev) => ({
       ...prev,
@@ -2288,174 +2204,54 @@ export default function App() {
   }, [simulatedYouTubeTheme, syncYouTubeTheme, openWindows]);
 
   const handleExportTxt = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const isTx = mode === 'transcript';
-    const divider = '='.repeat(76);
-    const subDivider = '-'.repeat(76);
-    const content = formatMathSymbolsInText(isTx ? video.transcript : video.summary);
-    const persona = windowPersonas[video.id] || summaryPersona;
-
-    let out = `${divider}\n`;
-    out += `YOUTUBE FEED SUMMARISER - ${isTx ? 'TRANSCRIPT' : 'SUMMARY'} EXPORT\n`;
-    out += `${divider}\n\n`;
-    out += `Title:       ${video.title}\n`;
-    out += `Channel:     ${video.channel}\n`;
-    out += `Video ID:    ${video.id}\n`;
-    out += `Video URL:   ${safeWatchUrl(video.id) || ''}\n`;
-    out += `Persona:     ${persona}\n`;
-    out += `Export Type: ${isTx ? 'Full Transcript' : 'Video Summary'}\n`;
-    out += `Exported:    ${new Date().toLocaleString()}\n\n`;
-    out += `${subDivider}\nCONTENT\n${subDivider}\n\n`;
-    out += content.trim() + '\n\n';
-    out += `${divider}\nExported from YouTube Feed Summariser (Gemini)\n${divider}\n`;
-
-    const blob = new Blob([out], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    let a: HTMLAnchorElement | null = null;
-    try {
-      a = document.createElement('a');
-      a.href = url;
-      a.download = `${video.title.slice(0, 50).replace(/[/\\?%*:|"<>]/g, '-')}-${mode}.txt`;
-      document.body.appendChild(a);
-      a.click();
-    } finally {
-      setTimeout(() => {
-        try {
-          if (a && a.parentNode) a.parentNode.removeChild(a);
-        } catch {}
-        try {
-          URL.revokeObjectURL(url);
-        } catch {}
-      }, 400);
-    }
+    const out = buildSimulatorTxtExport(video, mode, windowPersonas[video.id] || summaryPersona);
+    triggerTextFileDownload(
+      out,
+      `${sanitizeExportFilenameBase(video.title)}-${mode}.txt`,
+      'text/plain;charset=utf-8'
+    );
   };
 
   const handleExportJson = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const isTx = mode === 'transcript';
-    const content = formatMathSymbolsInText(isTx ? video.transcript : video.summary);
-    const mainKey = buildResponseRatingKey(video.id, isTx ? 'transcript' : 'summary', 'main');
-    const followUpRatings: Record<string, ResponseRatingRecord> = {};
-    (conversationTurns[video.id] || []).forEach((_t, idx) => {
-      const fKey = buildResponseRatingKey(video.id, 'followup', `turn_${idx}`);
-      if (responseRatings[fKey]) followUpRatings[`turn_${idx}`] = responseRatings[fKey];
-    });
-    const persona = windowPersonas[video.id] || summaryPersona;
-
-    const jsonStr = formatSummaryExportJson({
-      videoId: video.id,
-      videoTitle: video.title,
-      channel: video.channel,
-      mode: mode === 'podcast' ? 'summary' : mode,
+    const jsonStr = buildSimulatorJsonExport({
+      video,
+      mode,
+      persona: windowPersonas[video.id] || summaryPersona,
       processingMode: (transcriptModes[video.id] || 'fast') === 'deep' ? 'deep' : 'fast',
-      persona,
       model: windowModels[video.id] || composerModel[video.id] || 'gemini-3.8-flash',
-      text: content,
-      formattedText: content,
-      citations: [{ uri: safeWatchUrl(video.id) || 'https://www.youtube.com/', title: `${video.title} [YouTube]` }],
-      followUpQuestions: (conversationTurns[video.id] || []).map((t) => {
-        const activeVer = getActiveFollowUpVersion(t);
-        return {
-          question: formatMathSymbolsInText(activeVer.question),
-          answer: formatMathSymbolsInText(activeVer.answer),
-          sources: t.sources
-        };
-      }),
+      turns: conversationTurns[video.id] || [],
+      responseRatings,
       ttsRate: ttsState[video.id]?.rate ?? 1.0,
       ttsVolume: ttsVolume[video.id] ?? 1.0,
       ttsPitch: ttsPitch[video.id] ?? 1.0,
-      ttsVoice: selectedVoice[video.id] || 'ai:Kore',
-      ratings: {
-        main: responseRatings[mainKey] || null,
-        followUps: followUpRatings
-      }
+      ttsVoice: selectedVoice[video.id] || 'ai:Kore'
     });
-
-    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    let a: HTMLAnchorElement | null = null;
-    try {
-      a = document.createElement('a');
-      a.href = url;
-      a.download = `${video.title.slice(0, 50).replace(/[/\\?%*:|"<>]/g, '-')}-${mode}.json`;
-      document.body.appendChild(a);
-      a.click();
-    } finally {
-      setTimeout(() => {
-        try {
-          if (a && a.parentNode) a.parentNode.removeChild(a);
-        } catch {}
-        try {
-          URL.revokeObjectURL(url);
-        } catch {}
-      }, 400);
-    }
+    triggerTextFileDownload(
+      jsonStr,
+      `${sanitizeExportFilenameBase(video.title)}-${mode}.json`,
+      'application/json;charset=utf-8'
+    );
   };
 
-  const buildVideoMarkdownBundle = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast'): string => {
-    const isTx = mode === 'transcript';
-    const content = formatMathSymbolsInText(isTx ? video.transcript : video.summary);
-    const mainKey = buildResponseRatingKey(video.id, isTx ? 'transcript' : 'summary', 'main');
-    const followUpRatings: Record<string, ResponseRatingRecord> = {};
-    (conversationTurns[video.id] || []).forEach((_t, idx) => {
-      const fKey = buildResponseRatingKey(video.id, 'followup', `turn_${idx}`);
-      if (responseRatings[fKey]) followUpRatings[`turn_${idx}`] = responseRatings[fKey];
-    });
-    const persona = windowPersonas[video.id] || summaryPersona;
-    const totalDur = parseTimestampToSeconds(video.duration || '0:00');
-    const chapters = extractSummaryChapters(video.summary, [], totalDur);
-
-    return formatSummaryExportMarkdown({
-      videoId: video.id,
-      videoTitle: video.title,
-      channel: video.channel,
-      duration: video.duration,
-      mode: mode === 'podcast' ? 'summary' : mode,
+  const buildVideoMarkdownBundle = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast'): string =>
+    buildSimulatorMarkdownExport({
+      video,
+      mode,
       source: openWindows[video.id]?.source || 'video',
+      persona: windowPersonas[video.id] || summaryPersona,
       processingMode: (transcriptModes[video.id] || 'fast') === 'deep' ? 'deep' : 'fast',
-      persona,
       model: windowModels[video.id] || composerModel[video.id] || 'gemini-3.8-flash',
-      text: content,
-      chapters,
-      factCheck: isTx ? null : 'Verified against peer-reviewed specifications and primary references.',
-      citations: [{ uri: safeWatchUrl(video.id) || 'https://www.youtube.com/', title: `${video.title} [YouTube]` }],
-      followUpQuestions: (conversationTurns[video.id] || []).map((t) => {
-        const activeVer = getActiveFollowUpVersion(t);
-        return {
-          question: formatMathSymbolsInText(activeVer.question),
-          answer: formatMathSymbolsInText(activeVer.answer),
-          model: activeVer.model,
-          sources: t.sources,
-          imageUri: t.imageUri
-        };
-      }),
-      ratings: {
-        main: responseRatings[mainKey] || null,
-        followUps: followUpRatings
-      }
+      turns: conversationTurns[video.id] || [],
+      responseRatings
     });
-  };
 
   const handleExportMarkdown = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
     const mdStr = buildVideoMarkdownBundle(video, mode);
-
-    const blob = new Blob([mdStr], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    let a: HTMLAnchorElement | null = null;
-    try {
-      a = document.createElement('a');
-      a.href = url;
-      a.download = `${video.title.slice(0, 50).replace(/[/\\?%*:|"<>]/g, '-')}-${mode}.md`;
-      document.body.appendChild(a);
-      a.click();
-    } finally {
-      setTimeout(() => {
-        try {
-          if (a && a.parentNode) a.parentNode.removeChild(a);
-        } catch {}
-        try {
-          URL.revokeObjectURL(url);
-        } catch {}
-      }, 400);
-    }
+    triggerTextFileDownload(
+      mdStr,
+      `${sanitizeExportFilenameBase(video.title)}-${mode}.md`,
+      'text/markdown;charset=utf-8'
+    );
     showTtsToast('Exported Obsidian Markdown (.md)', video.id);
     announceLive('Exported Obsidian Markdown bundle');
   };
@@ -4997,148 +4793,27 @@ export default function App() {
         {liveAnnouncement}
       </div>
 
-      {/* Top Navbar (3-Zone Top Bar Contract + Quick Menu Launcher next to Logo) */}
-      <header className="border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] sticky top-0 z-[25] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-4 lg:gap-8">
-        <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-          <span className="font-display font-bold text-base sm:text-lg tracking-tight text-[var(--md-sys-color-on-surface)] whitespace-nowrap shrink-0 flex items-center gap-2.5">
-            <span
-              tabIndex={0}
-              aria-label="YouTube Feed Summariser v2.12.0 version and capabilities"
-              aria-describedby="ytais-header-capabilities-tooltip"
-              className="relative group w-8 h-8 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center flex-shrink-0 cursor-help focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]"
-            >
-              <Sparkles className="w-4 h-4" />
-              <div
-                id="ytais-header-capabilities-tooltip"
-                role="tooltip"
-                className="pointer-events-none invisible opacity-0 translate-y-1 group-hover:visible group-hover:opacity-100 group-hover:translate-y-0 group-focus-visible:visible group-focus-visible:opacity-100 group-focus-visible:translate-y-0 transition-all duration-150 absolute left-0 top-full mt-2.5 w-[min(21rem,calc(100vw-2rem))] rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] shadow-xl p-3.5 whitespace-normal text-left z-30"
-              >
-                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[var(--md-sys-color-outline-variant)]/70">
-                  <span className="font-sans text-xs font-semibold text-[var(--md-sys-color-on-surface)]">
-                    YouTube Feed Summariser
-                  </span>
-                  <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
-                    v2.12.0
-                  </span>
-                </div>
-                <p className="font-sans text-[11px] font-normal leading-snug text-[var(--md-sys-color-on-surface-variant)] mb-2">
-                  Gemini-powered Tampermonkey &amp; Violentmonkey userscript + interactive simulator:
-                </p>
-                <ul className="font-sans text-[11px] font-normal leading-snug space-y-1.5 text-[var(--md-sys-color-on-surface)]">
-                  <li>
-                    <strong className="font-semibold">Summaries &amp; Personas:</strong> Executive, Technical, Study &amp; Timeline briefs, &gt;45m chapter chunking, citations &amp; AI diagrams.
-                  </li>
-                  <li>
-                    <strong className="font-semibold">DeArrow-Aware Titles:</strong> Non-clickbait AI titles (&le; 150 chars), per-channel rules, heatmap frames &amp; AI labels.
-                  </li>
-                  <li>
-                    <strong className="font-semibold">TTS &amp; Podcast Studio:</strong> Natural Neural TTS (0.85x&ndash;1.5x) &amp; 2&ndash;6 host interactive podcasts with voice/text Q&amp;A.
-                  </li>
-                  <li>
-                    <strong className="font-semibold">Transcripts &amp; Offline Export:</strong> Translation, search-grounded fact-check, Readability &amp; Markdown/Obsidian/JSON/PDF.
-                  </li>
-                </ul>
-              </div>
-            </span>
-            <span>YouTube Feed Summariser</span>
-          </span>
-          <button
-            type="button"
-            data-ytais-launcher="true"
-            onClick={() => {
-              bumpQuickMenuZIndex();
-              setQuickMenuOpen((prev) => !prev);
-            }}
-            aria-expanded={quickMenuOpen}
-            aria-label="Open Summariser Quick Menu (Previous Summaries & Settings)"
-            title="Summariser Menu (Previous Summaries & Settings)"
-            className={`p-1.5 rounded-full border transition-colors cursor-pointer yt-topbar-launcher-btn whitespace-nowrap shrink-0 ${
-              quickMenuOpen
-                ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/50'
-                : 'bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)]'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <nav className="flex flex-wrap items-center gap-1 sm:gap-2 max-w-full" aria-label="Primary sections">
-          <button
-            type="button"
-            onClick={() => setActiveTab('simulator')}
-            className={`px-3.5 py-2 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'simulator'
-                ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-semibold'
-                : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-            }`}
-          >
-            <Play className="w-3.5 h-3.5" />
-            <span>Simulator</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('code')}
-            className={`px-3.5 py-2 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'code'
-                ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-semibold'
-                : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-            }`}
-          >
-            <FileCode className="w-3.5 h-3.5" />
-            <span>Userscript</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('tests')}
-            className={`px-3.5 py-2 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'tests'
-                ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-semibold'
-                : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-            }`}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            <span>Tests</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('docs')}
-            className={`px-3.5 py-2 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'docs'
-                ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-semibold'
-                : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-            }`}
-          >
-            <Info className="w-3.5 h-3.5" />
-            <span>Architecture</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              bumpHistoryZIndex();
-              setHistoryOpen(true);
-            }}
-            className="px-3.5 py-2 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] whitespace-nowrap shrink-0 cursor-pointer"
-            title="Browse previous summaries (History)"
-          >
-            <Clock className="w-3.5 h-3.5" />
-            <span>History ({closedSummaries.length})</span>
-          </button>
-        </nav>
-
-        <button
-          type="button"
-          onClick={copyUserscriptCode}
-          className="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-full bg-[var(--md-sys-color-primary)] hover:opacity-90 text-[var(--md-sys-color-on-primary)] transition-opacity shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-          <span>{copied ? 'Copied!' : 'Copy Userscript'}</span>
-        </button>
-      </header>
+      <AppHeader
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        quickMenuOpen={quickMenuOpen}
+        onToggleQuickMenu={() => {
+          bumpQuickMenuZIndex();
+          setQuickMenuOpen((prev) => !prev);
+        }}
+        closedSummariesCount={closedSummaries.length}
+        onOpenHistory={() => {
+          bumpHistoryZIndex();
+          setHistoryOpen(true);
+        }}
+        copied={copied}
+        onCopyUserscript={copyUserscriptCode}
+      />
 
       {/* Main Content Area */}
       <main className="flex-1 relative overflow-y-auto overflow-x-clip">
         {activeTab === 'simulator' && (
-          <div ref={simulatorContainerRef} className="p-3 sm:p-8 max-w-7xl mx-auto space-y-6">
+          <div ref={simulatorContainerRef} className="p-3 pb-20 sm:p-8 sm:pb-20 max-w-7xl mx-auto space-y-6">
             <FeedSimulatorGrid
               videos={effectiveVideos}
               appThemeMode={appThemeMode}
@@ -5167,6 +4842,7 @@ export default function App() {
               cardTitleModes={cardTitleModes}
               cardFrameSelections={cardFrameSelections}
               onToggleCardTitle={toggleCardTitle}
+              onApplyCardTitleMode={handleApplyCardTitleMode}
               onRegenerateCardTitle={handleRegenerateCardTitle}
               activeMenuId={activeMenuId}
               setActiveMenuId={setActiveMenuId}
@@ -6155,60 +5831,12 @@ export default function App() {
         onImportSettingsJson={handleImportSettingsJson}
       />
 
-      {confirmDialog && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4 yt-confirm-dialog-scrim"
-          style={{ zIndex: computeTieredOverlayZIndex('confirm_dialog', 0, 'simulator') }}
-          data-testid="sim-confirm-dialog-scrim"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="sim-confirm-dialog-title"
-          aria-describedby="sim-confirm-dialog-desc"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeConfirmDialog(false);
-          }}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] shadow-2xl p-5 space-y-3 yt-confirm-dialog-box"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3
-              id="sim-confirm-dialog-title"
-              className="text-base font-semibold text-[var(--md-sys-color-on-surface)] yt-confirm-dialog-title"
-            >
-              {confirmDialog.title}
-            </h3>
-            <p
-              id="sim-confirm-dialog-desc"
-              className="text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)] yt-confirm-dialog-message"
-            >
-              {confirmDialog.message}
-            </p>
-            <div className="pt-2 flex items-center justify-end gap-2.5 yt-confirm-dialog-actions">
-              <button
-                ref={confirmCancelBtnRef}
-                type="button"
-                onClick={() => closeConfirmDialog(false)}
-                className="px-4 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-highest)] text-xs font-medium text-[var(--md-sys-color-on-surface)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] cursor-pointer yt-confirm-cancel-btn"
-              >
-                {confirmDialog.cancelLabel}
-              </button>
-              <button
-                ref={confirmAcceptBtnRef}
-                type="button"
-                onClick={() => closeConfirmDialog(true)}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] cursor-pointer yt-confirm-accept-btn ${
-                  confirmDialog.danger
-                    ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] border border-[var(--md-sys-color-error)]/40 hover:opacity-90 yt-confirm-danger-btn'
-                    : 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90'
-                }`}
-              >
-                {confirmDialog.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialogModal
+        dialog={confirmDialog}
+        cancelBtnRef={confirmCancelBtnRef}
+        acceptBtnRef={confirmAcceptBtnRef}
+        onResolve={closeConfirmDialog}
+      />
     </div>
   );
 }

@@ -33,7 +33,7 @@ export const DEFAULT_E2E_SUITES = [
   {
     id: 'suite-5-simulator-ui',
     name: 'React Simulator Parity, Accessibility & Mobile Stress',
-    expectedTotal: 340,
+    expectedTotal: 364,
     run: runSimulatorUiTests
   }
 ];

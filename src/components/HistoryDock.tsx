@@ -288,7 +288,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
                 filtered.map((item) => (
                   <div
                     key={item.id}
-                    className="bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl p-3.5 flex items-center gap-4 transition-colors yt-history-card"
+                    className="bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 transition-colors yt-history-card"
                   >
                     <div
                       onClick={() => onReopenSummary(item)}
@@ -345,7 +345,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-shrink-0 yt-history-actions">
+                    <div className="flex items-center justify-end sm:justify-start gap-2 flex-shrink-0 flex-wrap yt-history-actions">
                       <button
                         type="button"
                         onClick={() => onReopenSummary(item)}
@@ -407,7 +407,7 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
       <div
         data-testid="sim-bottom-dock"
         style={{ zIndex: computeTieredOverlayZIndex('dock', 0, 'simulator') }}
-        className="fixed bottom-0 left-2 right-2 sm:left-auto sm:right-6 flex items-end justify-start sm:justify-end gap-2 max-w-[calc(100vw-16px)] overflow-x-auto pointer-events-auto yt-dock"
+        className="fixed bottom-3 left-3 right-3 pb-[env(safe-area-inset-bottom)] sm:bottom-0 sm:left-auto sm:right-6 sm:pb-0 flex items-end justify-end gap-2 max-w-[calc(100vw-24px)] sm:max-w-[calc(100vw-48px)] overflow-x-auto pointer-events-none yt-dock"
       >
         {shouldShowHistoryTab({
           visibility: historyTabVisibility,
@@ -427,10 +427,10 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
             style={{
               backgroundColor: 'color-mix(in srgb, var(--md-sys-color-primary-container) 80%, transparent)'
             }}
-            className="h-10 backdrop-blur-md hover:brightness-105 text-[var(--md-sys-color-on-primary-container)] rounded-t-2xl px-3.5 flex items-center justify-between gap-2 shadow-lg border border-[var(--md-sys-color-primary)]/40 cursor-pointer transition-all border-b-0 yt-dock-tab yt-dock-history-tab"
+            className="h-9 sm:h-10 shrink-0 pointer-events-auto backdrop-blur-md hover:brightness-105 text-[var(--md-sys-color-on-primary-container)] rounded-full sm:rounded-t-2xl sm:rounded-b-none px-3 sm:px-3.5 flex items-center justify-between gap-1.5 sm:gap-2 shadow-lg border border-[var(--md-sys-color-primary)]/45 sm:border-b-0 cursor-pointer transition-all yt-dock-tab yt-dock-history-tab"
             title="Browse previous summaries that were closed"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <Clock className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
               <span className="text-xs font-semibold tabular-nums whitespace-nowrap">
                 History ({closedSummaries.length})
@@ -478,9 +478,9 @@ export const HistoryDock: React.FC<HistoryDockProps> = ({
               onClick={() => onMaximizeWindow(videoId)}
               className={`${
                 isAudioActive
-                  ? 'min-w-[215px] flex-1 max-w-[340px] sm:flex-none sm:w-80'
-                  : 'min-w-[155px] flex-1 max-w-[300px] sm:flex-none sm:w-72'
-              } h-10 rounded-t-2xl px-2.5 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 shadow-lg border cursor-pointer transition-colors border-b-0 yt-dock-tab ${
+                  ? 'min-w-[205px] flex-1 max-w-[340px] sm:flex-none sm:w-80'
+                  : 'min-w-[145px] flex-1 max-w-[300px] sm:flex-none sm:w-72'
+              } h-9 sm:h-10 pointer-events-auto rounded-full sm:rounded-t-2xl sm:rounded-b-none px-3 flex items-center justify-between gap-1.5 sm:gap-2 shadow-lg border sm:border-b-0 cursor-pointer transition-colors yt-dock-tab ${
                 isAudioActive ? (isPlayingNow ? 'audio-playing' : 'audio-paused') : ''
               } ${
                 isAudioActive && isPlayingNow
