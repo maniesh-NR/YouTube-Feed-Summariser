@@ -1,6 +1,6 @@
 import { For, Show, type Component } from 'solid-js';
 import { FileText, Plus, Sparkles } from 'lucide-solid';
-import type { ChatSystemRole } from '../../utils/chat-drawer';
+import type { ChatSystemRole, ChatVideoContext } from '../../utils/chat-drawer';
 
 interface ChatRolePanelProps {
   allRoles: ChatSystemRole[];
@@ -11,6 +11,8 @@ interface ChatRolePanelProps {
   roleError: string | null;
   includeVideoContext: boolean;
   videoContextTitle: string | null;
+  videoContextCandidates: ChatVideoContext[];
+  selectedContextVideoId: string;
   onSelectRoleId: (id: string) => void;
   onToggleRoleForm: () => void;
   onDeleteRole: (roleId: string) => void;
@@ -18,6 +20,7 @@ interface ChatRolePanelProps {
   onNewRoleInstructionChange: (val: string) => void;
   onSaveCustomRole: () => void;
   onToggleIncludeVideoContext: (enabled: boolean) => void;
+  onSelectContextVideoId: (videoId: string) => void;
 }
 
 export const ChatRolePanel: Component<ChatRolePanelProps> = (props) => {
@@ -106,29 +109,55 @@ export const ChatRolePanel: Component<ChatRolePanelProps> = (props) => {
         </div>
       </Show>
 
-      <label
+      <div
         data-testid="chat-video-context-bar"
-        class="flex items-start justify-between gap-2 pt-1.5 border-t border-[var(--md-sys-color-outline-variant)]/60 cursor-pointer"
+        class="pt-1.5 border-t border-[var(--md-sys-color-outline-variant)]/60 space-y-1.5"
       >
-        <div class="flex items-start gap-1.5 min-w-0">
-          <FileText class="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0 mt-0.5" />
-          <div class="min-w-0">
-            <div class="text-[11px] font-medium text-[var(--md-sys-color-on-surface)]">
-              Include active video summary
-            </div>
-            <div class="text-[10px] text-[var(--md-sys-color-on-surface-variant)] truncate">
-              {props.videoContextTitle || 'Open a summary window to attach context'}
+        <label class="flex items-start justify-between gap-2 cursor-pointer">
+          <div class="flex items-start gap-1.5 min-w-0">
+            <FileText class="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0 mt-0.5" />
+            <div class="min-w-0">
+              <div class="text-[11px] font-medium text-[var(--md-sys-color-on-surface)]">
+                Include video summary context
+              </div>
+              <div
+                data-testid="chat-video-context-subtitle"
+                class="text-[10px] text-[var(--md-sys-color-on-surface-variant)] truncate"
+              >
+                {props.videoContextTitle || 'No open window (pick a saved summary below)'}
+              </div>
             </div>
           </div>
-        </div>
-        <input
-          type="checkbox"
-          data-testid="chat-context-toggle"
-          checked={props.includeVideoContext}
-          onChange={(e) => props.onToggleIncludeVideoContext(e.currentTarget.checked)}
-          class="mt-0.5 rounded accent-[var(--md-sys-color-primary)] cursor-pointer shrink-0"
-        />
-      </label>
+          <input
+            type="checkbox"
+            data-testid="chat-context-toggle"
+            checked={props.includeVideoContext}
+            onChange={(e) => props.onToggleIncludeVideoContext(e.currentTarget.checked)}
+            class="mt-0.5 rounded accent-[var(--md-sys-color-primary)] cursor-pointer shrink-0"
+          />
+        </label>
+        <Show when={props.includeVideoContext}>
+          <select
+            data-testid="chat-context-select"
+            aria-label="Choose video summary context"
+            value={props.selectedContextVideoId}
+            onChange={(e) => props.onSelectContextVideoId(e.currentTarget.value)}
+            class="w-full truncate bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
+          >
+            <option value="auto">Follow active window (auto)</option>
+            <For each={props.videoContextCandidates}>
+              {(item) => (
+                <Show when={item.videoId}>
+                  <option value={item.videoId!}>
+                    {item.source === 'cached' ? 'Saved · ' : 'Open · '}
+                    {item.title || item.videoId}
+                  </option>
+                </Show>
+              )}
+            </For>
+          </select>
+        </Show>
+      </div>
     </div>
   );
 };

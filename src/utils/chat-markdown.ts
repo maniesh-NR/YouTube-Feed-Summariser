@@ -1,9 +1,13 @@
+export type TableColumnAlignment = 'left' | 'center' | 'right' | 'none';
+
 export type MarkdownBlock =
   | { type: 'code'; lang: string; code: string; closed: boolean }
   | { type: 'heading'; level: 1 | 2 | 3; text: string }
   | { type: 'blockquote'; lines: string[] }
+  | { type: 'checklist'; items: Array<{ checked: boolean; text: string }> }
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[]; start: number }
+  | { type: 'table'; headers: string[]; alignments: TableColumnAlignment[]; rows: string[][] }
   | { type: 'hr' }
   | { type: 'paragraph'; lines: string[] }
   | { type: 'spacer' };
@@ -13,7 +17,16 @@ export type InlineMarkdownToken =
   | { type: 'code'; value: string }
   | { type: 'bold'; value: string }
   | { type: 'italic'; value: string }
+  | { type: 'strike'; value: string }
   | { type: 'link'; label: string; href: string };
+
+const CHECKLIST_LINE_RE = /^[-*•]\s+\[([ xX])\]\s+(.*)$/;
+const FENCE_OPEN_RE = /^\s*```([a-zA-Z0-9_+#.-]*)\s*$/;
+const HR_RE = /^(?:---+|\*\*\*+|___+)$/;
+const HEADING_RE = /^(#{1,3})\s+(.+)$/;
+const BLOCKQUOTE_RE = /^>\s?/;
+const UL_RE = /^[-*•]\s+/;
+const OL_RE = /^(\d+)\.\s+(.+)$/;
 
 /**
  * Strictly allows only credential-free http/https absolute URLs.
@@ -33,9 +46,73 @@ export function isSafeMarkdownUrl(rawUrl: string): string | null {
 }
 
 /**
+ * Splits a Markdown table row into trimmed cell strings while preserving pipes inside `inline code`
+ * spans and escaped `\|` sequences.
+ */
+export function splitMarkdownTableCells(rawRow: string): string[] {
+  let s = String(rawRow || '').trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+
+  const cells: string[] = [];
+  let cur = '';
+  let inCode = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseTableSeparatorRow(rawLine: string, expectedCols: number): TableColumnAlignment[] | null {
+  const trimmed = String(rawLine || '').trim();
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return null;
+  const cells = splitMarkdownTableCells(trimmed);
+  if (cells.length !== expectedCols || cells.length === 0) return null;
+
+  const alignments: TableColumnAlignment[] = [];
+  for (const cell of cells) {
+    if (!/^:?-{2,}:?$/.test(cell)) return null;
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    if (left && right) alignments.push('center');
+    else if (left) alignments.push('left');
+    else if (right) alignments.push('right');
+    else alignments.push('none');
+  }
+  return alignments;
+}
+
+function isMarkdownTableStart(lines: string[], index: number): boolean {
+  if (index + 1 >= lines.length) return false;
+  const headerLine = lines[index].trim();
+  if (!headerLine || !headerLine.includes('|')) return false;
+  const headers = splitMarkdownTableCells(headerLine);
+  if (headers.length === 0 || headers.every((c) => c === '')) return false;
+  return parseTableSeparatorRow(lines[index + 1], headers.length) !== null;
+}
+
+/**
  * Pure block-level Markdown parser designed for safe JSX rendering (zero innerHTML).
- * Supports fenced code blocks (including unclosed fences while streaming), headings,
- * blockquotes, unordered/ordered lists, horizontal rules, paragraphs, and blank spacers.
+ * Supports fenced code blocks (including unclosed fences while streaming), GFM tables,
+ * task checklists, headings, blockquotes, unordered/ordered lists, horizontal rules,
+ * paragraphs, and blank spacers.
  */
 export function parseMarkdownBlocks(rawText: string): MarkdownBlock[] {
   const normalized = String(rawText || '').replace(/\r\n?/g, '\n');
@@ -50,7 +127,7 @@ export function parseMarkdownBlocks(rawText: string): MarkdownBlock[] {
     const trimmed = line.trim();
 
     // Fenced code block: ```lang ... ```
-    const openFence = /^\s*```([a-zA-Z0-9_+#.-]*)\s*$/.exec(line);
+    const openFence = FENCE_OPEN_RE.exec(line);
     if (openFence) {
       const lang = openFence[1] || '';
       const codeLines: string[] = [];
@@ -79,14 +156,33 @@ export function parseMarkdownBlocks(rawText: string): MarkdownBlock[] {
     }
 
     // Horizontal rule
-    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+    if (HR_RE.test(trimmed)) {
       blocks.push({ type: 'hr' });
       i += 1;
       continue;
     }
 
+    // GFM Pipe Table
+    if (isMarkdownTableStart(lines, i)) {
+      const headers = splitMarkdownTableCells(trimmed);
+      const alignments = parseTableSeparatorRow(lines[i + 1], headers.length) || headers.map(() => 'none');
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length) {
+        const rowTrim = lines[i].trim();
+        if (!rowTrim || !rowTrim.includes('|')) break;
+        if (FENCE_OPEN_RE.test(lines[i]) || HR_RE.test(rowTrim) || HEADING_RE.test(rowTrim)) break;
+        const parsedCells = splitMarkdownTableCells(rowTrim);
+        const normalizedRow = headers.map((_, idx) => parsedCells[idx] ?? '');
+        rows.push(normalizedRow);
+        i += 1;
+      }
+      blocks.push({ type: 'table', headers, alignments, rows });
+      continue;
+    }
+
     // Heading (#, ##, ###)
-    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    const headingMatch = HEADING_RE.exec(trimmed);
     if (headingMatch) {
       blocks.push({
         type: 'heading',
@@ -98,21 +194,39 @@ export function parseMarkdownBlocks(rawText: string): MarkdownBlock[] {
     }
 
     // Blockquote (> ...)
-    if (/^>\s?/.test(trimmed)) {
+    if (BLOCKQUOTE_RE.test(trimmed)) {
       const quoteLines: string[] = [];
-      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
-        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+      while (i < lines.length && BLOCKQUOTE_RE.test(lines[i].trim())) {
+        quoteLines.push(lines[i].trim().replace(BLOCKQUOTE_RE, ''));
         i += 1;
       }
       blocks.push({ type: 'blockquote', lines: quoteLines });
       continue;
     }
 
+    // GFM Task Checklist (- [ ] / - [x])
+    if (CHECKLIST_LINE_RE.test(trimmed)) {
+      const items: Array<{ checked: boolean; text: string }> = [];
+      while (i < lines.length) {
+        const m = CHECKLIST_LINE_RE.exec(lines[i].trim());
+        if (!m) break;
+        items.push({
+          checked: m[1].toLowerCase() === 'x',
+          text: m[2].trim()
+        });
+        i += 1;
+      }
+      blocks.push({ type: 'checklist', items });
+      continue;
+    }
+
     // Unordered list (-, *, •)
-    if (/^[-*•]\s+/.test(trimmed)) {
+    if (UL_RE.test(trimmed)) {
       const items: string[] = [];
-      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^[-*•]\s+/, ''));
+      while (i < lines.length) {
+        const curTrim = lines[i].trim();
+        if (!UL_RE.test(curTrim) || CHECKLIST_LINE_RE.test(curTrim)) break;
+        items.push(curTrim.replace(UL_RE, ''));
         i += 1;
       }
       blocks.push({ type: 'ul', items });
@@ -120,12 +234,12 @@ export function parseMarkdownBlocks(rawText: string): MarkdownBlock[] {
     }
 
     // Ordered list (1. ...)
-    const olFirst = /^(\d+)\.\s+(.+)$/.exec(trimmed);
+    const olFirst = OL_RE.exec(trimmed);
     if (olFirst) {
       const start = Math.max(1, Number.parseInt(olFirst[1], 10) || 1);
       const items: string[] = [];
       while (i < lines.length) {
-        const m = /^(\d+)\.\s+(.+)$/.exec(lines[i].trim());
+        const m = OL_RE.exec(lines[i].trim());
         if (!m) break;
         items.push(m[2]);
         i += 1;
@@ -141,12 +255,13 @@ export function parseMarkdownBlocks(rawText: string): MarkdownBlock[] {
       const curTrim = cur.trim();
       if (
         !curTrim ||
-        /^\s*```([a-zA-Z0-9_+#.-]*)\s*$/.test(cur) ||
-        /^(?:---+|\*\*\*+|___+)$/.test(curTrim) ||
-        /^(#{1,3})\s+(.+)$/.test(curTrim) ||
-        /^>\s?/.test(curTrim) ||
-        /^[-*•]\s+/.test(curTrim) ||
-        /^(\d+)\.\s+(.+)$/.test(curTrim)
+        FENCE_OPEN_RE.test(cur) ||
+        HR_RE.test(curTrim) ||
+        isMarkdownTableStart(lines, i) ||
+        HEADING_RE.test(curTrim) ||
+        BLOCKQUOTE_RE.test(curTrim) ||
+        UL_RE.test(curTrim) ||
+        OL_RE.test(curTrim)
       ) {
         break;
       }
@@ -164,7 +279,7 @@ export function parseMarkdownBlocks(rawText: string): MarkdownBlock[] {
 
 /**
  * Deterministic single-pass inline Markdown tokenizer (no innerHTML, no backtracking regexes).
- * Supports inline `code`, [label](https://...) links, **bold**, and *italic*.
+ * Supports inline `code`, [label](https://...) links, ~~strike~~, **bold**, and *italic*.
  * Unsafe link schemes (e.g. javascript:, data:) degrade cleanly to plain text labels.
  */
 export function parseInlineMarkdown(text: string): InlineMarkdownToken[] {
@@ -225,6 +340,17 @@ export function parseInlineMarkdown(text: string): InlineMarkdownToken[] {
           i = closeParen + 1;
           continue;
         }
+      }
+    }
+
+    // Strikethrough: ~~...~~
+    if (ch === '~' && input[i + 1] === '~') {
+      const end = input.indexOf('~~', i + 2);
+      if (end > i + 2) {
+        flushPlain();
+        tokens.push({ type: 'strike', value: input.slice(i + 2, end) });
+        i = end + 2;
+        continue;
       }
     }
 

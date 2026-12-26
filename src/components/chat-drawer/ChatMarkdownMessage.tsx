@@ -1,7 +1,17 @@
 import { For, createSignal, onCleanup, type Component } from 'solid-js';
-import { Check, Copy } from 'lucide-solid';
+import { Check, CheckSquare, Copy, Square, WrapText } from 'lucide-solid';
 import { copyTextWithFallback } from '../../utils/clipboard';
-import { parseInlineMarkdown, parseMarkdownBlocks } from '../../utils/chat-markdown';
+import {
+  parseInlineMarkdown,
+  parseMarkdownBlocks,
+  type TableColumnAlignment
+} from '../../utils/chat-markdown';
+
+function alignmentClass(align: TableColumnAlignment | undefined): string {
+  if (align === 'center') return 'text-center';
+  if (align === 'right') return 'text-right';
+  return 'text-left';
+}
 
 /**
  * Renders inline Markdown tokens as safe SolidJS JSX (zero innerHTML).
@@ -31,6 +41,9 @@ function renderInlineTokens(text: string, isUserBubble: boolean) {
         if (tok.type === 'italic') {
           return <em class="italic">{tok.value}</em>;
         }
+        if (tok.type === 'strike') {
+          return <del class="line-through opacity-75">{tok.value}</del>;
+        }
         if (tok.type === 'link') {
           return (
             <a
@@ -55,11 +68,17 @@ function renderInlineTokens(text: string, isUserBubble: boolean) {
 
 const CodeBlockView: Component<{ lang: string; code: string }> = (props) => {
   const [copied, setCopied] = createSignal(false);
+  const [wrapped, setWrapped] = createSignal(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   onCleanup(() => {
     if (copyTimer) clearTimeout(copyTimer);
   });
+
+  const lineCount = () => {
+    if (!props.code) return 0;
+    return props.code.split('\n').length;
+  };
 
   const handleCopy = async () => {
     await copyTextWithFallback(props.code);
@@ -74,30 +93,56 @@ const CodeBlockView: Component<{ lang: string; code: string }> = (props) => {
       class="my-1.5 rounded-xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] text-[var(--md-sys-color-on-surface)]"
     >
       <div class="flex items-center justify-between gap-2 px-2.5 py-1 bg-[var(--md-sys-color-surface-container-highest)] border-b border-[var(--md-sys-color-outline-variant)]/70">
-        <span class="font-mono text-[10px] uppercase tracking-wide text-[var(--md-sys-color-on-surface-variant)]">
-          {props.lang || 'code'}
-        </span>
-        <button
-          type="button"
-          data-testid="chat-code-copy-btn"
-          onClick={() => void handleCopy()}
-          aria-label="Copy code block"
-          class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer transition-colors"
+        <span
+          data-testid="chat-code-meta"
+          class="font-mono text-[10px] tracking-wide text-[var(--md-sys-color-on-surface-variant)]"
         >
-          {copied() ? (
-            <>
-              <Check class="w-3 h-3 text-[var(--md-sys-color-success)]" />
-              <span>Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy class="w-3 h-3" />
-              <span>Copy</span>
-            </>
-          )}
-        </button>
+          <span class="uppercase">{props.lang || 'code'}</span>
+          {lineCount() > 0 ? ` · ${lineCount()} ${lineCount() === 1 ? 'line' : 'lines'}` : ''}
+        </span>
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="chat-code-wrap-btn"
+            aria-pressed={wrapped()}
+            onClick={() => setWrapped((prev) => !prev)}
+            title={wrapped() ? 'Disable line wrapping' : 'Wrap long code lines'}
+            aria-label={wrapped() ? 'Disable line wrapping' : 'Wrap long code lines'}
+            class={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium cursor-pointer transition-colors ${
+              wrapped()
+                ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container)] hover:text-[var(--md-sys-color-on-surface)]'
+            }`}
+          >
+            <WrapText class="w-3 h-3" />
+            <span>{wrapped() ? 'Wrapped' : 'Wrap'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="chat-code-copy-btn"
+            onClick={() => void handleCopy()}
+            aria-label="Copy code block"
+            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer transition-colors"
+          >
+            {copied() ? (
+              <>
+                <Check class="w-3 h-3 text-[var(--md-sys-color-success)]" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy class="w-3 h-3" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
-      <pre class="p-2.5 overflow-x-auto text-[11px] leading-relaxed font-mono">
+      <pre
+        class={`p-2.5 text-[11px] leading-relaxed font-mono ${
+          wrapped() ? 'whitespace-pre-wrap break-words overflow-x-hidden' : 'whitespace-pre overflow-x-auto'
+        }`}
+      >
         <code>{props.code}</code>
       </pre>
     </div>
@@ -155,6 +200,108 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
                   {(ln) => <p class="break-words">{renderInlineTokens(ln, props.isUserBubble)}</p>}
                 </For>
               </blockquote>
+            );
+          }
+          if (block.type === 'table') {
+            return (
+              <div
+                data-testid="chat-md-table"
+                class={`my-1.5 overflow-x-auto rounded-xl border ${
+                  props.isUserBubble
+                    ? 'border-white/25 bg-black/15'
+                    : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]'
+                }`}
+              >
+                <table class="w-full border-collapse text-[11px]">
+                  <thead>
+                    <tr
+                      class={
+                        props.isUserBubble
+                          ? 'bg-black/20 border-b border-white/20'
+                          : 'bg-[var(--md-sys-color-surface-container-highest)] border-b border-[var(--md-sys-color-outline-variant)]'
+                      }
+                    >
+                      <For each={block.headers}>
+                        {(header, idx) => (
+                          <th
+                            class={`px-2.5 py-1.5 font-semibold whitespace-nowrap ${alignmentClass(
+                              block.alignments[idx()]
+                            )}`}
+                          >
+                            {renderInlineTokens(header, props.isUserBubble)}
+                          </th>
+                        )}
+                      </For>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={block.rows}>
+                      {(row, rowIdx) => (
+                        <tr
+                          class={`${
+                            rowIdx() % 2 === 1
+                              ? props.isUserBubble
+                                ? 'bg-black/10'
+                                : 'bg-[var(--md-sys-color-surface-container-low)]/60'
+                              : ''
+                          } border-b last:border-b-0 ${
+                            props.isUserBubble
+                              ? 'border-white/15'
+                              : 'border-[var(--md-sys-color-outline-variant)]/50'
+                          }`}
+                        >
+                          <For each={row}>
+                            {(cell, colIdx) => (
+                              <td
+                                class={`px-2.5 py-1.5 align-top break-words ${alignmentClass(
+                                  block.alignments[colIdx()]
+                                )}`}
+                              >
+                                {renderInlineTokens(cell, props.isUserBubble)}
+                              </td>
+                            )}
+                          </For>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            );
+          }
+          if (block.type === 'checklist') {
+            return (
+              <ul data-testid="chat-md-checklist" class="space-y-1 pl-0.5">
+                <For each={block.items}>
+                  {(item) => (
+                    <li class="flex items-start gap-1.5">
+                      <span
+                        class={`shrink-0 mt-0.5 ${
+                          item.checked
+                            ? props.isUserBubble
+                              ? 'text-[var(--md-sys-color-on-primary)]'
+                              : 'text-[var(--md-sys-color-success)]'
+                            : props.isUserBubble
+                            ? 'text-white/75'
+                            : 'text-[var(--md-sys-color-on-surface-variant)]'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {item.checked ? (
+                          <CheckSquare class="w-3.5 h-3.5" />
+                        ) : (
+                          <Square class="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                      <span
+                        class={`min-w-0 break-words ${item.checked ? 'opacity-80' : ''}`}
+                      >
+                        {renderInlineTokens(item.text, props.isUserBubble)}
+                      </span>
+                    </li>
+                  )}
+                </For>
+              </ul>
             );
           }
           if (block.type === 'ul') {

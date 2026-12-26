@@ -3284,6 +3284,87 @@
     return findActiveCueByCharIndex(cues, targetChar);
   }
 
+  const MAX_FOLLOWUP_DRAFT_CHARS = 8000;
+
+  function resolveFollowUpModelBudgetTokens(modelId = '') {
+    const clean = String(modelId || '').replace(/^models\//, '').trim().toLowerCase();
+    if (!clean) return 12000;
+    if (clean.includes('ask')) return 8000;
+    if (clean.includes('3.5-flash-lite') || clean.includes('3.1-flash-lite')) return 10000;
+    if (clean.includes('3.8-flash') || clean.includes('3-flash') || clean.includes('3.8-live')) return 16000;
+    if (clean.includes('gemma')) return 10000;
+    return 12000;
+  }
+
+  function estimateFollowUpPromptTokens(text = '') {
+    if (typeof text !== 'string') return 0;
+    const trimmed = text.trim();
+    if (!trimmed) return 0;
+    const cjkMatches = trimmed.match(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/g);
+    const cjkCount = cjkMatches ? cjkMatches.length : 0;
+    const nonCjkLen = Math.max(0, trimmed.length - cjkCount);
+    return Math.max(1, cjkCount + Math.ceil(nonCjkLen / 4));
+  }
+
+  function computeFollowUpUsageMetrics(opts = {}) {
+    const modelId = String(opts?.modelId || '').trim() || 'gemini-3.8-flash';
+    const draftRaw = typeof opts?.draftText === 'string' ? opts.draftText : '';
+    const draftChars = draftRaw.length;
+    const maxDraftChars = MAX_FOLLOWUP_DRAFT_CHARS;
+    const draftPct = Math.min(100, Math.round((draftChars / maxDraftChars) * 100));
+    const draftOverLimit = draftChars > maxDraftChars;
+    const draftTokens = estimateFollowUpPromptTokens(draftRaw);
+
+    const summaryCap = modelId.toLowerCase().includes('ask') ? 5000 : 8000;
+    const summarySlice =
+      typeof opts?.summaryText === 'string' ? opts.summaryText.trim().slice(0, summaryCap) : '';
+    const contextTokens = estimateFollowUpPromptTokens(summarySlice);
+
+    const historyLimit =
+      typeof opts?.historyLimit === 'number' && opts.historyLimit > 0 ? Math.floor(opts.historyLimit) : 6;
+    const rawTurns = Array.isArray(opts?.turns) ? opts.turns.slice(-historyLimit) : [];
+    let historyTokens = 0;
+    for (const t of rawTurns) {
+      if (!t) continue;
+      historyTokens += estimateFollowUpPromptTokens(String(t.q || ''));
+      historyTokens += estimateFollowUpPromptTokens(String(t.a || ''));
+    }
+
+    const totalPromptTokens = draftTokens + contextTokens + historyTokens;
+    const budgetTokens = resolveFollowUpModelBudgetTokens(modelId);
+    const budgetPct = Math.min(100, Math.round((totalPromptTokens / budgetTokens) * 100));
+    const level =
+      draftOverLimit || budgetPct >= 90
+        ? 'critical'
+        : draftPct >= 80 || budgetPct >= 65
+        ? 'elevated'
+        : 'normal';
+    const statusLabel = draftOverLimit
+      ? 'Over limit'
+      : level === 'critical'
+      ? 'Near limit'
+      : level === 'elevated'
+      ? 'High'
+      : 'Ready';
+
+    return {
+      modelId,
+      draftChars,
+      maxDraftChars,
+      draftPct,
+      draftOverLimit,
+      draftTokens,
+      contextTokens,
+      historyTokens,
+      totalPromptTokens,
+      budgetTokens,
+      budgetPct,
+      level,
+      statusLabel
+    };
+  }
+
+
   // --- FEAT-07: Interactive Multi-Host Podcast Studio (NotebookLM-Style) ---
   const DEFAULT_PODCAST_HOST_POOL = [
     {
@@ -4154,6 +4235,7 @@
       }
     };
   }
+
 
   // --- STORAGE & PERSISTENCE HELPERS ---
   function getStoredKeys() {
@@ -7567,7 +7649,7 @@ ${clipped}
         tabindex: '0',
         'aria-orientation': edge.orientation,
         'aria-label': edge.label,
-        title: 'Drag or focus and press Arrow keys (Shift for larger steps) to resize window'
+        title: 'Drag or focus and press Arrow keys (Shift for larger steps) to resize window. Double-click or press Home to reset.'
       });
       const onResizeDown = (e) => {
         if (e.button !== 0) return;
@@ -7615,7 +7697,22 @@ ${clipped}
         document.addEventListener('mouseup', onUp);
         cleanups.push(cleanupResize);
       };
+      const onResizeReset = (e) => {
+        if (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        if (typeof onFocus === 'function') onFocus();
+        const vp = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
+        const fallbackBounds = computeDefaultWindowBounds(vp);
+        applyBounds(initialBounds || fallbackBounds, true);
+      };
       const onResizeKeyDown = (e) => {
+        if (e.key === 'Home') {
+          e.stopImmediatePropagation();
+          onResizeReset(e);
+          return;
+        }
         const vp = { width: window.innerWidth || 1280, height: window.innerHeight || 800 };
         const adj = applyKeyboardWindowAdjustment(readCurrentBounds(), 'resize', edge.dir, e.key, e.shiftKey, vp, minWidth, minHeight);
         if (!adj.handled) return;
@@ -7626,9 +7723,11 @@ ${clipped}
         applyBounds(adj.bounds, true);
       };
       handle.addEventListener('mousedown', onResizeDown);
+      handle.addEventListener('dblclick', onResizeReset);
       handle.addEventListener('keydown', onResizeKeyDown);
       cleanups.push(() => {
         handle.removeEventListener('mousedown', onResizeDown);
+        handle.removeEventListener('dblclick', onResizeReset);
         handle.removeEventListener('keydown', onResizeKeyDown);
       });
       box.appendChild(handle);
@@ -12597,6 +12696,7 @@ ${clipped}
     });
   }
 
+
   function extractStoryboardConfigFromHtml(html) {
     const match = /"playerStoryboardSpecRenderer"\s*:\s*\{[^}]*"spec"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(String(html || ''));
     if (!match) return null;
@@ -13034,6 +13134,7 @@ ${clipped}
     const stripped = cleanTerms.split(/\s+/).slice(0, 4).join(' ');
     return queryCommonsApi(stripped);
   }
+
 
   // YouTube transcript route A & route B
   async function fetchWithTimeout(url, opts = {}, timeoutMs = 8000) {
@@ -14147,6 +14248,7 @@ ${clipped}
         const stripped = rawFormatted
           .replace(/\*\*([^*]+)\*\*/g, '$1')
           .replace(/\*([^*]+)\*/g, '$1')
+          .replace(/~~([^~]+)~~/g, '$1')
           .replace(/`([^`]+)`/g, '$1');
         while ((pMatch = plainTsRegex.exec(stripped)) !== null) {
           if (pMatch.index > pLastIdx) {
@@ -14182,8 +14284,8 @@ ${clipped}
         return frag;
       }
       const formatted = rawFormatted;
-      // Match inline tokens: bold, italic, code, timestamp [mm:ss], link [text](url)
-      const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]|\[([^\]]+)\]\(((?:https?:\/\/|javascript:|vbscript:|data:|file:|blob:|about:|\/\/)[^\s)]*)\))/gi;
+      // Match inline tokens: bold, italic, strikethrough, code, timestamp [mm:ss], link [text](url)
+      const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|`[^`]+`|\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]|\[([^\]]+)\]\(((?:https?:\/\/|javascript:|vbscript:|data:|file:|blob:|about:|\/\/)[^\s)]*)\))/gi;
       let lastIdx = 0;
       let match;
 
@@ -14196,6 +14298,8 @@ ${clipped}
           frag.appendChild(h('strong', {}, full.slice(2, -2)));
         } else if (full.startsWith('*') && full.endsWith('*')) {
           frag.appendChild(h('em', {}, full.slice(1, -1)));
+        } else if (full.startsWith('~~') && full.endsWith('~~')) {
+          frag.appendChild(h('del', { className: 'yt-md-strike' }, full.slice(2, -2)));
         } else if (full.startsWith('`') && full.endsWith('`')) {
           frag.appendChild(h('code', {}, full.slice(1, -1)));
         } else if (match[2] !== undefined || (match[3] !== undefined && match[4] !== undefined)) {
@@ -14250,6 +14354,54 @@ ${clipped}
         frag.appendChild(document.createTextNode(formatted.slice(lastIdx)));
       }
       return frag;
+    }
+
+    function splitTableCells(rawRow) {
+      let s = String(rawRow || '').trim();
+      if (s.startsWith('|')) s = s.slice(1);
+      if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+      const cells = [];
+      let cur = '';
+      let inCode = false;
+      for (let k = 0; k < s.length; k += 1) {
+        const ch = s[k];
+        if (ch === '\\' && s[k + 1] === '|') {
+          cur += '|';
+          k += 1;
+          continue;
+        }
+        if (ch === '`') {
+          inCode = !inCode;
+          cur += ch;
+          continue;
+        }
+        if (ch === '|' && !inCode) {
+          cells.push(cur.trim());
+          cur = '';
+          continue;
+        }
+        cur += ch;
+      }
+      cells.push(cur.trim());
+      return cells;
+    }
+
+    function parseTableSeparator(rawSep, expectedCols) {
+      const sepTrim = String(rawSep || '').trim();
+      if (!sepTrim.includes('|') || !sepTrim.includes('-')) return null;
+      const cells = splitTableCells(sepTrim);
+      if (cells.length !== expectedCols || cells.length === 0) return null;
+      const aligns = [];
+      for (const cell of cells) {
+        if (!/^:?-{2,}:?$/.test(cell)) return null;
+        const left = cell.startsWith(':');
+        const right = cell.endsWith(':');
+        if (left && right) aligns.push('center');
+        else if (left) aligns.push('left');
+        else if (right) aligns.push('right');
+        else aligns.push('left');
+      }
+      return aligns;
     }
 
     const appendVisualCard = (marker) => {
@@ -14443,7 +14595,7 @@ ${clipped}
       const rawLine = lines[i];
       const trimmed = rawLine.trim();
 
-      // Fenced code blocks (```lang ... ```) — DOM-built with safe Copy button
+      // Fenced code blocks (```lang ... ```) — DOM-built with safe Copy + Wrap buttons
       const fenceOpen = /^\s*```([a-zA-Z0-9_+#.-]*)\s*$/.exec(rawLine);
       if (fenceOpen) {
         flushList();
@@ -14456,25 +14608,86 @@ ${clipped}
         }
         i = j;
         const codeText = codeLines.join('\n');
-        const copyBtn = h('button', {
-          type: 'button',
-          className: 'yt-md-code-copy',
-          title: 'Copy code block',
-          onclick: async () => {
-            await copyTextSafely(codeText);
-            copyBtn.textContent = 'Copied';
-            setTimeout(() => {
-              copyBtn.textContent = 'Copy';
-            }, 1600);
-          }
-        }, 'Copy');
-        const header = h('div', { className: 'yt-md-code-header' }, [
-          h('span', { className: 'yt-md-code-lang' }, lang || 'code'),
-          copyBtn
-        ]);
+        const lineCount = codeLines.length;
         const pre = h('pre', { className: 'yt-md-code-pre' }, h('code', {}, codeText));
+        let wrapped = false;
+        const wrapBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-md-code-wrap-btn',
+            title: 'Toggle code line wrapping',
+            'aria-pressed': 'false',
+            onclick: () => {
+              wrapped = !wrapped;
+              pre.classList.toggle('yt-md-code-wrapped', wrapped);
+              wrapBtn.setAttribute('aria-pressed', wrapped ? 'true' : 'false');
+              wrapBtn.textContent = wrapped ? 'Wrapped' : 'Wrap';
+            }
+          },
+          'Wrap'
+        );
+        const copyBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-md-code-copy',
+            title: 'Copy code block',
+            onclick: async () => {
+              await copyTextSafely(codeText);
+              copyBtn.textContent = 'Copied';
+              setTimeout(() => {
+                copyBtn.textContent = 'Copy';
+              }, 1600);
+            }
+          },
+          'Copy'
+        );
+        const metaText = `${lang || 'code'}${lineCount > 0 ? ` · ${lineCount} ${lineCount === 1 ? 'line' : 'lines'}` : ''}`;
+        const header = h('div', { className: 'yt-md-code-header' }, [
+          h('span', { className: 'yt-md-code-lang' }, metaText),
+          h('div', { className: 'yt-md-code-actions' }, [wrapBtn, copyBtn])
+        ]);
         container.appendChild(h('div', { className: 'yt-md-code-wrap' }, [header, pre]));
         continue;
+      }
+
+      // GFM Pipe Tables
+      if (richEnabled && i + 1 < lines.length && trimmed.includes('|')) {
+        const headers = splitTableCells(trimmed);
+        const aligns =
+          headers.length > 0 && headers.some((c) => c !== '')
+            ? parseTableSeparator(lines[i + 1], headers.length)
+            : null;
+        if (aligns) {
+          flushList();
+          const theadRow = h('tr', {});
+          headers.forEach((hdr, colIdx) => {
+            theadRow.appendChild(
+              h('th', { style: { textAlign: aligns[colIdx] || 'left' } }, parseInline(hdr))
+            );
+          });
+          const tbody = h('tbody', {});
+          let rowCursor = i + 2;
+          while (rowCursor < lines.length) {
+            const rowTrim = lines[rowCursor].trim();
+            if (!rowTrim || !rowTrim.includes('|')) break;
+            if (/^\s*```/.test(lines[rowCursor]) || /^(?:#{1,3}\s+|[-*_]{3,}$)/.test(rowTrim)) break;
+            const cells = splitTableCells(rowTrim);
+            const tr = h('tr', {});
+            headers.forEach((_, colIdx) => {
+              tr.appendChild(
+                h('td', { style: { textAlign: aligns[colIdx] || 'left' } }, parseInline(cells[colIdx] || ''))
+              );
+            });
+            tbody.appendChild(tr);
+            rowCursor += 1;
+          }
+          i = rowCursor - 1;
+          const table = h('table', { className: 'yt-md-table' }, [h('thead', {}, theadRow), tbody]);
+          container.appendChild(h('div', { className: 'yt-md-table-wrap' }, table));
+          continue;
+        }
       }
 
       if (!trimmed) {
@@ -14557,7 +14770,7 @@ ${clipped}
         continue;
       }
 
-      // Lists
+      // Lists (including GFM task checklists - [ ] / - [x])
       const listMatch = /^(\s*)([-*•]|\d+\.)\s+(.+)$/.exec(rawLine);
       if (listMatch) {
         if (!richEnabled) {
@@ -14574,6 +14787,26 @@ ${clipped}
           flushList();
           listType = isNum ? 'ol' : 'ul';
           currentList = h(listType, { className: 'yt-md-list' });
+        }
+
+        const taskMatch = !isNum ? /^\[([ xX])\]\s+(.*)$/.exec(itemContent) : null;
+        if (taskMatch) {
+          const isChecked = taskMatch[1].toLowerCase() === 'x';
+          const li = h('li', {
+            className: `yt-md-checklist-li${indent >= 2 ? ' yt-md-nested-li' : ''}`
+          }, [
+            h(
+              'span',
+              {
+                className: `yt-md-check-box${isChecked ? ' checked' : ''}`,
+                'aria-hidden': 'true'
+              },
+              isChecked ? '✓' : ''
+            ),
+            h('span', { className: isChecked ? 'yt-md-check-done' : '' }, parseInline(taskMatch[2]))
+          ]);
+          currentList.appendChild(li);
+          continue;
         }
 
         const li = h('li', { className: indent >= 2 ? 'yt-md-nested-li' : '' }, parseInline(itemContent));
@@ -16231,6 +16464,7 @@ Return JSON with exact placement instructions:
       const persistedChat = readFollowUpChatHistory(videoId);
       this.turns = persistedChat.length > 0 ? persistedChat : normalizeFollowUpTurnsList(initialMeta.turns || []);
       this.editingTurnIdx = -1;
+      this.regeneratingTurnIdx = -1;
       this.lastFollowUpError = null;
       this.images = {};
       this.fact = null;
@@ -20390,6 +20624,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           if (this.composerDraftBadge) {
             this.composerDraftBadge.style.display = ta.value.trim() ? 'inline-flex' : 'none';
           }
+          this.updateComposerUsageMeter();
         },
         onkeydown: (e) => {
           if (e.key === 'Enter' && !e.shiftKey) {
@@ -20423,6 +20658,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             this.followUpModel = val;
           }
           this.lastFollowUpError = null;
+          this.updateComposerUsageMeter();
           this.commit(true);
         }
       });
@@ -20478,7 +20714,73 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       inputRow.appendChild(micBtn);
       inputRow.appendChild(sendBtn);
       wrap.appendChild(inputRow);
+
+      const usageStatsEl = h('span', { className: 'yt-composer-usage-stats' });
+      const usageStatusEl = h('span', { className: 'yt-composer-usage-status' }, 'Ready');
+      const usageRow = h('div', { className: 'yt-composer-usage-row' }, usageStatsEl, usageStatusEl);
+      const usageFillEl = h('div', { className: 'yt-composer-usage-fill', style: { width: '0%' } });
+      const usageTrackEl = h('div', { className: 'yt-composer-usage-track' }, usageFillEl);
+      const usageMeter = h(
+        'div',
+        {
+          className: 'yt-composer-usage-meter level-normal',
+          role: 'meter',
+          'aria-label': 'Follow-up prompt usage',
+          'aria-valuemin': '0',
+          'aria-valuemax': '100',
+          'aria-valuenow': '0'
+        },
+        usageRow,
+        usageTrackEl
+      );
+      this.composerUsageMeterEl = usageMeter;
+      this.composerUsageStatsEl = usageStatsEl;
+      this.composerUsageStatusEl = usageStatusEl;
+      this.composerUsageFillEl = usageFillEl;
+      wrap.appendChild(usageMeter);
+      this.updateComposerUsageMeter();
+
       return wrap;
+    }
+
+    updateComposerUsageMeter() {
+      if (!this.composerUsageMeterEl) return null;
+      const activeModel =
+        this.followUpMode === 'live'
+          ? (this.liveFollowUpModel || getLiveFollowUpModel() || FREE_LIVE_MODELS[0])
+          : ((this.composerModelSelect && this.composerModelSelect.value) ||
+              this.followUpModel ||
+              this.modelId ||
+              CONFIG.defaultModel);
+      const summaryText =
+        this.translationActive && this.translatedText ? this.translatedText : this.text || '';
+      const metrics = computeFollowUpUsageMetrics({
+        draftText: this.composerTa ? this.composerTa.value : '',
+        summaryText,
+        turns: normalizeFollowUpTurnsList(this.turns),
+        historyLimit: CONFIG.historyTurns,
+        modelId: activeModel
+      });
+      this.composerUsageMeterEl.className = `yt-composer-usage-meter level-${metrics.level}`;
+      this.composerUsageMeterEl.setAttribute('aria-valuenow', String(metrics.budgetPct));
+      this.composerUsageMeterEl.setAttribute(
+        'aria-valuetext',
+        `${metrics.draftChars} of ${metrics.maxDraftChars} chars, ~${metrics.totalPromptTokens} tokens (${metrics.statusLabel})`
+      );
+      if (this.composerUsageStatsEl) {
+        const budgetLabel = metrics.budgetTokens >= 1000 ? `${Math.round(metrics.budgetTokens / 1000)}k` : String(metrics.budgetTokens);
+        this.composerUsageStatsEl.textContent = `${metrics.draftChars.toLocaleString()}/${metrics.maxDraftChars.toLocaleString()} ch · ~${metrics.totalPromptTokens.toLocaleString()}/${budgetLabel} tok (${metrics.budgetPct}%)`;
+      }
+      if (this.composerUsageStatusEl) {
+        this.composerUsageStatusEl.textContent = metrics.statusLabel;
+      }
+      if (this.composerUsageFillEl) {
+        this.composerUsageFillEl.style.width = `${Math.max(metrics.draftChars > 0 || metrics.totalPromptTokens > 0 ? 2 : 0, metrics.budgetPct)}%`;
+      }
+      if (this.composerBtn) {
+        this.composerBtn.disabled = this.status !== 'done' || this.busy || metrics.draftOverLimit;
+      }
+      return metrics;
     }
 
     updateHeaderIncremental() {
@@ -20654,12 +20956,12 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
 
       if (this.composerBtn) {
-        this.composerBtn.disabled = this.status !== 'done' || this.busy;
         const sendLabel = this.busy ? 'Sending…' : 'Send';
         if (this.composerBtn.textContent !== sendLabel) {
           this.composerBtn.textContent = sendLabel;
         }
       }
+      this.updateComposerUsageMeter();
     }
 
     cancelPendingLiveTurn(reason = 'Live turn cancelled') {
@@ -21339,7 +21641,13 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     async sendFollowUp() {
       if (this.closed || !this.composerTa || this.busy || this.status === 'busy') return;
-      const q = this.composerTa.value.trim();
+      const rawDraft = this.composerTa.value || '';
+      if (rawDraft.length > MAX_FOLLOWUP_DRAFT_CHARS) {
+        this.showTtsFeedback(`Message exceeds ${MAX_FOLLOWUP_DRAFT_CHARS.toLocaleString()} character limit.`);
+        this.updateComposerUsageMeter();
+        return;
+      }
+      const q = rawDraft.trim();
       if (!q) return;
 
       const opSeq = (this._followUpOpSeq = (this._followUpOpSeq || 0) + 1);
@@ -21358,6 +21666,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
       this.composerTa.value = '';
       this.composerTa.style.height = '38px';
+      this.updateComposerUsageMeter();
       this.lastFollowUpError = null;
       this.busy = true;
       this.status = 'busy';
@@ -21494,6 +21803,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this._followUpOpSeq === opSeq;
 
       this.editingTurnIdx = -1;
+      this.regeneratingTurnIdx = turnIdx;
       this.lastFollowUpError = null;
       this.busy = true;
       this.status = 'busy';
@@ -21551,6 +21861,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           this._followUpAbortCtrl = null;
         }
         if (isOpCurrent()) {
+          this.regeneratingTurnIdx = -1;
           this.busy = false;
           this.status = 'done';
         }
@@ -22335,6 +22646,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               const editTa = h('textarea', {
                 className: 'yt-turn-edit-input',
                 rows: 2,
+                'aria-label': 'Edit follow-up question',
                 value: normTurn.q,
                 onkeydown: (e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -22420,7 +22732,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             if (normTurn.versions.length > 1) {
               const pager = h(
                 'div',
-                { className: 'yt-turn-ver-pager', 'aria-label': 'Response version history' },
+                { className: 'yt-turn-ver-pager', role: 'group', 'aria-label': 'Response version history' },
                 h(
                   'button',
                   {
@@ -22428,7 +22740,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                     className: 'yt-turn-ver-btn yt-turn-ver-prev',
                     title: 'Previous generated answer',
                     'aria-label': 'Previous answer version',
-                    disabled: normTurn.activeVersionIndex <= 0,
+                    disabled: this.busy || normTurn.activeVersionIndex <= 0,
                     onclick: () => this.stepTurnVersion(idx, -1)
                   },
                   iconChevronLeft(14)
@@ -22445,7 +22757,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                     className: 'yt-turn-ver-btn yt-turn-ver-next',
                     title: 'Next generated answer',
                     'aria-label': 'Next answer version',
-                    disabled: normTurn.activeVersionIndex >= normTurn.versions.length - 1,
+                    disabled: this.busy || normTurn.activeVersionIndex >= normTurn.versions.length - 1,
                     onclick: () => this.stepTurnVersion(idx, 1)
                   },
                   iconChevronRight(14)
@@ -22462,6 +22774,21 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                   activeVer.fallbackFrom && activeVer.fallbackFrom !== activeVer.model
                     ? `${activeVer.model} (from ${activeVer.fallbackFrom})`
                     : activeVer.model
+                )
+              );
+            }
+
+            if (typeof activeVer.createdAt === 'number' && Number.isFinite(activeVer.createdAt) && activeVer.createdAt > 0) {
+              const d = new Date(activeVer.createdAt);
+              ansFooter.appendChild(
+                h(
+                  'time',
+                  {
+                    className: 'yt-turn-timestamp',
+                    style: { fontSize: '10px', opacity: '0.75', marginLeft: '2px' },
+                    title: d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
+                  },
+                  d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                 )
               );
             }
@@ -22485,18 +22812,26 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             );
             ansFooter.appendChild(copyAnsBtn);
 
+            const isErrorTurnAns = String(activeVer.answer || '').trim().startsWith('⚠');
+            const isRegeneratingThisTurn = this.busy && this.regeneratingTurnIdx === idx;
+            const regenBtnLabel = isRegeneratingThisTurn
+              ? (isErrorTurnAns ? 'Retrying…' : 'Regenerating…')
+              : (isErrorTurnAns ? 'Retry' : 'Regenerate');
             ansFooter.appendChild(
               h(
                 'button',
                 {
                   type: 'button',
                   className: 'yt-turn-regen-btn',
-                  title: 'Regenerate answer using currently selected model',
+                  title: isErrorTurnAns
+                    ? 'Retry failed answer in place using currently selected model'
+                    : 'Regenerate answer in place using currently selected model',
+                  'aria-label': regenBtnLabel,
                   disabled: this.busy,
                   onclick: () => this.regenerateFollowUpTurn(idx)
                 },
                 iconRefresh(12),
-                h('span', {}, 'Regenerate')
+                h('span', {}, regenBtnLabel)
               )
             );
 
@@ -24440,6 +24775,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       return wrap;
     }
 
+
     onModeOrSourceChanged() {
       this.stopTts();
       this.stopPodcastPlayback();
@@ -26352,6 +26688,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     );
     titleSec.appendChild(clearTitlesRow);
 
+
     // --- SECTION 4: PODCAST GENERATION ---
     const podSec = makeSection('podcast', 'Podcast Generation');
 
@@ -27574,7 +27911,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     const searchInput = h('input', {
       type: 'text',
       className: 'yt-history-search-input',
-      placeholder: 'Search previous summaries by title or content…'
+      placeholder: 'Search previous summaries by title or content…',
+      'aria-label': 'Search saved summary history',
+      onkeydown: (e) => {
+        if (e.key === 'Escape' && searchInput.value) {
+          e.preventDefault();
+          e.stopPropagation();
+          searchInput.value = '';
+          renderList('');
+        }
+      }
     });
     searchBar.appendChild(searchInput);
     box.appendChild(searchBar);
@@ -27648,7 +27994,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           )
         : allItems;
 
-      subtitle.textContent = `${allItems.length} previous summar${allItems.length === 1 ? 'y' : 'ies'} saved`;
+      subtitle.textContent = q
+        ? `${filtered.length} of ${allItems.length} saved summar${allItems.length === 1 ? 'y' : 'ies'} match`
+        : `${allItems.length} previous summar${allItems.length === 1 ? 'y' : 'ies'} saved`;
 
       if (filtered.length === 0) {
         const empty = h(
@@ -27716,8 +28064,24 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         if (item.model) {
           metaRow.appendChild(h('span', { className: 'yt-history-badge model' }, item.model));
         }
+        const tsValid = typeof item.ts === 'number' && Number.isFinite(item.ts) && item.ts > 0;
+        const tsDate = tsValid ? new Date(item.ts) : null;
         metaRow.appendChild(
-          h('span', { className: 'yt-history-date' }, new Date(item.ts).toLocaleDateString())
+          h(
+            'span',
+            {
+              className: 'yt-history-date',
+              title: tsDate ? tsDate.toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : ''
+            },
+            tsDate
+              ? tsDate.toLocaleString([], {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit'
+                })
+              : ''
+          )
         );
 
         const snippetText = (item.text || '')
@@ -27772,8 +28136,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         const delBtn = h(
           'button',
           {
+            type: 'button',
             className: 'yt-sec-btn yt-history-del-btn',
             title: 'Remove from history',
+            'aria-label': `Remove ${item.title} from history`,
             onclick: () => {
               deleteCachedVideo(item.videoId);
               updateDockHistoryTab();
@@ -33765,6 +34131,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: rgba(255,255,255,0.1);
     color: #fff;
   }
+
   .yt-spacer {
     flex: 1;
   }
@@ -33983,10 +34350,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   }
   .yt-md-code-lang {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    text-transform: uppercase;
-    opacity: 0.75;
+    opacity: 0.78;
   }
-  .yt-md-code-copy {
+  .yt-md-code-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .yt-md-code-copy,
+  .yt-md-code-wrap-btn {
     background: transparent;
     color: inherit;
     border: 1px solid rgba(255,255,255,0.18);
@@ -33995,8 +34367,13 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     font-size: 10px;
     cursor: pointer;
   }
-  .yt-md-code-copy:hover {
+  .yt-md-code-copy:hover,
+  .yt-md-code-wrap-btn:hover {
     background: rgba(255,255,255,0.12);
+  }
+  .yt-md-code-wrap-btn[aria-pressed="true"] {
+    background: rgba(62,166,255,0.2);
+    border-color: var(--yt-spec-call-to-action, #3ea6ff);
   }
   .yt-md-code-pre {
     margin: 0;
@@ -34005,6 +34382,70 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12px;
     line-height: 1.5;
+    white-space: pre;
+  }
+  .yt-md-code-pre.yt-md-code-wrapped {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: hidden;
+  }
+  .yt-md-table-wrap {
+    margin: var(--yt-gen-para-gap, 8px) 0;
+    overflow-x: auto;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    background: rgba(0,0,0,0.22);
+  }
+  .yt-md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .yt-md-table th,
+  .yt-md-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    vertical-align: top;
+  }
+  .yt-md-table th {
+    font-weight: 600;
+    background: rgba(255,255,255,0.06);
+  }
+  .yt-md-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .yt-md-strike {
+    text-decoration: line-through;
+    opacity: 0.75;
+  }
+  .yt-md-checklist-li {
+    list-style: none;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin-left: -14px;
+  }
+  .yt-md-check-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    margin-top: 3px;
+    flex-shrink: 0;
+    border-radius: 3px;
+    border: 1px solid rgba(255,255,255,0.35);
+    font-size: 10px;
+    line-height: 1;
+  }
+  .yt-md-check-box.checked {
+    background: var(--yt-spec-call-to-action, #3ea6ff);
+    border-color: var(--yt-spec-call-to-action, #3ea6ff);
+    color: #0f0f0f;
+    font-weight: 700;
+  }
+  .yt-md-check-done {
+    opacity: 0.8;
   }
   .yt-md-blockquote {
     margin: var(--yt-gen-para-gap, 8px) 0;
@@ -34601,6 +35042,62 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     border-radius: 12px;
     white-space: nowrap;
     align-self: center;
+  }
+  .yt-composer-usage-meter {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 0 2px;
+  }
+  .yt-composer-usage-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--md-sys-color-on-surface-variant, #a8b0bf);
+  }
+  .yt-composer-usage-stats {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .yt-composer-usage-status {
+    font-weight: 600;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--md-sys-color-on-surface-variant, #a8b0bf);
+  }
+  .yt-composer-usage-meter.level-elevated .yt-composer-usage-status {
+    color: #fbbf24;
+  }
+  .yt-composer-usage-meter.level-critical .yt-composer-usage-status {
+    color: #f87171;
+  }
+  .yt-composer-usage-track {
+    width: 100%;
+    height: 3px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: rgba(255,255,255,0.1);
+  }
+  .yt-composer-usage-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--md-sys-color-primary, #3ea6ff);
+    transition: width 0.16s ease, background-color 0.16s ease;
+  }
+  .yt-composer-usage-meter.level-elevated .yt-composer-usage-fill {
+    background: #f59e0b;
+  }
+  .yt-composer-usage-meter.level-critical .yt-composer-usage-fill {
+    background: #ef4444;
   }
   .yt-composer-send-btn {
     background: var(--md-sys-color-primary, var(--yt-spec-call-to-action, #3ea6ff));
@@ -35225,6 +35722,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     padding: 12px 16px;
     background: var(--md-sys-color-surface-container, rgba(0,0,0,0.15));
   }
+
 
   /* Readability Mode & Distraction-Free Typography Layout */
   .yt-win-btn.yt-win-readability-btn.active {
@@ -35888,6 +36386,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   }
   :host(.yt-ui-light) .yt-composer-recovery-msg {
     color: #b91c1c;
+  }
+  :host(.yt-ui-light) .yt-composer-usage-row,
+  :host(.yt-ui-light) .yt-composer-usage-status {
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  :host(.yt-ui-light) .yt-composer-usage-meter.level-elevated .yt-composer-usage-status {
+    color: #b45309;
+  }
+  :host(.yt-ui-light) .yt-composer-usage-meter.level-critical .yt-composer-usage-status {
+    color: #b91c1c;
+  }
+  :host(.yt-ui-light) .yt-composer-usage-track {
+    background: rgba(25, 28, 32, 0.12);
   }
   :host(.yt-ui-light) .yt-turn-delete-btn {
     color: #b91c1c;
@@ -36996,6 +37507,10 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     setGeneratedTextPrefs,
     resetFormattingPrefs,
     buildFollowUpModelCandidates,
+    MAX_FOLLOWUP_DRAFT_CHARS,
+    resolveFollowUpModelBudgetTokens,
+    estimateFollowUpPromptTokens,
+    computeFollowUpUsageMetrics,
     normalizeAltTitleMode,
     getAltTitleMode,
     setAltTitleMode,

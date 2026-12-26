@@ -3,7 +3,8 @@ import test from 'node:test';
 import {
   isSafeMarkdownUrl,
   parseInlineMarkdown,
-  parseMarkdownBlocks
+  parseMarkdownBlocks,
+  splitMarkdownTableCells
 } from './chat-markdown.ts';
 
 test('isSafeMarkdownUrl permits only credential-free http/https URLs', () => {
@@ -59,6 +60,62 @@ test('parseMarkdownBlocks parses fenced code blocks, headings, lists, blockquote
   });
 });
 
+test('parseMarkdownBlocks parses GFM pipe tables with column alignments and code-safe cell splitting', () => {
+  const tableMd = [
+    'Summary before table',
+    '| Feature | Support | Notes |',
+    '| :--- | :---: | ---: |',
+    '| `a \\| b` | **Yes** | 100% |',
+    '| Checklists | ~~Beta~~ | Pending |'
+  ].join('\n');
+
+  const blocks = parseMarkdownBlocks(tableMd);
+  assert.deepEqual(blocks[0], { type: 'paragraph', lines: ['Summary before table'] });
+  assert.deepEqual(blocks[1], {
+    type: 'table',
+    headers: ['Feature', 'Support', 'Notes'],
+    alignments: ['left', 'center', 'right'],
+    rows: [
+      ['`a | b`', '**Yes**', '100%'],
+      ['Checklists', '~~Beta~~', 'Pending']
+    ]
+  });
+});
+
+test('splitMarkdownTableCells handles short/uneven rows and escaped pipes inside code spans', () => {
+  assert.deepEqual(splitMarkdownTableCells('| `foo | bar` | baz |'), ['`foo | bar`', 'baz']);
+  const padded = parseMarkdownBlocks('| A | B | C |\n| --- | --- | --- |\n| only-one |');
+  assert.deepEqual(padded[0], {
+    type: 'table',
+    headers: ['A', 'B', 'C'],
+    alignments: ['none', 'none', 'none'],
+    rows: [['only-one', '', '']]
+  });
+});
+
+test('parseMarkdownBlocks parses GFM task checklists separately from plain bullet lists', () => {
+  const md = [
+    '- [ ] Open task',
+    '- [x] Completed item',
+    '- [X] Also checked',
+    '- Regular bullet after checklist'
+  ].join('\n');
+
+  const blocks = parseMarkdownBlocks(md);
+  assert.deepEqual(blocks[0], {
+    type: 'checklist',
+    items: [
+      { checked: false, text: 'Open task' },
+      { checked: true, text: 'Completed item' },
+      { checked: true, text: 'Also checked' }
+    ]
+  });
+  assert.deepEqual(blocks[1], {
+    type: 'ul',
+    items: ['Regular bullet after checklist']
+  });
+});
+
 test('parseMarkdownBlocks handles unclosed streaming fenced code blocks safely', () => {
   const partial = '```python\ndef hi():\n    return 42';
   const blocks = parseMarkdownBlocks(partial);
@@ -77,15 +134,17 @@ test('parseMarkdownBlocks normalizes CRLF and strips trailing spacers', () => {
   assert.deepEqual(blocks, [{ type: 'paragraph', lines: ['Hello'] }]);
 });
 
-test('parseInlineMarkdown parses bold, italic, inline code, and safe/unsafe links', () => {
+test('parseInlineMarkdown parses bold, italic, strikethrough, inline code, and safe/unsafe links', () => {
   const tokens = parseInlineMarkdown(
-    'Try **bold**, *italic*, `x * 2`, [Docs](https://example.com), and [Click](javascript:alert(1)).'
+    'Try **bold**, *italic*, ~~old~~, `x * 2`, [Docs](https://example.com), and [Click](javascript:alert(1)).'
   );
   assert.deepEqual(tokens, [
     { type: 'text', value: 'Try ' },
     { type: 'bold', value: 'bold' },
     { type: 'text', value: ', ' },
     { type: 'italic', value: 'italic' },
+    { type: 'text', value: ', ' },
+    { type: 'strike', value: 'old' },
     { type: 'text', value: ', ' },
     { type: 'code', value: 'x * 2' },
     { type: 'text', value: ', ' },
@@ -97,7 +156,7 @@ test('parseInlineMarkdown parses bold, italic, inline code, and safe/unsafe link
 });
 
 test('parseInlineMarkdown handles unmatched markers and multiplication signs gracefully', () => {
-  assert.deepEqual(parseInlineMarkdown('2 * 3 * 4 = 24 and **unclosed'), [
-    { type: 'text', value: '2 * 3 * 4 = 24 and **unclosed' }
+  assert.deepEqual(parseInlineMarkdown('2 * 3 * 4 = 24 and **unclosed and ~~partial'), [
+    { type: 'text', value: '2 * 3 * 4 = 24 and **unclosed and ~~partial' }
   ]);
 });

@@ -1,28 +1,40 @@
 # Modular Userscript Source (`userscript/src/`)
 
-This directory splits the 37,143-line `youtube-feed-summariser.user.js` runtime into 20 cohesive domain modules ordered by `userscript/manifest.json`:
+This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime into 32 cohesive domain modules ordered by `userscript/manifest.json`:
 
 | Module | Domain |
 |---|---|
 | `00-core-bootstrap-and-overlay.js` | Metadata header, test bootstrap allowlist, safe diagnostics, overlay stacking/ARIA/Escape/focus-trap core |
 | `01-storage-and-retention.js` | Storage namespace classification, retention taxonomy, cache index reconciliation, safe `GM_*` wrappers |
 | `02-dom-format-and-exports.js` | Trusted-Types DOM builders, math/editorial formatting, chapter chunking, Text/JSON/Markdown exporters |
-| `03-podcast-and-persistence.js` | Multi-host Podcast Studio core, theme/accent palettes, Gemini error/TTS/live/decision & DeArrow comparison helpers |
-| `04-frames-features-and-window-bounds.js` | Heatmap/frame selection, FEAT-01/02/03, floating window bounds & drag/resize interactions |
+| `03a-podcast-core.js` | Multi-host Podcast Studio core, prompt builders, deterministic episode fallback & follow-up version helpers |
+| `03b-persistence-themes-and-models.js` | Storage/persistence helpers, theme/formatting prefs, Material You accent math & Gemini error classification |
+| `04a-frames-themes-personas-watch.js` | Heatmap/frame selection, app theme/accent tokens, alt-title modes, summary personas & watch-page title syncing |
+| `04b-caches-ratings-and-window-bounds.js` | Alt-title/draft caches, history visibility/scope/ratings, floating window bounds & drag/resize interactions |
 | `05a-settings-export-and-sanitization.js` | Settings export/import schema validation, API key normalization & prototype-safe sanitization |
 | `05b-transcript-parsing-and-alt-titles.js` | Caption track parsing, sponsor stripping, alt-title generation, watch metadata & visual markers |
 | `05c-cache-prefs-and-podcast-store.js` | Chat cache index, model/translate/TTS/podcast preferences & episode persistence |
 | `05d-tts-voice-and-url-security.js` | TTS playback/rate helpers, voice input capability, URL/image security (`H-01`) & exclusive media |
-| `05e-async-gemini-media-and-transcript-fetch.js` | Async cancellation (`H-04`), Gemini & Decisions API calls, storyboard frames, transcript fetch & YouTube Ask |
+| `05e-async-gemini-and-decisions.js` | Async cancellation (`H-04`), model availability cache, Decisions coordinator, DeArrow comparison & Gemini API calls |
+| `05f-storyboard-frames-and-commons.js` | Storyboard & heatmap caching/fetching, best thumbnail frame selection, Commons SVG schematic & image search |
+| `05g-transcript-fetch-and-youtube-ask.js` | `fetchWithTimeout`, Route A/B transcript fetch, iframe media silencer, `getTranscriptText` & YouTube Ask provider |
 | `06-renderer-media-and-producer.js` | Markdown DOM renderer, fact-check pass, visual coordinator, neural TTS & image pipelines, core producer |
-| `07a-overlay-and-window-shell.js` | Overlay manager, focus traps, `SummaryWindow` constructor, persistence, async workflows, dock tabs, bounds/header |
-| `07b-window-toolbar-and-tts.js` | Summary toolbar, options row, TTS controls, Web Speech progress timers, waveform animation, rate/mute/feedback |
+| `07a1-overlay-manager-and-window-core.js` | Overlay manager, focus traps, `SummaryWindow` constructor, serialization, prompt builders, `onDone` & async cancel/job start |
+| `07a2-window-dock-bounds-and-header.js` | Dock tabs, focus/minimize/close lifecycle, window bounds/drag/resize, player seeking, modals & header UI |
+| `07b1-window-toolbar-and-tts-controls.js` | Summary toolbar, options row, TTS controls bar, voice picker & speed/volume/pitch setters |
+| `07b2-window-tts-playback-engine.js` | Transcript cue highlighting, Web Speech progress timer, neural/browser TTS playback engine, waveform animation & TTS UI sync |
 | `07c-window-composer-and-followups.js` | Advanced panel, follow-up composer, live WS follow-ups, voice input, follow-up lifecycle & translation |
 | `07d-window-body-and-transcript.js` | Body render signature, `renderBody`, response rating bar, transcript search/highlight & match jumping |
-| `07e-window-podcast-readability-and-exports.js` | Multi-host Podcast Studio UI, Readability view, YouTube theme sync, export menu & `renderAll` |
-| `08-dialogs-menus-and-chrome.js` | Settings Control Center, History dialog, Quick Menu, lightbox, confirm dialog, 3-dot menu integration |
-| `09-alt-titles-and-feed.js` | Auto-title generation, DeArrow coexistence, feed card processing & Watch Page sync |
-| `10-styles-and-shadow-root.js` | Shadow DOM stylesheet & Material You CSS tokens |
+| `07e-window-podcast-studio.js` | Multi-host Podcast Studio generation, playback, audio prefetch, voice input & UI |
+| `07f-window-readability-and-exports.js` | Mode/cache sync, Readability view, YouTube theme observer, export menu & `renderAll` |
+| `08a1-settings-dialog-general.js` | Settings Control Center dialog shell, category filter, Appearance, Video Summaries & Alt Titles sections |
+| `08a2-settings-dialog-media-and-keys.js` | Settings dialog Podcast, Transcription/TTS, History/Dock, API Keys, Custom Models & Import/Export sections |
+| `08b-dialogs-menus-and-chrome.js` | Fullscreen dock sync, History dialog, Quick Menu, lightbox, confirm dialog, topbar & 3-dot menu integration |
+| `09a-alt-titles-and-thumbnails.js` | Alt-title generation, DeArrow DOM/SVG detection & syncing, paired AI thumbnail frames |
+| `09b-feed-cards-and-observers.js` | Channel rules UI, feed card processing, visibility observer, mutation observers & feed CSS |
+| `10a-styles-tokens-and-podcast.js` | Shadow DOM stylesheet tokens, shell, FEAT-07 Podcast Studio & transcript highlight CSS |
+| `10b-styles-controls-and-history.js` | Buttons, options, advanced panel, composer & History dock/dialog CSS |
+| `10c-styles-readability-themes-and-shadow.js` | Readability themes, export popover, Material You light overrides & `ensureHostAndShadow()` |
 | `11-events-sync-and-init.js` | Keyboard/global events, cross-tab `GM_addValueChangeListener` sync, startup reconciliation & bootstrap |
 
 ## Commands

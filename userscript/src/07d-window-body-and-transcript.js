@@ -647,6 +647,7 @@
               const editTa = h('textarea', {
                 className: 'yt-turn-edit-input',
                 rows: 2,
+                'aria-label': 'Edit follow-up question',
                 value: normTurn.q,
                 onkeydown: (e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -732,7 +733,7 @@
             if (normTurn.versions.length > 1) {
               const pager = h(
                 'div',
-                { className: 'yt-turn-ver-pager', 'aria-label': 'Response version history' },
+                { className: 'yt-turn-ver-pager', role: 'group', 'aria-label': 'Response version history' },
                 h(
                   'button',
                   {
@@ -740,7 +741,7 @@
                     className: 'yt-turn-ver-btn yt-turn-ver-prev',
                     title: 'Previous generated answer',
                     'aria-label': 'Previous answer version',
-                    disabled: normTurn.activeVersionIndex <= 0,
+                    disabled: this.busy || normTurn.activeVersionIndex <= 0,
                     onclick: () => this.stepTurnVersion(idx, -1)
                   },
                   iconChevronLeft(14)
@@ -757,7 +758,7 @@
                     className: 'yt-turn-ver-btn yt-turn-ver-next',
                     title: 'Next generated answer',
                     'aria-label': 'Next answer version',
-                    disabled: normTurn.activeVersionIndex >= normTurn.versions.length - 1,
+                    disabled: this.busy || normTurn.activeVersionIndex >= normTurn.versions.length - 1,
                     onclick: () => this.stepTurnVersion(idx, 1)
                   },
                   iconChevronRight(14)
@@ -774,6 +775,21 @@
                   activeVer.fallbackFrom && activeVer.fallbackFrom !== activeVer.model
                     ? `${activeVer.model} (from ${activeVer.fallbackFrom})`
                     : activeVer.model
+                )
+              );
+            }
+
+            if (typeof activeVer.createdAt === 'number' && Number.isFinite(activeVer.createdAt) && activeVer.createdAt > 0) {
+              const d = new Date(activeVer.createdAt);
+              ansFooter.appendChild(
+                h(
+                  'time',
+                  {
+                    className: 'yt-turn-timestamp',
+                    style: { fontSize: '10px', opacity: '0.75', marginLeft: '2px' },
+                    title: d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
+                  },
+                  d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                 )
               );
             }
@@ -797,18 +813,26 @@
             );
             ansFooter.appendChild(copyAnsBtn);
 
+            const isErrorTurnAns = String(activeVer.answer || '').trim().startsWith('⚠');
+            const isRegeneratingThisTurn = this.busy && this.regeneratingTurnIdx === idx;
+            const regenBtnLabel = isRegeneratingThisTurn
+              ? (isErrorTurnAns ? 'Retrying…' : 'Regenerating…')
+              : (isErrorTurnAns ? 'Retry' : 'Regenerate');
             ansFooter.appendChild(
               h(
                 'button',
                 {
                   type: 'button',
                   className: 'yt-turn-regen-btn',
-                  title: 'Regenerate answer using currently selected model',
+                  title: isErrorTurnAns
+                    ? 'Retry failed answer in place using currently selected model'
+                    : 'Regenerate answer in place using currently selected model',
+                  'aria-label': regenBtnLabel,
                   disabled: this.busy,
                   onclick: () => this.regenerateFollowUpTurn(idx)
                 },
                 iconRefresh(12),
-                h('span', {}, 'Regenerate')
+                h('span', {}, regenBtnLabel)
               )
             );
 

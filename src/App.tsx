@@ -1,197 +1,59 @@
-import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { Show, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
 import { AppHeader } from './components/AppHeader';
 import { ConfirmDialogModal } from './components/ConfirmDialogModal';
-import {
-  computeDefaultHistoryBounds,
-  computeDefaultQuickMenuBounds,
-  computeDefaultSettingsBounds,
-  synthesizeSimulatorVideoSummaryTitle
-} from './utils/simulator-title-synth';
-import {
-  buildSimulatorBatchJsonExport,
-  buildSimulatorBatchMarkdownExport,
-  buildSimulatorJsonExport,
-  buildSimulatorMarkdownExport,
-  buildSimulatorPrintableDocument,
-  buildSimulatorTxtExport,
-  historyItemsToBatchInputs,
-  sanitizeExportFilenameBase,
-  triggerTextFileDownload
-} from './utils/simulator-exports';
-import { resolveSimulatedFollowUpOutcome } from './utils/simulator-followup';
+import { OpenSummaryWindowsLayer } from './components/OpenSummaryWindowsLayer';
+import { SimulatorConfigOverlays } from './components/SimulatorConfigOverlays';
+import { SimulatorHistoryLayer } from './components/SimulatorHistoryLayer';
 import { useSimWindowDragResize } from './hooks/useSimWindowDragResize';
 import { useSimPreferences } from './hooks/useSimPreferences';
+import { useSimAltTitles } from './hooks/useSimAltTitles';
+import { useSimGenerationActions } from './hooks/useSimGenerationActions';
+import { useSimWindowLifecycle } from './hooks/useSimWindowLifecycle';
 import { useSimTtsAndPodcastAudio } from './hooks/useSimTtsAndPodcastAudio';
 import { useSimVoiceAndPodcastGen } from './hooks/useSimVoiceAndPodcastGen';
 import { useSimFollowUpAndTranslate } from './hooks/useSimFollowUpAndTranslate';
+import { useSimExports } from './hooks/useSimExports';
+import { useSimSettingsTransfer } from './hooks/useSimSettingsTransfer';
+import { useSimStorageSync } from './hooks/useSimStorageSync';
+import { useSimConfirmDialog } from './hooks/useSimConfirmDialog';
+import { useSimWindowSizeAndResponses } from './hooks/useSimWindowSizeAndResponses';
+import { useSimUserscriptCopy } from './hooks/useSimUserscriptCopy';
+import { useSimViewportAndToasts } from './hooks/useSimViewportAndToasts';
+import { useSimThemeAndChrome } from './hooks/useSimThemeAndChrome';
+import { useSimOverlayAndHistoryState } from './hooks/useSimOverlayAndHistoryState';
+import { useSimGlobalKeyboard } from './hooks/useSimGlobalKeyboard';
+import { useSimTtsSignals } from './hooks/useSimTtsSignals';
 import { useChatDrawerState } from './hooks/useChatDrawerState';
 import { AiChatDrawer } from './components/AiChatDrawer';
 import {
-  cleanTextForSpeech,
   parseTranscriptCues,
   findTranscriptCueIndexForSeconds,
-  formatSummaryExportJson,
-  formatSummaryExportMarkdown,
-  extractSummaryChapters,
-  parseTimestampToSeconds,
-  clampPitch,
-  resolveAskFallbackPlan,
-  normalizeHistoryTabVisibility,
-  applyResponseRating,
-  buildResponseRatingKey,
-  formatMathSymbolsInText,
-  computeDefaultWindowBounds,
-  clampWindowBounds,
-  computeSnapWindowBounds,
-  computeTiledWindowLayouts,
-  getAdaptiveWindowFlags,
-  normalizeAltTitlesEnabled,
   normalizeCompactOptionsMap,
-  applyKeyboardWindowAdjustment,
-  normalizeChannelTitleRules,
-  setChannelTitleRuleInMap,
-  resolveAutoTitleDecision,
   normalizeSummaryPersona,
   normalizePodcastHostCount,
   buildDefaultPodcastHosts,
-  buildDeterministicPodcastEpisode,
-  buildDeterministicPodcastInteractionResponse,
-  splicePodcastInteractionTurns,
-  normalizeAppThemeMode,
-  resolveEffectiveAppTheme,
-  DEFAULT_UI_FORMATTING_PREFS,
-  DEFAULT_GENERATED_TEXT_PREFS,
-  normalizeUiFormattingPrefs,
-  normalizeGeneratedTextPrefs,
-  resolveFormattingCssVars,
-  buildFollowUpModelCandidates,
-  buildFactCheckModelCandidates,
-  getActiveFollowUpVersion,
-  appendFollowUpTurnVersion,
-  stepFollowUpTurnVersion,
-  splitSummaryIntoPodcastSections,
-  buildDeterministicPodcastEpisodePart,
-  appendPodcastEpisodeTurns,
-  normalizeAltTitleMode,
-  normalizeHistoryPageScope,
-  normalizePodcastSynthesisMode,
-  normalizeVoiceInputEngine,
-  normalizeOutputLanguage,
-  ACCENT_CSS_VAR_KEYS,
-  normalizeContinueAudioOnMinimize,
-  shouldStopPlaybackOnMinimize,
-  normalizeAccentColorHex,
-  resolveAccentCssVars,
-  isPageInFullscreen,
-  sampleTranscriptForOverview,
-  extractDescriptiveTitleFromTranscript,
-  sanitizeGeneratedAltTitle,
-  applyAiMadePrefix,
-  stripSponsorAndPromoFromText,
-  hasAiMadeBadgeInRoot,
-  resolveNextFeedCardTitleModeOnToggle,
-  resolveDeArrowButtonClickResult,
-  formatDeArrowTitle,
-  isDeArrowTitleSameAsOriginal,
-  FREE_TEXT_MODELS,
-  FREE_FACT_CHECK_MODELS,
-  FREE_TRANSCRIBE_MODELS,
-  FREE_TTS_MODELS,
-  FREE_TRANSLATE_MODELS,
-  FREE_LIVE_MODELS,
-  IMAGE_MODEL_DISPLAY_NAMES,
-  classifyGeminiApiError,
-  rankBrowserSpeechVoices,
-  normalizeCustomVoiceProfiles,
-  deleteFollowUpTurnAtIndex,
-  clearFollowUpTurns,
-  buildSettingsExportPayload,
-  parseSettingsImportPayload,
-  mergeImportedApiKeys,
-  extractCandidateVideoFrames,
-  findMostReplayedHeatmapTimestamp,
-  buildBestFrameDecisionBody,
-  resolveRepresentativeVideoFrame,
-  NO_BEST_FRAME_CHOICE,
-  resolveVoiceInputCapability,
-  classifyVoiceRecognitionError,
-  resolveVoiceResultLifecycle,
-  shouldPausePodcastForVoiceInput,
-  resolveWindowKeyboardShortcut,
-  safeWatchUrl,
-  createPodcastEpisodeId,
-  isAsyncContextMatch,
-  canPodcastInteractionPlayOnCompletion,
-  DIALOG_Z_INDEX_TIERS,
-  computeTieredOverlayZIndex,
   resolveEscapeDismissTarget,
   resolveFocusTrapStep,
-  hasPodcastUserInteractions,
-  type HistoryTabVisibility,
-  type HistoryPageScope,
-  type AltTitleGenerationMode,
-  type PodcastSynthesisMode,
-  type VoiceInputEngine,
-  type ResponseRatingRecord,
+  resolveWindowKeyboardShortcut,
   type WindowBounds,
-  type WindowSnapPreset,
-  type WindowTilingLayout,
-  type ResizeDirection,
-  type ChannelTitleRule,
-  type CustomVoiceProfile,
   type SummaryPersona,
   type SummaryWindowTitleMode,
   type PodcastHost,
-  type PodcastEpisode,
-  type PodcastTurn,
-  type AppThemeMode,
-  type EffectiveTheme,
-  type UiFormattingPrefs,
-  type GeneratedTextFormattingPrefs,
-  type ResolvedVideoFrameSelection
+  type PodcastEpisode
 } from './utils/userscript-helpers';
-import {
-  MOCK_VIDEOS,
-  parseEditorialBlocks,
-  getLocalDiagramDataUri,
-  type MockVideo,
-  type HistoryItem,
-  type ChatTurn,
-  type FactCheckData,
-  type FollowUpSimulatedErrorKind,
-  type ActiveSeekState,
-  type TranslationCacheEntry
+import type {
+  FactCheckData,
+  ActiveSeekState
 } from './components/SimulatorTypes';
 import { FeedSimulatorGrid } from './components/FeedSimulatorGrid';
-import { FloatingSummaryWindow } from './components/FloatingSummaryWindow';
-import { HistoryDock } from './components/HistoryDock';
 import { SettingsDocsTabs } from './components/SettingsDocsTabs';
-import { SettingsModal, type SummaryDefaultOpts, type StoredApiKeyEntry } from './components/SettingsModal';
-import { QuickMenuWindow } from './components/QuickMenuWindow';
-import { copyTextWithFallback } from './utils/clipboard';
 import {
-  SIM_CACHE_DATA_KEY,
-  SIM_CACHE_INDEX_KEY,
-  SIM_POD_INDEX_KEY,
-  SIM_POD_PREFIX,
-  SIM_STORAGE_SCHEMA_KEY,
-  captureSimCacheAsyncToken,
-  clearSimHistoryCache,
-  deleteSimCachedVideo,
   getBrowserLocalStorage,
-  isSimCacheWriteSuppressed,
   loadAllSimPodcasts,
-  loadSimClosedSummaries,
-  loadSimPodcastEpisode,
-  recordSimAiMadeVideo,
-  runSimStorageMigration,
-  saveSimChatTurns,
-  saveSimClosedSummary,
-  saveSimDraft,
-  saveSimPodcastEpisode,
-  safeSimRemove,
   safeSimSetString
 } from './utils/simulator-storage';
+import { cleanupSimulatorAsyncOnUnmount } from './utils/simulator-cleanup';
+import { DEFAULT_SIM_SUMMARY_OPTS } from './utils/simulator-defaults';
 
 export default function App() {
   const [activeTab, setActiveTab] = createSignal<'simulator' | 'code' | 'tests' | 'docs'>('simulator');
@@ -238,367 +100,40 @@ export default function App() {
     safeSimSetString(getBrowserLocalStorage(), 'yt_compact_options_expanded', JSON.stringify(compactOptionsExpanded()));
   }));
 
-  const [liveAnnouncement, setLiveAnnouncement] = createSignal('');
-  const [liveAnnouncementSeq, setLiveAnnouncementSeq] = createSignal(0);
-  const [viewportSize, setViewportSize] = createSignal<{ width: number; height: number }>((() => ({
-    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
-    height: typeof window !== 'undefined' ? window.innerHeight : 800
-  }))());
-
-  onMount(() => {
-    const onResize = () => {
-      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
-    };
-    window.addEventListener('resize', onResize);
-    { onCleanup(() => window.removeEventListener('resize', onResize)); return; }
-  });
-
-  const [isFullscreen, setIsFullscreen] = createSignal<boolean>((() =>
-    typeof document !== 'undefined' ? isPageInFullscreen(document) : false)()
-  );
-  onMount(() => {
-    if (typeof document === 'undefined') return;
-    const syncFs = () => setIsFullscreen(isPageInFullscreen(document));
-    syncFs();
-    const evs = ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'];
-    for (const ev of evs) {
-      document.addEventListener(ev, syncFs, true);
-      window.addEventListener(ev, syncFs, true);
-    }
-    const obs =
-      typeof MutationObserver === 'function'
-        ? new MutationObserver(syncFs)
-        : null;
-    if (obs && document.documentElement) {
-      obs.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['fullscreen', 'data-sim-fullscreen', 'class']
-      });
-    }
-    { onCleanup(() => {
-      for (const ev of evs) {
-        document.removeEventListener(ev, syncFs, true);
-        window.removeEventListener(ev, syncFs, true);
-      }
-      obs?.disconnect();
-    }); return; }
-  });
+  const {
+    liveAnnouncement,
+    liveAnnouncementSeq,
+    announceLive,
+    viewportSize,
+    isFullscreen,
+    ttsToasts,
+    setTtsToasts,
+    ttsToastTimersRef,
+    showTtsToast
+  } = useSimViewportAndToasts(focusedVideoId);
 
   const simulatorContainerRef = ({ current: null } as { current: HTMLDivElement | null });
-  const [aiBadgeDetectedMap, setAiBadgeDetectedMap] = createSignal<Record<string, boolean>>({});
-  const [regeneratedTitleSeqMap, setRegeneratedTitleSeqMap] = createSignal<Record<string, number>>({});
-
-  createEffect(on(() => [activeTab()], () => {
-    if (activeTab() !== 'simulator' || typeof document === 'undefined') return;
-    const root = simulatorContainerRef.current;
-    if (!root) return;
-
-    const scanVideoElementsForAiBadges = () => {
-      const cardNodes = root.querySelectorAll('[data-card-video-id]');
-      const nextMap: Record<string, boolean> = {};
-      cardNodes.forEach((cardEl) => {
-        const vid = cardEl.getAttribute('data-card-video-id');
-        if (!vid) return;
-        const hasAi = hasAiMadeBadgeInRoot(cardEl);
-        nextMap[vid] = hasAi;
-        if (hasAi) {
-          recordSimAiMadeVideo(getBrowserLocalStorage(), vid, true);
-        }
-      });
-      setAiBadgeDetectedMap((prev) => {
-        const prevKeys = Object.keys(prev);
-        const nextKeys = Object.keys(nextMap);
-        if (
-          prevKeys.length === nextKeys.length &&
-          nextKeys.every((k) => prev[k] === nextMap[k])
-        ) {
-          return prev;
-        }
-        return nextMap;
-      });
-    };
-
-    scanVideoElementsForAiBadges();
-    if (typeof MutationObserver !== 'function') return;
-    const observer = new MutationObserver(() => {
-      scanVideoElementsForAiBadges();
-    });
-    observer.observe(root, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['aria-label', 'class']
-    });
-    { onCleanup(() => observer.disconnect()); return; }
-  }));
-
-  const synthesizeVideoSummaryTitle = synthesizeSimulatorVideoSummaryTitle;
-
-  const effectiveVideos = createMemo(
-    () =>
-      MOCK_VIDEOS.map((video) => {
-        const hasDetectedBadge =
-          Object.prototype.hasOwnProperty.call(aiBadgeDetectedMap(), video.id)
-            ? Boolean(aiBadgeDetectedMap()[video.id])
-            : Boolean(video.isAiGenerated);
-        const regenSeq = regeneratedTitleSeqMap()[video.id] || 0;
-        const aiTitle = synthesizeVideoSummaryTitle(video, hasDetectedBadge, regenSeq);
-        return {
-          ...video,
-          renderAiBadge: Boolean(video.isAiGenerated),
-          isAiGenerated: hasDetectedBadge,
-          aiTitle
-        };
-      })
-  );
-
-  const announceLive = (msg: string) => {
-    if (!msg) return;
-    setLiveAnnouncement(msg);
-    setLiveAnnouncementSeq((s) => s + 1);
-  };
-
-  // Material You UI Theme Mode (System / Light / Dark) persisted in localStorage
-  const [appThemeMode, setAppThemeMode] = createSignal<AppThemeMode>((() => {
-    try {
-      return normalizeAppThemeMode(localStorage.getItem('yt_app_theme_mode'));
-    } catch {
-      return 'system';
-    }
-  })());
-  const [systemPrefersDark, setSystemPrefersDark] = createSignal<boolean>((() => {
-    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches;
-    }
-    return false;
-  })());
-
-  onMount(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    setSystemPrefersDark(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
-    mq.addEventListener('change', onChange);
-    { onCleanup(() => mq.removeEventListener('change', onChange)); return; }
-  });
-
-  const effectiveTheme = createMemo<EffectiveTheme>(() => (resolveEffectiveAppTheme(appThemeMode(), systemPrefersDark())));
-
-  createEffect(on(() => [appThemeMode(), effectiveTheme()], () => {
-    const root = document.documentElement;
-    root.classList.toggle('dark', effectiveTheme() === 'dark');
-    root.dataset.appThemeMode = appThemeMode();
-    root.dataset.appTheme = effectiveTheme();
-    root.style.colorScheme = effectiveTheme();
-    safeSimSetString(getBrowserLocalStorage(), 'yt_app_theme_mode', appThemeMode());
-  }));
-
-  const handleSetAppThemeMode = (nextMode: AppThemeMode) => {
-    const normalized = normalizeAppThemeMode(nextMode);
-    setAppThemeMode(normalized);
-    announceLive(`Appearance switched to ${normalized} mode`);
-  };
-
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [quickMenuOpen, setQuickMenuOpen] = createSignal(false);
 
-  const [uiFormatting, setUiFormatting] = createSignal<UiFormattingPrefs>((() => {
-    try {
-      const raw = localStorage.getItem('yt_ui_formatting');
-      return normalizeUiFormattingPrefs(raw ? JSON.parse(raw) : DEFAULT_UI_FORMATTING_PREFS);
-    } catch {
-      return DEFAULT_UI_FORMATTING_PREFS;
-    }
-  })());
-  const [genFormatting, setGenFormatting] = createSignal<GeneratedTextFormattingPrefs>((() => {
-    try {
-      const raw = localStorage.getItem('yt_gen_formatting');
-      return normalizeGeneratedTextPrefs(raw ? JSON.parse(raw) : DEFAULT_GENERATED_TEXT_PREFS);
-    } catch {
-      return DEFAULT_GENERATED_TEXT_PREFS;
-    }
-  })());
-
-  createEffect(on(() => [uiFormatting(), genFormatting()], () => {
-    const resolved = resolveFormattingCssVars(uiFormatting(), genFormatting());
-    if (typeof document !== 'undefined') {
-      const root = document.documentElement;
-      for (const [k, v] of Object.entries(resolved.vars)) {
-        root.style.setProperty(k, v);
-      }
-    }
-    const simStorage = getBrowserLocalStorage();
-    safeSimSetString(simStorage, 'yt_ui_formatting', JSON.stringify(uiFormatting()));
-    safeSimSetString(simStorage, 'yt_gen_formatting', JSON.stringify(genFormatting()));
-  }));
-
-  const [uiAccentColor, setUiAccentColor] = createSignal<string>((() => {
-    try {
-      return normalizeAccentColorHex(localStorage.getItem('yt_ui_accent_color'));
-    } catch {
-      return '';
-    }
-  })());
-
-  createEffect(on(() => [uiAccentColor(), effectiveTheme()], () => {
-    if (typeof document !== 'undefined') {
-      const root = document.documentElement;
-      const vars = resolveAccentCssVars(uiAccentColor(), effectiveTheme());
-      for (const k of ACCENT_CSS_VAR_KEYS) {
-        if (k in vars) {
-          root.style.setProperty(k, vars[k]);
-        } else {
-          root.style.removeProperty(k);
-        }
-      }
-      root.dataset.uiAccent = uiAccentColor() || 'default';
-    }
-    safeSimSetString(getBrowserLocalStorage(), 'yt_ui_accent_color', uiAccentColor());
-  }));
-
-  const [continueAudioOnMinimize, setContinueAudioOnMinimize] = createSignal<boolean>((() => {
-    try {
-      const raw = localStorage.getItem('yt_continue_audio_on_minimize');
-      return raw === null ? true : normalizeContinueAudioOnMinimize(raw);
-    } catch {
-      return true;
-    }
-  })());
-
-  createEffect(on(() => [continueAudioOnMinimize()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_continue_audio_on_minimize', String(continueAudioOnMinimize()));
-  }));
-
-  const [settingsBounds, setSettingsBounds] = createSignal<WindowBounds>((() => {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    try {
-      const raw = localStorage.getItem('yt_settings_bounds');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed.width === 'number' && typeof parsed.height === 'number') {
-          return clampWindowBounds(parsed, { width: vw, height: vh }, 360, 340);
-        }
-      }
-    } catch {}
-    return computeDefaultSettingsBounds(vw, vh);
-  })());
-  createEffect(on(() => [settingsBounds()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_settings_bounds', JSON.stringify(settingsBounds()));
-  }));
-
-  const [historyBounds, setHistoryBounds] = createSignal<WindowBounds>((() => {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    return computeDefaultHistoryBounds(vw, vh);
-  })());
-  const [quickMenuBounds, setQuickMenuBounds] = createSignal<WindowBounds>((() => {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    return computeDefaultQuickMenuBounds(vw, vh);
-  })());
-  const [historyZIndex, setHistoryZIndex] = createSignal((() => computeTieredOverlayZIndex('history', 0, 'simulator'))());
-  const [quickMenuZIndex, setQuickMenuZIndex] = createSignal((() => computeTieredOverlayZIndex('quick_menu', 0, 'simulator'))());
-  const [settingsZIndex, setSettingsZIndex] = createSignal((() => computeTieredOverlayZIndex('settings_modal', 0, 'simulator'))());
-
-  const windowZOffsetRef = ({ current: 0 });
-  const overlayZOffsetRef = ({ current: 0 });
-  const bumpQuickMenuZIndex = () => {
-    overlayZOffsetRef.current = (overlayZOffsetRef.current + 1) % 10;
-    setQuickMenuZIndex(computeTieredOverlayZIndex('quick_menu', overlayZOffsetRef.current, 'simulator'));
-  };
-  const bumpHistoryZIndex = () => {
-    overlayZOffsetRef.current = (overlayZOffsetRef.current + 1) % 20;
-    setHistoryZIndex(computeTieredOverlayZIndex('history', overlayZOffsetRef.current, 'simulator'));
-  };
-  const bumpSettingsZIndex = () => {
-    overlayZOffsetRef.current = (overlayZOffsetRef.current + 1) % 20;
-    setSettingsZIndex(computeTieredOverlayZIndex('settings_modal', overlayZOffsetRef.current, 'simulator'));
-  };
-  const windowContainerRefs = ({ current: {} } as { current: Record<string, HTMLDivElement | null> });
   const {
-    startVideoDrag,
-    startVideoResize,
-    createVideoResizeKeyDown,
-    createVideoGripKeyDown,
-    createOverlayHandlers
-  } = useSimWindowDragResize({
-    getViewportSize: () => viewportSize(),
-    setHistoryBounds,
-    setQuickMenuBounds,
-    setSettingsBounds,
-    setWindowBounds,
-    setWindowSizeMap
-  });
+    appThemeMode,
+    setAppThemeMode,
+    effectiveTheme,
+    handleSetAppThemeMode,
+    uiFormatting,
+    setUiFormatting,
+    genFormatting,
+    setGenFormatting,
+    uiAccentColor,
+    setUiAccentColor,
+    continueAudioOnMinimize,
+    setContinueAudioOnMinimize,
+    settingsBounds,
+    setSettingsBounds
+  } = useSimThemeAndChrome(announceLive);
 
-  const [historyTabVisibility, setHistoryTabVisibility] = createSignal<HistoryTabVisibility>((() => {
-    try {
-      return normalizeHistoryTabVisibility(localStorage.getItem('yt_history_tab_visibility'));
-    } catch {
-      return 'always';
-    }
-  })());
-  createEffect(on(() => [historyTabVisibility()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_history_tab_visibility', historyTabVisibility());
-  }));
-
-  const [showHistoryBottomTab, setShowHistoryBottomTab] = createSignal<boolean>((() => {
-    try {
-      return localStorage.getItem('yt_show_history_bottom_tab') !== 'false';
-    } catch {
-      return true;
-    }
-  })());
-  createEffect(on(() => [showHistoryBottomTab()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_show_history_bottom_tab', String(showHistoryBottomTab()));
-  }));
-
-  const [historyPageScope, setHistoryPageScope] = createSignal<HistoryPageScope>((() => {
-    try {
-      return normalizeHistoryPageScope(localStorage.getItem('yt_history_page_scope'));
-    } catch {
-      return 'all_pages';
-    }
-  })());
-  createEffect(on(() => [historyPageScope()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_history_page_scope', historyPageScope());
-  }));
-
-  const [currentSimPage, setCurrentSimPage] = createSignal<string>((() => {
-    try {
-      return localStorage.getItem('yt_sim_current_page') || '/';
-    } catch {
-      return '/';
-    }
-  })());
-  createEffect(on(() => [currentSimPage()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_sim_current_page', currentSimPage());
-  }));
-
-  const [responseRatings, setResponseRatings] = createSignal<Record<string, ResponseRatingRecord>>((() => {
-    try {
-      const raw = localStorage.getItem('yt_response_ratings');
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  })());
-  const [openRatingNoteKey, setOpenRatingNoteKey] = createSignal<string | null>(null);
-  createEffect(on(() => [responseRatings()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_response_ratings', JSON.stringify(responseRatings()));
-  }));
-
-  // FEAT-02 Per-Channel Auto-Title Rules persisted in localStorage
-  const [channelTitleRules, setChannelTitleRules] = createSignal<Record<string, 'exempt' | 'force_ai'>>((() => {
-    try {
-      const raw = localStorage.getItem('yt_channel_title_rules');
-      return raw ? normalizeChannelTitleRules(JSON.parse(raw)) : {};
-    } catch {
-      return {};
-    }
-  })());
-  const [ruleMenuOpenId, setRuleMenuOpenId] = createSignal<string | null>(null);
+  const [transcriptModes, setTranscriptModes] = createSignal<{ [id: string]: 'fast' | 'deep' }>({});
 
   // FEAT-03 Summary Persona Preset persisted in localStorage
   const [summaryPersona, setSummaryPersona] = createSignal<SummaryPersona>((() => {
@@ -628,208 +163,10 @@ export default function App() {
   const [testRunning, setTestRunning] = createSignal(false);
   const [testOutput, setTestOutput] = createSignal<string | null>(null);
 
-  const DEFAULT_SUMMARY_OPTS: SummaryDefaultOpts = {
-    transcriptMode: 'fast',
-    fc: true,
-    autoFactCheck: true,
-    src: true,
-    img: true,
-    gen: false,
-    gsearch: true,
-    gmaps: false,
-    code: false,
-    fallback: true,
-    txFallback: true,
-    think: '',
-    mres: '',
-    retries: 2,
-    factModel: '',
-    imgModel: '',
-    imgAspect: ''
-  };
-
   const [headerTitleModes, setHeaderTitleModes] = createSignal<Record<string, SummaryWindowTitleMode>>({});
   const [factCheckResults, setFactCheckResults] = createSignal<Record<string, FactCheckData | null>>({});
   const [simFactCheckUnavailable, setSimFactCheckUnavailable] = createSignal<Record<string, boolean>>({});
   const [factCheckingMap, setFactCheckingMap] = createSignal<Record<string, boolean>>({});
-
-  const FACT_CHECK_LADDER = [...FREE_FACT_CHECK_MODELS];
-
-  const clearTimerMapKey = (mapObj: Record<string, ReturnType<typeof setTimeout>>, key: string) => {
-    if (mapObj[key]) {
-      clearTimeout(mapObj[key]);
-      delete mapObj[key];
-    }
-  };
-
-  const scheduleTrackedMiscTimer = (fn: () => void, ms: number) => {
-    const timer = setTimeout(() => {
-      miscTimersRef.current.delete(timer);
-      if (isMountedRef.current) fn();
-    }, ms);
-    miscTimersRef.current.add(timer);
-    return timer;
-  };
-
-  const cancelWindowFactCheck = (videoId: string) => {
-    factCheckSeqRef.current[videoId] = (factCheckSeqRef.current[videoId] || 0) + 1;
-    clearTimerMapKey(factCheckTimersRef.current, videoId);
-    setFactCheckingMap((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
-  };
-
-  const cancelWindowTranslations = (videoId: string, clearResults = false) => {
-    for (const m of ['summary', 'transcript'] as const) {
-      const key = `${videoId}::${m}`;
-      translateSeqRef.current[key] = (translateSeqRef.current[key] || 0) + 1;
-      clearTimerMapKey(translateTimersRef.current, key);
-    }
-    setTranslatingMap((prev) => {
-      const kSum = `${videoId}::summary`;
-      const kTx = `${videoId}::transcript`;
-      if (!prev[kSum] && !prev[kTx]) return prev;
-      return { ...prev, [kSum]: false, [kTx]: false };
-    });
-    setTranslatingLangMap((prev) => {
-      const kSum = `${videoId}::summary`;
-      const kTx = `${videoId}::transcript`;
-      if (!prev[kSum] && !prev[kTx]) return prev;
-      const next = { ...prev };
-      delete next[kSum];
-      delete next[kTx];
-      return next;
-    });
-    if (clearResults) {
-      setTranslationsMap((prev) => {
-        const kSum = `${videoId}::summary`;
-        const kTx = `${videoId}::transcript`;
-        if (!prev[kSum] && !prev[kTx]) return prev;
-        const next = { ...prev };
-        delete next[kSum];
-        delete next[kTx];
-        return next;
-      });
-    }
-  };
-
-  const cancelWindowPodcastGeneration = (videoId: string) => {
-    podcastGenSeqRef.current[videoId] = (podcastGenSeqRef.current[videoId] || 0) + 1;
-    clearTimerMapKey(podcastGenTimersRef.current, videoId);
-    setPodcastGenerating((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
-  };
-
-  const cancelWindowPodcastInteraction = (videoId: string) => {
-    podcastInteractSeqRef.current[videoId] = (podcastInteractSeqRef.current[videoId] || 0) + 1;
-    clearTimerMapKey(podcastInteractTimersRef.current, videoId);
-    setPodcastInteracting((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
-  };
-
-  const cancelWindowFollowUpRequests = (videoId: string) => {
-    followUpSeqRef.current[videoId] = (followUpSeqRef.current[videoId] || 0) + 1;
-    clearTimerMapKey(followUpTimersRef.current, videoId);
-    clearTimerMapKey(followUpTimersRef.current, `${videoId}::regen`);
-    followUpInFlightRef.current[videoId] = false;
-    setIsAnsweringFollowUp((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
-    setRegeneratingTurnIdx((prev) => (prev[videoId] !== null && prev[videoId] !== undefined ? { ...prev, [videoId]: null } : prev));
-  };
-
-  const cancelAllWindowAsyncWorkflows = (videoId: string, clearTranslationResults = true) => {
-    cancelWindowFactCheck(videoId);
-    cancelWindowTranslations(videoId, clearTranslationResults);
-    cancelWindowPodcastGeneration(videoId);
-    cancelWindowPodcastInteraction(videoId);
-    cancelWindowFollowUpRequests(videoId);
-  };
-
-  const handleRerunFactCheck = (videoId: string) => {
-    if (!openWindowsRef.current[videoId]) return;
-    const video = effectiveVideos().find((v) => v.id === videoId);
-    const activeWinMode = openWindowsRef.current[videoId]?.mode || 'summary';
-    const activeWinSource = openWindowsRef.current[videoId]?.source || 'video';
-    const expectedPersona = windowPersonas()[videoId] || summaryPersona();
-
-    clearTimerMapKey(factCheckTimersRef.current, videoId);
-    const opSeq = (factCheckSeqRef.current[videoId] = (factCheckSeqRef.current[videoId] || 0) + 1);
-    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), videoId);
-    setFactCheckingMap((prev) => ({ ...prev, [videoId]: true }));
-
-    const preferredModel = summaryDefaults().factModel || windowModels()[videoId] || defaultSummaryModel() || 'gemini-3.8-flash';
-    const candidates = buildFactCheckModelCandidates({
-      factModel: summaryDefaults().factModel,
-      primaryModel: windowModels()[videoId] || defaultSummaryModel(),
-      defaultModel: 'gemini-3.8-flash',
-      fallbackLadder: FACT_CHECK_LADDER,
-      availableModels: [...FREE_FACT_CHECK_MODELS]
-    });
-    const simulateUnavailable = Boolean(simFactCheckUnavailable()[videoId]);
-    const requestedModel = candidates[0] || preferredModel;
-    const effectiveModel = simulateUnavailable
-      ? candidates.find((m) => m !== requestedModel) || 'gemini-3.5-flash-lite'
-      : requestedModel;
-    const fallbackFrom = simulateUnavailable && effectiveModel !== requestedModel ? requestedModel : undefined;
-
-    factCheckTimersRef.current[videoId] = setTimeout(() => {
-      delete factCheckTimersRef.current[videoId];
-      const liveWin = openWindowsRef.current[videoId];
-      if (
-        !isMountedRef.current ||
-        isSimCacheWriteSuppressed(
-          getBrowserLocalStorage(),
-          videoId,
-          cacheAsyncToken.cacheEpoch,
-          cacheAsyncToken.videoEpoch,
-          Object.keys(openWindowsRef.current)
-        ) ||
-        !isAsyncContextMatch(
-          {
-            opSeq,
-            videoId,
-            mode: activeWinMode,
-            source: activeWinSource
-          },
-          {
-            closed: !liveWin,
-            opSeq: factCheckSeqRef.current[videoId],
-            videoId,
-            mode: liveWin?.mode,
-            source: liveWin?.source
-          }
-        )
-      ) {
-        return;
-      }
-      const baseFact = video?.factCheck || {
-        model: effectiveModel,
-        summary: 'Verified primary claims against authoritative documentation and technical specifications.',
-        claims: [
-          {
-            timestamp: '[00:15]',
-            claim: 'Primary technical assertion matches published reference data.',
-            verdict: 'supported' as const,
-            evidence: `Cross-checked via Google Search grounding sources (${expectedPersona}).`
-          }
-        ],
-        sources: [
-          { uri: safeWatchUrl(videoId) || 'https://www.youtube.com/', title: `${video?.title || 'Video'} Reference` }
-        ]
-      };
-      setFactCheckResults((prev) => ({
-        ...prev,
-        [videoId]: {
-          ...baseFact,
-          model: effectiveModel,
-          fallbackFrom
-        }
-      }));
-      setFactCheckingMap((prev) => ({ ...prev, [videoId]: false }));
-      if (fallbackFrom) {
-        showTtsToast(`Fact-Check stepped down: ${fallbackFrom} -> ${effectiveModel}`, videoId);
-        announceLive(`Fact-Check model ${fallbackFrom} unavailable, stepped down to ${effectiveModel}`);
-      } else {
-        showTtsToast(`Fact-check refreshed (${effectiveModel})`, videoId);
-        announceLive(`Fact-check completed with ${effectiveModel}`);
-      }
-    }, 280);
-  };
 
   const {
     defaultSummaryModel,
@@ -888,151 +225,97 @@ export default function App() {
     setLiveFollowUpModel,
     customVoiceProfiles,
     setCustomVoiceProfiles
-  } = useSimPreferences(DEFAULT_SUMMARY_OPTS);
+  } = useSimPreferences(DEFAULT_SIM_SUMMARY_OPTS);
 
   const chatDrawer = useChatDrawerState();
-  const activeChatVideoContext = createMemo(() => {
-    const windows = openWindows();
-    const focused = focusedVideoId();
-    const targetId = focused && windows[focused] ? focused : Object.keys(windows)[0] || null;
-    if (!targetId) return null;
-    const vid = effectiveVideos().find((v) => v.id === targetId);
-    if (!vid) return null;
-    return {
-      videoId: vid.id,
-      title: vid.aiTitle || vid.originalTitle || vid.title,
-      channel: vid.channel,
-      summary: vid.summary
-    };
+
+  const {
+    effectiveVideos,
+    cardFrameSelections,
+    altTitleMode,
+    altTitlesEnabled,
+    dearrowSimulated,
+    setDearrowSimulated,
+    dearrowToggledOriginal,
+    cardTitleModes,
+    setCardTitleModes,
+    channelTitleRules,
+    setChannelTitleRules,
+    ruleMenuOpenId,
+    setRuleMenuOpenId,
+    setRegeneratedTitleSeqMap,
+    handleSetAltTitleMode,
+    handleSetAltTitlesEnabled,
+    handleSetChannelTitleRule,
+    toggleCardTitle,
+    handleClickDearrowButton,
+    handleApplyCardTitleMode,
+    handleRegenerateCardTitle
+  } = useSimAltTitles({
+    simulatorContainerRef,
+    activeTab,
+    openWindows,
+    decisionCoordinatorEnabled,
+    decisionCoordinatorSessionUnavailable,
+    setHeaderTitleModes,
+    announceLive,
+    showTtsToast
   });
 
-  const cardFrameSelections = createMemo<Record<string, ResolvedVideoFrameSelection>>(() => {
-    const out: Record<string, ResolvedVideoFrameSelection> = {};
-    const coordinatorActive = decisionCoordinatorEnabled() && !decisionCoordinatorSessionUnavailable();
-    for (const video of MOCK_VIDEOS) {
-      const effectiveVideo = effectiveVideos().find((ev) => ev.id === video.id) || video;
-      const durationSeconds = effectiveVideo.durationSeconds || parseTimestampToSeconds(effectiveVideo.duration) || 180;
-      const candidates = extractCandidateVideoFrames({
-        transcript: effectiveVideo.transcript,
-        summary: effectiveVideo.summary,
-        durationSeconds,
-        maxCandidates: 6
-      });
-      const heatmapPeak = effectiveVideo.heatmapMarkers
-        ? findMostReplayedHeatmapTimestamp(effectiveVideo.heatmapMarkers, durationSeconds)
-        : null;
-      const regenSeq = regeneratedTitleSeqMap()[video.id] || 0;
-
-      // Build canonical gemini-decision-1 payload for frame coordination
-      const decisionBody = buildBestFrameDecisionBody({
-        videoTitle: effectiveVideo.originalTitle || effectiveVideo.title,
-        aiTitle: effectiveVideo.aiTitle,
-        candidates,
-        heatmapPeak,
-        durationSeconds,
-        hasStoryboard: true
-      });
-      const availableChoices = decisionBody.questions?.thumbnail_frame?.choices || [];
-
-      let decisionResult: { answers: { thumbnail_frame: { choice: string } } } | null = null;
-      if (coordinatorActive && candidates.length > 0) {
-        if (effectiveVideo.noBestStandoutFrame) {
-          decisionResult = { answers: { thumbnail_frame: { choice: NO_BEST_FRAME_CHOICE } } };
-        } else {
-          const kindRank = (k: string) =>
-            k === 'summary_frame' ? 0 : k === 'chapter' ? 1 : k === 'transcript_cue' ? 2 : 3;
-          const rankedCandidates = [...candidates].sort((a, b) => kindRank(a.kind) - kindRank(b.kind));
-          const picked = rankedCandidates[regenSeq % rankedCandidates.length] || rankedCandidates[0];
-          const safeChoice = availableChoices.includes(picked.id) ? picked.id : NO_BEST_FRAME_CHOICE;
-          decisionResult = { answers: { thumbnail_frame: { choice: safeChoice } } };
-        }
-      }
-
-      out[video.id] = resolveRepresentativeVideoFrame({
-        videoId: video.id,
-        videoTitle: effectiveVideo.originalTitle || effectiveVideo.title,
-        aiTitle: effectiveVideo.aiTitle,
-        decisionResult,
-        candidates,
-        heatmapMarkers: effectiveVideo.heatmapMarkers,
-        durationSeconds,
-        storyboardConfig: {
-          baseUrl: 'https://i.ytimg.com/sb/$L/$N.jpg',
-          level: {
-            levelIdx: 0,
-            w: 160,
-            h: 90,
-            count: Math.max(10, Math.ceil(durationSeconds / 2)),
-            cols: 10,
-            rows: 10,
-            intervalMs: 2000,
-            name: 'M$M',
-            sigh: 'sim'
-          }
-        }
-      });
-    }
-    return out;
+  const {
+    historyBounds,
+    setHistoryBounds,
+    quickMenuBounds,
+    setQuickMenuBounds,
+    historyZIndex,
+    quickMenuZIndex,
+    settingsZIndex,
+    windowZOffsetRef,
+    bumpQuickMenuZIndex,
+    bumpHistoryZIndex,
+    bumpSettingsZIndex,
+    historyTabVisibility,
+    setHistoryTabVisibility,
+    showHistoryBottomTab,
+    setShowHistoryBottomTab,
+    historyPageScope,
+    setHistoryPageScope,
+    currentSimPage,
+    setCurrentSimPage,
+    responseRatings,
+    setResponseRatings,
+    openRatingNoteKey,
+    setOpenRatingNoteKey,
+    historyOpen,
+    setHistoryOpen,
+    historySearch,
+    setHistorySearch,
+    storageBootResultRef,
+    closedSummaries,
+    setClosedSummaries,
+    activeChatWindowVideoId,
+    chatVideoContextCandidates
+  } = useSimOverlayAndHistoryState({
+    openWindows,
+    focusedVideoId,
+    effectiveVideos
   });
 
-  const [altTitleMode, setAltTitleMode] = createSignal<AltTitleGenerationMode>((() => {
-    try {
-      const explicitMode = localStorage.getItem('yt_alt_title_mode');
-      if (explicitMode !== null) return normalizeAltTitleMode(explicitMode);
-      const saved = localStorage.getItem('yt_alt_titles_enabled');
-      return saved === null ? 'on' : normalizeAltTitleMode(saved);
-    } catch {
-      return 'on';
-    }
-  })());
-  const altTitlesEnabled = altTitleMode() === 'on';
-  const [dearrowSimulated, setDearrowSimulated] = createSignal(true);
-  const [dearrowToggledOriginal, setDearrowToggledOriginal] = createSignal<{ [id: string]: boolean }>({});
-  const [cardTitleModes, setCardTitleModes] = createSignal<{ [id: string]: 'original' | 'dearrow' | 'ai' }>({});
-  const [transcriptModes, setTranscriptModes] = createSignal<{ [id: string]: 'fast' | 'deep' }>({});
-
-  const handleSetAltTitleMode = (nextMode: AltTitleGenerationMode) => {
-    const normalized = normalizeAltTitleMode(nextMode);
-    setAltTitleMode(normalized);
-    const simStorage = getBrowserLocalStorage();
-    safeSimSetString(simStorage, 'yt_alt_title_mode', normalized);
-    safeSimSetString(simStorage, 'yt_alt_titles_enabled', String(normalized === 'on'));
-    setCardTitleModes((prev) => {
-      const next: { [id: string]: 'original' | 'dearrow' | 'ai' } = {};
-      for (const [id, m] of Object.entries(prev)) {
-        if (normalized === 'off' && m === 'ai') continue;
-        if (normalized === 'on' && m === 'original') continue;
-        if (normalized === 'manual' && m === 'ai') continue;
-        next[id] = m;
-      }
-      return next;
-    });
-    announceLive(`AI Video Title mode set to ${normalized}`);
-  };
-
-  const handleSetAltTitlesEnabled = (nextEnabled: boolean) => {
-    handleSetAltTitleMode(nextEnabled ? 'on' : 'off');
-  };
-
-  const handleSetChannelTitleRule = (channelName: string, rule: ChannelTitleRule) => {
-    setChannelTitleRules((prev) => {
-      const next = setChannelTitleRuleInMap(prev, channelName, rule);
-      safeSimSetString(getBrowserLocalStorage(), 'yt_channel_title_rules', JSON.stringify(next));
-      return next;
-    });
-    // Clear manual single-card overrides on cards from this channel so the rule applies immediately
-    setCardTitleModes((prev) => {
-      const next = { ...prev };
-      effectiveVideos().forEach((v) => {
-        if (v.channel.trim().toLowerCase() === channelName.trim().toLowerCase()) {
-          delete next[v.id];
-        }
-      });
-      return next;
-    });
-    setRuleMenuOpenId(null);
-    announceLive(`Channel rule saved: ${channelName} set to ${rule}`);
-  };
+  const windowContainerRefs = { current: {} } as { current: Record<string, HTMLDivElement | null> };
+  const {
+    startVideoDrag,
+    startVideoResize,
+    createVideoResizeKeyDown,
+    createVideoGripKeyDown,
+    createOverlayHandlers
+  } = useSimWindowDragResize({
+    getViewportSize: () => viewportSize(),
+    setHistoryBounds,
+    setQuickMenuBounds,
+    setSettingsBounds,
+    setWindowBounds,
+    setWindowSizeMap
+  });
 
   const handleSetDefaultSummaryPersona = (nextPersona: SummaryPersona) => {
     const normalized = normalizeSummaryPersona(nextPersona);
@@ -1086,105 +369,7 @@ export default function App() {
     announceLive(`Jumped to ${cleanTs}`);
   };
 
-  const toggleCardTitle = (videoId: string, video: MockVideo, allowMusicManual = false) => {
-    if (video.isMusic) {
-      if (!allowMusicManual) return;
-      setCardTitleModes((prev) => {
-        const nextMode = prev[videoId] === 'ai' ? 'original' : 'ai';
-        return { ...prev, [videoId]: nextMode };
-      });
-      setDearrowToggledOriginal((prev) => ({ ...prev, [videoId]: false }));
-      announceLive(`Toggled AI title for ${video.title}`);
-      return;
-    }
-    const formattedDearrowTitle = video.dearrowTitle
-      ? formatDeArrowTitle(video.dearrowTitle, { formatMode: 'clean' }) || video.dearrowTitle
-      : '';
-    const hasDearrow = Boolean(dearrowSimulated() && formattedDearrowTitle);
-    const dearrowSameAsOriginal = Boolean(
-      hasDearrow &&
-        isDeArrowTitleSameAsOriginal(video.originalTitle || video.title, formattedDearrowTitle)
-    );
-    const currentDecision = resolveAutoTitleDecision({
-      altTitlesEnabled,
-      altTitleMode: altTitleMode(),
-      isMusic: video.isMusic,
-      hasDeArrowTitle: hasDearrow,
-      dearrowSameAsOriginal,
-      channelName: video.channel,
-      channelRules: channelTitleRules(),
-      manualOverride: cardTitleModes()[video.id] || null
-    });
-    const nextMode = resolveNextFeedCardTitleModeOnToggle({
-      currentMode: currentDecision.mode === 'music' ? 'original' : currentDecision.mode,
-      hasDeArrowTitle: hasDearrow
-    });
-    setCardTitleModes((prev) => ({ ...prev, [videoId]: nextMode }));
-    setDearrowToggledOriginal((prev) => ({ ...prev, [videoId]: false }));
-  };
 
-  const handleClickDearrowButton = (video: MockVideo) => {
-    const formattedDearrowTitle = video.dearrowTitle
-      ? formatDeArrowTitle(video.dearrowTitle, { formatMode: 'clean' }) || video.dearrowTitle
-      : '';
-    const hasDearrow = Boolean(dearrowSimulated() && formattedDearrowTitle);
-    if (!hasDearrow) return;
-    const dearrowSameAsOriginal = isDeArrowTitleSameAsOriginal(
-      video.originalTitle || video.title,
-      formattedDearrowTitle
-    );
-    const currentDecision = resolveAutoTitleDecision({
-      altTitlesEnabled,
-      altTitleMode: altTitleMode(),
-      isMusic: video.isMusic,
-      hasDeArrowTitle: hasDearrow,
-      dearrowSameAsOriginal,
-      channelName: video.channel,
-      channelRules: channelTitleRules(),
-      manualOverride: cardTitleModes()[video.id] || null
-    });
-    const effectiveMode =
-      video.isMusic && cardTitleModes()[video.id] === 'ai' ? 'ai' : currentDecision.mode;
-    const result = resolveDeArrowButtonClickResult({
-      currentMode: effectiveMode === 'music' ? 'original' : effectiveMode,
-      dearrowToggledOriginal: Boolean(dearrowToggledOriginal()[video.id]),
-      hasDeArrowTitle: hasDearrow
-    });
-    setCardTitleModes((prev) => ({ ...prev, [video.id]: result.nextMode }));
-    setDearrowToggledOriginal((prev) => ({
-      ...prev,
-      [video.id]: result.nextDearrowToggledOriginal
-    }));
-    announceLive(
-      result.nextMode === 'dearrow'
-        ? `Showing DeArrow title for ${video.title}`
-        : `Showing original YouTube title for ${video.title}`
-    );
-  };
-
-  const handleApplyCardTitleMode = (video: MockVideo, mode: 'original' | 'dearrow' | 'ai') => {
-    setCardTitleModes((prev) => ({ ...prev, [video.id]: mode }));
-    setDearrowToggledOriginal((prev) => ({ ...prev, [video.id]: false }));
-    announceLive(`Title mode set to ${mode} for ${video.channel}`);
-  };
-
-  const handleRegenerateCardTitle = (videoId: string, video: MockVideo) => {
-    setRegeneratedTitleSeqMap((prev) => ({
-      ...prev,
-      [videoId]: (prev[videoId] || 0) + 1
-    }));
-    setCardTitleModes((prev) => ({ ...prev, [videoId]: 'ai' }));
-    setDearrowToggledOriginal((prev) => ({ ...prev, [videoId]: false }));
-    setHeaderTitleModes((prev) =>
-      Object.prototype.hasOwnProperty.call(prev, videoId) || openWindows()[videoId]
-        ? { ...prev, [videoId]: 'ai' }
-        : prev
-    );
-    announceLive(`Regenerated AI title for ${video.title}`);
-    if (openWindows()[videoId]) {
-      showTtsToast('Regenerated AI video title', videoId);
-    }
-  };
 
   // Close menus on outside click
   onMount(() => {
@@ -1197,503 +382,138 @@ export default function App() {
     { onCleanup(() => window.removeEventListener('click', handleClick)); return; }
   });
 
-  const openWindowIdsKey = createMemo(() => (Object.entries(openWindows())
-    .filter(([, w]) => !w.minimized)
-    .map(([id]) => id)
-    .sort()
-    .join(',')));
 
-  createEffect(on(() => [openWindowIdsKey()], () => {
-    if (typeof ResizeObserver === 'undefined') return;
-    const observers: ResizeObserver[] = [];
-    const ids = openWindowIdsKey() ? openWindowIdsKey().split(',') : [];
-    ids.forEach((id) => {
-      const el = windowContainerRefs.current[id];
-      if (!el) return;
-      const ro = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const w = Math.round(entry.contentRect.width);
-          const h = Math.round(entry.contentRect.height);
-          if (w > 0 && h > 0) {
-            setWindowSizeMap((prev) => {
-              const cur = prev[id];
-              if (cur && cur.width === w && cur.height === h) return prev;
-              return { ...prev, [id]: { width: w, height: h } };
-            });
-          }
-        }
-      });
-      ro.observe(el);
-      observers.push(ro);
-    });
-    { onCleanup(() => {
-      observers.forEach((o) => o.disconnect());
-    }); return; }
-  }));
-
-  const focusWindow = (id: string) => {
-    batch(() => {
-      const winBounds = DIALOG_Z_INDEX_TIERS.simulator.floating_window;
-      const maxOffset = winBounds.max - winBounds.base;
-      setWindowZIndices((prev) => {
-        if (windowZOffsetRef.current < maxOffset) {
-          windowZOffsetRef.current += 1;
-          return {
-            ...prev,
-            [id]: computeTieredOverlayZIndex('floating_window', windowZOffsetRef.current, 'simulator')
-          };
-        }
-        const openKeys = Object.keys(prev).filter((k) => k !== id && openWindowsRef.current[k]);
-        openKeys.sort((a, b) => (prev[a] || 0) - (prev[b] || 0));
-        const renormalized: Record<string, number> = {};
-        openKeys.forEach((k, idx) => {
-          renormalized[k] = computeTieredOverlayZIndex('floating_window', idx, 'simulator');
-        });
-        const nextOffset = Math.min(maxOffset, openKeys.length);
-        windowZOffsetRef.current = nextOffset;
-        renormalized[id] = computeTieredOverlayZIndex('floating_window', nextOffset, 'simulator');
-        return renormalized;
-      });
-      setFocusedVideoId(id);
-      setFocusAnimatingVideoId(id);
-      if (focusAnimTimerRef.current !== null) {
-        window.clearTimeout(focusAnimTimerRef.current);
-      }
-      focusAnimTimerRef.current = window.setTimeout(() => {
-        focusAnimTimerRef.current = null;
-        setFocusAnimatingVideoId((cur) => (cur === id ? null : cur));
-      }, 450);
-    });
-  };
-
-  const ensureWindowBounds = (id: string) => {
-    setWindowBounds((prev) => {
-      if (prev[id]) return prev;
-      const existingOpenCount = Object.values(openWindows()).filter((w) => !w.minimized).length;
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-      const computed = computeDefaultWindowBounds({ width: vw, height: vh }, existingOpenCount);
-      return { ...prev, [id]: computed };
-    });
-  };
-
-  const openVideoWindow = (video: MockVideo) => {
-    batch(() => {
-      ensureWindowBounds(video.id);
-      setOpenWindows((prev) => ({
-        ...prev,
-        [video.id]: {
-          minimized: false,
-          mode: prev[video.id]?.mode || 'summary',
-          source: prev[video.id]?.source || defaultSummarySource()
-        }
-      }));
-      setWindowModels((prev) => (prev[video.id] ? prev : { ...prev, [video.id]: defaultSummaryModel() }));
-      setComposerModel((prev) => (prev[video.id] ? prev : { ...prev, [video.id]: defaultSummaryModel() }));
-      setTranscriptModes((prev) =>
-        prev[video.id] ? prev : { ...prev, [video.id]: summaryDefaults().transcriptMode }
-      );
-      setSelectedVoice((prev) => (prev[video.id] ? prev : { ...prev, [video.id]: defaultTtsVoice() }));
-      setTtsState((prev) => (prev[video.id] ? prev : { ...prev, [video.id]: { status: 'idle', rate: defaultTtsRate() } }));
-      setTtsVolume((prev) => (prev[video.id] !== undefined ? prev : { ...prev, [video.id]: defaultTtsVolume() }));
-      setTtsPitch((prev) =>
-        prev[video.id] !== undefined ? prev : { ...prev, [video.id]: clampPitch(defaultTtsPitch()) }
-      );
-      setSkipSilence((prev) => (prev[video.id] !== undefined ? prev : { ...prev, [video.id]: defaultSkipSilence() }));
-      setSyncYouTubeTheme((prev) =>
-        prev[video.id] !== undefined ? prev : { ...prev, [video.id]: defaultSyncYouTubeTheme() }
-      );
-      setReadabilityTheme((prev) =>
-        prev[video.id]
-          ? prev
-          : {
-              ...prev,
-              [video.id]: defaultSyncYouTubeTheme() ? simulatedYouTubeTheme() : defaultReadabilityTheme()
-            }
-      );
-      setPodcastHostCount((prev) =>
-        prev[video.id] !== undefined ? prev : { ...prev, [video.id]: defaultPodcastHostCount() }
-      );
-      setPodcastHostsMap((prev) =>
-        prev[video.id]
-          ? prev
-          : { ...prev, [video.id]: buildDefaultPodcastHosts(defaultPodcastHostCount(), defaultPodcastHosts()) }
-      );
-      setPodcastRate((prev) => (prev[video.id] !== undefined ? prev : { ...prev, [video.id]: defaultPodcastRate() }));
-      focusWindow(video.id);
-      setActiveMenuId(null);
-      try {
-        const saved = localStorage.getItem('yt_summariser_draft_' + video.id);
-        if (saved && !composerText()[video.id]) {
-          setComposerText((prev) => ({ ...prev, [video.id]: saved }));
-        }
-        const savedChat = localStorage.getItem('yt_summariser_chat_' + video.id);
-        if (savedChat !== null) {
-          const parsedChat = JSON.parse(savedChat);
-          if (Array.isArray(parsedChat)) {
-            setConversationTurns((prev) => ({ ...prev, [video.id]: parsedChat }));
-          }
-        }
-        if (!podcastEpisodesRef.current[video.id]) {
-          const savedPod = loadSimPodcastEpisode(getBrowserLocalStorage(), video.id);
-          if (savedPod.episode) {
-            setPodcastEpisodes((prev) => ({ ...prev, [video.id]: savedPod.episode }));
-          }
-        }
-      } catch {}
-    });
-  };
-
-  const handleResetAllSettings = () => {
-    setUiAccentColor('');
-    setContinueAudioOnMinimize(true);
-    setAppThemeMode('system');
-    setUiFormatting(DEFAULT_UI_FORMATTING_PREFS);
-    setGenFormatting(DEFAULT_GENERATED_TEXT_PREFS);
-    setDefaultReadabilityTheme('system');
-    setDefaultSyncYouTubeTheme(true);
-    setDefaultSummaryModel('gemini-3.8-flash');
-    setDefaultSummarySource('video');
-    handleSetDefaultSummaryPersona('executive');
-    setOutputLanguage('English');
-    setAutoStartSummary(true);
-    setSummaryDefaults(DEFAULT_SUMMARY_OPTS);
-    handleSetAltTitleMode('on');
-    setChannelTitleRules({});
-    safeSimRemove(getBrowserLocalStorage(), 'yt_channel_title_rules');
-    setDefaultPodcastHostCount(2);
-    setDefaultPodcastHosts(buildDefaultPodcastHosts(2));
-    setPodcastSynthesisMode('gemini_tts');
-    setDefaultPodcastRate(1.0);
-    setFollowAlong(true);
-    safeSimSetString(getBrowserLocalStorage(), 'yt_follow_along', 'true');
-    setDefaultSkipSilence(true);
-    setVoiceInputEngine('browser');
-    setDefaultTtsVoice('ai:Kore');
-    setDefaultTtsRate(1.0);
-    setDefaultTtsPitch(1.0);
-    setDefaultTtsVolume(1.0);
-    setShowHistoryBottomTab(true);
-    setHistoryPageScope('all_pages');
-    setHistoryTabVisibility('always');
-    setCustomModels([]);
-    setDecisionCoordinatorEnabled(true);
-    setDecisionCoordinatorSessionUnavailable(false);
-    setTranscribeModel(FREE_TRANSCRIBE_MODELS[0]);
-    setTranslatedTranscriptEnabled(false);
-    setTranslateModel(FREE_TRANSLATE_MODELS[0]);
-    setTranslateTargetLang('Spanish');
-    setSelectedTtsModel(FREE_TTS_MODELS[0]);
-    setLiveFollowUpModel(FREE_LIVE_MODELS[0]);
-    setCustomVoiceProfiles([]);
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    setSettingsBounds(computeDefaultSettingsBounds(vw, vh));
-    announceLive('All settings reset to factory defaults');
-  };
-
-  const handleBuildSettingsExportPayload = (includeApiKeys: boolean) => {
-    return buildSettingsExportPayload(
-      {
-        appThemeMode: appThemeMode(),
-        uiAccentColor: uiAccentColor(),
-        uiFormatting: uiFormatting(),
-        genFormatting: genFormatting(),
-        defaultReadabilityTheme: defaultReadabilityTheme(),
-        syncYouTubeTheme: defaultSyncYouTubeTheme(),
-        defaultSummaryModel: defaultSummaryModel(),
-        defaultSummarySource: defaultSummarySource(),
-        summaryPersona: summaryPersona(),
-        outputLanguage: outputLanguage(),
-        autoStartSummary: autoStartSummary(),
-        decisionCoordinatorEnabled: decisionCoordinatorEnabled(),
-        translateModel: translateModel(),
-        translateTargetLang: translateTargetLang(),
-        liveFollowUpModel: liveFollowUpModel(),
-        summaryDefaults: summaryDefaults(),
-        altTitleMode: altTitleMode(),
-        channelTitleRules: channelTitleRules(),
-        defaultPodcastHostCount: defaultPodcastHostCount(),
-        defaultPodcastHosts: defaultPodcastHosts(),
-        podcastSynthesisMode: podcastSynthesisMode(),
-        defaultPodcastRate: defaultPodcastRate(),
-        continueAudioOnMinimize: continueAudioOnMinimize(),
-        followAlong: followAlong(),
-        defaultSkipSilence: defaultSkipSilence(),
-        voiceInputEngine: voiceInputEngine(),
-        transcribeModel: transcribeModel(),
-        translatedTranscriptEnabled: translatedTranscriptEnabled(),
-        selectedTtsModel: selectedTtsModel(),
-        defaultTtsVoice: defaultTtsVoice(),
-        defaultTtsRate: defaultTtsRate(),
-        defaultTtsPitch: defaultTtsPitch(),
-        defaultTtsVolume: defaultTtsVolume(),
-        customVoiceProfiles: customVoiceProfiles(),
-        showHistoryBottomTab: showHistoryBottomTab(),
-        historyPageScope: historyPageScope(),
-        historyTabVisibility: historyTabVisibility(),
-        customModels: customModels(),
-        apiKeys: simApiKeys()
-      },
-      { includeApiKeys }
-    );
-  };
-
-  const handleImportSettingsJson = (rawInput: string) => {
-    const parsed = parseSettingsImportPayload(rawInput);
-    if (!parsed.ok) {
-      return { ok: false, error: parsed.error };
-    }
-    const s = parsed.settings;
-    if (s.appThemeMode !== undefined) handleSetAppThemeMode(s.appThemeMode);
-    if (s.uiAccentColor !== undefined) setUiAccentColor(s.uiAccentColor);
-    if (s.uiFormatting !== undefined) setUiFormatting(s.uiFormatting);
-    if (s.genFormatting !== undefined) setGenFormatting(s.genFormatting);
-    if (s.defaultReadabilityTheme !== undefined) setDefaultReadabilityTheme(s.defaultReadabilityTheme);
-    if (s.syncYouTubeTheme !== undefined) setDefaultSyncYouTubeTheme(s.syncYouTubeTheme);
-
-    if (s.customModels !== undefined) setCustomModels(s.customModels);
-    if (s.defaultSummaryModel !== undefined) setDefaultSummaryModel(s.defaultSummaryModel);
-    if (s.defaultSummarySource !== undefined) setDefaultSummarySource(s.defaultSummarySource);
-    if (s.summaryPersona !== undefined) handleSetDefaultSummaryPersona(s.summaryPersona);
-    if (s.outputLanguage !== undefined) setOutputLanguage(s.outputLanguage);
-    if (s.autoStartSummary !== undefined) setAutoStartSummary(s.autoStartSummary);
-    if (s.decisionCoordinatorEnabled !== undefined) {
-      setDecisionCoordinatorEnabled(s.decisionCoordinatorEnabled);
-      if (s.decisionCoordinatorEnabled) setDecisionCoordinatorSessionUnavailable(false);
-    }
-    if (s.translateModel !== undefined) setTranslateModel(s.translateModel);
-    if (s.translateTargetLang !== undefined) setTranslateTargetLang(s.translateTargetLang);
-    if (s.liveFollowUpModel !== undefined) setLiveFollowUpModel(s.liveFollowUpModel);
-    if (s.summaryDefaults !== undefined) {
-      setSummaryDefaults((prev) => ({ ...prev, ...s.summaryDefaults }));
-    }
-
-    if (s.altTitleMode !== undefined) handleSetAltTitleMode(s.altTitleMode);
-    if (s.channelTitleRules !== undefined) {
-      setChannelTitleRules(s.channelTitleRules);
-      safeSimSetString(getBrowserLocalStorage(), 'yt_channel_title_rules', JSON.stringify(s.channelTitleRules));
-    }
-
-    if (s.defaultPodcastHostCount !== undefined) {
-      setDefaultPodcastHostCount(s.defaultPodcastHostCount);
-      if (s.defaultPodcastHosts === undefined) {
-        setDefaultPodcastHosts((prev) => buildDefaultPodcastHosts(s.defaultPodcastHostCount!, prev));
-      }
-    }
-    if (s.defaultPodcastHosts !== undefined) {
-      setDefaultPodcastHosts(s.defaultPodcastHosts);
-    }
-    if (s.podcastSynthesisMode !== undefined) setPodcastSynthesisMode(s.podcastSynthesisMode);
-    if (s.defaultPodcastRate !== undefined) setDefaultPodcastRate(s.defaultPodcastRate);
-    if (s.continueAudioOnMinimize !== undefined) setContinueAudioOnMinimize(s.continueAudioOnMinimize);
-
-    if (s.followAlong !== undefined) {
-      setFollowAlong(s.followAlong);
-      safeSimSetString(getBrowserLocalStorage(), 'yt_follow_along', String(s.followAlong));
-    }
-    if (s.defaultSkipSilence !== undefined) setDefaultSkipSilence(s.defaultSkipSilence);
-    if (s.voiceInputEngine !== undefined) setVoiceInputEngine(s.voiceInputEngine);
-    if (s.transcribeModel !== undefined) setTranscribeModel(s.transcribeModel);
-    if (s.translatedTranscriptEnabled !== undefined) {
-      setTranslatedTranscriptEnabled(s.translatedTranscriptEnabled);
-    }
-    if (s.selectedTtsModel !== undefined) setSelectedTtsModel(s.selectedTtsModel);
-    if (s.defaultTtsVoice !== undefined) setDefaultTtsVoice(s.defaultTtsVoice);
-    if (s.defaultTtsRate !== undefined) setDefaultTtsRate(s.defaultTtsRate);
-    if (s.defaultTtsPitch !== undefined) setDefaultTtsPitch(s.defaultTtsPitch);
-    if (s.defaultTtsVolume !== undefined) setDefaultTtsVolume(s.defaultTtsVolume);
-    if (s.customVoiceProfiles !== undefined) setCustomVoiceProfiles(s.customVoiceProfiles);
-
-    if (s.showHistoryBottomTab !== undefined) setShowHistoryBottomTab(s.showHistoryBottomTab);
-    if (s.historyPageScope !== undefined) setHistoryPageScope(s.historyPageScope);
-    if (s.historyTabVisibility !== undefined) setHistoryTabVisibility(s.historyTabVisibility);
-
-    let importedKeysCount = 0;
-    if (parsed.hasApiKeys) {
-      setSimApiKeys((prev) => mergeImportedApiKeys(prev, parsed.apiKeys));
-      importedKeysCount = parsed.apiKeys.length;
-    }
-
-    announceLive(
-      `Imported ${parsed.appliedKeys.length} settings${
-        importedKeysCount ? ` and ${importedKeysCount} API key(s)` : ''
-      }`
-    );
-    return {
-      ok: true,
-      importedCount: parsed.appliedKeys.length,
-      importedKeysCount
-    };
-  };
-
-  const handleRateResponse = (
-    videoId: string,
-    targetType: 'summary' | 'transcript' | 'followup',
-    rating: 'up' | 'down',
-    targetId = 'main',
-    note?: string
-  ) => {
-    const key = buildResponseRatingKey(videoId, targetType, targetId);
-    const existing = responseRatings()[key];
-    const toggledOff = existing && existing.rating === rating && note === undefined;
-    setResponseRatings((prev) => {
-      const { nextMap } = applyResponseRating(prev, {
-        videoId,
-        targetType,
-        targetId,
-        rating,
-        note
-      });
-      return nextMap;
-    });
-    if (note !== undefined) {
-      announceLive('Rating feedback saved');
-    } else if (toggledOff) {
-      announceLive('Rating cleared');
-    } else {
-      announceLive(rating === 'up' ? 'Thumbs up rating saved' : 'Thumbs down rating saved');
-    }
-  };
-
-  const [copiedVideoId, setCopiedVideoId] = createSignal<string | null>(null);
-  const copyVideoUrl = async (videoId: string) => {
-    const url = safeWatchUrl(videoId);
-    if (!url) {
-      announceLive('Invalid video URL');
-      return;
-    }
-    const res = await copyTextWithFallback(url);
-    if (res.ok) {
-      setCopiedVideoId(videoId);
-      announceLive('Copied video URL to clipboard');
-      scheduleTrackedMiscTimer(() => setCopiedVideoId((curr) => (curr === videoId ? null : curr)), 2000);
-    } else {
-      announceLive('Clipboard write permission denied by browser');
-    }
-  };
+  const {
+    handleResetAllSettings,
+    handleBuildSettingsExportPayload,
+    handleImportSettingsJson
+  } = useSimSettingsTransfer({
+    defaultSummaryOpts: DEFAULT_SIM_SUMMARY_OPTS,
+    appThemeMode,
+    setAppThemeMode,
+    handleSetAppThemeMode,
+    uiAccentColor,
+    setUiAccentColor,
+    uiFormatting,
+    setUiFormatting,
+    genFormatting,
+    setGenFormatting,
+    defaultReadabilityTheme,
+    setDefaultReadabilityTheme,
+    defaultSyncYouTubeTheme,
+    setDefaultSyncYouTubeTheme,
+    defaultSummaryModel,
+    setDefaultSummaryModel,
+    defaultSummarySource,
+    setDefaultSummarySource,
+    summaryPersona,
+    handleSetDefaultSummaryPersona,
+    outputLanguage,
+    setOutputLanguage,
+    autoStartSummary,
+    setAutoStartSummary,
+    decisionCoordinatorEnabled,
+    setDecisionCoordinatorEnabled,
+    setDecisionCoordinatorSessionUnavailable,
+    translateModel,
+    setTranslateModel,
+    translateTargetLang,
+    setTranslateTargetLang,
+    liveFollowUpModel,
+    setLiveFollowUpModel,
+    summaryDefaults,
+    setSummaryDefaults,
+    altTitleMode,
+    handleSetAltTitleMode,
+    channelTitleRules,
+    setChannelTitleRules,
+    defaultPodcastHostCount,
+    setDefaultPodcastHostCount,
+    defaultPodcastHosts,
+    setDefaultPodcastHosts,
+    podcastSynthesisMode,
+    setPodcastSynthesisMode,
+    defaultPodcastRate,
+    setDefaultPodcastRate,
+    continueAudioOnMinimize,
+    setContinueAudioOnMinimize,
+    followAlong,
+    setFollowAlong,
+    defaultSkipSilence,
+    setDefaultSkipSilence,
+    voiceInputEngine,
+    setVoiceInputEngine,
+    transcribeModel,
+    setTranscribeModel,
+    translatedTranscriptEnabled,
+    setTranslatedTranscriptEnabled,
+    selectedTtsModel,
+    setSelectedTtsModel,
+    defaultTtsVoice,
+    setDefaultTtsVoice,
+    defaultTtsRate,
+    setDefaultTtsRate,
+    defaultTtsPitch,
+    setDefaultTtsPitch,
+    defaultTtsVolume,
+    setDefaultTtsVolume,
+    customVoiceProfiles,
+    setCustomVoiceProfiles,
+    showHistoryBottomTab,
+    setShowHistoryBottomTab,
+    historyPageScope,
+    setHistoryPageScope,
+    historyTabVisibility,
+    setHistoryTabVisibility,
+    customModels,
+    setCustomModels,
+    simApiKeys,
+    setSimApiKeys,
+    setSettingsBounds,
+    announceLive,
+    getStorage: getBrowserLocalStorage
+  });
 
   const [transcriptSearch, setTranscriptSearch] = createSignal<{ [id: string]: string }>({});
   const [transcriptFilterOnly, setTranscriptFilterOnly] = createSignal<{ [id: string]: boolean }>({});
   const [activeMatchIndex, setActiveMatchIndex] = createSignal<{ [id: string]: number }>({});
-  const [browserVoices, setBrowserVoices] = createSignal<SpeechSynthesisVoice[]>([]);
-  const [selectedVoice, setSelectedVoice] = createSignal<{ [id: string]: string }>({});
 
-  onMount(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const loadVoices = () => {
-      const v = window.speechSynthesis.getVoices();
-      if (v && v.length) {
-        setBrowserVoices(v);
-      }
-    };
-    loadVoices();
-    window.speechSynthesis.onvoiceschanged = loadVoices;
+  const {
+    browserVoices,
+    selectedVoice,
+    setSelectedVoice,
+    ttsState,
+    setTtsState,
+    ttsVolume,
+    setTtsVolume,
+    ttsPitch,
+    setTtsPitch,
+    skipSilence,
+    setSkipSilence,
+    activeTtsLine,
+    setActiveTtsLine,
+    activeTtsTs,
+    setActiveTtsTs,
+    ttsStateRef,
+    selectedVoiceRef,
+    skipSilenceRef,
+    ttsVolumeRef,
+    ttsPitchRef,
+    defaultTtsVoiceRef,
+    browserVoicesRef,
+    customVoiceProfilesRef,
+    selectedTtsModelRef,
+    effectiveVideosRef,
+    voiceRunSeqRef,
+    voiceRecRef,
+    podcastVoiceRunSeqRef,
+    podcastVoiceRecRef
+  } = useSimTtsSignals({
+    defaultTtsVoice,
+    customVoiceProfiles,
+    selectedTtsModel,
+    effectiveVideos
   });
-
-  const [ttsState, setTtsState] = createSignal<{ [id: string]: { status: 'idle' | 'playing' | 'paused'; rate: number } }>({});
-  const [ttsVolume, setTtsVolume] = createSignal<{ [id: string]: number }>({});
-  const [ttsPitch, setTtsPitch] = createSignal<{ [id: string]: number }>({});
-  const [skipSilence, setSkipSilence] = createSignal<{ [id: string]: boolean }>({});
-  const [activeTtsLine, setActiveTtsLine] = createSignal<{ [id: string]: number | null }>({});
-  const [activeTtsTs, setActiveTtsTs] = createSignal<{ [id: string]: string | null }>({});
-  const [ttsToasts, setTtsToasts] = createSignal<Record<string, { message: string; visible: boolean }>>({});
-  const ttsToastTimersRef = ({ current: {} } as { current: Record<string, ReturnType<typeof setTimeout>> });
-  const ttsStateRef: { current: ReturnType<typeof ttsState> } = { current: ttsState() };
-  createEffect(() => { ttsStateRef.current = ttsState(); });
-  const selectedVoiceRef: { current: ReturnType<typeof selectedVoice> } = { current: selectedVoice() };
-  createEffect(() => { selectedVoiceRef.current = selectedVoice(); });
-  const skipSilenceRef: { current: ReturnType<typeof skipSilence> } = { current: skipSilence() };
-  createEffect(() => { skipSilenceRef.current = skipSilence(); });
-  const ttsVolumeRef: { current: ReturnType<typeof ttsVolume> } = { current: ttsVolume() };
-  createEffect(() => { ttsVolumeRef.current = ttsVolume(); });
-  const ttsPitchRef: { current: ReturnType<typeof ttsPitch> } = { current: ttsPitch() };
-  createEffect(() => { ttsPitchRef.current = ttsPitch(); });
-  const defaultTtsVoiceRef: { current: ReturnType<typeof defaultTtsVoice> } = { current: defaultTtsVoice() };
-  createEffect(() => { defaultTtsVoiceRef.current = defaultTtsVoice(); });
-  const browserVoicesRef: { current: SpeechSynthesisVoice[] } = { current: browserVoices() };
-  createEffect(() => { browserVoicesRef.current = browserVoices(); });
-  const customVoiceProfilesRef: { current: CustomVoiceProfile[] } = { current: customVoiceProfiles() };
-  createEffect(() => { customVoiceProfilesRef.current = customVoiceProfiles(); });
-  const selectedTtsModelRef: { current: string } = { current: selectedTtsModel() };
-  createEffect(() => { selectedTtsModelRef.current = selectedTtsModel(); });
-  const effectiveVideosRef: { current: ReturnType<typeof effectiveVideos> } = { current: effectiveVideos() };
-  createEffect(() => { effectiveVideosRef.current = effectiveVideos(); });
-  const voiceRunSeqRef = ({ current: {} } as { current: Record<string, number> });
-  const voiceRecRef = ({ current: {} } as { current: Record<string, any> });
-  const podcastVoiceRunSeqRef = ({ current: {} } as { current: Record<string, number> });
-  const podcastVoiceRecRef = ({ current: {} } as { current: Record<string, any> });
-
-  onMount(() => {
-    { onCleanup(() => {
-      Object.values(ttsToastTimersRef.current).forEach((t) => clearTimeout(t));
-      ttsToastTimersRef.current = {};
-    }); return; }
-  });
-
-  const showTtsToast = (msg: string, targetVideoId?: string | null) => {
-    const targetId = targetVideoId || focusedVideoId();
-    if (!targetId) return;
-    const prevTimer = ttsToastTimersRef.current[targetId];
-    if (prevTimer) clearTimeout(prevTimer);
-    setTtsToasts((prev) => ({
-      ...prev,
-      [targetId]: { message: msg, visible: true }
-    }));
-    ttsToastTimersRef.current[targetId] = setTimeout(() => {
-      setTtsToasts((prev) => ({
-        ...prev,
-        [targetId]: prev[targetId] ? { ...prev[targetId], visible: false } : { message: '', visible: false }
-      }));
-      delete ttsToastTimersRef.current[targetId];
-    }, 1200);
-  };
-
-  const [historyOpen, setHistoryOpen] = createSignal(false);
-  createEffect(on(() => [historyOpen()], () => {
-    if (historyOpen()) {
-      bumpHistoryZIndex();
-    }
-  }));
-  const [historySearch, setHistorySearch] = createSignal('');
-  const storageBootResultRef = ({ current: null } as { current: ReturnType<typeof runSimStorageMigration> | null });
-  if (storageBootResultRef.current === null) {
-    const defaultSeedItem: HistoryItem = {
-      id: 'D_fusion_breakthrough',
-      title: 'Solid-State Sodium Batteries: Replacing Lithium at Scale',
-      channel: 'Energy Frontiers',
-      views: '890K views • 1 week ago',
-      duration: '14:05',
-      mode: 'summary',
-      model: 'gemini-3.8-flash',
-      persona: 'executive',
-      summary: MOCK_VIDEOS[4].summary,
-      transcript: MOCK_VIDEOS[4].transcript,
-      timestamp: Date.now() - 3600000 * 4
-    };
-    storageBootResultRef.current = runSimStorageMigration(getBrowserLocalStorage(), [], defaultSeedItem);
-  }
-  const [closedSummaries, setClosedSummaries] = createSignal<HistoryItem[]>((() => {
-    const storage = getBrowserLocalStorage();
-    if (!storage) {
-      return [
-        {
-          id: 'D_fusion_breakthrough',
-          title: 'Solid-State Sodium Batteries: Replacing Lithium at Scale',
-          channel: 'Energy Frontiers',
-          views: '890K views • 1 week ago',
-          duration: '14:05',
-          mode: 'summary',
-          model: 'gemini-3.8-flash',
-          persona: 'executive',
-          summary: MOCK_VIDEOS[4].summary,
-          transcript: MOCK_VIDEOS[4].transcript,
-          timestamp: Date.now() - 3600000 * 4
-        }
-      ];
-    }
-    return loadSimClosedSummaries(storage, [], { reconcile: false }).items;
-  })());
 
   const [readabilityMode, setReadabilityMode] = createSignal<{ [id: string]: boolean }>({});
   const [readabilityFont, setReadabilityFont] = createSignal<{ [id: string]: 'serif' | 'sans' }>({});
@@ -1703,68 +523,72 @@ export default function App() {
   const [simulatedYouTubeTheme, setSimulatedYouTubeTheme] = createSignal<'dark' | 'light'>('dark');
   const [syncYouTubeTheme, setSyncYouTubeTheme] = createSignal<{ [id: string]: boolean }>({});
 
-  const [conversationTurns, setConversationTurns] = createSignal<{ [id: string]: ChatTurn[] }>((() => {
-    const initial: { [id: string]: ChatTurn[] } = {
-      D_clickbait_chip: [
-        {
-          q: 'How does the energy efficiency compare to standard servers?',
-          a: 'The 128-core RISC-V platform delivers **2.1x higher performance-per-watt** compared to current x86 servers in sparse linear algebra and neural inference workloads, primarily due to out-of-order custom vector units on the 3nm node [02:15].',
-          model: 'gemini-3.8-flash',
-          sources: [
-            { uri: 'https://riscv.org/specifications', title: 'RISC-V Datacenter Benchmarks' },
-            { uri: 'https://semianalysis.com/riscv-efficiency', title: 'SemiAnalysis Architecture Analysis' }
-          ]
-        }
-      ]
-    };
-    try {
-      MOCK_VIDEOS.forEach((v) => {
-        const raw = localStorage.getItem('yt_summariser_chat_' + v.id);
-        if (raw !== null) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            initial[v.id] = parsed;
-          }
-        }
-      });
-    } catch {}
-    return initial;
-  })());
-
-  const persistChatTurns = (videoId: string, nextTurns: ChatTurn[]) => {
-    const res = saveSimChatTurns(
-      getBrowserLocalStorage(),
-      videoId,
-      nextTurns,
-      Object.keys(openWindowsRef.current)
-    );
-    if (!res.ok && res.reason === 'quota_exceeded') {
-      showTtsToast('Browser storage full — chat kept in open window only.', videoId);
-      announceLive('Browser storage full while saving follow-up chat');
-    }
-  };
-
-  const [composerText, setComposerText] = createSignal<{ [id: string]: string }>({});
-  const [composerModel, setComposerModel] = createSignal<{ [id: string]: string }>({});
-  const [simFollowUpUnavailable, setSimFollowUpUnavailable] = createSignal<Record<string, boolean>>({});
-  const [simFollowUpErrorKind, setSimFollowUpErrorKind] = createSignal<Record<string, FollowUpSimulatedErrorKind>>({});
-  const [followUpErrorState, setFollowUpErrorState] = createSignal<
-    Record<string, { kind: string; message: string; model: string; pendingQuestion: string } | null>
-  >({});
-  const [modelCooldowns, setModelCooldowns] = createSignal<Record<string, boolean>>({});
-  const [followUpFallbackNote, setFollowUpFallbackNote] = createSignal<Record<string, string | null>>({});
-  const [followUpMode, setFollowUpMode] = createSignal<Record<string, 'standard' | 'live'>>({});
-  const [liveSessionActive, setLiveSessionActive] = createSignal<Record<string, boolean>>({});
-  const [windowTranslateTargetLang, setWindowTranslateTargetLang] = createSignal<Record<string, string>>({});
-  const [translationsMap, setTranslationsMap] = createSignal<Record<string, TranslationCacheEntry>>({});
-  const [translatingMap, setTranslatingMap] = createSignal<Record<string, boolean>>({});
-  const [translatingLangMap, setTranslatingLangMap] = createSignal<Record<string, string>>({});
-  const [composerGSearch, setComposerGSearch] = createSignal<{ [id: string]: boolean }>({});
-  const [composerGMaps, setComposerGMaps] = createSignal<{ [id: string]: boolean }>({});
-  const [isRecordingVoice, setIsRecordingVoice] = createSignal<{ [id: string]: boolean }>({});
-  const [isAnsweringFollowUp, setIsAnsweringFollowUp] = createSignal<{ [id: string]: boolean }>({});
-  const followUpInFlightRef = ({ current: {} } as { current: Record<string, boolean> });
-  const [regeneratingTurnIdx, setRegeneratingTurnIdx] = createSignal<Record<string, number | null>>({});
+  const {
+    conversationTurns,
+    setConversationTurns,
+    composerText,
+    setComposerText,
+    composerModel,
+    setComposerModel,
+    simFollowUpUnavailable,
+    setSimFollowUpUnavailable,
+    simFollowUpErrorKind,
+    setSimFollowUpErrorKind,
+    followUpErrorState,
+    followUpFallbackNote,
+    followUpMode,
+    liveSessionActive,
+    windowTranslateTargetLang,
+    setWindowTranslateTargetLang,
+    translationsMap,
+    setTranslationsMap,
+    translationsMapRef,
+    translatingMap,
+    setTranslatingMap,
+    translatingLangMap,
+    setTranslatingLangMap,
+    composerGSearch,
+    setComposerGSearch,
+    composerGMaps,
+    setComposerGMaps,
+    isRecordingVoice,
+    setIsRecordingVoice,
+    isAnsweringFollowUp,
+    setIsAnsweringFollowUp,
+    followUpInFlightRef,
+    regeneratingTurnIdx,
+    setRegeneratingTurnIdx,
+    handleSendFollowUp,
+    handleEditAndRegenerateTurn,
+    handleRegenerateTurn,
+    handleStepTurnVersion,
+    handleDeleteFollowUpTurn,
+    handleClearFollowUpHistory,
+    handleChangeFollowUpMode,
+    handleToggleLiveSession,
+    handleRetryFollowUpError,
+    handleTryNextFollowUpModel,
+    handleResetModelCooldowns,
+    handleChangeComposerText,
+    handleSelectComposerModel,
+    handleTranslateActive,
+    handleToggleTranslationView
+  } = useSimFollowUpAndTranslate({
+    openWindowsRef,
+    isMountedRef,
+    followUpTimersRef,
+    followUpSeqRef,
+    translateTimersRef,
+    translateSeqRef,
+    liveFollowUpModel,
+    windowModels,
+    setWindowModels,
+    translateTargetLang,
+    translateModel,
+    showTtsToast,
+    announceLive,
+    getStorage: getBrowserLocalStorage
+  });
 
   // FEAT-07 Multi-Host Podcast State
   const [podcastHostCount, setPodcastHostCount] = createSignal<Record<string, number>>({});
@@ -1784,338 +608,107 @@ export default function App() {
   const [podcastQaDraft, setPodcastQaDraft] = createSignal<Record<string, string>>({});
   const podcastEpisodesRef = ({ current: {} } as { current: Record<string, PodcastEpisode | null> });
   const podcastRateRef = ({ current: {} } as { current: Record<string, number> });
-  const translationsMapRef = ({ current: {} } as { current: Record<string, TranslationCacheEntry> });
   createEffect(() => {
     podcastEpisodesRef.current = podcastEpisodes();
-    translationsMapRef.current = translationsMap();
   });
 
-  // Startup migration feedback & cross-tab storage synchronization (never writes back on storage events)
-  onMount(() => {
-    const boot = storageBootResultRef.current;
-    if (boot?.deferred) {
-      announceLive(
-        `Storage created by a newer schema (v${boot.schemaVersion}); persistent writes safely deferred.`
-      );
-    } else if (boot?.corruptedDetected) {
-      announceLive('Recovered simulator storage from corrupted cache entries.');
-    }
-    if (typeof window === 'undefined') return;
-    const onStorageSync = (evt: StorageEvent) => {
-      if (evt.storageArea !== window.localStorage) return;
-      const k = evt.key;
-      if (
-        k === null ||
-        k === SIM_CACHE_DATA_KEY ||
-        k === SIM_CACHE_INDEX_KEY ||
-        k === SIM_STORAGE_SCHEMA_KEY
-      ) {
-        const refreshed = loadSimClosedSummaries(getBrowserLocalStorage(), Object.keys(openWindowsRef.current), {
-          reconcile: false
-        });
-        setClosedSummaries(refreshed.items);
-      }
-      if (k === null || k === SIM_POD_INDEX_KEY || k.startsWith(SIM_POD_PREFIX)) {
-        const remotePods = loadAllSimPodcasts(getBrowserLocalStorage()).episodes;
-        setPodcastEpisodes((prev) => {
-          const next: Record<string, PodcastEpisode | null> = {};
-          for (const [vid, ep] of Object.entries(prev)) {
-            if (openWindowsRef.current[vid]) {
-              next[vid] = ep;
-            }
-          }
-          for (const [vid, ep] of Object.entries(remotePods)) {
-            if (!openWindowsRef.current[vid] || !next[vid]) {
-              next[vid] = ep;
-            }
-          }
-          return next;
-        });
-      }
-    };
-    window.addEventListener('storage', onStorageSync);
-    { onCleanup(() => window.removeEventListener('storage', onStorageSync)); return; }
+  useSimStorageSync({
+    storageBootResultRef,
+    openWindowsRef,
+    openWindows,
+    simulatedYouTubeTheme,
+    syncYouTubeTheme,
+    setClosedSummaries,
+    setPodcastEpisodes,
+    setReadabilityTheme,
+    announceLive
   });
 
-  createEffect(on(() => [simulatedYouTubeTheme(), syncYouTubeTheme(), openWindows()], () => {
-    setReadabilityTheme((prev) => {
-      const next = { ...prev };
-      Object.keys(openWindows()).forEach((id) => {
-        if (syncYouTubeTheme()[id] !== false) {
-          next[id] = simulatedYouTubeTheme();
-        }
-      });
-      return next;
-    });
-    if (typeof document !== 'undefined') {
-      if (simulatedYouTubeTheme() === 'dark') {
-        document.documentElement.setAttribute('dark', '');
-      } else {
-        document.documentElement.removeAttribute('dark');
-      }
-    }
-  }));
+  const {
+    clearTimerMapKey,
+    scheduleTrackedMiscTimer,
+    cancelWindowFactCheck,
+    cancelWindowTranslations,
+    cancelWindowPodcastGeneration,
+    cancelWindowPodcastInteraction,
+    cancelAllWindowAsyncWorkflows,
+    handleRerunFactCheck
+  } = useSimGenerationActions({
+    isMountedRef,
+    miscTimersRef,
+    factCheckTimersRef,
+    factCheckSeqRef,
+    translateTimersRef,
+    translateSeqRef,
+    podcastGenTimersRef,
+    podcastGenSeqRef,
+    podcastInteractTimersRef,
+    podcastInteractSeqRef,
+    followUpTimersRef,
+    followUpSeqRef,
+    followUpInFlightRef,
+    openWindowsRef,
+    effectiveVideos,
+    windowPersonas,
+    summaryPersona,
+    summaryDefaults,
+    windowModels,
+    defaultSummaryModel,
+    simFactCheckUnavailable,
+    setFactCheckingMap,
+    setFactCheckResults,
+    setTranslatingMap,
+    setTranslatingLangMap,
+    setTranslationsMap,
+    setPodcastGenerating,
+    setPodcastInteracting,
+    setIsAnsweringFollowUp,
+    setRegeneratingTurnIdx,
+    showTtsToast,
+    announceLive
+  });
 
-  const handleExportTxt = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const out = buildSimulatorTxtExport(video, mode, windowPersonas()[video.id] || summaryPersona());
-    triggerTextFileDownload(
-      out,
-      `${sanitizeExportFilenameBase(video.title)}-${mode}.txt`,
-      'text/plain;charset=utf-8'
-    );
-  };
+  const {
+    handleRateResponse,
+    copiedVideoId,
+    copyVideoUrl
+  } = useSimWindowSizeAndResponses({
+    openWindows,
+    windowContainerRefs,
+    setWindowSizeMap,
+    responseRatings,
+    setResponseRatings,
+    scheduleTrackedMiscTimer,
+    announceLive
+  });
 
-  const handleExportJson = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const jsonStr = buildSimulatorJsonExport({
-      video,
-      mode,
-      persona: windowPersonas()[video.id] || summaryPersona(),
-      processingMode: (transcriptModes()[video.id] || 'fast') === 'deep' ? 'deep' : 'fast',
-      model: windowModels()[video.id] || composerModel()[video.id] || 'gemini-3.8-flash',
-      turns: conversationTurns()[video.id] || [],
-      responseRatings: responseRatings(),
-      ttsRate: ttsState()[video.id]?.rate ?? 1.0,
-      ttsVolume: ttsVolume()[video.id] ?? 1.0,
-      ttsPitch: ttsPitch()[video.id] ?? 1.0,
-      ttsVoice: selectedVoice()[video.id] || 'ai:Kore'
-    });
-    triggerTextFileDownload(
-      jsonStr,
-      `${sanitizeExportFilenameBase(video.title)}-${mode}.json`,
-      'application/json;charset=utf-8'
-    );
-  };
-
-  const buildVideoMarkdownBundle = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast'): string =>
-    buildSimulatorMarkdownExport({
-      video,
-      mode,
-      source: openWindows()[video.id]?.source || 'video',
-      persona: windowPersonas()[video.id] || summaryPersona(),
-      processingMode: (transcriptModes()[video.id] || 'fast') === 'deep' ? 'deep' : 'fast',
-      model: windowModels()[video.id] || composerModel()[video.id] || 'gemini-3.8-flash',
-      turns: conversationTurns()[video.id] || [],
-      responseRatings: responseRatings()
-    });
-
-  const handleExportMarkdown = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const mdStr = buildVideoMarkdownBundle(video, mode);
-    triggerTextFileDownload(
-      mdStr,
-      `${sanitizeExportFilenameBase(video.title)}-${mode}.md`,
-      'text/markdown;charset=utf-8'
-    );
-    showTtsToast('Exported Obsidian Markdown (.md)', video.id);
-    announceLive('Exported Obsidian Markdown bundle');
-  };
-
-  const handleCopyMarkdown = async (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const mdStr = buildVideoMarkdownBundle(video, mode);
-    const res = await copyTextWithFallback(mdStr);
-    if (res.ok) {
-      showTtsToast('Copied Markdown bundle to clipboard', video.id);
-      announceLive('Copied Obsidian Markdown bundle to clipboard');
-    } else {
-      showTtsToast('Clipboard blocked; use Export Markdown (.md)', video.id);
-      announceLive('Clipboard write permission denied by browser');
-    }
-  };
-
-  const handleBatchExportHistory = async (
-    format: 'md' | 'json' | 'copy_md',
-    items: HistoryItem[],
-    filterQuery = ''
-  ) => {
-    if (!items || items.length === 0) return;
-    const inputs = historyItemsToBatchInputs(items, conversationTurns());
-    const opts = {
-      filterQuery: filterQuery.trim() || undefined,
-      scopeLabel: filterQuery.trim() ? `Filtered History (${items.length})` : `Saved History (${items.length})`
-    };
-    if (format === 'json') {
-      const jsonStr = buildSimulatorBatchJsonExport(inputs, opts);
-      triggerTextFileDownload(
-        jsonStr,
-        `youtube-summaries-batch-${items.length}.json`,
-        'application/json;charset=utf-8'
-      );
-      announceLive(`Exported ${items.length} summaries as JSON`);
-      return;
-    }
-    const mdStr = buildSimulatorBatchMarkdownExport(inputs, opts);
-    if (format === 'md') {
-      triggerTextFileDownload(
-        mdStr,
-        `youtube-summaries-batch-${items.length}.md`,
-        'text/markdown;charset=utf-8'
-      );
-      announceLive(`Exported ${items.length} summaries as Markdown`);
-      return;
-    }
-    const res = await copyTextWithFallback(mdStr);
-    announceLive(
-      res.ok
-        ? `Copied ${items.length} summaries Markdown bundle to clipboard`
-        : 'Clipboard write permission denied by browser'
-    );
-  };
-
-  const handleBatchExportOpenWindows = async (format: 'md' | 'json' | 'copy_md') => {
-    const openIds = Object.keys(openWindows());
-    if (openIds.length === 0) return;
-    const items = openIds
-      .map((vid) => {
-        const video = effectiveVideos().find((v) => v.id === vid);
-        const win = openWindows()[vid];
-        if (!video || !win) return null;
-        return {
-          videoId: video.id,
-          title: video.title,
-          channel: video.channel,
-          duration: video.duration,
-          mode: win.mode === 'podcast' ? 'summary' : win.mode,
-          source: win.source,
-          processingMode: (transcriptModes()[vid] || 'fast') === 'deep' ? 'deep' : 'fast',
-          persona: windowPersonas()[vid] || summaryPersona(),
-          model: windowModels()[vid] || composerModel()[vid] || 'gemini-3.8-flash',
-          summary: video.summary,
-          transcript: video.transcript,
-          citations: [
-            {
-              uri: safeWatchUrl(video.id) || 'https://www.youtube.com/',
-              title: `${video.title} [YouTube]`
-            }
-          ],
-          followUpQuestions: (conversationTurns()[vid] || []).map((t) => {
-            const activeVer = getActiveFollowUpVersion(t);
-            return {
-              question: formatMathSymbolsInText(activeVer.question),
-              answer: formatMathSymbolsInText(activeVer.answer),
-              model: activeVer.model,
-              sources: t.sources
-            };
-          })
-        };
-      })
-      .filter((x): x is NonNullable<typeof x> => Boolean(x));
-
-    if (items.length === 0) return;
-    const primaryId = focusedVideoId() || items[0].videoId;
-    const opts = { scopeLabel: `Open Windows (${items.length})` };
-    setExportMenuOpen({});
-
-    if (format === 'json') {
-      triggerTextFileDownload(
-        buildSimulatorBatchJsonExport(items, opts),
-        `youtube-open-windows-${items.length}.json`,
-        'application/json;charset=utf-8'
-      );
-      showTtsToast(`Exported ${items.length} open windows (.json)`, primaryId);
-      announceLive(`Exported ${items.length} open windows as JSON`);
-      return;
-    }
-
-    const mdStr = buildSimulatorBatchMarkdownExport(items, opts);
-    if (format === 'md') {
-      triggerTextFileDownload(
-        mdStr,
-        `youtube-open-windows-${items.length}.md`,
-        'text/markdown;charset=utf-8'
-      );
-      showTtsToast(`Exported ${items.length} open windows (.md)`, primaryId);
-      announceLive(`Exported ${items.length} open windows as Markdown`);
-      return;
-    }
-
-    const res = await copyTextWithFallback(mdStr);
-    if (res.ok) {
-      showTtsToast(`Copied ${items.length} open windows (.md)`, primaryId);
-      announceLive(`Copied ${items.length} open windows Markdown bundle`);
-    } else {
-      showTtsToast('Clipboard blocked; use Export (.md)', primaryId);
-      announceLive('Clipboard write permission denied by browser');
-    }
-  };
-
-  const handleExportPdf = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const isTx = mode === 'transcript';
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    iframe.style.opacity = '0';
-    iframe.style.pointerEvents = 'none';
-    document.body.appendChild(iframe);
-
-    let printTimer: ReturnType<typeof setTimeout> | null = null;
-    let fallbackCleanupTimer: ReturnType<typeof setTimeout> | null = null;
-    let cleanedUp = false;
-    let contentWin: Window | null = null;
-
-    const cleanupIframe = () => {
-      if (cleanedUp) return;
-      cleanedUp = true;
-      if (printTimer !== null) {
-        clearTimeout(printTimer);
-        printTimer = null;
-      }
-      if (fallbackCleanupTimer !== null) {
-        clearTimeout(fallbackCleanupTimer);
-        fallbackCleanupTimer = null;
-      }
-      try {
-        contentWin?.removeEventListener('afterprint', cleanupIframe);
-      } catch {}
-      try {
-        iframe.remove();
-      } catch {
-        iframe.parentNode?.removeChild(iframe);
-      }
-    };
-
-    try {
-      contentWin = iframe.contentWindow || null;
-      const doc = iframe.contentDocument || contentWin?.document || null;
-      if (!doc || !contentWin || typeof contentWin.print !== 'function') {
-        cleanupIframe();
-        return;
-      }
-
-      if (!buildSimulatorPrintableDocument(doc, video, isTx)) {
-        cleanupIframe();
-        return;
-      }
-
-      try {
-        contentWin.addEventListener('afterprint', cleanupIframe, { once: true });
-      } catch {}
-      try {
-        contentWin.focus();
-      } catch {}
-
-      printTimer = setTimeout(() => {
-        printTimer = null;
-        if (cleanedUp) return;
-        let printSucceeded = false;
-        try {
-          const activeWin = iframe.contentWindow || contentWin;
-          activeWin?.print();
-          printSucceeded = true;
-        } catch {
-          cleanupIframe();
-          return;
-        }
-        if (printSucceeded && !cleanedUp) {
-          fallbackCleanupTimer = setTimeout(cleanupIframe, 60000);
-        }
-      }, 250);
-    } catch {
-      cleanupIframe();
-    }
-  };
+  const {
+    handleExportTxt,
+    handleExportJson,
+    handleExportMarkdown,
+    handleCopyMarkdown,
+    handleBatchExportHistory,
+    handleBatchExportOpenWindows,
+    handleExportPdf
+  } = useSimExports({
+    openWindows,
+    effectiveVideos,
+    focusedVideoId,
+    summaryPersona,
+    windowPersonas,
+    transcriptModes,
+    windowModels,
+    composerModel,
+    conversationTurns,
+    responseRatings,
+    ttsState,
+    ttsVolume,
+    ttsPitch,
+    selectedVoice,
+    setExportMenuOpen,
+    showTtsToast,
+    announceLive
+  });
 
   const {
     ttsRunSeqRef,
@@ -2218,124 +811,23 @@ export default function App() {
 
   onMount(() => {
     isMountedRef.current = true;
-    { onCleanup(() => {
-      isMountedRef.current = false;
-      Object.values(factCheckTimersRef.current).forEach((t) => clearTimeout(t));
-      factCheckTimersRef.current = {};
-      Object.keys(factCheckSeqRef.current).forEach((vid) => {
-        factCheckSeqRef.current[vid] = (factCheckSeqRef.current[vid] || 0) + 1;
+    onCleanup(() => {
+      cleanupSimulatorAsyncOnUnmount({
+        isMountedRef,
+        factCheckTimersRef,
+        factCheckSeqRef,
+        translateTimersRef,
+        translateSeqRef,
+        followUpTimersRef,
+        followUpSeqRef,
+        podcastGenTimersRef,
+        podcastGenSeqRef,
+        podcastInteractTimersRef,
+        podcastInteractSeqRef,
+        miscTimersRef,
+        cleanupAllVoiceRecognizers
       });
-      Object.values(translateTimersRef.current).forEach((t) => clearTimeout(t));
-      translateTimersRef.current = {};
-      Object.keys(translateSeqRef.current).forEach((k) => {
-        translateSeqRef.current[k] = (translateSeqRef.current[k] || 0) + 1;
-      });
-      Object.values(followUpTimersRef.current).forEach((t) => clearTimeout(t));
-      followUpTimersRef.current = {};
-      Object.keys(followUpSeqRef.current).forEach((vid) => {
-        followUpSeqRef.current[vid] = (followUpSeqRef.current[vid] || 0) + 1;
-      });
-      Object.values(podcastGenTimersRef.current).forEach((t) => clearTimeout(t));
-      podcastGenTimersRef.current = {};
-      Object.keys(podcastGenSeqRef.current).forEach((vid) => {
-        podcastGenSeqRef.current[vid] = (podcastGenSeqRef.current[vid] || 0) + 1;
-      });
-      Object.values(podcastInteractTimersRef.current).forEach((t) => clearTimeout(t));
-      podcastInteractTimersRef.current = {};
-      Object.keys(podcastInteractSeqRef.current).forEach((vid) => {
-        podcastInteractSeqRef.current[vid] = (podcastInteractSeqRef.current[vid] || 0) + 1;
-      });
-      Array.from(miscTimersRef.current).forEach((t) => clearTimeout(t));
-      miscTimersRef.current.clear();
-
-      cleanupAllVoiceRecognizers();
-    }); return; }
-  });
-
-  const buildSimulatedFollowUpOutcome = (
-    videoId: string,
-    questionText: string,
-    preferredModel: string,
-    modeOverride?: 'standard' | 'live'
-  ) => {
-    const activeMode = modeOverride || followUpMode()[videoId] || 'standard';
-    const outcome = resolveSimulatedFollowUpOutcome({
-      videoId,
-      questionText,
-      preferredModel,
-      activeMode,
-      modelCooldowns: modelCooldowns(),
-      simulateUnavailable: Boolean(simFollowUpUnavailable()[videoId]),
-      useGSearch: composerGSearch()[videoId] !== false,
-      useGMaps: composerGMaps()[videoId] === true
     });
-
-    if (outcome.fallbackBanner) {
-      setComposerModel((prev) => ({ ...prev, [videoId]: outcome.model }));
-      if ((windowModels()[videoId] || 'gemini-3.8-flash') === preferredModel) {
-        setWindowModels((prev) => ({ ...prev, [videoId]: outcome.model }));
-      }
-      setFollowUpFallbackNote((prev) => ({ ...prev, [videoId]: outcome.fallbackBanner }));
-      announceLive(outcome.fallbackBanner);
-    } else {
-      setFollowUpFallbackNote((prev) => ({ ...prev, [videoId]: null }));
-    }
-
-    return {
-      q: outcome.q,
-      a: outcome.a,
-      model: outcome.model,
-      mode: outcome.mode,
-      fallbackFrom: outcome.fallbackFrom,
-      sources: outcome.sources,
-      imageUri: outcome.imageUri
-    };
-  };
-
-  const {
-    handleSendFollowUp,
-    handleEditAndRegenerateTurn,
-    handleRegenerateTurn,
-    handleStepTurnVersion,
-    handleDeleteFollowUpTurn,
-    handleClearFollowUpHistory,
-    handleTranslateActive
-  } = useSimFollowUpAndTranslate({
-    openWindowsRef,
-    isMountedRef,
-    followUpTimersRef,
-    followUpSeqRef,
-    followUpInFlightRef,
-    translateTimersRef,
-    translateSeqRef,
-    isAnsweringFollowUp,
-    setIsAnsweringFollowUp,
-    composerText,
-    setComposerText,
-    followUpMode,
-    composerModel,
-    liveFollowUpModel,
-    windowModels,
-    simFollowUpErrorKind,
-    setSimFollowUpErrorKind,
-    setFollowUpErrorState,
-    setModelCooldowns,
-    setFollowUpFallbackNote,
-    conversationTurns,
-    setConversationTurns,
-    setRegeneratingTurnIdx,
-    windowTranslateTargetLang,
-    translateTargetLang,
-    translateModel,
-    setTranslatingMap,
-    setTranslatingLangMap,
-    setTranslationsMap,
-    clearTimerMapKey,
-    buildSimulatedFollowUpOutcome,
-    persistChatTurns,
-    showTtsToast,
-    announceLive,
-    getStorage: getBrowserLocalStorage
   });
 
   // FEAT-07 Interactive Multi-Host Podcast Helpers & Handlers
@@ -2345,645 +837,160 @@ export default function App() {
   };
 
 
-  // Top-layer accessible confirmation modal state (Escape closes confirmation without closing parent modal)
-  const [confirmDialog, setConfirmDialog] = createSignal<{
-    title: string;
-    message: string;
-    confirmLabel: string;
-    cancelLabel: string;
-    danger?: boolean;
-    onConfirm: () => void;
-  } | null>(null);
-  const confirmTriggerElRef = ({ current: null } as { current: HTMLElement | null });
-  const confirmCancelBtnRef = ({ current: null } as { current: HTMLButtonElement | null });
-  const confirmAcceptBtnRef = ({ current: null } as { current: HTMLButtonElement | null });
-  const confirmSettledRef = ({ current: false } as { current: boolean });
+  const {
+    confirmDialog,
+    setConfirmDialog,
+    confirmTriggerElRef,
+    confirmCancelBtnRef,
+    confirmAcceptBtnRef,
+    closeConfirmDialog
+  } = useSimConfirmDialog({ resolveFocusTrapStep });
 
-  const closeConfirmDialog = (confirmed = false) => {
-    if (!confirmDialog() || confirmSettledRef.current) return;
-    confirmSettledRef.current = true;
-    const activeDialog = confirmDialog();
-    if (!activeDialog) return;
-    const triggerEl = confirmTriggerElRef.current;
-    setConfirmDialog(null);
-    if (confirmed) {
-      activeDialog.onConfirm();
-    } else if (triggerEl && triggerEl.isConnected) {
-      requestAnimationFrame(() => {
-        try {
-          triggerEl.focus();
-        } catch {}
-      });
-    }
-  };
-
-  createEffect(on(() => [confirmDialog()], () => {
-    if (!confirmDialog()) return;
-    confirmSettledRef.current = false;
-    const raf = requestAnimationFrame(() => {
-      try {
-        confirmCancelBtnRef.current?.focus();
-      } catch {}
-    });
-    const onConfirmKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        closeConfirmDialog(false);
-        return;
-      }
-      if (e.key === 'Tab') {
-        const cancelEl = confirmCancelBtnRef.current;
-        const acceptEl = confirmAcceptBtnRef.current;
-        if (!cancelEl || !acceptEl) return;
-        const activeIndex =
-          document.activeElement === cancelEl ? 0 : document.activeElement === acceptEl ? 1 : -1;
-        const step = resolveFocusTrapStep({
-          totalFocusable: 2,
-          activeIndex,
-          shiftKey: e.shiftKey
-        });
-        if (step.shouldTrap) {
-          e.preventDefault();
-          if (step.targetIndex >= 0) {
-            (step.targetIndex === 0 ? cancelEl : acceptEl).focus();
-          }
-        }
-      }
-    };
-    window.addEventListener('keydown', onConfirmKeyDown, true);
-    { onCleanup(() => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener('keydown', onConfirmKeyDown, true);
-    }); return; }
-  }));
-
-  // Global keyboard shortcuts & unified M-02 Escape dismissal arbitration
-  createEffect(on(() => [
-    openWindows(),
-    focusedVideoId(),
-    windowZIndices(),
-    confirmDialog(),
-    settingsOpen(),
-    settingsZIndex(),
-    historyOpen(),
-    historyZIndex(),
-    quickMenuOpen(),
-    quickMenuZIndex(),
-    exportMenuOpen(),
-    headerOverflowOpen(),
-    transcriptSearch(),
-    openRatingNoteKey(),
-    readabilityMode(),
-    ttsState(),
-    ttsVolume(),
-    ttsPitch(),
-    selectedVoice(),
-    isAnsweringFollowUp(),
-    podcastEpisodes(),
-    podcastPlaybackStatus(),
-    podcastActiveTurnIdx()
-  ], () => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const openEntries = Object.entries(openWindows()).filter(([, win]) => !win.minimized);
-      let activeEntry = openEntries.find(([id]) => id === focusedVideoId());
-      if (!activeEntry && openEntries.length > 0) {
-        activeEntry = [...openEntries].sort(
-          ([aId], [bId]) => (windowZIndices()[bId] || 0) - (windowZIndices()[aId] || 0)
-        )[0];
-      }
-      const activeVideoId = activeEntry?.[0] || null;
-      const activeWinState = activeEntry?.[1] || null;
-      const lightboxEl = document.querySelector('.yt-image-lightbox-scrim') as HTMLElement | null;
-
-      if (e.key === 'Escape') {
-        const activeEl = document.activeElement as HTMLElement | null;
-        const openOverlays = [];
-        if (confirmDialog()) {
-          openOverlays.push({
-            id: 'confirm_dialog',
-            tier: 'confirm_dialog' as const,
-            zIndex: computeTieredOverlayZIndex('confirm_dialog', 0, 'simulator'),
-            connected: true
-          });
-        }
-        if (lightboxEl) {
-          openOverlays.push({
-            id: 'lightbox',
-            tier: 'lightbox' as const,
-            zIndex: computeTieredOverlayZIndex('lightbox', 0, 'simulator'),
-            connected: true
-          });
-        }
-        if (settingsOpen()) {
-          openOverlays.push({
-            id: 'settings',
-            tier: 'settings_modal' as const,
-            zIndex: settingsZIndex(),
-            connected: true
-          });
-        }
-        if (historyOpen()) {
-          openOverlays.push({
-            id: 'history',
-            tier: 'history' as const,
-            zIndex: historyZIndex(),
-            connected: true
-          });
-        }
-        if (quickMenuOpen()) {
-          openOverlays.push({
-            id: 'quick_menu',
-            tier: 'quick_menu' as const,
-            zIndex: quickMenuZIndex(),
-            connected: true
-          });
-        }
-
-        const activeReadability = Boolean(activeVideoId && readabilityMode()[activeVideoId]);
-        const modalBlockingUnderlay = Boolean(confirmDialog() || lightboxEl || settingsOpen());
-        const openPopoverKind =
-          !modalBlockingUnderlay && activeVideoId && exportMenuOpen()[activeVideoId]
-            ? ('export' as const)
-            : !modalBlockingUnderlay && activeVideoId && headerOverflowOpen()[activeVideoId]
-            ? ('overflow' as const)
-            : null;
-        const activeTurnEditBox = !modalBlockingUnderlay
-          ? (activeEl?.closest?.('.yt-turn-edit-box') as HTMLElement | null)
-          : null;
-        const activeTranscriptSearchEl = !modalBlockingUnderlay
-          ? (activeEl?.closest?.('.yt-transcript-search-input') as HTMLInputElement | null)
-          : null;
-        const transcriptQuery = activeVideoId ? transcriptSearch()[activeVideoId] || '' : '';
-        const inRatingNote = Boolean(
-          !modalBlockingUnderlay &&
-            openRatingNoteKey() &&
-            (activeEl?.closest?.('.yt-rating-note-input') || activeEl?.closest?.('.yt-rating-bar'))
-        );
-
-        const escAction = resolveEscapeDismissTarget({
-          isComposing: Boolean((e as any).isComposing) || e.keyCode === 229,
-          activeTagName: activeEl?.tagName || '',
-          openOverlays,
-          openPopoverKind,
-          inInlineTurnEdit: Boolean(activeTurnEditBox),
-          inTranscriptSearch: Boolean(activeTranscriptSearchEl),
-          hasTranscriptSearchQuery: transcriptQuery.length > 0,
-          inRatingNote,
-          hasOpenRatingNote: false,
-          inReadabilityMode: activeReadability,
-          hasActiveWindow: Boolean(activeVideoId)
-        });
-
-        if (escAction.action === 'ignore') return;
-        e.preventDefault();
-        if (escAction.action === 'close_overlay') {
-          if (escAction.overlayId === 'confirm_dialog') {
-            closeConfirmDialog(false);
-          } else if (escAction.overlayId === 'lightbox') {
-            const closeBtn = lightboxEl?.querySelector('button[aria-label="Close image preview"]') as HTMLButtonElement | null;
-            closeBtn?.click();
-          } else if (escAction.overlayId === 'settings') {
-            setSettingsOpen(false);
-          } else if (escAction.overlayId === 'history') {
-            setHistoryOpen(false);
-          } else if (escAction.overlayId === 'quick_menu') {
-            setQuickMenuOpen(false);
-          }
-          return;
-        }
-        if (escAction.action === 'close_popover' && activeVideoId) {
-          setExportMenuOpen((prev) => ({ ...prev, [activeVideoId]: false }));
-          setHeaderOverflowOpen((prev) => ({ ...prev, [activeVideoId]: false }));
-          return;
-        }
-        if (escAction.action === 'cancel_turn_edit') {
-          const cancelBtn = activeTurnEditBox?.querySelector('.yt-turn-edit-cancel-btn') as HTMLButtonElement | null;
-          cancelBtn?.click();
-          return;
-        }
-        if (escAction.action === 'clear_transcript_search' && activeVideoId) {
-          setTranscriptSearch((prev) => ({ ...prev, [activeVideoId]: '' }));
-          setActiveMatchIndex((prev) => ({ ...prev, [activeVideoId]: 0 }));
-          return;
-        }
-        if (escAction.action === 'close_rating_note') {
-          setOpenRatingNoteKey(null);
-          return;
-        }
-        if (escAction.action === 'exit_readability' && activeVideoId) {
-          setReadabilityMode((prev) => ({ ...prev, [activeVideoId]: false }));
-          return;
-        }
-        if (escAction.action === 'minimize_window' && activeVideoId) {
-          minimizeWindow(activeVideoId);
-          return;
-        }
-        return;
-      }
-
-      if (!activeVideoId || !activeWinState) return;
-      if (confirmDialog() || settingsOpen() || historyOpen() || quickMenuOpen() || lightboxEl) return;
-
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable ||
-          target.getAttribute('contenteditable') === 'true');
-      const isWindowHandleFocused = Boolean(target?.closest?.('.yt-resize-handle, .yt-win-drag-grip'));
-      if (isEditable || isWindowHandleFocused) return;
-
-      const cmd = resolveWindowKeyboardShortcut({
-        mode: activeWinState.mode,
-        key: e.key,
-        code: e.code,
-        isEditable: Boolean(isEditable),
-        isWindowHandleFocused,
-        hasOpenDialog: false,
-        ctrlKey: Boolean(e.ctrlKey),
-        metaKey: Boolean(e.metaKey),
-        altKey: Boolean(e.altKey),
-        hasPodcastEpisode: Boolean((podcastEpisodesRef.current[activeVideoId] || podcastEpisodes()[activeVideoId])?.turns?.length)
-      });
-
-      if (cmd.target === 'podcast') {
-        e.preventDefault();
-        e.stopPropagation();
-        const ep = podcastEpisodesRef.current[activeVideoId] || podcastEpisodes()[activeVideoId];
-        if (!ep || !ep.turns.length) return;
-        const curIdx = podcastActiveTurnIdx()[activeVideoId] ?? 0;
-        if (cmd.action === 'toggle') {
-          if (podcastStatusRef.current[activeVideoId] === 'playing') {
-            pausePodcastPlayback(activeVideoId);
-          } else {
-            playPodcastTurns(activeVideoId, ep, curIdx);
-          }
-        } else if (cmd.action === 'step_turn') {
-          const nextIdx = Math.max(0, Math.min(ep.turns.length - 1, curIdx + (cmd.delta || 0)));
-          if (podcastStatusRef.current[activeVideoId] === 'playing') {
-            playPodcastTurns(activeVideoId, ep, nextIdx);
-          } else {
-            setPodcastActiveTurnIdx((prev) => ({ ...prev, [activeVideoId]: nextIdx }));
-          }
-        }
-        return;
-      }
-
-      if (cmd.target === 'tts') {
-        const video = effectiveVideos().find((v) => v.id === activeVideoId);
-        if (!video) return;
-        const contentText = resolveSimulatorTtsText(activeVideoId);
-        e.preventDefault();
-        e.stopPropagation();
-        if (cmd.action === 'toggle') {
-          toggleTts(activeVideoId, contentText);
-        } else if (cmd.action === 'rewind') {
-          rewindTts(activeVideoId, contentText);
-        } else if (cmd.action === 'skip') {
-          skipTts(activeVideoId, contentText);
-        } else if (cmd.action === 'volume_up' || cmd.action === 'volume_down') {
-          const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
-          const newVol = Math.max(0.0, Math.min(1.0, Math.round((curVol + (cmd.delta || 0)) * 10) / 10));
-          applyTtsVolume(activeVideoId, newVol);
-          showTtsToast(`Volume: ${Math.round(newVol * 100)}%`, activeVideoId);
-        } else if (cmd.action === 'rate_step') {
-          cycleTtsRate(activeVideoId, contentText);
-        } else if (cmd.action === 'pitch_step') {
-          const curPitch = ttsPitchRef.current[activeVideoId] ?? 1.0;
-          const nextPitch = Math.max(0.5, Math.min(2.0, Math.round((curPitch + (cmd.delta || 0)) * 100) / 100));
-          applyTtsPitch(activeVideoId, nextPitch);
-          showTtsToast(`Pitch: ${nextPitch.toFixed(2)}x`, activeVideoId);
-        } else if (cmd.action === 'mute') {
-          const curVol = ttsVolumeRef.current[activeVideoId] ?? 1.0;
-          const newVol = curVol > 0 ? 0 : 1.0;
-          applyTtsVolume(activeVideoId, newVol);
-          showTtsToast(newVol === 0 ? 'Muted' : 'Unmuted', activeVideoId);
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    { onCleanup(() => window.removeEventListener('keydown', handleKeyDown)); return; }
-  }));
-
-  const closeWindow = (id: string) => {
-    batch(() => {
-      stopTts(id);
-      stopPodcastPlayback(id);
-      stopVoiceRecognition(id);
-      stopPodcastVoiceRecognition(id);
-      cancelAllWindowAsyncWorkflows(id, true);
-      if (ttsToastTimersRef.current[id]) {
-        clearTimeout(ttsToastTimersRef.current[id]);
-        delete ttsToastTimersRef.current[id];
-      }
-      setTtsToasts((prev) => {
-        if (!prev[id]) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      const video = effectiveVideos().find((v) => v.id === id);
-      const win = openWindows()[id];
-      const remainingOpenIds = Object.keys(openWindowsRef.current).filter((k) => k !== id);
-      if (video) {
-        const nextHistoryItem: HistoryItem = {
-          id: video.id,
-          title: video.title,
-          channel: video.channel,
-          views: video.views,
-          duration: video.duration,
-          mode: win?.mode || 'summary',
-          model: windowModels()[id] || 'gemini-3.8-flash',
-          persona: windowPersonas()[id] || summaryPersona(),
-          summary: video.summary,
-          transcript: video.transcript,
-          timestamp: Date.now()
-        };
-        const storage = getBrowserLocalStorage();
-        const saveRes = saveSimClosedSummary(storage, nextHistoryItem, remainingOpenIds);
-        if (saveRes.ok && storage) {
-          setClosedSummaries(loadSimClosedSummaries(storage, remainingOpenIds, { reconcile: false }).items);
-        } else {
-          setClosedSummaries((prev) => {
-            const filtered = prev.filter((item) => item.id !== id);
-            return [nextHistoryItem, ...filtered];
-          });
-          if (saveRes.reason === 'quota_exceeded' || saveRes.reason === 'oversized_entry') {
-            announceLive('History entry kept for current session (browser storage full or limit reached)');
-          }
-        }
-      }
-      setOpenWindows((prev) => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      if (focusedVideoId() === id) {
-        const remaining = Object.entries(openWindows())
-          .filter(([k, w]) => k !== id && !w.minimized)
-          .sort(([a], [b]) => (windowZIndices()[b] || 0) - (windowZIndices()[a] || 0));
-        setFocusedVideoId(remaining[0]?.[0] || null);
-      }
-    });
-  };
-
-  const reopenSummary = (item: HistoryItem) => {
-    batch(() => {
-      ensureWindowBounds(item.id);
-      setOpenWindows((prev) => ({
-        ...prev,
-        [item.id]: { minimized: false, mode: item.mode, source: 'video' }
-      }));
-      try {
-        const savedChat = localStorage.getItem('yt_summariser_chat_' + item.id);
-        if (savedChat !== null) {
-          const parsedChat = JSON.parse(savedChat);
-          if (Array.isArray(parsedChat)) {
-            setConversationTurns((prev) => ({ ...prev, [item.id]: parsedChat }));
-          }
-        }
-        const savedDraft = localStorage.getItem('yt_summariser_draft_' + item.id);
-        if (savedDraft) {
-          setComposerText((prev) => ({ ...prev, [item.id]: savedDraft }));
-        }
-        if (!podcastEpisodesRef.current[item.id]) {
-          const savedPod = loadSimPodcastEpisode(getBrowserLocalStorage(), item.id);
-          if (savedPod.episode) {
-            setPodcastEpisodes((prev) => ({ ...prev, [item.id]: savedPod.episode }));
-          }
-        }
-      } catch {}
-      focusWindow(item.id);
-      setHistoryOpen(false);
-    });
-  };
-
-  const deleteFromHistory = (id: string) => {
-    deleteSimCachedVideo(getBrowserLocalStorage(), id);
-    setClosedSummaries((prev) => prev.filter((item) => item.id !== id));
-    if (!openWindowsRef.current[id]) {
-      setPodcastEpisodes((prev) => {
-        if (!prev[id]) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setConversationTurns((prev) => {
-        if (!prev[id]) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setComposerText((prev) => {
-        if (!prev[id]) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-    }
-  };
-
-  const clearAllHistory = (triggerEl?: HTMLElement | null) => {
-    if (confirmDialog() || closedSummaries().length === 0) return;
-    confirmTriggerElRef.current =
-      triggerEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    setConfirmDialog({
-      title: 'Clear All History?',
-      message: 'Clear all cached summaries? Open windows will remain.',
-      confirmLabel: 'Clear All History',
-      cancelLabel: 'Cancel',
-      danger: true,
-      onConfirm: () => {
-        const openIds = Object.keys(openWindowsRef.current);
-        const clearRes = clearSimHistoryCache(getBrowserLocalStorage(), openIds);
-        setClosedSummaries([]);
-        setPodcastEpisodes((prev) => {
-          const next: Record<string, PodcastEpisode | null> = {};
-          for (const [vid, ep] of Object.entries(prev)) {
-            if (!ep) continue;
-            if (openWindowsRef.current[vid] || hasPodcastUserInteractions(ep)) {
-              next[vid] = ep;
-            }
-          }
-          return next;
-        });
-        if (clearRes.preservedProtectedPodCount > 0 || clearRes.preservedOpenCount > 0) {
-          announceLive(
-            `Cleared closed cached summaries (kept ${clearRes.preservedOpenCount} open window item(s) and ${clearRes.preservedProtectedPodCount} Q&A podcast(s))`
-          );
-        } else {
-          announceLive('Cleared all cached summaries');
-        }
-      }
-    });
-  };
-
-  const minimizeWindow = (id: string) => {
-    batch(() => {
-      if (shouldStopPlaybackOnMinimize(continueAudioOnMinimize(), false)) {
-        stopTts(id);
-        stopPodcastPlayback(id);
-      }
-      const video = effectiveVideos().find((v) => v.id === id);
-      setOpenWindows((prev) => ({
-        ...prev,
-        [id]: { ...prev[id], minimized: true }
-      }));
-      announceLive(`Minimized summary window: ${video?.title || id}`);
-      if (focusedVideoId() === id) {
-        const remaining = Object.entries(openWindows())
-          .filter(([k, w]) => k !== id && !w.minimized)
-          .sort(([a], [b]) => (windowZIndices()[b] || 0) - (windowZIndices()[a] || 0));
-        setFocusedVideoId(remaining[0]?.[0] || null);
-      }
-    });
-  };
-
-  const maximizeWindow = (id: string) => {
-    batch(() => {
-      const video = effectiveVideos().find((v) => v.id === id);
-      ensureWindowBounds(id);
-      setOpenWindows((prev) => ({
-        ...prev,
-        [id]: { ...prev[id], minimized: false }
-      }));
-      focusWindow(id);
-      announceLive(`Restored summary window: ${video?.title || id}`);
-    });
-  };
-
-  const snapSingleWindow = (id: string, preset: WindowSnapPreset) => {
-    batch(() => {
-      const vp = viewportSize();
-      const snapped = computeSnapWindowBounds(preset, vp);
-      setOpenWindows((prev) =>
-        prev[id] ? { ...prev, [id]: { ...prev[id], minimized: false } } : prev
-      );
-      setWindowBounds((prev) => ({ ...prev, [id]: snapped }));
-      setWindowSizeMap((prev) => ({
-        ...prev,
-        [id]: { width: snapped.width, height: snapped.height }
-      }));
-      focusWindow(id);
-      showTtsToast(`Snapped window (${preset})`, id);
-      announceLive(`Snapped summary window ${preset}`);
-    });
-  };
-
-  const tileOpenWindows = (layout: WindowTilingLayout) => {
-    batch(() => {
-      const entries = Object.entries(openWindows());
-      if (entries.length === 0) return;
-      const visibleIds = entries.filter(([, w]) => !w.minimized).map(([id]) => id);
-      const targetIds = visibleIds.length >= 2 ? visibleIds : entries.map(([id]) => id);
-      const zMap = windowZIndices();
-      const focused = focusedVideoId();
-      targetIds.sort((a, b) => {
-        if (a === focused) return -1;
-        if (b === focused) return 1;
-        return (zMap[b] || 0) - (zMap[a] || 0);
-      });
-
-      const vp = viewportSize();
-      const tiled = computeTiledWindowLayouts(targetIds, layout, vp);
-      setOpenWindows((prev) => {
-        const next = { ...prev };
-        for (const id of targetIds) {
-          if (next[id]) next[id] = { ...next[id], minimized: false };
-        }
-        return next;
-      });
-      setWindowBounds((prev) => ({ ...prev, ...tiled }));
-      setWindowSizeMap((prev) => {
-        const next = { ...prev };
-        for (const [id, b] of Object.entries(tiled)) {
-          next[id] = { width: b.width, height: b.height };
-        }
-        return next;
-      });
-      const primaryId = targetIds[0];
-      if (primaryId) {
-        focusWindow(primaryId);
-        const labelMap: Record<WindowTilingLayout, string> = {
-          split_2: 'Side-by-Side',
-          grid_2x2: '2×2 Grid',
-          focus_stack: 'Focus + Stack',
-          cascade: 'Cascade Deck'
-        };
-        showTtsToast(`Tiled ${targetIds.length} windows (${labelMap[layout]})`, primaryId);
-        announceLive(`Tiled ${targetIds.length} windows in ${labelMap[layout]} layout`);
-      }
-    });
-  };
-
-  const userscriptSourceRef = ({ current: null } as { current: string | null });
-
-  onMount(() => {
-    let active = true;
-    fetch('/youtube-feed-summariser.user.js')
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((txt) => {
-        if (active && txt) userscriptSourceRef.current = txt;
-      })
-      .catch(() => {});
-    { onCleanup(() => {
-      active = false;
-    }); return; }
+  useSimGlobalKeyboard({
+    resolveEscapeDismissTarget,
+    resolveWindowKeyboardShortcut,
+    openWindows,
+    focusedVideoId,
+    windowZIndices,
+    confirmDialog,
+    closeConfirmDialog,
+    settingsOpen,
+    setSettingsOpen,
+    settingsZIndex,
+    historyOpen,
+    setHistoryOpen,
+    historyZIndex,
+    quickMenuOpen,
+    setQuickMenuOpen,
+    quickMenuZIndex,
+    exportMenuOpen,
+    setExportMenuOpen,
+    headerOverflowOpen,
+    setHeaderOverflowOpen,
+    transcriptSearch,
+    setTranscriptSearch,
+    setActiveMatchIndex,
+    openRatingNoteKey,
+    setOpenRatingNoteKey,
+    readabilityMode,
+    setReadabilityMode,
+    ttsState,
+    ttsVolume,
+    ttsPitch,
+    selectedVoice,
+    isAnsweringFollowUp,
+    podcastEpisodes,
+    podcastPlaybackStatus,
+    podcastActiveTurnIdx,
+    setPodcastActiveTurnIdx,
+    podcastEpisodesRef,
+    podcastStatusRef,
+    ttsVolumeRef,
+    ttsPitchRef,
+    effectiveVideos,
+    minimizeWindow: (videoId) => minimizeWindow(videoId),
+    chatDrawerOpen: chatDrawer.chatDrawerOpen,
+    toggleChatDrawer: chatDrawer.toggleChatDrawer,
+    pausePodcastPlayback,
+    playPodcastTurns,
+    resolveSimulatorTtsText,
+    toggleTts,
+    rewindTts,
+    skipTts,
+    applyTtsVolume,
+    cycleTtsRate,
+    applyTtsPitch,
+    showTtsToast
   });
 
-  const copyUserscriptCode = async () => {
-    try {
-      let txt = userscriptSourceRef.current;
-      if (!txt) {
-        const res = await fetch('/youtube-feed-summariser.user.js');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        txt = await res.text();
-        userscriptSourceRef.current = txt;
-      }
-      const result = await copyTextWithFallback(txt);
-      if (result.ok) {
-        setCopied(true);
-        announceLive('Copied userscript to clipboard');
-        scheduleTrackedMiscTimer(() => setCopied(false), 2500);
-      } else {
-        announceLive('Clipboard write permission denied by browser');
-      }
-    } catch {
-      announceLive('Unable to copy userscript automatically');
-    }
-  };
+  const {
+    focusWindow,
+    openVideoWindow,
+    closeWindow,
+    reopenSummary,
+    deleteFromHistory,
+    clearAllHistory,
+    minimizeWindow,
+    maximizeWindow,
+    snapSingleWindow,
+    tileOpenWindows
+  } = useSimWindowLifecycle({
+    openWindows,
+    setOpenWindows,
+    openWindowsRef,
+    focusedVideoId,
+    setFocusedVideoId,
+    setFocusAnimatingVideoId,
+    focusAnimTimerRef,
+    windowZIndices,
+    setWindowZIndices,
+    windowZOffsetRef,
+    setWindowBounds,
+    setWindowSizeMap,
+    viewportSize,
+    effectiveVideos,
+    defaultSummaryModel,
+    defaultSummarySource,
+    summaryDefaults,
+    defaultTtsVoice,
+    defaultTtsRate,
+    defaultTtsVolume,
+    defaultTtsPitch,
+    defaultSkipSilence,
+    defaultSyncYouTubeTheme,
+    defaultReadabilityTheme,
+    simulatedYouTubeTheme,
+    defaultPodcastHostCount,
+    defaultPodcastHosts,
+    defaultPodcastRate,
+    continueAudioOnMinimize,
+    windowModels,
+    windowPersonas,
+    summaryPersona,
+    composerText,
+    podcastEpisodesRef,
+    ttsToastTimersRef,
+    setWindowModels,
+    setComposerModel,
+    setTranscriptModes,
+    setSelectedVoice,
+    setTtsState,
+    setTtsVolume,
+    setTtsPitch,
+    setSkipSilence,
+    setSyncYouTubeTheme,
+    setReadabilityTheme,
+    setPodcastHostCount,
+    setPodcastHostsMap,
+    setPodcastRate,
+    setActiveMenuId,
+    setComposerText,
+    setConversationTurns,
+    setPodcastEpisodes,
+    setTtsToasts,
+    closedSummaries,
+    setClosedSummaries,
+    setHistoryOpen,
+    confirmDialog,
+    setConfirmDialog,
+    confirmTriggerElRef,
+    stopTts,
+    stopPodcastPlayback,
+    stopVoiceRecognition,
+    stopPodcastVoiceRecognition,
+    cancelAllWindowAsyncWorkflows,
+    showTtsToast,
+    announceLive
+  });
 
-  const runAllTestsFrontend = async () => {
-    setTestRunning(true);
-    setTestOutput('Simulating 5-suite verification overview...\n');
-    try {
-      await new Promise((r) => setTimeout(r, 400));
-      if (!isMountedRef.current) return;
-      setTestOutput((prev) => prev + 'Suite 1: Menu Integration, UI Mechanics, TTS Voices, Timestamp Jump & Personas\n');
-      await new Promise((r) => setTimeout(r, 400));
-      if (!isMountedRef.current) return;
-      setTestOutput((prev) => prev + 'Suite 2: Caching & Cross-Tab Synchronization\n');
-      await new Promise((r) => setTimeout(r, 400));
-      if (!isMountedRef.current) return;
-      setTestOutput((prev) => prev + 'Suite 3: Gemini API Pipeline, Options, & Transcripts\n');
-      await new Promise((r) => setTimeout(r, 400));
-      if (!isMountedRef.current) return;
-      setTestOutput((prev) => prev + 'Suite 4: YouTube Ask Provider & Image Pipeline\n');
-      await new Promise((r) => setTimeout(r, 400));
-      if (!isMountedRef.current) return;
-      setTestOutput((prev) => prev + 'Suite 5 + Node Unit Tests: React Simulator Parity, Zero-Drift Userscript Check & Mobile 375px\n\n');
-      setTestOutput((prev) => prev + 'Run `npm run test:all` in terminal for live syntax, unit, and Playwright Chromium assertions.');
-    } finally {
-      if (isMountedRef.current) {
-        setTestRunning(false);
-      }
-    }
-  };
+  const { copyUserscriptCode, runAllTestsFrontend } = useSimUserscriptCopy({
+    isMountedRef,
+    setCopied,
+    setTestRunning,
+    setTestOutput,
+    scheduleTrackedMiscTimer,
+    announceLive
+  });
 
   return (
     <div class="min-h-screen bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)] flex flex-col font-sans selection:bg-[var(--md-sys-color-primary)] selection:text-[var(--md-sys-color-on-primary)] overflow-x-clip transition-colors duration-200">
@@ -3025,7 +1032,7 @@ export default function App() {
               appThemeMode={appThemeMode()}
               effectiveTheme={effectiveTheme()}
               onSetAppThemeMode={handleSetAppThemeMode}
-              altTitlesEnabled={altTitlesEnabled}
+              altTitlesEnabled={altTitlesEnabled()}
               onSetAltTitlesEnabled={handleSetAltTitlesEnabled}
               altTitleMode={altTitleMode()}
               onSetAltTitleMode={handleSetAltTitleMode}
@@ -3055,599 +1062,246 @@ export default function App() {
               onOpenVideoWindow={openVideoWindow}
             />
 
-            <For each={Object.keys(openWindows())}>
-              {(videoId, winIdx) => {
-                const winState = () => openWindows()[videoId];
-                const video = () => effectiveVideos().find((v) => v.id === videoId);
-                const bounds = () => {
-                  const vw = viewportSize().width;
-                  const vh = viewportSize().height;
-                  const rawBounds = windowBounds()[videoId] || computeDefaultWindowBounds({ width: vw, height: vh }, winIdx());
-                  return clampWindowBounds(rawBounds, { width: vw, height: vh });
-                };
-                const adaptive = () => {
-                  const b = bounds();
-                  const liveSize = windowSizeMap()[videoId];
-                  const effectiveWidth = liveSize?.width ? Math.min(liveSize.width, b.width) : b.width;
-                  const effectiveHeight = liveSize?.height ? Math.min(liveSize.height, b.height) : b.height;
-                  return getAdaptiveWindowFlags(effectiveWidth, effectiveHeight);
-                };
-                const showOptionsRow = () => !adaptive().collapseOptionsRow || Boolean(compactOptionsExpanded()[videoId]);
-                const zIndex = () => windowZIndices()[videoId] || computeTieredOverlayZIndex('floating_window', 0, 'simulator');
-                const isFocused = () => focusedVideoId() === videoId;
-                const persona = () => windowPersonas()[videoId] || summaryPersona();
-                const focusWin = () => focusWindow(videoId);
-                return (
-                  <Show when={winState() && !winState()!.minimized && video()}>
-                    <FloatingSummaryWindow
-                  
-                  video={video()!}
-                  winState={winState()!}
-                  bounds={bounds()}
-                  zIndex={zIndex()}
-                  isFocused={isFocused()}
-                  isFocusAnimating={focusAnimatingVideoId() === videoId}
-                  adaptive={adaptive()}
-                  showOptionsRow={showOptionsRow()}
-                  compactOptionsExpanded={Boolean(compactOptionsExpanded()[videoId])}
-                  setContainerRef={(el) => {
-                    windowContainerRefs.current[videoId] = el;
-                  }}
-                  onFocus={() => focusWindow(videoId)}
-                  onStartDrag={(e) => startVideoDrag(videoId, bounds(), focusWin)(e)}
-                  onStartResize={(dir) => (e) => startVideoResize(videoId, bounds(), focusWin)(dir)(e)}
-                  onResizeKeyDown={(dir) => (e) => createVideoResizeKeyDown(videoId, bounds(), focusWin)(dir)(e)}
-                  onGripKeyDown={(e) => createVideoGripKeyDown(videoId, bounds(), focusWin)(e)}
-                  toast={ttsToasts()[videoId]}
-                  effectiveTheme={effectiveTheme()}
-                  readabilityMode={Boolean(readabilityMode()[videoId])}
-                  readabilityTheme={readabilityTheme()[videoId] || 'system'}
-                  readabilityFont={readabilityFont()[videoId] || 'serif'}
-                  readabilitySize={readabilitySize()[videoId] || 17}
-                  syncYouTubeTheme={syncYouTubeTheme()[videoId] !== false}
-                  simulatedYouTubeTheme={simulatedYouTubeTheme()}
-                  onToggleReadabilityMode={() =>
-                    setReadabilityMode((prev) => ({ ...prev, [videoId]: !prev[videoId] }))
-                  }
-                  onExitReadability={() => setReadabilityMode((prev) => ({ ...prev, [videoId]: false }))}
-                  onToggleSyncYouTubeTheme={() => {
-                    const isCurrentlySync = syncYouTubeTheme()[videoId] !== false;
-                    const nextSync = !isCurrentlySync;
-                    setSyncYouTubeTheme((prev) => ({ ...prev, [videoId]: nextSync }));
-                    if (nextSync) {
-                      setReadabilityTheme((prev) => ({ ...prev, [videoId]: simulatedYouTubeTheme() }));
-                    }
-                  }}
-                  onSelectReadabilityTheme={(t) => {
-                    setSyncYouTubeTheme((prev) => ({ ...prev, [videoId]: false }));
-                    setReadabilityTheme((prev) => ({ ...prev, [videoId]: t }));
-                  }}
-                  onToggleReadabilityFont={() =>
-                    setReadabilityFont((prev) => ({
-                      ...prev,
-                      [videoId]: (prev[videoId] || 'serif') === 'serif' ? 'sans' : 'serif'
-                    }))
-                  }
-                  onChangeReadabilitySize={(delta) =>
-                    setReadabilitySize((prev) => ({
-                      ...prev,
-                      [videoId]: Math.max(13, Math.min(26, (prev[videoId] || 17) + delta))
-                    }))
-                  }
-                  exportMenuOpen={Boolean(exportMenuOpen()[videoId])}
-                  onToggleExportMenu={() =>
-                    setExportMenuOpen((prev) => ({ ...prev, [videoId]: !prev[videoId] }))
-                  }
-                  headerOverflowOpen={Boolean(headerOverflowOpen()[videoId])}
-                  onToggleHeaderOverflow={(e) => {
-                    e.stopPropagation();
-                    setHeaderOverflowOpen((prev) => ({ ...prev, [videoId]: !prev[videoId] }));
-                  }}
-                  onCloseHeaderOverflow={() => setHeaderOverflowOpen((prev) => ({ ...prev, [videoId]: false }))}
-                  copiedVideoUrl={copiedVideoId() === videoId}
-                  onCopyVideoUrl={() => copyVideoUrl(videoId)}
-                  onOpenHistory={() => {
-                    bumpHistoryZIndex();
-                    setHistoryOpen(true);
-                  }}
-                  onOpenSettings={() => {
-                    bumpSettingsZIndex();
-                    setSettingsOpen(true);
-                  }}
-                  genFormatting={genFormatting()}
-                  onMinimize={() => minimizeWindow(videoId)}
-                  onClose={() => closeWindow(videoId)}
-                  onExportTxt={() => {
-                    setExportMenuOpen((prev) => ({ ...prev, [videoId]: false }));
-                    handleExportTxt(video()!, winState()!.mode);
-                  }}
-                  onExportPdf={() => {
-                    setExportMenuOpen((prev) => ({ ...prev, [videoId]: false }));
-                    handleExportPdf(video()!, winState()!.mode);
-                  }}
-                  onExportJson={() => {
-                    setExportMenuOpen((prev) => ({ ...prev, [videoId]: false }));
-                    handleExportJson(video()!, winState()!.mode);
-                  }}
-                  onExportMarkdown={() => {
-                    setExportMenuOpen((prev) => ({ ...prev, [videoId]: false }));
-                    handleExportMarkdown(video()!, winState()!.mode);
-                  }}
-                  onCopyMarkdown={() => {
-                    setExportMenuOpen((prev) => ({ ...prev, [videoId]: false }));
-                    void handleCopyMarkdown(video()!, winState()!.mode);
-                  }}
-                  openWindowsCount={Object.keys(openWindows()).length}
-                  onSnapWindow={(preset) => snapSingleWindow(videoId, preset)}
-                  onTileWindows={tileOpenWindows}
-                  onBatchExportOpen={(fmt) => {
-                    void handleBatchExportOpenWindows(fmt);
-                  }}
-                  onChangeWinMode={(m) => {
-                    if (m !== winState()!.mode) {
-                      stopTts(videoId);
-                      stopVoiceRecognition(videoId);
-                      stopPodcastVoiceRecognition(videoId);
-                      cancelWindowFactCheck(videoId);
-                      cancelWindowTranslations(videoId, false);
-                    }
-                    if (m !== 'podcast') {
-                      stopPodcastPlayback(videoId, false);
-                      cancelWindowPodcastInteraction(videoId);
-                    }
-                    setOpenWindows((prev) => ({ ...prev, [videoId]: { ...prev[videoId], mode: m } }));
-                  }}
-                  onChangeWinSource={(s) => {
-                    if (s !== winState()!.source) {
-                      stopTts(videoId);
-                      stopPodcastPlayback(videoId, false);
-                      stopVoiceRecognition(videoId);
-                      stopPodcastVoiceRecognition(videoId);
-                      cancelWindowFactCheck(videoId);
-                      cancelWindowTranslations(videoId, false);
-                      cancelWindowPodcastInteraction(videoId);
-                    }
-                    setOpenWindows((prev) => ({ ...prev, [videoId]: { ...prev[videoId], source: s } }));
-                  }}
-                  selectedModel={windowModels()[videoId] || 'gemini-3.8-flash'}
-                  onSelectModel={(val) => {
-                    setWindowModels((prev) => ({ ...prev, [videoId]: val }));
-                    setWindowFallbackNote((prev) => ({ ...prev, [videoId]: null }));
-                  }}
-                  simAskFailure={Boolean(simAskFailure()[videoId])}
-                  onToggleSimAskFailure={(checked) =>
-                    setSimAskFailure((prev) => ({ ...prev, [videoId]: checked }))
-                  }
-                  fallbackNote={windowFallbackNote()[videoId] || null}
-                  onRegenerate={() => {
-                    stopTts(videoId);
-                    stopPodcastPlayback(videoId);
-                    cancelAllWindowAsyncWorkflows(videoId, true);
-                    const selectedModel = windowModels()[videoId] || 'gemini-3.8-flash';
-                    if (selectedModel === 'Ask' && simAskFailure()[videoId]) {
-                      const decision = resolveAskFallbackPlan({
-                        currentModel: 'YouTube Ask (Gemini in the page)',
-                        fallbackLadder: [...FREE_TEXT_MODELS],
-                        availableModels: [...FREE_TEXT_MODELS],
-                        hasApiKey: true,
-                        errorMessage: "YouTube's Ask button didn't appear on this video"
-                      });
-                      if (decision.shouldFallback && decision.nextModel) {
-                        setWindowModels((prev) => ({ ...prev, [videoId]: decision.nextModel! }));
-                        setWindowFallbackNote((prev) => ({ ...prev, [videoId]: decision.note || null }));
-                        showTtsToast(`Ask failed — switched to ${decision.nextModel}`, videoId);
-                        announceLive(`YouTube Ask failed, switched to ${decision.nextModel}`);
-                        return;
-                      }
-                    }
-                    setWindowFallbackNote((prev) => ({ ...prev, [videoId]: null }));
-                    setRegeneratedTitleSeqMap((prev) => ({ ...prev, [videoId]: (prev[videoId] || 0) + 1 }));
-                    showTtsToast(`Regenerated with ${selectedModel} (${persona()})`, videoId);
-                  }}
-                  onToggleCompactOptions={() =>
-                    setCompactOptionsExpanded((prev) => ({ ...prev, [videoId]: !prev[videoId] }))
-                  }
-                  transcriptMode={transcriptModes()[videoId] || 'fast'}
-                  onSetTranscriptMode={(m) => setTranscriptModes((prev) => ({ ...prev, [videoId]: m }))}
-                  persona={persona()}
-                  onSelectPersona={(p) => handleSelectWindowPersona(videoId, p)}
-                  altTitlesEnabled={altTitlesEnabled}
-                  onSetAltTitlesEnabled={handleSetAltTitlesEnabled}
-                  headerTitleMode={headerTitleModes()[videoId] || 'ai'}
-                  onToggleHeaderTitleMode={() =>
-                    setHeaderTitleModes((prev) => {
-                      const nextMode: SummaryWindowTitleMode = (prev[videoId] || 'ai') === 'ai' ? 'original' : 'ai';
-                      announceLive(`Window title switched to ${nextMode === 'ai' ? 'AI summary title' : 'original video title'}`);
-                      return { ...prev, [videoId]: nextMode };
-                    })
-                  }
-                  onRegenerateTitle={() => handleRegenerateCardTitle(videoId, video()!)}
-                  showFactCheck={summaryDefaults().fc}
-                  autoFactCheck={summaryDefaults().autoFactCheck !== false}
-                  showSources={summaryDefaults().src}
-                  showVisuals={summaryDefaults().img}
-                  factModel={summaryDefaults().factModel || 'gemini-3.8-flash'}
-                  factCheckResult={factCheckResults()[videoId]}
-                  simFactCheckUnavailable={Boolean(simFactCheckUnavailable()[videoId])}
-                  onToggleSimFactCheckUnavailable={(val) =>
-                    setSimFactCheckUnavailable((prev) => ({ ...prev, [videoId]: val }))
-                  }
-                  isRunningFactCheck={Boolean(factCheckingMap()[videoId])}
-                  onRerunFactCheck={() => handleRerunFactCheck(videoId)}
-                  onToggleSummaryOpt={(patch) => setSummaryDefaults((prev) => ({ ...prev, ...patch }))}
-                  tts={ttsState()[videoId] || { status: 'idle', rate: 1.0 }}
-                  currentVol={ttsVolume()[videoId] ?? 1.0}
-                  currentPitch={ttsPitch()[videoId] ?? 1.0}
-                  skipSilence={skipSilence()[videoId] !== false}
-                  selectedVoice={selectedVoice()[videoId] || defaultTtsVoice() || 'ai:Kore'}
-                  browserVoices={browserVoices()}
-                  customVoiceProfiles={customVoiceProfiles()}
-                  ttsModel={selectedTtsModel()}
-                  activeTtsLine={activeTtsLine()[videoId] ?? null}
-                  activeTtsTs={activeTtsTs()[videoId] ?? null}
-                  onSelectVoice={(v) => {
-                    selectedVoiceRef.current = { ...selectedVoiceRef.current, [videoId]: v };
-                    setSelectedVoice((prev) => ({ ...prev, [videoId]: v }));
-                    const curStatus = ttsStateRef.current[videoId]?.status || 'idle';
-                    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[videoId]);
-                    if (curStatus === 'playing' || hasPendingDelay) {
-                      scheduleTtsRestart(videoId, resolveSimulatorTtsText(videoId), {
-                        voiceOverride: v,
-                        startSentenceIndex: ttsSentenceIndexRef.current[videoId] ?? 0,
-                        delayMs: 40
-                      });
-                    } else if (curStatus === 'paused') {
-                      cancelSimulatorSpeechKeepPaused(
-                        videoId,
-                        ttsSentenceIndexRef.current[videoId] ?? 0,
-                        ttsPendingRestartRef.current[videoId]?.elapsedBeforePauseMs ??
-                          ttsProgressStateRef.current[videoId]?.elapsedBeforePauseMs
-                      );
-                    }
-                  }}
-                  onToggleTts={(txt) => toggleTts(videoId, txt)}
-                  onRewindTts={(txt) => rewindTts(videoId, txt)}
-                  onSkipTts={(txt) => skipTts(videoId, txt)}
-                  onStopTts={() => stopTts(videoId)}
-                  onSetTtsRate={(r) => setTtsRate(videoId, r)}
-                  onCycleTtsRate={(txt) => cycleTtsRate(videoId, txt)}
-                  onSetTtsVolume={(val) => applyTtsVolume(videoId, val)}
-                  onSetTtsPitch={(val) => applyTtsPitch(videoId, val)}
-                  onToggleSkipSilence={(txt) => {
-                    const next = !(skipSilenceRef.current[videoId] !== false);
-                    skipSilenceRef.current = { ...skipSilenceRef.current, [videoId]: next };
-                    setSkipSilence((prev) => ({ ...prev, [videoId]: next }));
-                    showTtsToast(next ? 'Skip Silence: ON' : 'Skip Silence: OFF', videoId);
-                    const curStatus = ttsStateRef.current[videoId]?.status || 'idle';
-                    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[videoId]);
-                    const resolved = resolveSimulatorTtsText(videoId, txt);
-                    const nextPlan = buildTtsSentencePlan(videoId, resolved, next);
-                    const maxIdx = Math.max(0, nextPlan.sentences.length - 1);
-                    const preservedIdx = Math.max(
-                      0,
-                      Math.min(maxIdx, ttsSentenceIndexRef.current[videoId] ?? 0)
-                    );
-                    ttsSentenceIndexRef.current[videoId] = preservedIdx;
-                    if (curStatus === 'playing' || hasPendingDelay) {
-                      scheduleTtsRestart(videoId, resolved, {
-                        skipSilenceOverride: next,
-                        startSentenceIndex: preservedIdx,
-                        suppressVoiceToast: true,
-                        delayMs: 40
-                      });
-                    } else if (curStatus === 'paused') {
-                      cancelSimulatorSpeechKeepPaused(
-                        videoId,
-                        preservedIdx,
-                        ttsPendingRestartRef.current[videoId]?.elapsedBeforePauseMs ??
-                          ttsProgressStateRef.current[videoId]?.elapsedBeforePauseMs
-                      );
-                    }
-                  }}
-                  activeSeek={activeSeek()[videoId] || null}
-                  followAlong={followAlong()}
-                  onToggleFollowAlong={handleToggleFollowAlong}
-                  onSeekTimestamp={(tsStr, sec) => handleSeekTimestamp(videoId, tsStr, sec)}
-                  transcriptSearchQuery={transcriptSearch()[videoId] || ''}
-                  onChangeTranscriptSearch={(q) => setTranscriptSearch((prev) => ({ ...prev, [videoId]: q }))}
-                  transcriptFilterOnly={Boolean(transcriptFilterOnly()[videoId])}
-                  onChangeTranscriptFilterOnly={(checked) =>
-                    setTranscriptFilterOnly((prev) => ({ ...prev, [videoId]: checked }))
-                  }
-                  activeMatchIndex={activeMatchIndex()[videoId] ?? 0}
-                  onSetActiveMatchIndex={(idx) => setActiveMatchIndex((prev) => ({ ...prev, [videoId]: idx }))}
-                  closedSummariesCount={closedSummaries().length}
-                  responseRatings={responseRatings()}
-                  openRatingNoteKey={openRatingNoteKey()}
-                  setOpenRatingNoteKey={setOpenRatingNoteKey}
-                  onRateResponse={handleRateResponse}
-                  onShowToast={showTtsToast}
-                  turns={conversationTurns()[videoId] || []}
-                  isAnsweringFollowUp={Boolean(isAnsweringFollowUp()[videoId])}
-                  regeneratingTurnIdx={regeneratingTurnIdx()[videoId] ?? null}
-                  onEditAndRegenerateTurn={(tIdx, editedQ) => handleEditAndRegenerateTurn(videoId, tIdx, editedQ)}
-                  onRegenerateTurn={(tIdx) => handleRegenerateTurn(videoId, tIdx)}
-                  onStepTurnVersion={(tIdx, delta) => handleStepTurnVersion(videoId, tIdx, delta)}
-                  onDeleteTurn={(tIdx) => handleDeleteFollowUpTurn(videoId, tIdx)}
-                  onClearChatHistory={() => handleClearFollowUpHistory(videoId)}
-                  followUpMode={followUpMode()[videoId] || 'standard'}
-                  onChangeFollowUpMode={(nextMode) => {
-                    setFollowUpMode((prev) => ({ ...prev, [videoId]: nextMode }));
-                    setComposerModel((prev) => ({
-                      ...prev,
-                      [videoId]: nextMode === 'live' ? liveFollowUpModel() : 'gemini-3.8-flash'
-                    }));
-                  }}
-                  liveSessionActive={Boolean(liveSessionActive()[videoId])}
-                  onToggleLiveSession={() => {
-                    setLiveSessionActive((prev) => {
-                      const next = !prev[videoId];
-                      showTtsToast(
-                        next
-                          ? `Live Conversation session started (${liveFollowUpModel()})`
-                          : 'Live Conversation session ended',
-                        videoId
-                      );
-                      return { ...prev, [videoId]: next };
-                    });
-                  }}
-                  simFollowUpErrorKind={simFollowUpErrorKind()[videoId] || 'none'}
-                  onChangeSimFollowUpErrorKind={(k) => {
-                    setSimFollowUpErrorKind((prev) => ({ ...prev, [videoId]: k }));
-                  }}
-                  followUpErrorState={followUpErrorState()[videoId] || null}
-                  onRetryFollowUpError={() => {
-                    const err = followUpErrorState()[videoId];
-                    setSimFollowUpErrorKind((prev) => ({ ...prev, [videoId]: 'none' }));
-                    setFollowUpErrorState((prev) => ({ ...prev, [videoId]: null }));
-                    if (err?.pendingQuestion) {
-                      handleSendFollowUp(videoId, err.pendingQuestion, composerModel()[videoId] || err.model);
-                    }
-                  }}
-                  onTryNextFollowUpModel={() => {
-                    const err = followUpErrorState()[videoId];
-                    const curM = composerModel()[videoId] || err?.model || 'gemini-3.8-flash';
-                    const nextM = FREE_TEXT_MODELS.find((m) => m !== curM && !modelCooldowns()[m]) || 'gemini-3.5-flash-lite';
-                    setComposerModel((prev) => ({ ...prev, [videoId]: nextM }));
-                    setSimFollowUpErrorKind((prev) => ({ ...prev, [videoId]: 'none' }));
-                    setFollowUpErrorState((prev) => ({ ...prev, [videoId]: null }));
-                    if (err?.pendingQuestion) {
-                      handleSendFollowUp(videoId, err.pendingQuestion, nextM);
-                    }
-                  }}
-                  onResetModelCooldowns={() => {
-                    setModelCooldowns({});
-                    setSimFollowUpErrorKind((prev) => ({ ...prev, [videoId]: 'none' }));
-                    setFollowUpErrorState((prev) => ({ ...prev, [videoId]: null }));
-                    showTtsToast('Model cooldowns reset', videoId);
-                  }}
-                  translateTargetLang={windowTranslateTargetLang()[videoId] || translateTargetLang()}
-                  onChangeTranslateTargetLang={(lang) =>
-                    setWindowTranslateTargetLang((prev) => ({ ...prev, [videoId]: lang }))
-                  }
-                  translationEntry={translationsMap()[`${videoId}::${winState()!.mode}`] || null}
-                  isTranslating={Boolean(translatingMap()[`${videoId}::${winState()!.mode}`])}
-                  translatingTargetLang={translatingLangMap()[`${videoId}::${winState()!.mode}`] || ''}
-                  onTranslateActive={() => handleTranslateActive(video()!, winState()!.mode)}
-                  onToggleTranslationView={() => {
-                    const key = `${videoId}::${winState()!.mode}`;
-                    setTranslationsMap((prev) => {
-                      const existing = prev[key];
-                      if (!existing) return prev;
-                      return {
-                        ...prev,
-                        [key]: { ...existing, showTranslated: !existing.showTranslated }
-                      };
-                    });
-                  }}
-                  translatedTranscriptEnabled={translatedTranscriptEnabled()}
-                  onToggleTranslatedTranscript={() => {
-                    const nextVal = !translatedTranscriptEnabled();
-                    setTranslatedTranscriptEnabled(nextVal);
-                    if (nextVal && winState()!.mode === 'transcript') {
-                      handleTranslateActive(video()!, 'transcript');
-                    }
-                  }}
-                  decisionCoordinatorEnabled={decisionCoordinatorEnabled()}
-                  decisionCoordinatorSessionUnavailable={decisionCoordinatorSessionUnavailable()}
-                  onToggleSimDecisionUnavailable={(val) => {
-                    setDecisionCoordinatorSessionUnavailable(val);
-                    announceLive(
-                      val
-                        ? 'gemini-decision-1 unavailable: reverted to deterministic ladder for this session'
-                        : 'gemini-decision-1 coordinator restored'
-                    );
-                  }}
-                  composerText={composerText()[videoId] || ''}
-                  onChangeComposerText={(text) => {
-                    setComposerText((prev) => ({ ...prev, [videoId]: text }));
-                    saveSimDraft(
-                      getBrowserLocalStorage(),
-                      videoId,
-                      text,
-                      Object.keys(openWindowsRef.current)
-                    );
-                  }}
-                  composerModel={composerModel()[videoId] || 'gemini-3.8-flash'}
-                  onSelectComposerModel={(mId) => {
-                    setComposerModel((prev) => ({ ...prev, [videoId]: mId }));
-                    setFollowUpErrorState((prev) => ({ ...prev, [videoId]: null }));
-                  }}
-                  simFollowUpUnavailable={Boolean(simFollowUpUnavailable()[videoId])}
-                  onToggleSimFollowUpUnavailable={(checked) =>
-                    setSimFollowUpUnavailable((prev) => ({ ...prev, [videoId]: checked }))
-                  }
-                  followUpFallbackNote={followUpFallbackNote()[videoId] || null}
-                  composerGSearch={composerGSearch()[videoId] !== false}
-                  onToggleComposerGSearch={() =>
-                    setComposerGSearch((prev) => ({ ...prev, [videoId]: prev[videoId] === false }))
-                  }
-                  composerGMaps={composerGMaps()[videoId] === true}
-                  onToggleComposerGMaps={() =>
-                    setComposerGMaps((prev) => ({ ...prev, [videoId]: !prev[videoId] }))
-                  }
-                  isRecordingVoice={Boolean(isRecordingVoice()[videoId])}
-                  voiceInputEngine={voiceInputEngine()}
-                  onToggleVoiceInput={() => handleToggleVoiceInput(videoId)}
-                  onSendFollowUp={() => handleSendFollowUp(videoId)}
-                  podcastHostCount={normalizePodcastHostCount(podcastHostCount()[videoId] ?? 2)}
-                  podcastHosts={getPodcastHostsForVideo(videoId)}
-                  podcastEpisode={podcastEpisodes()[videoId] || null}
-                  podcastGenerating={Boolean(podcastGenerating()[videoId])}
-                  podcastInteracting={Boolean(podcastInteracting()[videoId])}
-                  podcastListeningVoice={Boolean(podcastListeningVoice()[videoId])}
-                  podcastPlaybackStatus={podcastPlaybackStatus()[videoId] || 'idle'}
-                  podcastActiveTurnIdx={podcastActiveTurnIdx()[videoId] ?? 0}
-                  podcastRate={podcastRate()[videoId] ?? 1.0}
-                  podcastQaDraft={podcastQaDraft()[videoId] || ''}
-                  onChangePodcastHostCount={(nextCount) => {
-                    const clamped = normalizePodcastHostCount(nextCount);
-                    setPodcastHostCount((prev) => ({ ...prev, [videoId]: clamped }));
-                    setPodcastHostsMap((prev) => ({
-                      ...prev,
-                      [videoId]: buildDefaultPodcastHosts(clamped, prev[videoId])
-                    }));
-                  }}
-                  onUpdatePodcastHost={(hostIdx, field, val) => {
-                    setPodcastHostsMap((prev) => {
-                      const current = buildDefaultPodcastHosts(
-                        podcastHostCount()[videoId] ?? 2,
-                        prev[videoId]
-                      );
-                      const updated = current.map((h, i) =>
-                        i === hostIdx
-                          ? {
-                              ...h,
-                              [field]: val
-                            }
-                          : h
-                      );
-                      return { ...prev, [videoId]: buildDefaultPodcastHosts(updated.length, updated) };
-                    });
-                  }}
-                  onGeneratePodcast={() => handleGeneratePodcast(video()!)}
-                  onTogglePodcastPlayback={() => {
-                    const ep = podcastEpisodes()[videoId];
-                    if (!ep) return;
-                    const st = podcastPlaybackStatus()[videoId] || 'idle';
-                    if (st === 'playing') {
-                      pausePodcastPlayback(videoId);
-                    } else {
-                      playPodcastTurns(videoId, ep, podcastActiveTurnIdx()[videoId] ?? 0);
-                    }
-                  }}
-                  onStepPodcastTurn={(delta) => {
-                    const ep = podcastEpisodes()[videoId];
-                    if (!ep || !ep.turns.length) return;
-                    const cur = podcastActiveTurnIdx()[videoId] ?? 0;
-                    const nextIdx = Math.max(0, Math.min(ep.turns.length - 1, cur + delta));
-                    if ((podcastPlaybackStatus()[videoId] || 'idle') === 'playing') {
-                      playPodcastTurns(videoId, ep, nextIdx);
-                    } else {
-                      setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: nextIdx }));
-                    }
-                  }}
-                  onStopPodcastPlayback={() => stopPodcastPlayback(videoId, true)}
-                  onChangePodcastRate={(nextRate) => {
-                    podcastRateRef.current[videoId] = nextRate;
-                    setPodcastRate((prev) => ({ ...prev, [videoId]: nextRate }));
-                    if ((podcastPlaybackStatus()[videoId] || 'idle') === 'playing' && podcastEpisodes()[videoId]) {
-                      playPodcastTurns(
-                        videoId,
-                        podcastEpisodes()[videoId]!,
-                        podcastActiveTurnIdx()[videoId] ?? 0
-                      );
-                    }
-                  }}
-                  onPlayPodcastFromTurn={(idx) => {
-                    const ep = podcastEpisodes()[videoId];
-                    if (ep) playPodcastTurns(videoId, ep, idx);
-                  }}
-                  onChangePodcastQaDraft={(val) =>
-                    setPodcastQaDraft((prev) => ({ ...prev, [videoId]: val }))
-                  }
-                  onSubmitPodcastInteraction={(q, isVoice) =>
-                    handleSubmitPodcastInteraction(video()!, q, Boolean(isVoice))
-                  }
-                  onTogglePodcastVoiceQuestion={() => handleTogglePodcastVoiceQuestion(video()!)}
-                />
-                  </Show>
-                );
-              }}
-            </For>
-
-            <HistoryDock
-              historyOpen={historyOpen()}
+            <OpenSummaryWindowsLayer
+              openWindows={openWindows}
+              setOpenWindows={setOpenWindows}
+              effectiveVideos={effectiveVideos}
+              viewportSize={viewportSize}
+              windowBounds={windowBounds}
+              windowSizeMap={windowSizeMap}
+              compactOptionsExpanded={compactOptionsExpanded}
+              setCompactOptionsExpanded={setCompactOptionsExpanded}
+              windowZIndices={windowZIndices}
+              focusedVideoId={focusedVideoId}
+              focusAnimatingVideoId={focusAnimatingVideoId}
+              windowPersonas={windowPersonas}
+              summaryPersona={summaryPersona}
+              windowContainerRefs={windowContainerRefs}
+              focusWindow={focusWindow}
+              startVideoDrag={startVideoDrag}
+              startVideoResize={startVideoResize}
+              createVideoResizeKeyDown={createVideoResizeKeyDown}
+              createVideoGripKeyDown={createVideoGripKeyDown}
+              ttsToasts={ttsToasts}
+              effectiveTheme={effectiveTheme}
+              readabilityMode={readabilityMode}
+              setReadabilityMode={setReadabilityMode}
+              readabilityTheme={readabilityTheme}
+              setReadabilityTheme={setReadabilityTheme}
+              readabilityFont={readabilityFont}
+              setReadabilityFont={setReadabilityFont}
+              readabilitySize={readabilitySize}
+              setReadabilitySize={setReadabilitySize}
+              syncYouTubeTheme={syncYouTubeTheme}
+              setSyncYouTubeTheme={setSyncYouTubeTheme}
+              simulatedYouTubeTheme={simulatedYouTubeTheme}
+              exportMenuOpen={exportMenuOpen}
+              setExportMenuOpen={setExportMenuOpen}
+              headerOverflowOpen={headerOverflowOpen}
+              setHeaderOverflowOpen={setHeaderOverflowOpen}
+              copiedVideoId={copiedVideoId}
+              copyVideoUrl={copyVideoUrl}
+              bumpHistoryZIndex={bumpHistoryZIndex}
               setHistoryOpen={setHistoryOpen}
-              historyBounds={clampWindowBounds(historyBounds(), viewportSize())}
-              historyZIndex={historyZIndex()}
-              onFocusHistory={bumpHistoryZIndex}
-              onStartHistoryDrag={createOverlayHandlers('history', {
-                minWidth: 340,
-                minHeight: 300,
-                getBounds: () => historyBounds(),
-                setBounds: setHistoryBounds,
-                onFocus: bumpHistoryZIndex
-              }).onStartDrag}
-              onStartHistoryResize={createOverlayHandlers('history', {
-                minWidth: 340,
-                minHeight: 300,
-                getBounds: () => historyBounds(),
-                setBounds: setHistoryBounds,
-                onFocus: bumpHistoryZIndex
-              }).onStartResize}
-              onHistoryResizeKeyDown={createOverlayHandlers('history', {
-                minWidth: 340,
-                minHeight: 300,
-                getBounds: () => historyBounds(),
-                setBounds: setHistoryBounds,
-                onFocus: bumpHistoryZIndex
-              }).onResizeKeyDown}
-              onHistoryGripKeyDown={createOverlayHandlers('history', {
-                minWidth: 340,
-                minHeight: 300,
-                getBounds: () => historyBounds(),
-                setBounds: setHistoryBounds,
-                onFocus: bumpHistoryZIndex
-              }).onGripKeyDown}
-              onOpenSettings={() => {
-                bumpSettingsZIndex();
-                setSettingsOpen(true);
-              }}
-              historySearch={historySearch()}
+              bumpSettingsZIndex={bumpSettingsZIndex}
+              setSettingsOpen={setSettingsOpen}
+              genFormatting={genFormatting}
+              minimizeWindow={minimizeWindow}
+              closeWindow={closeWindow}
+              handleExportTxt={handleExportTxt}
+              handleExportPdf={handleExportPdf}
+              handleExportJson={handleExportJson}
+              handleExportMarkdown={handleExportMarkdown}
+              handleCopyMarkdown={handleCopyMarkdown}
+              snapSingleWindow={snapSingleWindow}
+              tileOpenWindows={tileOpenWindows}
+              handleBatchExportOpenWindows={handleBatchExportOpenWindows}
+              stopTts={stopTts}
+              stopPodcastPlayback={stopPodcastPlayback}
+              stopVoiceRecognition={stopVoiceRecognition}
+              stopPodcastVoiceRecognition={stopPodcastVoiceRecognition}
+              cancelWindowFactCheck={cancelWindowFactCheck}
+              cancelWindowTranslations={cancelWindowTranslations}
+              cancelWindowPodcastInteraction={cancelWindowPodcastInteraction}
+              cancelAllWindowAsyncWorkflows={cancelAllWindowAsyncWorkflows}
+              windowModels={windowModels}
+              setWindowModels={setWindowModels}
+              windowFallbackNote={windowFallbackNote}
+              setWindowFallbackNote={setWindowFallbackNote}
+              simAskFailure={simAskFailure}
+              setSimAskFailure={setSimAskFailure}
+              setRegeneratedTitleSeqMap={setRegeneratedTitleSeqMap}
+              showTtsToast={showTtsToast}
+              announceLive={announceLive}
+              transcriptModes={transcriptModes}
+              setTranscriptModes={setTranscriptModes}
+              handleSelectWindowPersona={handleSelectWindowPersona}
+              altTitlesEnabled={altTitlesEnabled}
+              handleSetAltTitlesEnabled={handleSetAltTitlesEnabled}
+              headerTitleModes={headerTitleModes}
+              setHeaderTitleModes={setHeaderTitleModes}
+              handleRegenerateCardTitle={handleRegenerateCardTitle}
+              summaryDefaults={summaryDefaults}
+              setSummaryDefaults={setSummaryDefaults}
+              factCheckResults={factCheckResults}
+              simFactCheckUnavailable={simFactCheckUnavailable}
+              setSimFactCheckUnavailable={setSimFactCheckUnavailable}
+              factCheckingMap={factCheckingMap}
+              handleRerunFactCheck={handleRerunFactCheck}
+              ttsState={ttsState}
+              ttsVolume={ttsVolume}
+              ttsPitch={ttsPitch}
+              skipSilence={skipSilence}
+              setSkipSilence={setSkipSilence}
+              skipSilenceRef={skipSilenceRef}
+              selectedVoice={selectedVoice}
+              setSelectedVoice={setSelectedVoice}
+              selectedVoiceRef={selectedVoiceRef}
+              defaultTtsVoice={defaultTtsVoice}
+              browserVoices={browserVoices}
+              customVoiceProfiles={customVoiceProfiles}
+              selectedTtsModel={selectedTtsModel}
+              activeTtsLine={activeTtsLine}
+              activeTtsTs={activeTtsTs}
+              ttsStateRef={ttsStateRef}
+              ttsDelayTimerRef={ttsDelayTimerRef}
+              ttsSentenceIndexRef={ttsSentenceIndexRef}
+              ttsPendingRestartRef={ttsPendingRestartRef}
+              ttsProgressStateRef={ttsProgressStateRef}
+              scheduleTtsRestart={scheduleTtsRestart}
+              resolveSimulatorTtsText={resolveSimulatorTtsText}
+              cancelSimulatorSpeechKeepPaused={cancelSimulatorSpeechKeepPaused}
+              buildTtsSentencePlan={buildTtsSentencePlan}
+              toggleTts={toggleTts}
+              rewindTts={rewindTts}
+              skipTts={skipTts}
+              setTtsRate={setTtsRate}
+              cycleTtsRate={cycleTtsRate}
+              applyTtsVolume={applyTtsVolume}
+              applyTtsPitch={applyTtsPitch}
+              activeSeek={activeSeek}
+              followAlong={followAlong}
+              handleToggleFollowAlong={handleToggleFollowAlong}
+              handleSeekTimestamp={handleSeekTimestamp}
+              transcriptSearch={transcriptSearch}
+              setTranscriptSearch={setTranscriptSearch}
+              transcriptFilterOnly={transcriptFilterOnly}
+              setTranscriptFilterOnly={setTranscriptFilterOnly}
+              activeMatchIndex={activeMatchIndex}
+              setActiveMatchIndex={setActiveMatchIndex}
+              closedSummariesCount={() => closedSummaries().length}
+              responseRatings={responseRatings}
+              openRatingNoteKey={openRatingNoteKey}
+              setOpenRatingNoteKey={setOpenRatingNoteKey}
+              handleRateResponse={handleRateResponse}
+              conversationTurns={conversationTurns}
+              isAnsweringFollowUp={isAnsweringFollowUp}
+              regeneratingTurnIdx={regeneratingTurnIdx}
+              handleEditAndRegenerateTurn={handleEditAndRegenerateTurn}
+              handleRegenerateTurn={handleRegenerateTurn}
+              handleStepTurnVersion={handleStepTurnVersion}
+              handleDeleteFollowUpTurn={handleDeleteFollowUpTurn}
+              handleClearFollowUpHistory={handleClearFollowUpHistory}
+              followUpMode={followUpMode}
+              handleChangeFollowUpMode={handleChangeFollowUpMode}
+              liveSessionActive={liveSessionActive}
+              handleToggleLiveSession={handleToggleLiveSession}
+              simFollowUpErrorKind={simFollowUpErrorKind}
+              setSimFollowUpErrorKind={setSimFollowUpErrorKind}
+              followUpErrorState={followUpErrorState}
+              handleRetryFollowUpError={handleRetryFollowUpError}
+              handleTryNextFollowUpModel={handleTryNextFollowUpModel}
+              handleResetModelCooldowns={handleResetModelCooldowns}
+              windowTranslateTargetLang={windowTranslateTargetLang}
+              setWindowTranslateTargetLang={setWindowTranslateTargetLang}
+              translateTargetLang={translateTargetLang}
+              translationsMap={translationsMap}
+              translatingMap={translatingMap}
+              translatingLangMap={translatingLangMap}
+              handleTranslateActive={handleTranslateActive}
+              handleToggleTranslationView={handleToggleTranslationView}
+              translatedTranscriptEnabled={translatedTranscriptEnabled}
+              setTranslatedTranscriptEnabled={setTranslatedTranscriptEnabled}
+              decisionCoordinatorEnabled={decisionCoordinatorEnabled}
+              decisionCoordinatorSessionUnavailable={decisionCoordinatorSessionUnavailable}
+              setDecisionCoordinatorSessionUnavailable={setDecisionCoordinatorSessionUnavailable}
+              composerText={composerText}
+              handleChangeComposerText={handleChangeComposerText}
+              composerModel={composerModel}
+              handleSelectComposerModel={handleSelectComposerModel}
+              simFollowUpUnavailable={simFollowUpUnavailable}
+              setSimFollowUpUnavailable={setSimFollowUpUnavailable}
+              followUpFallbackNote={followUpFallbackNote}
+              composerGSearch={composerGSearch}
+              setComposerGSearch={setComposerGSearch}
+              composerGMaps={composerGMaps}
+              setComposerGMaps={setComposerGMaps}
+              isRecordingVoice={isRecordingVoice}
+              voiceInputEngine={voiceInputEngine}
+              handleToggleVoiceInput={handleToggleVoiceInput}
+              handleSendFollowUp={handleSendFollowUp}
+              podcastHostCount={podcastHostCount}
+              setPodcastHostCount={setPodcastHostCount}
+              setPodcastHostsMap={setPodcastHostsMap}
+              getPodcastHostsForVideo={getPodcastHostsForVideo}
+              podcastEpisodes={podcastEpisodes}
+              podcastGenerating={podcastGenerating}
+              podcastInteracting={podcastInteracting}
+              podcastListeningVoice={podcastListeningVoice}
+              podcastPlaybackStatus={podcastPlaybackStatus}
+              podcastActiveTurnIdx={podcastActiveTurnIdx}
+              setPodcastActiveTurnIdx={setPodcastActiveTurnIdx}
+              podcastRate={podcastRate}
+              setPodcastRate={setPodcastRate}
+              podcastRateRef={podcastRateRef}
+              podcastQaDraft={podcastQaDraft}
+              setPodcastQaDraft={setPodcastQaDraft}
+              handleGeneratePodcast={handleGeneratePodcast}
+              pausePodcastPlayback={pausePodcastPlayback}
+              playPodcastTurns={playPodcastTurns}
+              handleSubmitPodcastInteraction={handleSubmitPodcastInteraction}
+              handleTogglePodcastVoiceQuestion={handleTogglePodcastVoiceQuestion}
+            />
+
+            <SimulatorHistoryLayer
+              historyOpen={historyOpen}
+              setHistoryOpen={setHistoryOpen}
+              historyBounds={historyBounds}
+              setHistoryBounds={setHistoryBounds}
+              historyZIndex={historyZIndex}
+              bumpHistoryZIndex={bumpHistoryZIndex}
+              bumpSettingsZIndex={bumpSettingsZIndex}
+              setSettingsOpen={setSettingsOpen}
+              viewportSize={viewportSize}
+              createOverlayHandlers={createOverlayHandlers}
+              historySearch={historySearch}
               setHistorySearch={setHistorySearch}
-              closedSummaries={closedSummaries()}
-              onReopenSummary={reopenSummary}
-              onDeleteFromHistory={deleteFromHistory}
-              onClearAllHistory={clearAllHistory}
-              historyTabVisibility={historyTabVisibility()}
-              showHistoryBottomTab={showHistoryBottomTab()}
-              historyPageScope={historyPageScope()}
-              currentSimPage={currentSimPage()}
-              isFullscreen={isFullscreen()}
-              openWindows={openWindows()}
-              focusedVideoId={focusedVideoId()}
-              videos={effectiveVideos()}
-              ttsState={ttsState()}
-              podcastPlaybackStatus={podcastPlaybackStatus()}
-              onToggleTtsPlayback={(vid) => {
-                toggleTts(vid, resolveSimulatorTtsText(vid));
-              }}
-              onStopTtsPlayback={(vid) => stopTts(vid)}
-              onTogglePodcastPlayback={(vid) => {
-                const ep = podcastEpisodes()[vid];
-                if (!ep) return;
-                const st = podcastPlaybackStatus()[vid] || 'idle';
-                if (st === 'playing') pausePodcastPlayback(vid);
-                else playPodcastTurns(vid, ep, podcastActiveTurnIdx()[vid] ?? 0);
-              }}
-              onStopPodcastPlayback={(vid) => stopPodcastPlayback(vid, true)}
-              onMaximizeWindow={maximizeWindow}
-              onCloseWindow={closeWindow}
-              onTileWindows={tileOpenWindows}
-              onBatchExportHistory={(fmt, items, query) => {
-                void handleBatchExportHistory(fmt, items, query);
-              }}
+              closedSummaries={closedSummaries}
+              reopenSummary={reopenSummary}
+              deleteFromHistory={deleteFromHistory}
+              clearAllHistory={clearAllHistory}
+              historyTabVisibility={historyTabVisibility}
+              showHistoryBottomTab={showHistoryBottomTab}
+              historyPageScope={historyPageScope}
+              currentSimPage={currentSimPage}
+              isFullscreen={isFullscreen}
+              openWindows={openWindows}
+              focusedVideoId={focusedVideoId}
+              effectiveVideos={effectiveVideos}
+              ttsState={ttsState}
+              podcastPlaybackStatus={podcastPlaybackStatus}
+              podcastEpisodes={podcastEpisodes}
+              podcastActiveTurnIdx={podcastActiveTurnIdx}
+              toggleTts={toggleTts}
+              resolveSimulatorTtsText={resolveSimulatorTtsText}
+              stopTts={stopTts}
+              pausePodcastPlayback={pausePodcastPlayback}
+              playPodcastTurns={playPodcastTurns}
+              stopPodcastPlayback={stopPodcastPlayback}
+              maximizeWindow={maximizeWindow}
+              closeWindow={closeWindow}
+              tileOpenWindows={tileOpenWindows}
+              handleBatchExportHistory={handleBatchExportHistory}
             />
           </div>
         )}
@@ -3666,201 +1320,121 @@ export default function App() {
         </Show>
       </main>
 
-      <QuickMenuWindow
-        open={quickMenuOpen()}
-        bounds={clampWindowBounds(quickMenuBounds(), viewportSize(), 240, 200)}
-        zIndex={quickMenuZIndex()}
-        closedSummariesCount={closedSummaries().length}
-        onClose={() => setQuickMenuOpen(false)}
-        onFocus={bumpQuickMenuZIndex}
-        {...createOverlayHandlers('quickMenu', {
-          minWidth: 240,
-          minHeight: 200,
-          getBounds: () => quickMenuBounds(),
-          setBounds: setQuickMenuBounds,
-          onFocus: bumpQuickMenuZIndex
-        })}
-        onOpenHistory={() => {
-          bumpHistoryZIndex();
-          setHistoryOpen(true);
-        }}
-        onOpenSettings={() => {
-          bumpSettingsZIndex();
-          setSettingsOpen(true);
-        }}
-      />
-
-      <SettingsModal
-        open={settingsOpen()}
-        onClose={() => setSettingsOpen(false)}
-        bounds={clampWindowBounds(settingsBounds(), viewportSize(), 360, 340)}
-        zIndex={settingsZIndex()}
-        onFocus={bumpSettingsZIndex}
-        {...createOverlayHandlers('settings', {
-          minWidth: 360,
-          minHeight: 340,
-          getBounds: () => settingsBounds(),
-          setBounds: setSettingsBounds,
-          onFocus: bumpSettingsZIndex
-        })}
-        appThemeMode={appThemeMode()}
-        effectiveTheme={effectiveTheme()}
-        onSetAppThemeMode={handleSetAppThemeMode}
-        uiAccentColor={uiAccentColor()}
-        onChangeUiAccentColor={(hex) => {
-          const norm = normalizeAccentColorHex(hex);
-          setUiAccentColor(norm);
-          announceLive(norm ? `UI accent color updated to ${norm}` : 'Restored default UI accent color');
-        }}
-        continueAudioOnMinimize={continueAudioOnMinimize()}
-        onSetContinueAudioOnMinimize={(next) => {
-          const val = normalizeContinueAudioOnMinimize(next);
-          setContinueAudioOnMinimize(val);
-          if (!val) {
-            Object.entries(openWindowsRef.current).forEach(([wid, wState]) => {
-              if (wState?.minimized) {
-                stopTts(wid);
-                stopPodcastPlayback(wid);
-              }
-            });
-          }
-          announceLive(val ? 'Audio continues playing when minimized' : 'Audio stops when window is minimized');
-        }}
-        uiFormatting={uiFormatting()}
-        onChangeUiFormatting={(patch) => setUiFormatting((prev) => normalizeUiFormattingPrefs({ ...prev, ...patch }))}
-        genFormatting={genFormatting()}
-        onChangeGenFormatting={(patch) => setGenFormatting((prev) => normalizeGeneratedTextPrefs({ ...prev, ...patch }))}
-        onResetFormattingDefaults={() => {
-          setUiFormatting(DEFAULT_UI_FORMATTING_PREFS);
-          setGenFormatting(DEFAULT_GENERATED_TEXT_PREFS);
-          announceLive('Formatting preferences reset to defaults');
-        }}
-        defaultReadabilityTheme={defaultReadabilityTheme()}
-        onSetDefaultReadabilityTheme={setDefaultReadabilityTheme}
-        defaultSyncYouTubeTheme={defaultSyncYouTubeTheme()}
-        onSetDefaultSyncYouTubeTheme={setDefaultSyncYouTubeTheme}
-        defaultSummaryModel={defaultSummaryModel()}
-        onSetDefaultSummaryModel={setDefaultSummaryModel}
-        defaultSummarySource={defaultSummarySource()}
-        onSetDefaultSummarySource={setDefaultSummarySource}
-        summaryPersona={summaryPersona()}
-        onSetSummaryPersona={handleSetDefaultSummaryPersona}
-        outputLanguage={outputLanguage()}
-        onSetOutputLanguage={(val) => setOutputLanguage(normalizeOutputLanguage(val))}
-        autoStartSummary={autoStartSummary()}
-        onSetAutoStartSummary={setAutoStartSummary}
-        summaryDefaults={summaryDefaults()}
-        onChangeSummaryDefaults={(patch) => setSummaryDefaults((prev) => ({ ...prev, ...patch }))}
-        altTitleMode={altTitleMode()}
-        onSetAltTitleMode={handleSetAltTitleMode}
-        channelTitleRules={channelTitleRules()}
-        onSetChannelTitleRule={handleSetChannelTitleRule}
-        onClearCachedTitles={() => {
-          setCardTitleModes({});
-          announceLive('Cleared cached AI video title overrides');
-        }}
-        defaultPodcastHostCount={defaultPodcastHostCount()}
-        onSetDefaultPodcastHostCount={(cnt) => {
-          const clamped = normalizePodcastHostCount(cnt);
-          setDefaultPodcastHostCount(clamped);
-          setDefaultPodcastHosts((prev) => buildDefaultPodcastHosts(clamped, prev));
-        }}
-        defaultPodcastHosts={defaultPodcastHosts()}
-        onUpdateDefaultPodcastHost={(idx, field, value) => {
-          setDefaultPodcastHosts((prev) =>
-            buildDefaultPodcastHosts(
-              prev.length,
-              prev.map((h, i) => (i === idx ? { ...h, [field]: value } : h))
-            )
-          );
-        }}
-        podcastSynthesisMode={podcastSynthesisMode()}
-        onSetPodcastSynthesisMode={(m) => setPodcastSynthesisMode(normalizePodcastSynthesisMode(m))}
-        defaultPodcastRate={defaultPodcastRate()}
-        onSetDefaultPodcastRate={(r) => setDefaultPodcastRate(Math.max(0.75, Math.min(2.0, r)))}
-        followAlong={followAlong()}
-        onToggleFollowAlong={handleToggleFollowAlong}
-        defaultSkipSilence={defaultSkipSilence()}
-        onSetDefaultSkipSilence={setDefaultSkipSilence}
-        voiceInputEngine={voiceInputEngine()}
-        onSetVoiceInputEngine={(eng) => {
-          const nextEng = normalizeVoiceInputEngine(eng);
-          setVoiceInputEngine(nextEng);
-          if (nextEng === 'gemini') {
-            Object.keys(voiceRecRef.current).forEach(stopVoiceRecognition);
-            Object.keys(podcastVoiceRecRef.current).forEach(stopPodcastVoiceRecognition);
-          }
-        }}
-        defaultTtsVoice={defaultTtsVoice()}
-        onSetDefaultTtsVoice={setDefaultTtsVoice}
-        browserVoices={browserVoices()}
-        defaultTtsRate={defaultTtsRate()}
-        onSetDefaultTtsRate={(r) => setDefaultTtsRate(Math.max(0.5, Math.min(2.0, r)))}
-        defaultTtsPitch={defaultTtsPitch()}
-        onSetDefaultTtsPitch={(p) => setDefaultTtsPitch(clampPitch(p))}
-        defaultTtsVolume={defaultTtsVolume()}
-        onSetDefaultTtsVolume={(v) => setDefaultTtsVolume(Math.max(0, Math.min(1, v)))}
-        showHistoryBottomTab={showHistoryBottomTab()}
-        onSetShowHistoryBottomTab={setShowHistoryBottomTab}
-        historyPageScope={historyPageScope()}
-        onSetHistoryPageScope={(sc) => setHistoryPageScope(normalizeHistoryPageScope(sc))}
-        historyTabVisibility={historyTabVisibility()}
-        onSetHistoryTabVisibility={setHistoryTabVisibility}
-        currentSimPage={currentSimPage()}
-        onSetCurrentSimPage={setCurrentSimPage}
-        closedSummariesCount={closedSummaries().length}
-        onClearAllHistory={clearAllHistory}
-        apiKeys={simApiKeys()}
-        onAddApiKey={(name, key) =>
-          setSimApiKeys((prev) => [
-            ...prev,
-            { id: 'k_' + Math.random().toString(36).slice(2, 8), name, key }
-          ])
-        }
-        onRenameApiKey={(id, name) =>
-          setSimApiKeys((prev) => prev.map((k) => (k.id === id ? { ...k, name } : k)))
-        }
-        onDeleteApiKey={(id) => setSimApiKeys((prev) => prev.filter((k) => k.id !== id))}
-        customModels={customModels()}
-        onAddCustomModel={(mid) =>
-          setCustomModels((prev) => (prev.includes(mid) ? prev : [...prev, mid]))
-        }
-        onRemoveCustomModel={(mid) => setCustomModels((prev) => prev.filter((m) => m !== mid))}
-        onRefreshModels={() => announceLive('Gemini model availability refreshed')}
-        onResetAllSettings={handleResetAllSettings}
-        decisionCoordinatorEnabled={decisionCoordinatorEnabled()}
-        onSetDecisionCoordinatorEnabled={setDecisionCoordinatorEnabled}
-        decisionCoordinatorSessionUnavailable={decisionCoordinatorSessionUnavailable()}
-        onRestoreDecisionCoordinatorSession={() => {
-          setDecisionCoordinatorSessionUnavailable(false);
-          announceLive('Restored gemini-decision-1 coordinator for this session');
-        }}
-        transcribeModel={transcribeModel()}
-        onSetTranscribeModel={setTranscribeModel}
-        translatedTranscriptEnabled={translatedTranscriptEnabled()}
-        onSetTranslatedTranscriptEnabled={setTranslatedTranscriptEnabled}
-        translateModel={translateModel()}
-        onSetTranslateModel={setTranslateModel}
-        translateTargetLang={translateTargetLang()}
-        onSetTranslateTargetLang={setTranslateTargetLang}
-        selectedTtsModel={selectedTtsModel()}
-        onSetSelectedTtsModel={setSelectedTtsModel}
-        liveFollowUpModel={liveFollowUpModel()}
-        onSetLiveFollowUpModel={setLiveFollowUpModel}
-        customVoiceProfiles={customVoiceProfiles()}
-        onAddCustomVoiceProfile={(prof) => {
-          const merged = normalizeCustomVoiceProfiles([...customVoiceProfiles(), prof]);
-          setCustomVoiceProfiles(merged);
-          const created = merged[merged.length - 1];
-          if (created) setDefaultTtsVoice(created.id);
-          announceLive(`Saved Voice Design profile "${prof.name}"`);
-        }}
-        onDeleteCustomVoiceProfile={(id) => {
-          setCustomVoiceProfiles((prev) => prev.filter((vp) => vp.id !== id));
-          if (defaultTtsVoice() === id) setDefaultTtsVoice('ai:Kore');
-        }}
-        onBuildExportPayload={handleBuildSettingsExportPayload}
-        onImportSettingsJson={handleImportSettingsJson}
+      <SimulatorConfigOverlays
+        quickMenuOpen={quickMenuOpen}
+        setQuickMenuOpen={setQuickMenuOpen}
+        quickMenuBounds={quickMenuBounds}
+        setQuickMenuBounds={setQuickMenuBounds}
+        quickMenuZIndex={quickMenuZIndex}
+        bumpQuickMenuZIndex={bumpQuickMenuZIndex}
+        settingsOpen={settingsOpen}
+        setSettingsOpen={setSettingsOpen}
+        settingsBounds={settingsBounds}
+        setSettingsBounds={setSettingsBounds}
+        settingsZIndex={settingsZIndex}
+        bumpSettingsZIndex={bumpSettingsZIndex}
+        bumpHistoryZIndex={bumpHistoryZIndex}
+        setHistoryOpen={setHistoryOpen}
+        viewportSize={viewportSize}
+        closedSummariesCount={() => closedSummaries().length}
+        createOverlayHandlers={createOverlayHandlers}
+        appThemeMode={appThemeMode}
+        effectiveTheme={effectiveTheme}
+        handleSetAppThemeMode={handleSetAppThemeMode}
+        uiAccentColor={uiAccentColor}
+        setUiAccentColor={setUiAccentColor}
+        continueAudioOnMinimize={continueAudioOnMinimize}
+        setContinueAudioOnMinimize={setContinueAudioOnMinimize}
+        openWindowsRef={openWindowsRef}
+        stopTts={stopTts}
+        stopPodcastPlayback={stopPodcastPlayback}
+        uiFormatting={uiFormatting}
+        setUiFormatting={setUiFormatting}
+        genFormatting={genFormatting}
+        setGenFormatting={setGenFormatting}
+        defaultReadabilityTheme={defaultReadabilityTheme}
+        setDefaultReadabilityTheme={setDefaultReadabilityTheme}
+        defaultSyncYouTubeTheme={defaultSyncYouTubeTheme}
+        setDefaultSyncYouTubeTheme={setDefaultSyncYouTubeTheme}
+        defaultSummaryModel={defaultSummaryModel}
+        setDefaultSummaryModel={setDefaultSummaryModel}
+        defaultSummarySource={defaultSummarySource}
+        setDefaultSummarySource={setDefaultSummarySource}
+        summaryPersona={summaryPersona}
+        handleSetDefaultSummaryPersona={handleSetDefaultSummaryPersona}
+        outputLanguage={outputLanguage}
+        setOutputLanguage={setOutputLanguage}
+        autoStartSummary={autoStartSummary}
+        setAutoStartSummary={setAutoStartSummary}
+        summaryDefaults={summaryDefaults}
+        setSummaryDefaults={setSummaryDefaults}
+        altTitleMode={altTitleMode}
+        handleSetAltTitleMode={handleSetAltTitleMode}
+        channelTitleRules={channelTitleRules}
+        handleSetChannelTitleRule={handleSetChannelTitleRule}
+        setCardTitleModes={setCardTitleModes}
+        defaultPodcastHostCount={defaultPodcastHostCount}
+        setDefaultPodcastHostCount={setDefaultPodcastHostCount}
+        defaultPodcastHosts={defaultPodcastHosts}
+        setDefaultPodcastHosts={setDefaultPodcastHosts}
+        podcastSynthesisMode={podcastSynthesisMode}
+        setPodcastSynthesisMode={setPodcastSynthesisMode}
+        defaultPodcastRate={defaultPodcastRate}
+        setDefaultPodcastRate={setDefaultPodcastRate}
+        followAlong={followAlong}
+        handleToggleFollowAlong={handleToggleFollowAlong}
+        defaultSkipSilence={defaultSkipSilence}
+        setDefaultSkipSilence={setDefaultSkipSilence}
+        voiceInputEngine={voiceInputEngine}
+        setVoiceInputEngine={setVoiceInputEngine}
+        voiceRecRef={voiceRecRef}
+        podcastVoiceRecRef={podcastVoiceRecRef}
+        stopVoiceRecognition={stopVoiceRecognition}
+        stopPodcastVoiceRecognition={stopPodcastVoiceRecognition}
+        defaultTtsVoice={defaultTtsVoice}
+        setDefaultTtsVoice={setDefaultTtsVoice}
+        browserVoices={browserVoices}
+        defaultTtsRate={defaultTtsRate}
+        setDefaultTtsRate={setDefaultTtsRate}
+        defaultTtsPitch={defaultTtsPitch}
+        setDefaultTtsPitch={setDefaultTtsPitch}
+        defaultTtsVolume={defaultTtsVolume}
+        setDefaultTtsVolume={setDefaultTtsVolume}
+        showHistoryBottomTab={showHistoryBottomTab}
+        setShowHistoryBottomTab={setShowHistoryBottomTab}
+        historyPageScope={historyPageScope}
+        setHistoryPageScope={setHistoryPageScope}
+        historyTabVisibility={historyTabVisibility}
+        setHistoryTabVisibility={setHistoryTabVisibility}
+        currentSimPage={currentSimPage}
+        setCurrentSimPage={setCurrentSimPage}
+        clearAllHistory={clearAllHistory}
+        simApiKeys={simApiKeys}
+        setSimApiKeys={setSimApiKeys}
+        customModels={customModels}
+        setCustomModels={setCustomModels}
+        handleResetAllSettings={handleResetAllSettings}
+        decisionCoordinatorEnabled={decisionCoordinatorEnabled}
+        setDecisionCoordinatorEnabled={setDecisionCoordinatorEnabled}
+        decisionCoordinatorSessionUnavailable={decisionCoordinatorSessionUnavailable}
+        setDecisionCoordinatorSessionUnavailable={setDecisionCoordinatorSessionUnavailable}
+        transcribeModel={transcribeModel}
+        setTranscribeModel={setTranscribeModel}
+        translatedTranscriptEnabled={translatedTranscriptEnabled}
+        setTranslatedTranscriptEnabled={setTranslatedTranscriptEnabled}
+        translateModel={translateModel}
+        setTranslateModel={setTranslateModel}
+        translateTargetLang={translateTargetLang}
+        setTranslateTargetLang={setTranslateTargetLang}
+        selectedTtsModel={selectedTtsModel}
+        setSelectedTtsModel={setSelectedTtsModel}
+        liveFollowUpModel={liveFollowUpModel}
+        setLiveFollowUpModel={setLiveFollowUpModel}
+        customVoiceProfiles={customVoiceProfiles}
+        setCustomVoiceProfiles={setCustomVoiceProfiles}
+        handleBuildSettingsExportPayload={handleBuildSettingsExportPayload}
+        handleImportSettingsJson={handleImportSettingsJson}
+        announceLive={announceLive}
       />
 
       <ConfirmDialogModal
@@ -3878,7 +1452,11 @@ export default function App() {
         onCreateThread={chatDrawer.createThread}
         onSelectThread={chatDrawer.selectThread}
         onRenameThread={chatDrawer.renameThread}
+        onTogglePinThread={chatDrawer.togglePinThread}
         onDeleteThread={chatDrawer.deleteThread}
+        onCleanupEmptyThreads={chatDrawer.cleanupEmptyThreads}
+        onCleanupUnpinnedThreads={chatDrawer.cleanupUnpinnedThreads}
+        onDeleteMessage={chatDrawer.deleteMessage}
         messages={chatDrawer.messages()}
         setMessages={chatDrawer.setMessages}
         allRoles={chatDrawer.allRoles()}
@@ -3890,7 +1468,17 @@ export default function App() {
         onClearHistory={chatDrawer.clearHistory}
         includeVideoContext={chatDrawer.includeVideoContext()}
         onToggleIncludeVideoContext={chatDrawer.setIncludeVideoContext}
-        currentVideoContext={activeChatVideoContext()}
+        videoContextCandidates={chatVideoContextCandidates()}
+        activeWindowVideoId={activeChatWindowVideoId()}
+        selectedContextVideoId={chatDrawer.selectedContextVideoId()}
+        onSelectContextVideoId={chatDrawer.setSelectedContextVideoId}
+        drawerWidth={chatDrawer.drawerWidth()}
+        onResizeDrawerWidth={chatDrawer.setDrawerWidth}
+        selectedModel={chatDrawer.selectedModel()}
+        onSelectModel={chatDrawer.setSelectedModel}
+        promptTemplates={chatDrawer.allPromptTemplates()}
+        onCreatePromptTemplate={chatDrawer.createPromptTemplate}
+        onDeletePromptTemplate={chatDrawer.deletePromptTemplate}
       />
     </div>
   );

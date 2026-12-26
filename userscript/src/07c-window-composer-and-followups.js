@@ -515,6 +515,7 @@
           if (this.composerDraftBadge) {
             this.composerDraftBadge.style.display = ta.value.trim() ? 'inline-flex' : 'none';
           }
+          this.updateComposerUsageMeter();
         },
         onkeydown: (e) => {
           if (e.key === 'Enter' && !e.shiftKey) {
@@ -548,6 +549,7 @@
             this.followUpModel = val;
           }
           this.lastFollowUpError = null;
+          this.updateComposerUsageMeter();
           this.commit(true);
         }
       });
@@ -603,7 +605,73 @@
       inputRow.appendChild(micBtn);
       inputRow.appendChild(sendBtn);
       wrap.appendChild(inputRow);
+
+      const usageStatsEl = h('span', { className: 'yt-composer-usage-stats' });
+      const usageStatusEl = h('span', { className: 'yt-composer-usage-status' }, 'Ready');
+      const usageRow = h('div', { className: 'yt-composer-usage-row' }, usageStatsEl, usageStatusEl);
+      const usageFillEl = h('div', { className: 'yt-composer-usage-fill', style: { width: '0%' } });
+      const usageTrackEl = h('div', { className: 'yt-composer-usage-track' }, usageFillEl);
+      const usageMeter = h(
+        'div',
+        {
+          className: 'yt-composer-usage-meter level-normal',
+          role: 'meter',
+          'aria-label': 'Follow-up prompt usage',
+          'aria-valuemin': '0',
+          'aria-valuemax': '100',
+          'aria-valuenow': '0'
+        },
+        usageRow,
+        usageTrackEl
+      );
+      this.composerUsageMeterEl = usageMeter;
+      this.composerUsageStatsEl = usageStatsEl;
+      this.composerUsageStatusEl = usageStatusEl;
+      this.composerUsageFillEl = usageFillEl;
+      wrap.appendChild(usageMeter);
+      this.updateComposerUsageMeter();
+
       return wrap;
+    }
+
+    updateComposerUsageMeter() {
+      if (!this.composerUsageMeterEl) return null;
+      const activeModel =
+        this.followUpMode === 'live'
+          ? (this.liveFollowUpModel || getLiveFollowUpModel() || FREE_LIVE_MODELS[0])
+          : ((this.composerModelSelect && this.composerModelSelect.value) ||
+              this.followUpModel ||
+              this.modelId ||
+              CONFIG.defaultModel);
+      const summaryText =
+        this.translationActive && this.translatedText ? this.translatedText : this.text || '';
+      const metrics = computeFollowUpUsageMetrics({
+        draftText: this.composerTa ? this.composerTa.value : '',
+        summaryText,
+        turns: normalizeFollowUpTurnsList(this.turns),
+        historyLimit: CONFIG.historyTurns,
+        modelId: activeModel
+      });
+      this.composerUsageMeterEl.className = `yt-composer-usage-meter level-${metrics.level}`;
+      this.composerUsageMeterEl.setAttribute('aria-valuenow', String(metrics.budgetPct));
+      this.composerUsageMeterEl.setAttribute(
+        'aria-valuetext',
+        `${metrics.draftChars} of ${metrics.maxDraftChars} chars, ~${metrics.totalPromptTokens} tokens (${metrics.statusLabel})`
+      );
+      if (this.composerUsageStatsEl) {
+        const budgetLabel = metrics.budgetTokens >= 1000 ? `${Math.round(metrics.budgetTokens / 1000)}k` : String(metrics.budgetTokens);
+        this.composerUsageStatsEl.textContent = `${metrics.draftChars.toLocaleString()}/${metrics.maxDraftChars.toLocaleString()} ch · ~${metrics.totalPromptTokens.toLocaleString()}/${budgetLabel} tok (${metrics.budgetPct}%)`;
+      }
+      if (this.composerUsageStatusEl) {
+        this.composerUsageStatusEl.textContent = metrics.statusLabel;
+      }
+      if (this.composerUsageFillEl) {
+        this.composerUsageFillEl.style.width = `${Math.max(metrics.draftChars > 0 || metrics.totalPromptTokens > 0 ? 2 : 0, metrics.budgetPct)}%`;
+      }
+      if (this.composerBtn) {
+        this.composerBtn.disabled = this.status !== 'done' || this.busy || metrics.draftOverLimit;
+      }
+      return metrics;
     }
 
     updateHeaderIncremental() {
@@ -779,12 +847,12 @@
       }
 
       if (this.composerBtn) {
-        this.composerBtn.disabled = this.status !== 'done' || this.busy;
         const sendLabel = this.busy ? 'Sending…' : 'Send';
         if (this.composerBtn.textContent !== sendLabel) {
           this.composerBtn.textContent = sendLabel;
         }
       }
+      this.updateComposerUsageMeter();
     }
 
     cancelPendingLiveTurn(reason = 'Live turn cancelled') {
@@ -1464,7 +1532,13 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     async sendFollowUp() {
       if (this.closed || !this.composerTa || this.busy || this.status === 'busy') return;
-      const q = this.composerTa.value.trim();
+      const rawDraft = this.composerTa.value || '';
+      if (rawDraft.length > MAX_FOLLOWUP_DRAFT_CHARS) {
+        this.showTtsFeedback(`Message exceeds ${MAX_FOLLOWUP_DRAFT_CHARS.toLocaleString()} character limit.`);
+        this.updateComposerUsageMeter();
+        return;
+      }
+      const q = rawDraft.trim();
       if (!q) return;
 
       const opSeq = (this._followUpOpSeq = (this._followUpOpSeq || 0) + 1);
@@ -1483,6 +1557,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
       this.composerTa.value = '';
       this.composerTa.style.height = '38px';
+      this.updateComposerUsageMeter();
       this.lastFollowUpError = null;
       this.busy = true;
       this.status = 'busy';
@@ -1619,6 +1694,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this._followUpOpSeq === opSeq;
 
       this.editingTurnIdx = -1;
+      this.regeneratingTurnIdx = turnIdx;
       this.lastFollowUpError = null;
       this.busy = true;
       this.status = 'busy';
@@ -1676,6 +1752,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           this._followUpAbortCtrl = null;
         }
         if (isOpCurrent()) {
+          this.regeneratingTurnIdx = -1;
           this.busy = false;
           this.status = 'done';
         }

@@ -1,20 +1,42 @@
-import { Show, createEffect, createSignal, onCleanup, onMount, type Component } from 'solid-js';
-import { Bot, Check, Copy, Download, Send, Square, Trash2, X } from 'lucide-solid';
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Component } from 'solid-js';
+import { BookMarked, Bot, Check, Copy, Download, Keyboard, Trash2, X } from 'lucide-solid';
 import { copyTextWithFallback } from '../utils/clipboard';
 import { triggerTextFileDownload } from '../utils/simulator-exports';
 import {
+  CHAT_DRAWER_SHORTCUTS,
+  DEFAULT_CHAT_DRAWER_WIDTH,
+  MAX_CHAT_DRAWER_WIDTH,
+  MAX_CHAT_SERVER_MESSAGE_CHARS,
+  MIN_CHAT_DRAWER_WIDTH,
+  applyPromptTemplate,
   buildChatHistoryPayload,
   buildVideoChatContext,
+  clampChatDrawerWidth,
+  computeChatUsageMetrics,
   formatChatThreadExportMarkdown,
+  getChatModelOption,
+  matchSlashCommandTemplates,
+  parseSlashCommandQuery,
   parseSseChunkBuffer,
+  appendChatMessageVersion,
+  prepareEditAndResendMessages,
+  prepareInPlaceRegeneratePlan,
+  replaceActiveChatMessageVersion,
+  resolveChatDrawerShortcutAction,
+  resolveSelectedChatVideoContext,
   sanitizeMarkdownFilename,
+  selectChatMessageVersion,
   type ChatMessage,
+  type ChatModelId,
+  type ChatPromptTemplate,
   type ChatSystemRole,
   type ChatThread,
   type ChatVideoContext
 } from '../utils/chat-drawer';
+import { ChatComposerBar } from './chat-drawer/ChatComposerBar';
 import { ChatMessageList } from './chat-drawer/ChatMessageList';
 import { ChatRolePanel } from './chat-drawer/ChatRolePanel';
+import { ChatTemplatesPanel } from './chat-drawer/ChatTemplatesPanel';
 import { ChatThreadBar } from './chat-drawer/ChatThreadBar';
 
 interface AiChatDrawerProps {
@@ -25,7 +47,11 @@ interface AiChatDrawerProps {
   onCreateThread: (videoTitle?: string) => void;
   onSelectThread: (threadId: string) => void;
   onRenameThread: (threadId: string, nextTitle: string) => void;
+  onTogglePinThread: (threadId: string) => void;
   onDeleteThread: (threadId: string) => void;
+  onCleanupEmptyThreads: () => { removedCount: number };
+  onCleanupUnpinnedThreads: () => { removedCount: number };
+  onDeleteMessage: (msgId: string) => void;
   messages: ChatMessage[];
   setMessages: (updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => void;
   allRoles: ChatSystemRole[];
@@ -38,12 +64,26 @@ interface AiChatDrawerProps {
   includeVideoContext: boolean;
   onToggleIncludeVideoContext: (enabled: boolean) => void;
   currentVideoContext?: ChatVideoContext | null;
+  videoContextCandidates?: ChatVideoContext[];
+  activeWindowVideoId?: string | null;
+  selectedContextVideoId: string;
+  onSelectContextVideoId: (videoId: string) => void;
+  drawerWidth: number;
+  onResizeDrawerWidth: (nextWidth: number) => void;
+  selectedModel: ChatModelId;
+  onSelectModel: (modelId: string) => void;
+  promptTemplates: ChatPromptTemplate[];
+  onCreatePromptTemplate: (input: { command: string; title: string; prompt: string }) => {
+    added: ChatPromptTemplate | null;
+    error?: string;
+  };
+  onDeletePromptTemplate: (idOrCommand: string) => void;
 }
 
 export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   const [inputVal, setInputVal] = createSignal('');
   const [streaming, setStreaming] = createSignal(false);
-  const [streamModelLabel, setStreamModelLabel] = createSignal('gemini-helium');
+  const [streamModelLabel, setStreamModelLabel] = createSignal<string>(props.selectedModel || 'gemini-helium');
   const [streamFallbackFrom, setStreamFallbackFrom] = createSignal<string | null>(null);
   const [showRoleForm, setShowRoleForm] = createSignal(false);
   const [newRoleLabel, setNewRoleLabel] = createSignal('');
@@ -52,12 +92,121 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   const [exportStatus, setExportStatus] = createSignal<'idle' | 'copied' | 'downloaded'>('idle');
   const [isRenamingThread, setIsRenamingThread] = createSignal(false);
   const [renameDraft, setRenameDraft] = createSignal('');
+  const [threadSearchQuery, setThreadSearchQuery] = createSignal('');
+  const [pinnedOnlyThreads, setPinnedOnlyThreads] = createSignal(false);
+  const [showThreadCleanup, setShowThreadCleanup] = createSignal(false);
+  const [editingMsgId, setEditingMsgId] = createSignal<string | null>(null);
+  const [editMsgDraft, setEditMsgDraft] = createSignal('');
+  const [isResizing, setIsResizing] = createSignal(false);
+  const [showShortcuts, setShowShortcuts] = createSignal(false);
+  const [showTemplatesPanel, setShowTemplatesPanel] = createSignal(false);
+  const [slashDismissed, setSlashDismissed] = createSignal(false);
+  const [slashActiveIdx, setSlashActiveIdx] = createSignal(0);
+  const [streamingMsgId, setStreamingMsgId] = createSignal<string | null>(null);
+  const [streamingMsgIsRetry, setStreamingMsgIsRetry] = createSignal(false);
+
+  const slashQuery = createMemo(() => parseSlashCommandQuery(inputVal()));
+  const slashMatches = createMemo(() =>
+    matchSlashCommandTemplates(props.promptTemplates, inputVal())
+  );
+  const slashMenuOpen = createMemo(
+    () =>
+      props.open &&
+      !streaming() &&
+      !slashDismissed() &&
+      !showTemplatesPanel() &&
+      slashQuery().active
+  );
+
+  createEffect(() => {
+    const count = slashMatches().length;
+    if (count === 0) {
+      setSlashActiveIdx(0);
+    } else if (slashActiveIdx() >= count) {
+      setSlashActiveIdx(0);
+    }
+  });
+
+  const insertPromptTemplate = (tpl: ChatPromptTemplate) => {
+    const text = applyPromptTemplate(tpl);
+    setInputVal(text);
+    setSlashDismissed(true);
+    setSlashActiveIdx(0);
+    setShowTemplatesPanel(false);
+    queueMicrotask(() => {
+      if (inputRef) {
+        inputRef.focus();
+        inputRef.setSelectionRange(text.length, text.length);
+      }
+    });
+  };
 
   let scrollContainerRef: HTMLDivElement | undefined;
   let inputRef: HTMLTextAreaElement | undefined;
   let renameInputRef: HTMLInputElement | undefined;
+  let searchInputRef: HTMLInputElement | undefined;
+  let editInputRef: HTMLTextAreaElement | undefined;
   let activeAbortController: AbortController | null = null;
   let exportTimer: ReturnType<typeof setTimeout> | null = null;
+  let dragStartX = 0;
+  let dragStartWidth = DEFAULT_CHAT_DRAWER_WIDTH;
+
+  const getMaxAllowedWidth = () =>
+    typeof window !== 'undefined'
+      ? Math.max(MIN_CHAT_DRAWER_WIDTH, Math.min(MAX_CHAT_DRAWER_WIDTH, Math.floor(window.innerWidth - 32)))
+      : MAX_CHAT_DRAWER_WIDTH;
+
+  const effectiveDrawerWidth = () =>
+    clampChatDrawerWidth(
+      props.drawerWidth,
+      typeof window !== 'undefined' ? window.innerWidth : undefined
+    );
+
+  const handleResizePointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragStartX = e.clientX;
+    dragStartWidth = effectiveDrawerWidth();
+    setIsResizing(true);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors in synthetic test environments
+    }
+  };
+
+  const handleResizePointerMove = (e: PointerEvent) => {
+    if (!isResizing()) return;
+    const delta = dragStartX - e.clientX;
+    props.onResizeDrawerWidth(dragStartWidth + delta);
+  };
+
+  const handleResizePointerEnd = (e: PointerEvent) => {
+    if (!isResizing()) return;
+    setIsResizing(false);
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore release errors
+    }
+  };
+
+  const handleResizeKeyDown = (e: KeyboardEvent) => {
+    const step = e.shiftKey ? 64 : 24;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      e.stopPropagation();
+      props.onResizeDrawerWidth(effectiveDrawerWidth() + step);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      e.stopPropagation();
+      props.onResizeDrawerWidth(effectiveDrawerWidth() - step);
+    } else if (e.key === 'Home' || e.key === 'Enter' || e.key === '0') {
+      e.preventDefault();
+      e.stopPropagation();
+      props.onResizeDrawerWidth(DEFAULT_CHAT_DRAWER_WIDTH);
+    }
+  };
 
   const scrollToBottom = () => {
     if (scrollContainerRef) {
@@ -88,10 +237,27 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
     setRenameDraft('');
   };
 
+  const startEditMessage = (msgId: string, currentContent: string) => {
+    if (streaming()) return;
+    setEditingMsgId(msgId);
+    setEditMsgDraft(currentContent);
+    queueMicrotask(() => {
+      editInputRef?.focus();
+      editInputRef?.select();
+    });
+  };
+
+  const cancelEditMessage = () => {
+    setEditingMsgId(null);
+    setEditMsgDraft('');
+  };
+
   createEffect(() => {
     void props.activeThread.id;
     setIsRenamingThread(false);
     setRenameDraft('');
+    setEditingMsgId(null);
+    setEditMsgDraft('');
   });
 
   createEffect(() => {
@@ -99,14 +265,91 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
       void props.messages.length;
       queueMicrotask(() => {
         scrollToBottom();
-        if (!showRoleForm() && !isRenamingThread()) inputRef?.focus();
+        if (!showRoleForm() && !isRenamingThread() && !editingMsgId()) inputRef?.focus();
       });
     }
   });
 
   onMount(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!props.open || e.key !== 'Escape') return;
+      if (!props.open) return;
+
+      const shortcut = resolveChatDrawerShortcutAction({
+        key: e.key,
+        code: e.code,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        isOpen: props.open
+      });
+      if (shortcut === 'new_thread') {
+        if (streaming()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setThreadSearchQuery('');
+        setShowShortcuts(false);
+        props.onCreateThread(resolvedVideoContext()?.title);
+        return;
+      }
+      if (shortcut === 'focus_search') {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsRenamingThread(false);
+        setShowShortcuts(false);
+        queueMicrotask(() => {
+          searchInputRef?.focus();
+          searchInputRef?.select();
+        });
+        return;
+      }
+      if (shortcut === 'rename_thread') {
+        if (streaming()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setShowShortcuts(false);
+        startThreadRename();
+        return;
+      }
+      if (shortcut === 'toggle_pin') {
+        if (streaming()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        props.onTogglePinThread(props.activeThread.id);
+        return;
+      }
+
+      if (e.key !== 'Escape') return;
+      if (slashMenuOpen()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSlashDismissed(true);
+        return;
+      }
+      if (showShortcuts()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowShortcuts(false);
+        return;
+      }
+      if (showTemplatesPanel()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowTemplatesPanel(false);
+        return;
+      }
+      if (showThreadCleanup()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowThreadCleanup(false);
+        return;
+      }
+      if (editingMsgId()) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelEditMessage();
+        return;
+      }
       if (isRenamingThread()) {
         e.preventDefault();
         e.stopPropagation();
@@ -118,6 +361,18 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
         e.stopPropagation();
         setShowRoleForm(false);
         setRoleError(null);
+        return;
+      }
+      if (threadSearchQuery().trim()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setThreadSearchQuery('');
+        return;
+      }
+      if (pinnedOnlyThreads()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPinnedOnlyThreads(false);
         return;
       }
       e.preventDefault();
@@ -132,7 +387,17 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
     });
   });
 
-  const resolvedVideoContext = () => buildVideoChatContext(props.currentVideoContext);
+  const resolvedVideoContext = () => {
+    const candidates = props.videoContextCandidates || [];
+    if (candidates.length > 0) {
+      return resolveSelectedChatVideoContext(
+        candidates,
+        props.selectedContextVideoId,
+        props.activeWindowVideoId
+      );
+    }
+    return buildVideoChatContext(props.currentVideoContext);
+  };
 
   const flashExportStatus = (kind: 'copied' | 'downloaded') => {
     setExportStatus(kind);
@@ -180,53 +445,103 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
     promptText: string,
     displayMessages: ChatMessage[],
     historyMessages: ChatMessage[],
-    clearInput: boolean
+    clearInput: boolean,
+    replaceTarget?: { msgId: string; isRetry: boolean; previousContent: string }
   ) => {
     const text = promptText.trim();
-    if (!text || streaming()) return;
+    if (!text || text.length > MAX_CHAT_SERVER_MESSAGE_CHARS || streaming()) return;
 
     const historyPayload = buildChatHistoryPayload(historyMessages);
     const role = props.activeRole;
     const context = props.includeVideoContext ? resolvedVideoContext() : null;
+    const chosenModel = props.selectedModel || 'gemini-helium';
 
     props.setMessages(displayMessages);
     if (clearInput) {
       setInputVal('');
     }
 
-    const assistantId = `mod_${Date.now() + 1}`;
-    let respondingModel = 'gemini-helium';
+    const assistantId = replaceTarget ? replaceTarget.msgId : `mod_${Date.now() + 1}`;
+    let respondingModel: string = chosenModel;
     let fallbackFrom: string | undefined;
 
-    setStreamModelLabel('gemini-helium');
+    setStreamModelLabel(chosenModel);
     setStreamFallbackFrom(null);
+    setStreamingMsgId(replaceTarget ? replaceTarget.msgId : null);
+    setStreamingMsgIsRetry(Boolean(replaceTarget?.isRetry));
     setStreaming(true);
-    queueMicrotask(scrollToBottom);
+    if (!replaceTarget) {
+      queueMicrotask(scrollToBottom);
+    }
 
     const controller = new AbortController();
     activeAbortController = controller;
     let assistantInserted = false;
+    let receivedDelta = false;
+    let versionAppended = false;
 
-    const upsertAssistantText = (content: string, isError = false) => {
-      const meta = {
+    const upsertAssistantText = (content: string, isError = false, markDelta = false) => {
+      if (markDelta) receivedDelta = true;
+      const snapshot = {
+        content,
+        timestamp: Date.now(),
         roleId: role.id,
         model: respondingModel,
         ...(fallbackFrom ? { fallbackFrom } : {}),
-        retryPrompt: text,
         ...(isError ? { error: true } : {})
       };
-      if (!assistantInserted) {
+      if (replaceTarget) {
+        assistantInserted = true;
+        const shouldAppend = !versionAppended;
+        versionAppended = true;
+        props.setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== assistantId) return m;
+            const updated = shouldAppend
+              ? appendChatMessageVersion(m, snapshot)
+              : replaceActiveChatMessageVersion(m, snapshot);
+            return { ...updated, retryPrompt: text };
+          })
+        );
+      } else if (!assistantInserted) {
         assistantInserted = true;
         props.setMessages((prev) => [
           ...prev,
-          { id: assistantId, role: 'model', content, timestamp: Date.now(), ...meta }
+          {
+            id: assistantId,
+            role: 'model',
+            content: snapshot.content,
+            timestamp: snapshot.timestamp,
+            roleId: snapshot.roleId,
+            model: snapshot.model,
+            ...(snapshot.fallbackFrom ? { fallbackFrom: snapshot.fallbackFrom } : {}),
+            retryPrompt: text,
+            ...(isError ? { error: true } : {})
+          }
         ]);
       } else {
         props.setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, content, ...meta } : m))
+          prev.map((m) => {
+            if (m.id !== assistantId) return m;
+            const next: ChatMessage = {
+              ...m,
+              content: snapshot.content,
+              roleId: snapshot.roleId,
+              model: snapshot.model,
+              retryPrompt: text,
+              timestamp: snapshot.timestamp
+            };
+            if (snapshot.fallbackFrom) next.fallbackFrom = snapshot.fallbackFrom;
+            else delete next.fallbackFrom;
+            if (isError) next.error = true;
+            else delete next.error;
+            return next;
+          })
         );
       }
-      queueMicrotask(scrollToBottom);
+      if (!replaceTarget) {
+        queueMicrotask(scrollToBottom);
+      }
     };
 
     try {
@@ -238,6 +553,7 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
         },
         body: JSON.stringify({
           message: text,
+          model: chosenModel,
           systemInstruction: role.instruction,
           history: historyPayload,
           context,
@@ -280,13 +596,13 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
                 setStreamModelLabel(evt.model);
               }
               accumulated += evt.text;
-              upsertAssistantText(accumulated, false);
+              upsertAssistantText(accumulated, false, true);
             } else if (evt.type === 'done') {
               if (evt.model) respondingModel = evt.model;
               if (evt.fallbackFrom) fallbackFrom = evt.fallbackFrom;
               if (evt.reply && !accumulated) {
                 accumulated = evt.reply;
-                upsertAssistantText(accumulated, false);
+                upsertAssistantText(accumulated, false, true);
               }
             } else if (evt.type === 'error') {
               if (evt.model) respondingModel = evt.model;
@@ -308,11 +624,13 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
         if (data.model) respondingModel = data.model;
         if (data.fallbackFrom) fallbackFrom = data.fallbackFrom;
         if (data.error) throw new Error(data.error);
-        upsertAssistantText(data.reply || 'No response text was returned.', false);
+        upsertAssistantText(data.reply || 'No response text was returned.', false, true);
       }
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        if (!assistantInserted) {
+        if (replaceTarget && !receivedDelta && !versionAppended) {
+          // Leave original message & versions untouched when aborted before first delta
+        } else if (!assistantInserted) {
           upsertAssistantText('Generation stopped.', true);
         }
       } else {
@@ -324,13 +642,30 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
         activeAbortController = null;
       }
       setStreaming(false);
-      queueMicrotask(scrollToBottom);
+      setStreamingMsgId(null);
+      setStreamingMsgIsRetry(false);
+      if (!replaceTarget) {
+        queueMicrotask(scrollToBottom);
+      }
     }
   };
 
+  const usageMetrics = createMemo(() =>
+    computeChatUsageMetrics({
+      draftText: inputVal(),
+      systemInstruction: props.activeRole.instruction,
+      historyMessages: props.messages,
+      includeVideoContext: props.includeVideoContext,
+      videoContext: props.includeVideoContext ? resolvedVideoContext() : null,
+      modelId: props.selectedModel
+    })
+  );
+
+  const activeModelSpec = createMemo(() => getChatModelOption(props.selectedModel));
+
   const sendPromptText = (rawText: string, clearInput: boolean) => {
     const text = rawText.trim();
-    if (!text || streaming()) return;
+    if (!text || rawText.length > MAX_CHAT_SERVER_MESSAGE_CHARS || streaming()) return;
     const baseMessages = props.messages;
     const userMsg: ChatMessage = {
       id: `usr_${Date.now()}`,
@@ -346,25 +681,40 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
 
   const handleRetryClean = (targetMsgId: string) => {
     if (streaming()) return;
-    const list = props.messages;
-    const idx = list.findIndex((m) => m.id === targetMsgId);
-    if (idx === -1) return;
-    const target = list[idx];
-
-    let prompt = target.retryPrompt || '';
-    let userTurnIdx = -1;
-    for (let i = idx - 1; i >= 0; i--) {
-      if (list[i].role === 'user') {
-        userTurnIdx = i;
-        if (!prompt) prompt = list[i].content;
-        break;
+    const plan = prepareInPlaceRegeneratePlan(props.messages, targetMsgId);
+    if (!plan) return;
+    void executeChatTurn(
+      plan.prompt,
+      props.messages,
+      plan.historyBeforeUser,
+      false,
+      {
+        msgId: plan.targetMsgId,
+        isRetry: plan.isError,
+        previousContent: plan.previousContent
       }
-    }
-    if (!prompt.trim()) return;
+    );
+  };
 
-    const keptMessages = list.filter((m) => m.id !== targetMsgId);
-    const historyBeforeUser = userTurnIdx >= 0 ? keptMessages.slice(0, userTurnIdx) : keptMessages;
-    void executeChatTurn(prompt, keptMessages, historyBeforeUser, false);
+  const handleSelectMessageVersion = (targetMsgId: string, nextIndex: number) => {
+    if (streaming()) return;
+    props.setMessages((prev) =>
+      prev.map((m) => (m.id === targetMsgId ? selectChatMessageVersion(m, nextIndex) : m))
+    );
+  };
+
+  const handleSaveEditMessage = (targetMsgId: string) => {
+    if (streaming()) return;
+    const prep = prepareEditAndResendMessages(
+      props.messages,
+      targetMsgId,
+      editMsgDraft(),
+      props.activeRole.id
+    );
+    if (!prep) return;
+    setEditingMsgId(null);
+    setEditMsgDraft('');
+    void executeChatTurn(prep.prompt, prep.updatedMessages, prep.historyBeforeEdited, false);
   };
 
   return (
@@ -373,26 +723,87 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
         data-testid="ai-chat-drawer"
         role="complementary"
         aria-label="Gemini Helium AI Chat Drawer"
-        class="fixed right-0 top-0 bottom-0 w-full sm:w-96 bg-[var(--md-sys-color-surface-container-low)] border-l border-[var(--md-sys-color-outline-variant)] shadow-2xl z-[60] flex flex-col font-sans"
+        style={{ '--chat-drawer-width': `${effectiveDrawerWidth()}px` }}
+        class={`fixed right-0 top-0 bottom-0 w-full sm:w-[var(--chat-drawer-width,384px)] max-w-full bg-[var(--md-sys-color-surface-container-low)] border-l border-[var(--md-sys-color-outline-variant)] shadow-2xl z-[60] flex flex-col font-sans ${isResizing() ? 'select-none' : ''}`}
       >
-        <div class="px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2">
+        <div
+          data-testid="chat-drawer-resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize AI chat drawer width"
+          aria-valuemin={MIN_CHAT_DRAWER_WIDTH}
+          aria-valuemax={getMaxAllowedWidth()}
+          aria-valuenow={effectiveDrawerWidth()}
+          tabIndex={0}
+          title="Drag to resize · Double-click to reset · ArrowLeft/ArrowRight keys"
+          onPointerDown={handleResizePointerDown}
+          onPointerMove={handleResizePointerMove}
+          onPointerUp={handleResizePointerEnd}
+          onPointerCancel={handleResizePointerEnd}
+          onDblClick={() => props.onResizeDrawerWidth(DEFAULT_CHAT_DRAWER_WIDTH)}
+          onKeyDown={handleResizeKeyDown}
+          class={`hidden sm:flex items-center justify-center absolute -left-1.5 top-0 bottom-0 w-3 cursor-col-resize z-10 group focus:outline-none ${isResizing() ? 'bg-[var(--md-sys-color-primary)]/20' : 'hover:bg-[var(--md-sys-color-primary)]/15'}`}
+        >
+          <span
+            class={`w-0.5 h-12 rounded-full transition-colors ${isResizing() ? 'bg-[var(--md-sys-color-primary)]' : 'bg-[var(--md-sys-color-outline-variant)]/70 group-hover:bg-[var(--md-sys-color-primary)] group-focus-visible:bg-[var(--md-sys-color-primary)]'}`}
+          />
+        </div>
+        <div class="relative px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5 min-w-0">
             <div class="w-8 h-8 rounded-xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center shrink-0">
               <Bot class="w-4 h-4" />
             </div>
             <div class="min-w-0">
-              <h2 class="text-xs font-semibold text-[var(--md-sys-color-on-surface)] flex items-center gap-1.5 truncate">
-                <span>AI Chat Assistant</span>
-                <span class="text-[10px] font-mono text-[var(--md-sys-color-primary)]">
-                  gemini-helium
-                </span>
+              <h2 class="text-xs font-semibold text-[var(--md-sys-color-on-surface)] truncate whitespace-nowrap">
+                AI Chat Assistant
               </h2>
-              <p class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
-                Fallback-enabled · Saved locally
+              <p class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate whitespace-nowrap">
+                <span data-testid="chat-header-model-id" class="font-mono text-[10px] text-[var(--md-sys-color-primary)]">
+                  {activeModelSpec().id}
+                </span>
+                {' · '}
+                {activeModelSpec().tierLabel}
               </p>
             </div>
           </div>
           <div class="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              data-testid="chat-templates-btn"
+              onClick={() => {
+                setShowTemplatesPanel((v) => !v);
+                setShowShortcuts(false);
+                setSlashDismissed(true);
+              }}
+              aria-expanded={showTemplatesPanel()}
+              title="Prompt templates & slash commands"
+              aria-label="Toggle prompt templates manager"
+              class={`p-1.5 rounded-lg hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer ${
+                showTemplatesPanel()
+                  ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                  : 'text-[var(--md-sys-color-on-surface-variant)]'
+              }`}
+            >
+              <BookMarked class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="chat-shortcuts-btn"
+              onClick={() => {
+                setShowShortcuts((v) => !v);
+                setShowTemplatesPanel(false);
+              }}
+              aria-expanded={showShortcuts()}
+              title="Keyboard shortcuts"
+              aria-label="Show AI chat keyboard shortcuts"
+              class={`p-1.5 rounded-lg hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer ${
+                showShortcuts()
+                  ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                  : 'text-[var(--md-sys-color-on-surface-variant)]'
+              }`}
+            >
+              <Keyboard class="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               data-testid="chat-copy-md-btn"
@@ -445,23 +856,72 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
               <X class="w-4 h-4" />
             </button>
           </div>
+          <Show when={showShortcuts()}>
+            <div
+              data-testid="chat-shortcuts-popover"
+              role="dialog"
+              aria-label="AI chat keyboard shortcuts"
+              class="absolute right-3 top-full mt-1 w-64 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] shadow-xl p-2.5 z-20 space-y-1.5"
+            >
+              <div class="flex items-center justify-between pb-1 border-b border-[var(--md-sys-color-outline-variant)]/60">
+                <span class="text-[11px] font-semibold text-[var(--md-sys-color-on-surface)]">
+                  Keyboard Shortcuts
+                </span>
+                <span class="text-[10px] font-mono text-[var(--md-sys-color-on-surface-variant)]">
+                  {effectiveDrawerWidth()}px
+                </span>
+              </div>
+              <div class="space-y-1">
+                {CHAT_DRAWER_SHORTCUTS.map((sc) => (
+                  <div class="flex items-center justify-between gap-2 text-[11px]">
+                    <span class="text-[var(--md-sys-color-on-surface-variant)] truncate">
+                      {sc.label}
+                    </span>
+                    <kbd class="px-1.5 py-0.5 rounded border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] text-[10px] font-mono text-[var(--md-sys-color-on-surface)] shrink-0">
+                      {sc.keys}
+                    </kbd>
+                  </div>
+                ))}
+              </div>
+              <p class="pt-1 border-t border-[var(--md-sys-color-outline-variant)]/60 text-[10px] text-[var(--md-sys-color-on-surface-variant)]">
+                Drag left border or use Arrow keys on handle to resize. Double-click to reset.
+              </p>
+            </div>
+          </Show>
         </div>
 
         <ChatThreadBar
           threads={props.threads}
           activeThread={props.activeThread}
           streaming={streaming()}
+          threadSearchQuery={threadSearchQuery()}
+          onThreadSearchChange={setThreadSearchQuery}
+          pinnedOnly={pinnedOnlyThreads()}
+          onTogglePinnedOnly={() => setPinnedOnlyThreads((v) => !v)}
+          cleanupOpen={showThreadCleanup()}
+          onSetCleanupOpen={setShowThreadCleanup}
+          onCleanupEmptyThreads={props.onCleanupEmptyThreads}
+          onCleanupUnpinnedThreads={props.onCleanupUnpinnedThreads}
           isRenaming={isRenamingThread()}
           renameDraft={renameDraft()}
           setRenameInputRef={(el) => {
             renameInputRef = el;
+          }}
+          setSearchInputRef={(el) => {
+            searchInputRef = el;
           }}
           onRenameDraftChange={setRenameDraft}
           onStartRename={startThreadRename}
           onSaveRename={saveThreadRename}
           onCancelRename={cancelThreadRename}
           onSelectThread={props.onSelectThread}
-          onCreateThread={() => props.onCreateThread(resolvedVideoContext()?.title)}
+          onTogglePinThread={props.onTogglePinThread}
+          onCreateThread={() => {
+            setThreadSearchQuery('');
+            setPinnedOnlyThreads(false);
+            setShowThreadCleanup(false);
+            props.onCreateThread(resolvedVideoContext()?.title);
+          }}
           onDeleteThread={props.onDeleteThread}
         />
 
@@ -474,6 +934,8 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
           roleError={roleError()}
           includeVideoContext={props.includeVideoContext}
           videoContextTitle={resolvedVideoContext()?.title || null}
+          videoContextCandidates={props.videoContextCandidates || []}
+          selectedContextVideoId={props.selectedContextVideoId}
           onSelectRoleId={props.onSelectRoleId}
           onToggleRoleForm={() => {
             setShowRoleForm((v) => !v);
@@ -484,66 +946,71 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
           onNewRoleInstructionChange={setNewRoleInstruction}
           onSaveCustomRole={handleSaveCustomRole}
           onToggleIncludeVideoContext={props.onToggleIncludeVideoContext}
+          onSelectContextVideoId={props.onSelectContextVideoId}
         />
 
         <ChatMessageList
           messages={props.messages}
           streaming={streaming()}
+          streamingMsgId={streamingMsgId()}
+          streamingMsgIsRetry={streamingMsgIsRetry()}
           streamModelLabel={streamModelLabel()}
           streamFallbackFrom={streamFallbackFrom()}
           hasActiveVideoContext={Boolean(props.includeVideoContext && resolvedVideoContext())}
+          editingMsgId={editingMsgId()}
+          editMsgDraft={editMsgDraft()}
+          setEditInputRef={(el) => {
+            editInputRef = el;
+          }}
           setScrollRef={(el) => {
             scrollContainerRef = el;
           }}
+          onStartEditMessage={startEditMessage}
+          onEditMsgDraftChange={setEditMsgDraft}
+          onSaveEditMessage={handleSaveEditMessage}
+          onCancelEditMessage={cancelEditMessage}
           onRetryMessage={handleRetryClean}
+          onSelectMessageVersion={handleSelectMessageVersion}
+          onDeleteMessage={(msgId) => {
+            if (editingMsgId() === msgId) cancelEditMessage();
+            props.onDeleteMessage(msgId);
+          }}
           onQuickPrompt={(prompt) => sendPromptText(prompt, false)}
         />
 
-        <div class="p-3 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-end gap-2">
-          <textarea
-            ref={inputRef}
-            data-testid="chat-message-input"
-            value={inputVal()}
-            onInput={(e) => setInputVal(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            rows={1}
-            placeholder="Ask Gemini Helium... (Enter to send)"
-            aria-label="Chat message input"
-            class="flex-1 max-h-28 bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-3 py-2 text-xs text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] resize-none"
+        <Show when={showTemplatesPanel()}>
+          <ChatTemplatesPanel
+            templates={props.promptTemplates}
+            onInsertTemplate={insertPromptTemplate}
+            onCreateTemplate={props.onCreatePromptTemplate}
+            onDeleteTemplate={props.onDeletePromptTemplate}
+            onClose={() => setShowTemplatesPanel(false)}
           />
-          <Show
-            when={!streaming()}
-            fallback={
-              <button
-                type="button"
-                data-testid="chat-stop-btn"
-                onClick={handleStopStream}
-                class="p-2 rounded-xl bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] hover:opacity-90 cursor-pointer transition-opacity shrink-0"
-                title="Stop streaming"
-                aria-label="Stop streaming response"
-              >
-                <Square class="w-4 h-4 fill-current" />
-              </button>
-            }
-          >
-            <button
-              type="button"
-              data-testid="chat-send-btn"
-              onClick={handleSend}
-              disabled={!inputVal().trim()}
-              class="p-2 rounded-xl bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40 cursor-pointer transition-opacity shrink-0"
-              title="Send message"
-              aria-label="Send message"
-            >
-              <Send class="w-4 h-4" />
-            </button>
-          </Show>
-        </div>
+        </Show>
+
+        <ChatComposerBar
+          inputVal={inputVal()}
+          streaming={streaming()}
+          selectedModel={props.selectedModel}
+          usage={usageMetrics()}
+          slashMenuOpen={slashMenuOpen()}
+          slashQuery={slashQuery().query}
+          slashMatches={slashMatches()}
+          slashActiveIdx={slashActiveIdx()}
+          setInputRef={(el) => {
+            inputRef = el;
+          }}
+          onInputChange={(val) => {
+            setInputVal(val);
+            setSlashDismissed(false);
+            setSlashActiveIdx(0);
+          }}
+          onSlashActiveIdxChange={setSlashActiveIdx}
+          onSelectSlashTemplate={insertPromptTemplate}
+          onSend={handleSend}
+          onStop={handleStopStream}
+          onSelectModel={props.onSelectModel}
+        />
       </aside>
     </Show>
   );

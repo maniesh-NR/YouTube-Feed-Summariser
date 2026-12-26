@@ -31,6 +31,7 @@
         const stripped = rawFormatted
           .replace(/\*\*([^*]+)\*\*/g, '$1')
           .replace(/\*([^*]+)\*/g, '$1')
+          .replace(/~~([^~]+)~~/g, '$1')
           .replace(/`([^`]+)`/g, '$1');
         while ((pMatch = plainTsRegex.exec(stripped)) !== null) {
           if (pMatch.index > pLastIdx) {
@@ -66,8 +67,8 @@
         return frag;
       }
       const formatted = rawFormatted;
-      // Match inline tokens: bold, italic, code, timestamp [mm:ss], link [text](url)
-      const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]|\[([^\]]+)\]\(((?:https?:\/\/|javascript:|vbscript:|data:|file:|blob:|about:|\/\/)[^\s)]*)\))/gi;
+      // Match inline tokens: bold, italic, strikethrough, code, timestamp [mm:ss], link [text](url)
+      const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|`[^`]+`|\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]|\[([^\]]+)\]\(((?:https?:\/\/|javascript:|vbscript:|data:|file:|blob:|about:|\/\/)[^\s)]*)\))/gi;
       let lastIdx = 0;
       let match;
 
@@ -80,6 +81,8 @@
           frag.appendChild(h('strong', {}, full.slice(2, -2)));
         } else if (full.startsWith('*') && full.endsWith('*')) {
           frag.appendChild(h('em', {}, full.slice(1, -1)));
+        } else if (full.startsWith('~~') && full.endsWith('~~')) {
+          frag.appendChild(h('del', { className: 'yt-md-strike' }, full.slice(2, -2)));
         } else if (full.startsWith('`') && full.endsWith('`')) {
           frag.appendChild(h('code', {}, full.slice(1, -1)));
         } else if (match[2] !== undefined || (match[3] !== undefined && match[4] !== undefined)) {
@@ -134,6 +137,54 @@
         frag.appendChild(document.createTextNode(formatted.slice(lastIdx)));
       }
       return frag;
+    }
+
+    function splitTableCells(rawRow) {
+      let s = String(rawRow || '').trim();
+      if (s.startsWith('|')) s = s.slice(1);
+      if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+      const cells = [];
+      let cur = '';
+      let inCode = false;
+      for (let k = 0; k < s.length; k += 1) {
+        const ch = s[k];
+        if (ch === '\\' && s[k + 1] === '|') {
+          cur += '|';
+          k += 1;
+          continue;
+        }
+        if (ch === '`') {
+          inCode = !inCode;
+          cur += ch;
+          continue;
+        }
+        if (ch === '|' && !inCode) {
+          cells.push(cur.trim());
+          cur = '';
+          continue;
+        }
+        cur += ch;
+      }
+      cells.push(cur.trim());
+      return cells;
+    }
+
+    function parseTableSeparator(rawSep, expectedCols) {
+      const sepTrim = String(rawSep || '').trim();
+      if (!sepTrim.includes('|') || !sepTrim.includes('-')) return null;
+      const cells = splitTableCells(sepTrim);
+      if (cells.length !== expectedCols || cells.length === 0) return null;
+      const aligns = [];
+      for (const cell of cells) {
+        if (!/^:?-{2,}:?$/.test(cell)) return null;
+        const left = cell.startsWith(':');
+        const right = cell.endsWith(':');
+        if (left && right) aligns.push('center');
+        else if (left) aligns.push('left');
+        else if (right) aligns.push('right');
+        else aligns.push('left');
+      }
+      return aligns;
     }
 
     const appendVisualCard = (marker) => {
@@ -327,7 +378,7 @@
       const rawLine = lines[i];
       const trimmed = rawLine.trim();
 
-      // Fenced code blocks (```lang ... ```) — DOM-built with safe Copy button
+      // Fenced code blocks (```lang ... ```) — DOM-built with safe Copy + Wrap buttons
       const fenceOpen = /^\s*```([a-zA-Z0-9_+#.-]*)\s*$/.exec(rawLine);
       if (fenceOpen) {
         flushList();
@@ -340,25 +391,86 @@
         }
         i = j;
         const codeText = codeLines.join('\n');
-        const copyBtn = h('button', {
-          type: 'button',
-          className: 'yt-md-code-copy',
-          title: 'Copy code block',
-          onclick: async () => {
-            await copyTextSafely(codeText);
-            copyBtn.textContent = 'Copied';
-            setTimeout(() => {
-              copyBtn.textContent = 'Copy';
-            }, 1600);
-          }
-        }, 'Copy');
-        const header = h('div', { className: 'yt-md-code-header' }, [
-          h('span', { className: 'yt-md-code-lang' }, lang || 'code'),
-          copyBtn
-        ]);
+        const lineCount = codeLines.length;
         const pre = h('pre', { className: 'yt-md-code-pre' }, h('code', {}, codeText));
+        let wrapped = false;
+        const wrapBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-md-code-wrap-btn',
+            title: 'Toggle code line wrapping',
+            'aria-pressed': 'false',
+            onclick: () => {
+              wrapped = !wrapped;
+              pre.classList.toggle('yt-md-code-wrapped', wrapped);
+              wrapBtn.setAttribute('aria-pressed', wrapped ? 'true' : 'false');
+              wrapBtn.textContent = wrapped ? 'Wrapped' : 'Wrap';
+            }
+          },
+          'Wrap'
+        );
+        const copyBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-md-code-copy',
+            title: 'Copy code block',
+            onclick: async () => {
+              await copyTextSafely(codeText);
+              copyBtn.textContent = 'Copied';
+              setTimeout(() => {
+                copyBtn.textContent = 'Copy';
+              }, 1600);
+            }
+          },
+          'Copy'
+        );
+        const metaText = `${lang || 'code'}${lineCount > 0 ? ` · ${lineCount} ${lineCount === 1 ? 'line' : 'lines'}` : ''}`;
+        const header = h('div', { className: 'yt-md-code-header' }, [
+          h('span', { className: 'yt-md-code-lang' }, metaText),
+          h('div', { className: 'yt-md-code-actions' }, [wrapBtn, copyBtn])
+        ]);
         container.appendChild(h('div', { className: 'yt-md-code-wrap' }, [header, pre]));
         continue;
+      }
+
+      // GFM Pipe Tables
+      if (richEnabled && i + 1 < lines.length && trimmed.includes('|')) {
+        const headers = splitTableCells(trimmed);
+        const aligns =
+          headers.length > 0 && headers.some((c) => c !== '')
+            ? parseTableSeparator(lines[i + 1], headers.length)
+            : null;
+        if (aligns) {
+          flushList();
+          const theadRow = h('tr', {});
+          headers.forEach((hdr, colIdx) => {
+            theadRow.appendChild(
+              h('th', { style: { textAlign: aligns[colIdx] || 'left' } }, parseInline(hdr))
+            );
+          });
+          const tbody = h('tbody', {});
+          let rowCursor = i + 2;
+          while (rowCursor < lines.length) {
+            const rowTrim = lines[rowCursor].trim();
+            if (!rowTrim || !rowTrim.includes('|')) break;
+            if (/^\s*```/.test(lines[rowCursor]) || /^(?:#{1,3}\s+|[-*_]{3,}$)/.test(rowTrim)) break;
+            const cells = splitTableCells(rowTrim);
+            const tr = h('tr', {});
+            headers.forEach((_, colIdx) => {
+              tr.appendChild(
+                h('td', { style: { textAlign: aligns[colIdx] || 'left' } }, parseInline(cells[colIdx] || ''))
+              );
+            });
+            tbody.appendChild(tr);
+            rowCursor += 1;
+          }
+          i = rowCursor - 1;
+          const table = h('table', { className: 'yt-md-table' }, [h('thead', {}, theadRow), tbody]);
+          container.appendChild(h('div', { className: 'yt-md-table-wrap' }, table));
+          continue;
+        }
       }
 
       if (!trimmed) {
@@ -441,7 +553,7 @@
         continue;
       }
 
-      // Lists
+      // Lists (including GFM task checklists - [ ] / - [x])
       const listMatch = /^(\s*)([-*•]|\d+\.)\s+(.+)$/.exec(rawLine);
       if (listMatch) {
         if (!richEnabled) {
@@ -458,6 +570,26 @@
           flushList();
           listType = isNum ? 'ol' : 'ul';
           currentList = h(listType, { className: 'yt-md-list' });
+        }
+
+        const taskMatch = !isNum ? /^\[([ xX])\]\s+(.*)$/.exec(itemContent) : null;
+        if (taskMatch) {
+          const isChecked = taskMatch[1].toLowerCase() === 'x';
+          const li = h('li', {
+            className: `yt-md-checklist-li${indent >= 2 ? ' yt-md-nested-li' : ''}`
+          }, [
+            h(
+              'span',
+              {
+                className: `yt-md-check-box${isChecked ? ' checked' : ''}`,
+                'aria-hidden': 'true'
+              },
+              isChecked ? '✓' : ''
+            ),
+            h('span', { className: isChecked ? 'yt-md-check-done' : '' }, parseInline(taskMatch[2]))
+          ]);
+          currentList.appendChild(li);
+          continue;
         }
 
         const li = h('li', { className: indent >= 2 ? 'yt-md-nested-li' : '' }, parseInline(itemContent));

@@ -137,7 +137,7 @@ export function AppHeader(props: AppHeaderProps) {
                 ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 font-semibold'
                 : 'bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)]'
             }`}
-            title="Open Gemini Helium AI Chat Drawer"
+            title="Toggle Gemini Helium AI Chat Drawer (Alt+Shift+C)"
           >
             <MessageSquare class="w-3.5 h-3.5" />
             <span class="hidden sm:inline">AI Chat</span>

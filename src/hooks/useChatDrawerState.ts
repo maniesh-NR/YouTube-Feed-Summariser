@@ -8,7 +8,11 @@ import {
   MAX_CHAT_MESSAGES,
   MAX_CHAT_THREADS,
   addCustomRole,
+  clampChatDrawerWidth,
+  cleanupEmptyChatThreads,
+  cleanupUnpinnedChatThreads,
   createChatThread,
+  deleteChatMessage,
   deleteChatThread,
   deriveThreadTitleFromMessage,
   getAllChatRoles,
@@ -20,7 +24,17 @@ import {
   removeCustomRole,
   renameChatThread,
   resolveActiveChatRole,
+  sortChatThreads,
+  togglePinChatThread,
+  AI_CHAT_PROMPT_TEMPLATES_STORAGE_KEY,
+  addCustomPromptTemplate,
+  getAllPromptTemplates,
+  normalizePromptTemplates,
+  removeCustomPromptTemplate,
+  normalizeChatModelId,
+  type ChatModelId,
   type ChatMessage,
+  type ChatPromptTemplate,
   type ChatSystemRole,
   type ChatThread
 } from '../utils/chat-drawer';
@@ -35,6 +49,9 @@ export function useChatDrawerState() {
 
   const initialCustomRoles = normalizeCustomRoles(
     safeSimGetJson<unknown>(storage, AI_CHAT_ROLES_STORAGE_KEY, []).value
+  );
+  const initialCustomTemplates = normalizePromptTemplates(
+    safeSimGetJson<unknown>(storage, AI_CHAT_PROMPT_TEMPLATES_STORAGE_KEY, []).value
   );
   const initialPrefs = normalizeChatPrefs(
     safeSimGetJson<unknown>(storage, AI_CHAT_PREFS_STORAGE_KEY, {}).value
@@ -58,12 +75,35 @@ export function useChatDrawerState() {
   const [threads, setThreads] = createSignal<ChatThread[]>(initialThreads);
   const [activeThreadId, setActiveThreadId] = createSignal<string>(initialActiveThreadId);
   const [customRoles, setCustomRoles] = createSignal<ChatSystemRole[]>(initialCustomRoles);
+  const [customPromptTemplates, setCustomPromptTemplates] =
+    createSignal<ChatPromptTemplate[]>(initialCustomTemplates);
   const [activeRoleId, setActiveRoleId] = createSignal<string>(initialPrefs.activeRoleId);
   const [includeVideoContext, setIncludeVideoContext] = createSignal<boolean>(
     initialPrefs.includeVideoContext
   );
+  const [selectedContextVideoId, setSelectedContextVideoId] = createSignal<string>(
+    initialPrefs.selectedContextVideoId || 'auto'
+  );
+  const [selectedModel, setSelectedModelRaw] = createSignal<ChatModelId>(
+    initialPrefs.selectedModel
+  );
+  const setSelectedModel = (next: string) => {
+    setSelectedModelRaw(normalizeChatModelId(next));
+  };
+  const [drawerWidth, setDrawerWidthRaw] = createSignal<number>(
+    clampChatDrawerWidth(
+      initialPrefs.drawerWidth,
+      typeof window !== 'undefined' ? window.innerWidth : undefined
+    )
+  );
+  const setDrawerWidth = (next: number) => {
+    setDrawerWidthRaw(
+      clampChatDrawerWidth(next, typeof window !== 'undefined' ? window.innerWidth : undefined)
+    );
+  };
 
   const allRoles = createMemo(() => getAllChatRoles(customRoles()));
+  const allPromptTemplates = createMemo(() => getAllPromptTemplates(customPromptTemplates()));
   const activeRole = createMemo(() => resolveActiveChatRole(customRoles(), activeRoleId()));
   const activeThread = createMemo(
     () => threads().find((t) => t.id === activeThreadId()) || threads()[0]
@@ -73,22 +113,24 @@ export function useChatDrawerState() {
   const setMessages = (updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
     const targetId = activeThread().id;
     setThreads((prevThreads) =>
-      prevThreads.map((thread) => {
-        if (thread.id !== targetId) return thread;
-        const nextRaw = typeof updater === 'function' ? updater(thread.messages) : updater;
-        const nextMsgs = normalizeChatHistory(nextRaw).slice(-MAX_CHAT_MESSAGES);
-        const firstUser = nextMsgs.find((m) => m.role === 'user');
-        const nextTitle =
-          thread.title === DEFAULT_THREAD_TITLE && firstUser
-            ? deriveThreadTitleFromMessage(firstUser.content)
-            : thread.title;
-        return {
-          ...thread,
-          title: nextTitle,
-          messages: nextMsgs,
-          updatedAt: Date.now()
-        };
-      })
+      sortChatThreads(
+        prevThreads.map((thread) => {
+          if (thread.id !== targetId) return thread;
+          const nextRaw = typeof updater === 'function' ? updater(thread.messages) : updater;
+          const nextMsgs = normalizeChatHistory(nextRaw).slice(-MAX_CHAT_MESSAGES);
+          const firstUser = nextMsgs.find((m) => m.role === 'user');
+          const nextTitle =
+            thread.title === DEFAULT_THREAD_TITLE && firstUser
+              ? deriveThreadTitleFromMessage(firstUser.content)
+              : thread.title;
+          return {
+            ...thread,
+            title: nextTitle,
+            messages: nextMsgs,
+            updatedAt: Date.now()
+          };
+        })
+      )
     );
   };
 
@@ -113,18 +155,30 @@ export function useChatDrawerState() {
   );
 
   createEffect(
-    on([activeRoleId, includeVideoContext, activeThreadId], ([roleId, includeCtx, threadId]) => {
-      safeSimSetJson(getBrowserLocalStorage(), AI_CHAT_PREFS_STORAGE_KEY, {
-        activeRoleId: roleId,
-        includeVideoContext: includeCtx,
-        activeThreadId: threadId
-      });
+    on(customPromptTemplates, (next) => {
+      safeSimSetJson(getBrowserLocalStorage(), AI_CHAT_PROMPT_TEMPLATES_STORAGE_KEY, next);
     })
+  );
+
+  createEffect(
+    on(
+      [activeRoleId, includeVideoContext, activeThreadId, selectedContextVideoId, drawerWidth, selectedModel],
+      ([roleId, includeCtx, threadId, ctxVidId, widthPx, modelId]) => {
+        safeSimSetJson(getBrowserLocalStorage(), AI_CHAT_PREFS_STORAGE_KEY, {
+          activeRoleId: roleId,
+          includeVideoContext: includeCtx,
+          activeThreadId: threadId,
+          selectedContextVideoId: ctxVidId,
+          drawerWidth: widthPx,
+          selectedModel: modelId
+        });
+      }
+    )
   );
 
   const createThread = (videoTitle?: string) => {
     const fresh = createChatThread({ roleId: activeRoleId(), videoTitle });
-    setThreads((prev) => [fresh, ...prev].slice(0, MAX_CHAT_THREADS));
+    setThreads((prev) => sortChatThreads([fresh, ...prev]).slice(0, MAX_CHAT_THREADS));
     setActiveThreadId(fresh.id);
     return fresh;
   };
@@ -142,6 +196,28 @@ export function useChatDrawerState() {
     setThreads((prev) => renameChatThread(prev, threadId, nextTitle));
   };
 
+  const togglePinThread = (threadId: string) => {
+    setThreads((prev) => togglePinChatThread(prev, threadId));
+  };
+
+  const deleteMessage = (msgId: string) => {
+    const targetId = activeThread().id;
+    setThreads((prev) =>
+      sortChatThreads(
+        prev.map((thread) => {
+          if (thread.id !== targetId) return thread;
+          const res = deleteChatMessage(thread.messages, msgId);
+          if (!res.removed) return thread;
+          return {
+            ...thread,
+            messages: res.messages,
+            updatedAt: Date.now()
+          };
+        })
+      )
+    );
+  };
+
   const deleteThread = (threadId: string) => {
     const res = deleteChatThread(threads(), threadId, activeRoleId());
     if (res.removed) {
@@ -149,6 +225,24 @@ export function useChatDrawerState() {
       if (activeThreadId() === threadId) {
         setActiveThreadId(res.nextActiveId);
       }
+    }
+    return res;
+  };
+
+  const cleanupEmptyThreads = () => {
+    const res = cleanupEmptyChatThreads(threads(), activeThreadId(), activeRoleId());
+    if (res.removedCount > 0) {
+      setThreads(res.threads);
+      setActiveThreadId(res.nextActiveId);
+    }
+    return res;
+  };
+
+  const cleanupUnpinnedThreads = () => {
+    const res = cleanupUnpinnedChatThreads(threads(), activeThreadId(), activeRoleId());
+    if (res.removedCount > 0) {
+      setThreads(res.threads);
+      setActiveThreadId(res.nextActiveId);
     }
     return res;
   };
@@ -179,6 +273,22 @@ export function useChatDrawerState() {
     return res;
   };
 
+  const createPromptTemplate = (input: { command: string; title: string; prompt: string }) => {
+    const res = addCustomPromptTemplate(customPromptTemplates(), input);
+    if (res.added) {
+      setCustomPromptTemplates(res.templates);
+    }
+    return res;
+  };
+
+  const deletePromptTemplate = (targetIdOrCommand: string) => {
+    const res = removeCustomPromptTemplate(customPromptTemplates(), targetIdOrCommand);
+    if (res.removed) {
+      setCustomPromptTemplates(res.templates);
+    }
+    return res;
+  };
+
   const clearHistory = () => {
     const targetId = activeThread().id;
     setThreads((prev) =>
@@ -200,7 +310,11 @@ export function useChatDrawerState() {
     createThread,
     selectThread,
     renameThread,
+    togglePinThread,
+    deleteMessage,
     deleteThread,
+    cleanupEmptyThreads,
+    cleanupUnpinnedThreads,
     messages,
     setMessages,
     customRoles,
@@ -210,8 +324,18 @@ export function useChatDrawerState() {
     activeRole,
     includeVideoContext,
     setIncludeVideoContext,
+    selectedContextVideoId,
+    setSelectedContextVideoId,
+    selectedModel,
+    setSelectedModel,
+    drawerWidth,
+    setDrawerWidth,
     createRole,
     deleteRole,
+    customPromptTemplates,
+    allPromptTemplates,
+    createPromptTemplate,
+    deletePromptTemplate,
     clearHistory
   };
 }
