@@ -778,6 +778,25 @@
               );
             }
 
+            const copyAnsBtn = h(
+              'button',
+              {
+                type: 'button',
+                className: 'yt-turn-regen-btn yt-turn-copy-btn',
+                title: 'Copy answer text',
+                'aria-label': 'Copy follow-up answer',
+                onclick: async () => {
+                  await copyTextSafely(activeVer.answer || '');
+                  copyAnsBtn.textContent = 'Copied';
+                  setTimeout(() => {
+                    copyAnsBtn.textContent = 'Copy';
+                  }, 1600);
+                }
+              },
+              'Copy'
+            );
+            ansFooter.appendChild(copyAnsBtn);
+
             ansFooter.appendChild(
               h(
                 'button',

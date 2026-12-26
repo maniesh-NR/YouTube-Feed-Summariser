@@ -15,6 +15,42 @@ import { clampPitch, formatSecondsToTimestamp, parseTimestampToSeconds } from '.
 import { formatMathSymbolsInText } from './helpers/math-formatting';
 import { buildDefaultPodcastHosts, normalizePodcastHostCount, type PodcastHost } from './helpers/podcast';
 
+import {
+  FREE_TEXT_MODELS,
+  FREE_FACT_CHECK_MODELS,
+  FREE_TRANSCRIBE_MODELS,
+  FREE_IMAGE_MODELS,
+  FREE_TTS_MODELS,
+  FREE_TRANSLATE_MODELS,
+  FREE_LIVE_MODELS,
+  DECISION_COORDINATOR_MODEL
+} from './helpers/model-catalog';
+import {
+  SUMMARY_PERSONA_PRESETS,
+  normalizeSummaryPersona,
+  resolveSummaryPersonaPromptSuffix,
+  type SummaryPersona
+} from './helpers/summary-personas';
+import {
+  normalizeAppThemeMode,
+  normalizeUiFormattingPrefs,
+  normalizeGeneratedTextPrefs,
+  type AppThemeMode,
+  type UiFormattingPrefs,
+  type GeneratedTextFormattingPrefs
+} from './helpers/formatting-prefs';
+import {
+  computeStoryboardFrameInfo,
+  getVideoThumbnailFallbackUrl,
+  type StoryboardConfig,
+  type StoryboardFrameInfo
+} from './helpers/storyboard';
+import {
+  normalizeContinueAudioOnMinimize,
+  normalizeFollowUpTurnsList,
+  type NormalizedFollowUpTurn
+} from './helpers/followup-versions';
+
 export * from './helpers/window-bounds';
 export * from './helpers/accent-theme';
 export * from './helpers/dearrow-format';
@@ -25,6 +61,11 @@ export * from './helpers/primitives';
 export * from './helpers/math-formatting';
 export * from './helpers/podcast';
 export * from './helpers/batch-export';
+export * from './helpers/model-catalog';
+export * from './helpers/summary-personas';
+export * from './helpers/formatting-prefs';
+export * from './helpers/storyboard';
+export * from './helpers/followup-versions';
 
 
 export function getCacheKeyPrefix(mode: 'summary' | 'transcript', source: 'video' | 'text'): string {
@@ -1102,87 +1143,7 @@ export function shouldDeferBackgroundAltTitleFetch(options: {
   return { action: 'fetch_now', reason: 'visible_after_load' };
 }
 
-// --- FEAT-03: Summary Persona & Output Format Presets ---
-export type SummaryPersona = 'executive' | 'technical' | 'quiz' | 'chronological';
-
-export interface SummaryPersonaPreset {
-  id: SummaryPersona;
-  label: string;
-  shortLabel: string;
-  description: string;
-  systemDirective: string;
-  promptAppendix: string;
-}
-
-export const SUMMARY_PERSONA_PRESETS: Record<SummaryPersona, SummaryPersonaPreset> = {
-  executive: {
-    id: 'executive',
-    label: 'Executive Brief',
-    shortLabel: 'Executive',
-    description: 'High-signal thesis, core takeaways, and concise bottom-line verdict.',
-    systemDirective:
-      'Adopt an Executive Brief persona: lead with the bottom-line thesis, eliminate filler, and isolate the top 3-5 high-leverage insights.',
-    promptAppendix: ''
-  },
-  technical: {
-    id: 'technical',
-    label: 'Deep Technical / Code',
-    shortLabel: 'Technical',
-    description: 'Architecture mechanics, APIs/commands, equations, benchmarks, and edge cases.',
-    systemDirective:
-      'Adopt a Principal Systems Engineer persona: preserve exact formulas, metrics, code/CLI patterns, architecture trade-offs, and quantitative bounds without oversimplification.',
-    promptAppendix:
-      '\nFormat emphasis (Deep Technical / Code): Include "## Technical architecture & mechanics" with concrete formulas, parameters, code or protocol specifics, and trade-offs.'
-  },
-  quiz: {
-    id: 'quiz',
-    label: 'Study Quiz & Flashcards',
-    shortLabel: 'Study Quiz',
-    description: 'Concept recap plus active-recall self-test questions with concise answers.',
-    systemDirective:
-      'Adopt an Interactive Tutor persona: explain core mental models clearly and finish with active-recall flashcards and conceptual check questions.',
-    promptAppendix:
-      '\nFormat emphasis (Study Quiz & Flashcards): Include a "## Study Flashcards & Self-Test" section with 4 focused Q&A pairs covering the hardest concepts in the video.'
-  },
-  chronological: {
-    id: 'chronological',
-    label: 'Chronological Timeline',
-    shortLabel: 'Timeline',
-    description: 'Strict time-indexed walkthrough with [MM:SS] markers for rapid chapter navigation.',
-    systemDirective:
-      'Adopt a Chronological Indexer persona: trace the video sequentially from opening premise to conclusion with explicit [MM:SS] markers on every topic shift.',
-    promptAppendix:
-      '\nFormat emphasis (Chronological Timeline): Structure the walkthrough strictly in chronological [MM:SS] order so every transition has an accurate clickable timestamp.'
-  }
-};
-
-export function normalizeSummaryPersona(raw: unknown): SummaryPersona {
-  if (raw === 'technical' || raw === 'quiz' || raw === 'chronological' || raw === 'executive') {
-    return raw;
-  }
-  return 'executive';
-}
-
-export function resolveSummaryPersonaInstruction(
-  persona: SummaryPersona | string,
-  transcriptMode: 'fast' | 'deep' = 'fast'
-): string {
-  const safePersona = normalizeSummaryPersona(persona);
-  const preset = SUMMARY_PERSONA_PRESETS[safePersona];
-  const base =
-    transcriptMode === 'deep'
-      ? `You are an expert analytical researcher. Produce an exhaustive, deep, and highly detailed summary in English.\nProvide a thorough chronological walkthrough with precise timestamps [MM:SS] for every distinct topic change.\nDelve deeply into specific claims, quantitative figures, underlying mechanics, formulas, and arguments.\nInclude rich context, nuance, technical distinctions, and direct quotes where significant.\nEnsure comprehensive coverage so no important insight is omitted.`
-      : `You are an expert executive summarizer. Produce an ultra-fast, high-signal, concise summary in English.\nPrioritize brevity, punchy takeaways, and rapid consumption (< 2 minutes reading time).\nFocus strictly on the core thesis and top 3-5 crucial insights.\nEliminate all filler, pleasantries, and tangential elaboration.\nDeliver maximum information density in the shortest reading time.`;
-  if (safePersona === 'executive' && transcriptMode === 'fast') {
-    return base;
-  }
-  return `${base}\n${preset.systemDirective}`;
-}
-
-export function resolveSummaryPersonaPromptSuffix(persona: SummaryPersona | string): string {
-  const safePersona = normalizeSummaryPersona(persona);
-  return SUMMARY_PERSONA_PRESETS[safePersona].promptAppendix;
-}
+// Summary persona presets extracted to ./helpers/summary-personas.ts
 
 // --- FEAT-04: Chapter-Aware Long-Video Synthesis Chunking (>45 min) ---
 export interface VideoChapter {
@@ -2507,136 +2468,7 @@ export function extractGeminiNonThoughtText(parts: Array<{ text?: string; though
     .trim();
 }
 
-export type AppThemeMode = 'system' | 'light' | 'dark';
-export type EffectiveTheme = 'light' | 'dark';
-
-export function normalizeAppThemeMode(val: unknown): AppThemeMode {
-  const s = String(val || '').trim().toLowerCase();
-  if (s === 'light' || s === 'dark' || s === 'system') {
-    return s;
-  }
-  return 'system';
-}
-
-export function resolveEffectiveAppTheme(mode: unknown, systemPrefersDark: boolean): EffectiveTheme {
-  const normalized = normalizeAppThemeMode(mode);
-  if (normalized === 'light') return 'light';
-  if (normalized === 'dark') return 'dark';
-  return systemPrefersDark ? 'dark' : 'light';
-}
-
-export type UiFontFamily = 'system' | 'dm-sans' | 'serif' | 'mono';
-export type UiDensity = 'compact' | 'comfortable' | 'relaxed';
-
-export interface UiFormattingPrefs {
-  fontFamily: UiFontFamily;
-  fontSizePx: number;
-  density: UiDensity;
-}
-
-export type GeneratedFontFamily = 'sans' | 'serif' | 'mono';
-export type GeneratedParagraphSpacing = 'compact' | 'normal' | 'relaxed';
-
-export interface GeneratedTextFormattingPrefs {
-  fontFamily: GeneratedFontFamily;
-  fontSizePx: number;
-  lineHeight: number;
-  paragraphSpacing: GeneratedParagraphSpacing;
-  richFormatting: boolean;
-}
-
-export const DEFAULT_UI_FORMATTING_PREFS: UiFormattingPrefs = {
-  fontFamily: 'system',
-  fontSizePx: 14,
-  density: 'comfortable'
-};
-
-export const DEFAULT_GENERATED_TEXT_PREFS: GeneratedTextFormattingPrefs = {
-  fontFamily: 'sans',
-  fontSizePx: 14,
-  lineHeight: 1.6,
-  paragraphSpacing: 'normal',
-  richFormatting: true
-};
-
-export function normalizeUiFormattingPrefs(raw: unknown): UiFormattingPrefs {
-  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const ff = String(obj.fontFamily || '').trim().toLowerCase();
-  const fontFamily: UiFontFamily =
-    ff === 'dm-sans' || ff === 'serif' || ff === 'mono' || ff === 'system' ? (ff as UiFontFamily) : 'system';
-  const parsedSize = typeof obj.fontSizePx === 'number' ? obj.fontSizePx : parseFloat(String(obj.fontSizePx ?? ''));
-  const fontSizePx = Number.isFinite(parsedSize) ? Math.max(11, Math.min(18, Math.round(parsedSize))) : 14;
-  const den = String(obj.density || '').trim().toLowerCase();
-  const density: UiDensity =
-    den === 'compact' || den === 'comfortable' || den === 'relaxed' ? (den as UiDensity) : 'comfortable';
-  return { fontFamily, fontSizePx, density };
-}
-
-export function normalizeGeneratedTextPrefs(raw: unknown): GeneratedTextFormattingPrefs {
-  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const ff = String(obj.fontFamily || '').trim().toLowerCase();
-  const fontFamily: GeneratedFontFamily =
-    ff === 'serif' || ff === 'mono' || ff === 'sans' ? (ff as GeneratedFontFamily) : 'sans';
-  const parsedSize = typeof obj.fontSizePx === 'number' ? obj.fontSizePx : parseFloat(String(obj.fontSizePx ?? ''));
-  const fontSizePx = Number.isFinite(parsedSize) ? Math.max(12, Math.min(22, Math.round(parsedSize))) : 14;
-  const parsedLh = typeof obj.lineHeight === 'number' ? obj.lineHeight : parseFloat(String(obj.lineHeight ?? ''));
-  const lineHeight = Number.isFinite(parsedLh)
-    ? Math.max(1.3, Math.min(2.0, Math.round(parsedLh * 100) / 100))
-    : 1.6;
-  const sp = String(obj.paragraphSpacing || '').trim().toLowerCase();
-  const paragraphSpacing: GeneratedParagraphSpacing =
-    sp === 'compact' || sp === 'normal' || sp === 'relaxed' ? (sp as GeneratedParagraphSpacing) : 'normal';
-  const richFormatting = obj.richFormatting === false || obj.richFormatting === 'false' ? false : true;
-  return { fontFamily, fontSizePx, lineHeight, paragraphSpacing, richFormatting };
-}
-
-export function resolveFormattingCssVars(
-  uiRaw: unknown,
-  genRaw: unknown
-): {
-  ui: UiFormattingPrefs;
-  gen: GeneratedTextFormattingPrefs;
-  vars: Record<string, string>;
-} {
-  const ui = normalizeUiFormattingPrefs(uiRaw);
-  const gen = normalizeGeneratedTextPrefs(genRaw);
-
-  const uiFontMap: Record<UiFontFamily, string> = {
-    system: '"DM Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-    'dm-sans': '"DM Sans", "Plus Jakarta Sans", system-ui, sans-serif',
-    serif: '"Georgia", "Source Serif 4", Cambria, "Times New Roman", serif',
-    mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
-  };
-  const genFontMap: Record<GeneratedFontFamily, string> = {
-    sans: '"DM Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-    serif: '"Georgia", "Source Serif 4", Cambria, "Times New Roman", serif',
-    mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
-  };
-  const densityPadMap: Record<UiDensity, string> = {
-    compact: '8px',
-    comfortable: '12px',
-    relaxed: '16px'
-  };
-  const paraGapMap: Record<GeneratedParagraphSpacing, string> = {
-    compact: '6px',
-    normal: '11px',
-    relaxed: '18px'
-  };
-
-  return {
-    ui,
-    gen,
-    vars: {
-      '--yt-ui-font': uiFontMap[ui.fontFamily],
-      '--yt-ui-font-size': `${ui.fontSizePx}px`,
-      '--yt-ui-density-pad': densityPadMap[ui.density],
-      '--yt-gen-font': genFontMap[gen.fontFamily],
-      '--yt-gen-font-size': `${gen.fontSizePx}px`,
-      '--yt-gen-line-height': String(gen.lineHeight),
-      '--yt-gen-para-gap': paraGapMap[gen.paragraphSpacing]
-    }
-  };
-}
+// Theme mode and UI/generated text formatting helpers extracted to ./helpers/formatting-prefs.ts
 
 export function buildFollowUpModelCandidates(options: {
   selectedModel?: string;
@@ -3030,143 +2862,7 @@ export function buildFactCheckModelCandidates(options: {
   return resolved.length > 0 ? resolved : orderedBase;
 }
 
-export interface StoryboardLevelConfig {
-  levelIdx: number;
-  w: number;
-  h: number;
-  count: number;
-  cols: number;
-  rows: number;
-  intervalMs: number;
-  name: string;
-  sigh: string;
-}
-
-export interface StoryboardConfig {
-  baseUrl: string;
-  level: StoryboardLevelConfig;
-}
-
-export function parseStoryboardSpecString(specStr: string): StoryboardConfig | null {
-  const raw = String(specStr || '').trim();
-  if (!raw || !raw.includes('|')) return null;
-  const unescaped = raw
-    .replace(/\\u0026/g, '&')
-    .replace(/\\\//g, '/');
-  const parts = unescaped.split('|');
-  const baseUrl = (parts[0] || '').trim();
-  if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) return null;
-
-  const levels: StoryboardLevelConfig[] = [];
-  for (let i = 1; i < parts.length; i++) {
-    const fields = parts[i].split('#');
-    if (fields.length < 7) continue;
-    const w = parseInt(fields[0], 10);
-    const h = parseInt(fields[1], 10);
-    const count = parseInt(fields[2], 10);
-    const cols = parseInt(fields[3], 10);
-    const rows = parseInt(fields[4], 10);
-    const intervalMs = parseInt(fields[5], 10);
-    const name = fields[6] || '';
-    const sigh = fields[7] || '';
-    if (
-      !Number.isFinite(w) || w <= 0 ||
-      !Number.isFinite(h) || h <= 0 ||
-      !Number.isFinite(cols) || cols <= 0 ||
-      !Number.isFinite(rows) || rows <= 0 ||
-      !Number.isFinite(intervalMs) || intervalMs <= 0
-    ) {
-      continue;
-    }
-    levels.push({
-      levelIdx: i - 1,
-      w,
-      h,
-      count: Number.isFinite(count) && count > 0 ? count : cols * rows,
-      cols,
-      rows,
-      intervalMs,
-      name,
-      sigh
-    });
-  }
-  if (!levels.length) return null;
-  const best = levels[levels.length - 1];
-  return { baseUrl, level: best };
-}
-
-export interface StoryboardFrameInfo {
-  url: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  col: number;
-  row: number;
-  cols: number;
-  rows: number;
-  bgSize: string;
-  bgPosX: string;
-  bgPosY: string;
-}
-
-export function computeStoryboardFrameInfo(config: StoryboardConfig, seconds: number): StoryboardFrameInfo {
-  const { baseUrl, level } = config;
-  const safeSec = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-  const rawIdx = Math.floor((safeSec * 1000) / Math.max(1, level.intervalMs));
-  const maxIdx = level.count > 0 ? level.count - 1 : rawIdx;
-  const idx = Math.max(0, Math.min(maxIdx, rawIdx));
-  const cols = Math.max(1, level.cols || 1);
-  const rows = Math.max(1, level.rows || 1);
-  const perSheet = cols * rows;
-  const sheetIdx = Math.floor(idx / perSheet);
-  const inSheetIdx = idx % perSheet;
-  const col = inSheetIdx % cols;
-  const row = Math.floor(inSheetIdx / cols);
-
-  const name = (level.name || 'M$M').replace('$M', String(sheetIdx));
-  let url = baseUrl.replace('$L', String(level.levelIdx)).replace('$N', name);
-  if (level.sigh && !/[?&]sigh=/.test(url)) {
-    url += (url.includes('?') ? '&' : '?') + `sigh=${encodeURIComponent(level.sigh)}`;
-  }
-
-  const pctX = cols > 1 ? Math.round((col / (cols - 1)) * 10000) / 100 : 0;
-  const pctY = rows > 1 ? Math.round((row / (rows - 1)) * 10000) / 100 : 0;
-
-  return {
-    url,
-    x: col * level.w,
-    y: row * level.h,
-    w: level.w,
-    h: level.h,
-    col,
-    row,
-    cols,
-    rows,
-    bgSize: `${cols * 100}% ${rows * 100}%`,
-    bgPosX: `${pctX}%`,
-    bgPosY: `${pctY}%`
-  };
-}
-
-export function getVideoThumbnailFallbackUrl(
-  videoId: string,
-  seconds = 0,
-  durationSeconds = 0
-): string {
-  const validId = sanitizeYouTubeVideoId(videoId);
-  if (!validId) return '';
-  const cleanId = encodeURIComponent(validId);
-  const safeSec = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-  let slot = 2;
-  if (durationSeconds > 0) {
-    const ratio = safeSec / durationSeconds;
-    slot = ratio < 0.34 ? 1 : ratio < 0.68 ? 2 : 3;
-  } else if (safeSec > 0) {
-    slot = (Math.floor(safeSec / 45) % 3) + 1;
-  }
-  return `https://i.ytimg.com/vi/${cleanId}/hq${slot}.jpg`;
-}
+// Storyboard parsing and thumbnail fallback helpers extracted to ./helpers/storyboard.ts
 
 export type ParsedVisualMarker =
   | { kind: 'frame'; tsStr: string; seconds: number; caption: string }
@@ -3388,196 +3084,7 @@ export function normalizeAutoFactCheckSetting(val: unknown): boolean {
   return val !== false;
 }
 
-export interface FollowUpTurnVersion {
-  question: string;
-  answer: string;
-  model: string;
-  fallbackFrom?: string;
-  createdAt?: number;
-}
-
-export interface NormalizedFollowUpTurn {
-  q: string;
-  a: string;
-  model: string;
-  versions: FollowUpTurnVersion[];
-  activeVersionIndex: number;
-}
-
-export function normalizeFollowUpTurn(raw: any): NormalizedFollowUpTurn {
-  const rawVersions = Array.isArray(raw?.versions) ? raw.versions : [];
-  const baseQuestion = String(raw?.q ?? raw?.question ?? '').trim();
-  const baseAnswer = String(raw?.a ?? raw?.answer ?? '');
-  const baseModel = String(raw?.model || '').trim() || 'Gemini';
-
-  const versions: FollowUpTurnVersion[] =
-    rawVersions.length > 0
-      ? rawVersions.map((v: any) => ({
-          question: String(v?.question ?? v?.q ?? baseQuestion).trim() || baseQuestion,
-          answer: String(v?.answer ?? v?.a ?? ''),
-          model: String(v?.model || baseModel).trim() || baseModel,
-          ...(v?.fallbackFrom ? { fallbackFrom: String(v.fallbackFrom) } : {}),
-          ...(typeof v?.createdAt === 'number' ? { createdAt: v.createdAt } : {})
-        }))
-      : [
-          {
-            question: baseQuestion,
-            answer: baseAnswer,
-            model: baseModel,
-            ...(raw?.fallbackFrom ? { fallbackFrom: String(raw.fallbackFrom) } : {})
-          }
-        ];
-
-  const rawIdx = typeof raw?.activeVersionIndex === 'number' ? Math.floor(raw.activeVersionIndex) : versions.length - 1;
-  const activeVersionIndex = Math.max(0, Math.min(versions.length - 1, rawIdx));
-  const active = versions[activeVersionIndex];
-
-  return {
-    q: active.question,
-    a: active.answer,
-    model: active.model,
-    versions,
-    activeVersionIndex
-  };
-}
-
-export function normalizeFollowUpTurnsList(turns: any[]): NormalizedFollowUpTurn[] {
-  return (Array.isArray(turns) ? turns : []).map((t) => normalizeFollowUpTurn(t));
-}
-
-export function getActiveFollowUpVersion(turn: any): FollowUpTurnVersion {
-  const norm = normalizeFollowUpTurn(turn);
-  return norm.versions[norm.activeVersionIndex];
-}
-
-export function appendFollowUpTurnVersion(
-  turn: any,
-  version: FollowUpTurnVersion
-): NormalizedFollowUpTurn {
-  const norm = normalizeFollowUpTurn(turn);
-  const cleanVer: FollowUpTurnVersion = {
-    question: String(version?.question ?? norm.q).trim() || norm.q,
-    answer: String(version?.answer ?? ''),
-    model: String(version?.model || norm.model).trim() || norm.model,
-    ...(version?.fallbackFrom ? { fallbackFrom: String(version.fallbackFrom) } : {}),
-    createdAt: typeof version?.createdAt === 'number' ? version.createdAt : Date.now()
-  };
-  const nextVersions = [...norm.versions, cleanVer];
-  const nextIdx = nextVersions.length - 1;
-  return {
-    q: cleanVer.question,
-    a: cleanVer.answer,
-    model: cleanVer.model,
-    versions: nextVersions,
-    activeVersionIndex: nextIdx
-  };
-}
-
-export function stepFollowUpTurnVersion(
-  turn: any,
-  delta: number
-): NormalizedFollowUpTurn {
-  const norm = normalizeFollowUpTurn(turn);
-  const step = Number.isFinite(delta) ? Math.trunc(delta) : 0;
-  const nextIdx = Math.max(0, Math.min(norm.versions.length - 1, norm.activeVersionIndex + step));
-  const active = norm.versions[nextIdx];
-  return {
-    q: active.question,
-    a: active.answer,
-    model: active.model,
-    versions: norm.versions,
-    activeVersionIndex: nextIdx
-  };
-}
-
-export function normalizeContinueAudioOnMinimize(val: unknown): boolean {
-  if (val === false || val === 0) return false;
-  if (typeof val === 'string') {
-    const s = val.trim().toLowerCase();
-    if (s === 'false' || s === '0' || s === 'off' || s === 'no') return false;
-  }
-  return true;
-}
-
-export function shouldStopPlaybackOnMinimize(
-  continueAudioOnMinimize: unknown,
-  skipCommit = false
-): boolean {
-  if (skipCommit) return true;
-  return !normalizeContinueAudioOnMinimize(continueAudioOnMinimize);
-}
-
-// --- CANONICAL FREE MODEL LISTS (NO PAID MODELS) ---
-
-export const FREE_TEXT_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3-flash-preview',
-  'gemini-flash-latest',
-  'gemini-flash-lite-latest',
-  'gemma-4-31b-it',
-  'gemma-4-26b-a4b-it'
-] as const;
-
-export const FREE_FACT_CHECK_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3-flash-preview',
-  'gemini-flash-latest',
-  'gemini-flash-lite-latest',
-  'gemma-4-31b-it',
-  'gemma-4-26b-a4b-it'
-] as const;
-
-export const FREE_TRANSCRIBE_MODELS = [
-  'gemini-3.5-transcribe',
-  'gemini-3.5-transcribe-live',
-  'gemini-3.5-live-translate-preview'
-] as const;
-
-export const FREE_IMAGE_MODELS = ['gemini-3.1-flash-lite-image'] as const;
-
-export const IMAGE_MODEL_DISPLAY_NAMES: Record<string, string> = {
-  'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite'
-};
-
-export const FREE_TTS_MODELS = [
-  'gemini-3.8-flash-tts',
-  'gemini-3.8-flash-tts-preview',
-  'gemini-2.5-flash-preview-tts',
-  'gemini-2.5-pro-preview-tts'
-] as const;
-
-export const FREE_TRANSLATE_MODELS = [
-  'gemini-3.5-live-translate-preview',
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3-flash-preview'
-] as const;
-
-export const FREE_LIVE_MODELS = [
-  'gemini-3.8-live',
-  'gemini-3.8-live-extended-thinking'
-] as const;
-
-export const DECISION_COORDINATOR_MODEL = 'gemini-decision-1';
-
-export const TRANSLATE_TARGET_LANGUAGES = [
-  'English',
-  'Spanish',
-  'French',
-  'German',
-  'Japanese',
-  'Korean',
-  'Chinese (Simplified)',
-  'Portuguese',
-  'Hindi',
-  'Arabic',
-  'Italian',
-  'Russian'
-] as const;
+// Follow-up versioning, minimize audio policy, and model catalog extracted to ./helpers/followup-versions.ts & ./helpers/model-catalog.ts
 
 // --- SMART GEMINI API ERROR CLASSIFICATION ---
 

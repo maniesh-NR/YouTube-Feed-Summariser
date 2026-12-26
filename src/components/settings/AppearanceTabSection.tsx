@@ -120,8 +120,8 @@ export function AppearanceTabSection(props: AppearanceTabSectionProps) {
               data-testid="sim-accent-wheel-thumb"
               class="absolute w-3.5 h-3.5 rounded-full border-2 border-white shadow-[0_0_0_1.5px_rgba(0,0,0,0.65)] pointer-events-none -translate-x-1/2 -translate-y-1/2"
               style={{
-                left: `${((0.5 + props.wheelPoint.x * 0.5) * 100).toFixed(2)}%`,
-                top: `${((0.5 + props.wheelPoint.y * 0.5) * 100).toFixed(2)}%`,
+                left: `${((0.5 + props.wheelPoint.nx * 0.5) * 100).toFixed(2)}%`,
+                top: `${((0.5 + props.wheelPoint.ny * 0.5) * 100).toFixed(2)}%`,
                 'background-color': props.normalizedAccent || '#93C5FD'
               }}
             />

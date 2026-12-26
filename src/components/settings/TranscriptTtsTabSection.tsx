@@ -47,7 +47,7 @@ export function TranscriptTtsTabSection(props: TranscriptTtsTabSectionProps) {
             data-setting="continue-audio-on-minimize-tts"
             aria-label="Continue TTS and podcast playback when window is minimized"
             checked={props.continueAudioOnMinimize}
-            onChange={(e) => props.onSetContinueAudioOnMinimize(e.currentTarget.checked)}
+            onChange={(e) => props.onSetContinueAudioOnMinimize?.(e.currentTarget.checked)}
             class="rounded accent-[var(--md-sys-color-primary)] yt-continue-audio-minimize-checkbox"
           />
           <span class="font-medium text-[var(--md-sys-color-on-surface)]">

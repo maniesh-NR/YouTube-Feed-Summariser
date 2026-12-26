@@ -2735,6 +2735,50 @@
     return lines.join('\n');
   }
 
+  function formatFollowUpThreadExportMarkdown(data) {
+    const title = String(data?.title || data?.videoTitle || 'Follow-Up Chat Thread').trim() || 'Follow-Up Chat Thread';
+    const roleLabel = String(data?.roleLabel || 'Assistant').trim();
+    const exportedAt = String(data?.exportedAt || new Date().toISOString());
+    const videoId = String(data?.videoId || '').trim();
+    const videoUrl = videoId ? safeWatchUrl(videoId) || '' : '';
+    const turns = Array.isArray(data?.turns) ? data.turns : [];
+
+    const lines = [
+      '---',
+      `title: ${JSON.stringify(title)}`,
+      `role: ${JSON.stringify(roleLabel)}`,
+      ...(videoId ? [`video_id: ${JSON.stringify(videoId)}`] : []),
+      ...(videoUrl ? [`url: ${JSON.stringify(videoUrl)}`] : []),
+      `exported_at: ${JSON.stringify(exportedAt)}`,
+      `message_count: ${turns.length}`,
+      '---',
+      '',
+      `# ${title}`,
+      '',
+      `> **Role:** ${roleLabel}${videoUrl ? ` | **Video:** [Watch on YouTube](${videoUrl})` : ''}`,
+      ''
+    ];
+
+    if (turns.length === 0) {
+      lines.push('*No messages yet.*', '');
+    } else {
+      for (const turn of turns) {
+        const isUser = turn?.role === 'user';
+        const speaker = isUser ? 'User' : 'Gemini';
+        const modelTag = !isUser && turn?.model
+          ? ` (\`${turn.model}\`${turn?.fallbackFrom ? `, fallback from \`${turn.fallbackFrom}\`` : ''})`
+          : '';
+        const errTag = turn?.error ? ' [Error]' : '';
+        lines.push(`## ${speaker}${modelTag}${errTag}`, '');
+        const body = String(turn?.content ?? turn?.answer ?? '').trim();
+        lines.push(body || '*(empty)*', '');
+      }
+    }
+
+    lines.push('---', `*Exported by YouTube Feed Summariser (Gemini) on ${exportedAt}*`, '');
+    return lines.join('\n');
+  }
+
   function formatAsExportMarkdown(win) {
     const isTranscript = win.mode === 'transcript';
     const processingMode = win.opts?.transcriptMode || (isTranscript ? 'fast' : 'standard');
@@ -4928,13 +4972,20 @@
       };
     }
 
-    if (status === 404 || status === 503 || /not found|overloaded|model.*unavailable|does not support generatecontent/.test(combined)) {
+    if (
+      status === 404 ||
+      status === 503 ||
+      /not found|overloaded|high demand|at capacity|model.*unavailable|does not support generatecontent/.test(combined)
+    ) {
+      const isBusy = status === 503 || /overloaded|high demand|at capacity/.test(combined);
       return {
         kind: 'MODEL_UNAVAILABLE',
         shouldDropFileData: false,
         shouldDropTools: false,
         shouldCooldownModel: true,
-        userFriendlyMessage: 'This model is currently unavailable — switching to next free model.'
+        userFriendlyMessage: isBusy
+          ? 'This model is experiencing high demand — automatically switching to the next free model.'
+          : 'This model is currently unavailable — switching to next free model.'
       };
     }
 
@@ -14392,8 +14443,60 @@ ${clipped}
       const rawLine = lines[i];
       const trimmed = rawLine.trim();
 
+      // Fenced code blocks (```lang ... ```) — DOM-built with safe Copy button
+      const fenceOpen = /^\s*```([a-zA-Z0-9_+#.-]*)\s*$/.exec(rawLine);
+      if (fenceOpen) {
+        flushList();
+        const lang = fenceOpen[1] || '';
+        const codeLines = [];
+        let j = i + 1;
+        while (j < lines.length && !/^\s*```\s*$/.test(lines[j])) {
+          codeLines.push(lines[j]);
+          j++;
+        }
+        i = j;
+        const codeText = codeLines.join('\n');
+        const copyBtn = h('button', {
+          type: 'button',
+          className: 'yt-md-code-copy',
+          title: 'Copy code block',
+          onclick: async () => {
+            await copyTextSafely(codeText);
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => {
+              copyBtn.textContent = 'Copy';
+            }, 1600);
+          }
+        }, 'Copy');
+        const header = h('div', { className: 'yt-md-code-header' }, [
+          h('span', { className: 'yt-md-code-lang' }, lang || 'code'),
+          copyBtn
+        ]);
+        const pre = h('pre', { className: 'yt-md-code-pre' }, h('code', {}, codeText));
+        container.appendChild(h('div', { className: 'yt-md-code-wrap' }, [header, pre]));
+        continue;
+      }
+
       if (!trimmed) {
         flushList();
+        continue;
+      }
+
+      // Blockquotes (> ...)
+      if (/^>\s?/.test(trimmed)) {
+        flushList();
+        const quoteLines = [];
+        let q = i;
+        while (q < lines.length && /^>\s?/.test(lines[q].trim())) {
+          quoteLines.push(lines[q].trim().replace(/^>\s?/, ''));
+          q++;
+        }
+        i = q - 1;
+        const bq = h('blockquote', { className: 'yt-md-blockquote' });
+        for (const ql of quoteLines) {
+          bq.appendChild(h('p', { className: 'yt-md-p' }, parseInline(ql)));
+        }
+        container.appendChild(bq);
         continue;
       }
 
@@ -22362,6 +22465,25 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                 )
               );
             }
+
+            const copyAnsBtn = h(
+              'button',
+              {
+                type: 'button',
+                className: 'yt-turn-regen-btn yt-turn-copy-btn',
+                title: 'Copy answer text',
+                'aria-label': 'Copy follow-up answer',
+                onclick: async () => {
+                  await copyTextSafely(activeVer.answer || '');
+                  copyAnsBtn.textContent = 'Copied';
+                  setTimeout(() => {
+                    copyAnsBtn.textContent = 'Copy';
+                  }, 1600);
+                }
+              },
+              'Copy'
+            );
+            ansFooter.appendChild(copyAnsBtn);
 
             ansFooter.appendChild(
               h(
@@ -33842,6 +33964,54 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-md-nested-li {
     margin-left: 16px;
     list-style-type: circle;
+  }
+  .yt-md-code-wrap {
+    margin: var(--yt-gen-para-gap, 8px) 0;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    overflow: hidden;
+    background: rgba(0,0,0,0.3);
+  }
+  .yt-md-code-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 10px;
+    background: rgba(255,255,255,0.06);
+    border-bottom: 1px solid rgba(255,255,255,0.1);
+    font-size: 11px;
+  }
+  .yt-md-code-lang {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-transform: uppercase;
+    opacity: 0.75;
+  }
+  .yt-md-code-copy {
+    background: transparent;
+    color: inherit;
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .yt-md-code-copy:hover {
+    background: rgba(255,255,255,0.12);
+  }
+  .yt-md-code-pre {
+    margin: 0;
+    padding: 10px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .yt-md-blockquote {
+    margin: var(--yt-gen-para-gap, 8px) 0;
+    padding: 2px 0 2px 10px;
+    border-left: 3px solid var(--yt-spec-call-to-action, #3ea6ff);
+    opacity: 0.88;
+    font-style: italic;
   }
   .yt-ts-link {
     color: var(--yt-spec-call-to-action, #3ea6ff);

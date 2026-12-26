@@ -247,7 +247,8 @@ import {
   reconcileCacheIndexSnapshot,
   planCacheClear,
   pruneModelsCacheMap,
-  evaluateStorageMigrationState
+  evaluateStorageMigrationState,
+  computeMultiSpeakerWaveformAmplitudes
 } from './userscript-helpers';
 import {
   SIM_STORAGE_SCHEMA_KEY,
@@ -8313,7 +8314,10 @@ test('102. F-06: Truthful Voice Input rejects Gemini/unsupported/denied/error st
 
 test('103. F-06 & F-08 contract checks: zero __yt_mock_voice_text fallback in production files and truthful Settings labels', () => {
   const userscriptSrc = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
-  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const appSrc =
+    fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimTtsAndPodcastAudio.ts'), 'utf8');
   const settingsDir = path.resolve(process.cwd(), 'src/components/settings');
   const settingsFiles = fs.existsSync(settingsDir)
     ? fs.readdirSync(settingsDir).map((f) => fs.readFileSync(path.join(settingsDir, f), 'utf8')).join('\n')
@@ -8821,7 +8825,12 @@ test('107. 3C-AUD-04: Non-continuous SpeechRecognition finalizes listening onres
 });
 
 test('108. 3C-AUD-02: Simulator App.tsx integrates exclusivity, delay timers, rate recalculation, sentence stepping, utterance ownership, and unmount cleanup', () => {
-  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const appSrc =
+    fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimTtsAndPodcastAudio.ts'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimVoiceAndPodcastGen.ts'), 'utf8');
   for (const symbol of [
     'resolveExclusiveMediaStopTargets',
     'splitTextIntoTtsSentences',
@@ -9206,7 +9215,12 @@ test('112. 3C-R1-AUD-04: Userscript rewindTts & skipTts use translatedText, pres
 });
 
 test('113. 3C-R1-AUD-02 & 3C-R1-AUD-03: Simulator App.tsx integrates idle podcast mic guard and mode-isolated keyboard shortcuts', () => {
-  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const appSrc =
+    fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimTtsAndPodcastAudio.ts'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimVoiceAndPodcastGen.ts'), 'utf8');
   for (const symbol of [
     'shouldPausePodcastForVoiceInput',
     'resolveWindowKeyboardShortcut',
@@ -11117,4 +11131,42 @@ test('135. Batch Summary Export formats Obsidian Markdown and JSON with metadata
   assert.equal(parsed.items[0].followUpQuestions.length, 1);
   assert.equal(parsed.items[1].videoId, 'v_beta');
 });
+
+test('136. computeMultiSpeakerWaveformAmplitudes handles idle, active/listening speakers, and bounds', () => {
+  const speakers = [
+    { speakerId: 'h1', name: 'Host A', voiceName: 'Kore', color: '#38bdf8', isSpeaking: true, pitch: 1.1 },
+    { speakerId: 'h2', name: 'Host B', voiceName: 'Puck', color: '#a78bfa', isSpeaking: false, pitch: 0.9 }
+  ];
+
+  // Idle state produces flat baseline bars
+  const idle = computeMultiSpeakerWaveformAmplitudes({ speakers, isPlaying: false, barCount: 12, timestamp: 1000 });
+  assert.equal(idle.length, 2);
+  assert.equal(idle[0].amplitudes.length, 12);
+  assert.equal(idle[0].isSpeaking, false);
+  assert.equal(idle[0].activeRatio, 0);
+  assert.ok(idle[0].amplitudes.every((a) => a === 0.08));
+
+  // Playing state differentiates speaking vs listening hosts and clamps amplitudes to [0, 1]
+  const playing = computeMultiSpeakerWaveformAmplitudes({
+    speakers,
+    isPlaying: true,
+    playbackRate: 1.25,
+    barCount: 100, // clamped to max 32
+    timestamp: 2500,
+    boundaryPulse: 0.5
+  });
+  assert.equal(playing[0].amplitudes.length, 32);
+  assert.equal(playing[0].isSpeaking, true);
+  assert.equal(playing[1].isSpeaking, false);
+  const avgSpeaking = playing[0].amplitudes.reduce((s, v) => s + v, 0) / playing[0].amplitudes.length;
+  const avgListening = playing[1].amplitudes.reduce((s, v) => s + v, 0) / playing[1].amplitudes.length;
+  assert.ok(avgSpeaking > avgListening, 'Speaking waveform energy must exceed listening host');
+  assert.ok(playing[0].amplitudes.every((a) => a >= 0.12 && a <= 1.0));
+  assert.ok(playing[1].amplitudes.every((a) => a >= 0 && a <= 1.0));
+
+  // Minimum barCount clamping
+  const minBars = computeMultiSpeakerWaveformAmplitudes({ speakers, isPlaying: true, barCount: 1, timestamp: 3000 });
+  assert.equal(minBars[0].amplitudes.length, 4);
+});
+
 

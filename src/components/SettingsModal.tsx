@@ -13,6 +13,7 @@ import {
   normalizeAccentColorHex,
   hexToColorWheelPoint,
   colorWheelPointToHex,
+  FREE_TEXT_MODELS,
   type AltTitleGenerationMode,
   type AppThemeMode,
   type ChannelTitleRule,
@@ -185,7 +186,7 @@ const SETTINGS_RESIZE_HANDLES: Array<{
   { dir: 'se', orientation: 'horizontal', label: 'Resize settings bottom-right corner', cls: 'right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-se' }
 ];
 
-const BUILTIN_SUMMARY_MODELS = ['gemini-2.5-flash', 'gemini-2.5-pro', 'Ask'];
+const BUILTIN_SUMMARY_MODELS = [...FREE_TEXT_MODELS, 'Ask'];
 
 export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const [activeCategory, setActiveCategory] = createSignal<SettingsCategory>('all');
@@ -577,6 +578,12 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
               onSetDecisionCoordinatorEnabled={props.onSetDecisionCoordinatorEnabled}
               decisionCoordinatorSessionUnavailable={props.decisionCoordinatorSessionUnavailable}
               onRestoreDecisionCoordinatorSession={props.onRestoreDecisionCoordinatorSession}
+              translateModel={props.translateModel}
+              onSetTranslateModel={props.onSetTranslateModel}
+              translateTargetLang={props.translateTargetLang}
+              onSetTranslateTargetLang={props.onSetTranslateTargetLang}
+              liveFollowUpModel={props.liveFollowUpModel}
+              onSetLiveFollowUpModel={props.onSetLiveFollowUpModel}
             />
           )}
 

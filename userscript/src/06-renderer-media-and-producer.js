@@ -327,8 +327,60 @@
       const rawLine = lines[i];
       const trimmed = rawLine.trim();
 
+      // Fenced code blocks (```lang ... ```) — DOM-built with safe Copy button
+      const fenceOpen = /^\s*```([a-zA-Z0-9_+#.-]*)\s*$/.exec(rawLine);
+      if (fenceOpen) {
+        flushList();
+        const lang = fenceOpen[1] || '';
+        const codeLines = [];
+        let j = i + 1;
+        while (j < lines.length && !/^\s*```\s*$/.test(lines[j])) {
+          codeLines.push(lines[j]);
+          j++;
+        }
+        i = j;
+        const codeText = codeLines.join('\n');
+        const copyBtn = h('button', {
+          type: 'button',
+          className: 'yt-md-code-copy',
+          title: 'Copy code block',
+          onclick: async () => {
+            await copyTextSafely(codeText);
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => {
+              copyBtn.textContent = 'Copy';
+            }, 1600);
+          }
+        }, 'Copy');
+        const header = h('div', { className: 'yt-md-code-header' }, [
+          h('span', { className: 'yt-md-code-lang' }, lang || 'code'),
+          copyBtn
+        ]);
+        const pre = h('pre', { className: 'yt-md-code-pre' }, h('code', {}, codeText));
+        container.appendChild(h('div', { className: 'yt-md-code-wrap' }, [header, pre]));
+        continue;
+      }
+
       if (!trimmed) {
         flushList();
+        continue;
+      }
+
+      // Blockquotes (> ...)
+      if (/^>\s?/.test(trimmed)) {
+        flushList();
+        const quoteLines = [];
+        let q = i;
+        while (q < lines.length && /^>\s?/.test(lines[q].trim())) {
+          quoteLines.push(lines[q].trim().replace(/^>\s?/, ''));
+          q++;
+        }
+        i = q - 1;
+        const bq = h('blockquote', { className: 'yt-md-blockquote' });
+        for (const ql of quoteLines) {
+          bq.appendChild(h('p', { className: 'yt-md-p' }, parseInline(ql)));
+        }
+        container.appendChild(bq);
         continue;
       }
 

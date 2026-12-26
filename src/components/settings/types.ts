@@ -92,7 +92,7 @@ export interface AppearanceTabSectionProps {
   hexDraft: string | null;
   setHexDraft: Setter<string | null>;
   normalizedAccent: string;
-  wheelPoint: { x: number; y: number };
+  wheelPoint: { nx: number; ny: number };
 }
 
 export interface SummariesTabSectionProps {
@@ -113,6 +113,12 @@ export interface SummariesTabSectionProps {
   onSetDecisionCoordinatorEnabled?: (enabled: boolean) => void;
   decisionCoordinatorSessionUnavailable?: boolean;
   onRestoreDecisionCoordinatorSession?: () => void;
+  translateModel?: string;
+  onSetTranslateModel?: (model: string) => void;
+  translateTargetLang?: string;
+  onSetTranslateTargetLang?: (lang: string) => void;
+  liveFollowUpModel?: string;
+  onSetLiveFollowUpModel?: (model: string) => void;
 }
 
 export interface TitlesTabSectionProps {
@@ -172,6 +178,8 @@ export interface TranscriptTtsTabSectionProps {
   onToggleFollowAlong: () => void;
   defaultSkipSilence: boolean;
   onSetDefaultSkipSilence: (skip: boolean) => void;
+  continueAudioOnMinimize?: boolean;
+  onSetContinueAudioOnMinimize?: (enabled: boolean) => void;
   newVoiceName: string;
   setNewVoiceName: Setter<string>;
   newVoiceBase: string;

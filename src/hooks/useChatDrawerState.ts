@@ -1,0 +1,217 @@
+import { createEffect, createMemo, createSignal, on } from 'solid-js';
+import {
+  AI_CHAT_HISTORY_STORAGE_KEY,
+  AI_CHAT_PREFS_STORAGE_KEY,
+  AI_CHAT_ROLES_STORAGE_KEY,
+  AI_CHAT_THREADS_STORAGE_KEY,
+  DEFAULT_THREAD_TITLE,
+  MAX_CHAT_MESSAGES,
+  MAX_CHAT_THREADS,
+  addCustomRole,
+  createChatThread,
+  deleteChatThread,
+  deriveThreadTitleFromMessage,
+  getAllChatRoles,
+  migrateLegacyHistoryToThreads,
+  normalizeChatHistory,
+  normalizeChatPrefs,
+  normalizeChatThreads,
+  normalizeCustomRoles,
+  removeCustomRole,
+  renameChatThread,
+  resolveActiveChatRole,
+  type ChatMessage,
+  type ChatSystemRole,
+  type ChatThread
+} from '../utils/chat-drawer';
+import {
+  getBrowserLocalStorage,
+  safeSimGetJson,
+  safeSimSetJson
+} from '../utils/simulator-storage';
+
+export function useChatDrawerState() {
+  const storage = getBrowserLocalStorage();
+
+  const initialCustomRoles = normalizeCustomRoles(
+    safeSimGetJson<unknown>(storage, AI_CHAT_ROLES_STORAGE_KEY, []).value
+  );
+  const initialPrefs = normalizeChatPrefs(
+    safeSimGetJson<unknown>(storage, AI_CHAT_PREFS_STORAGE_KEY, {}).value
+  );
+
+  const storedThreads = normalizeChatThreads(
+    safeSimGetJson<unknown>(storage, AI_CHAT_THREADS_STORAGE_KEY, []).value
+  );
+  const initialThreads =
+    storedThreads.length > 0
+      ? storedThreads
+      : migrateLegacyHistoryToThreads(
+          safeSimGetJson<unknown>(storage, AI_CHAT_HISTORY_STORAGE_KEY, []).value,
+          initialPrefs.activeRoleId
+        );
+  const initialActiveThreadId = initialThreads.some((t) => t.id === initialPrefs.activeThreadId)
+    ? initialPrefs.activeThreadId
+    : initialThreads[0].id;
+
+  const [chatDrawerOpen, setChatDrawerOpen] = createSignal(false);
+  const [threads, setThreads] = createSignal<ChatThread[]>(initialThreads);
+  const [activeThreadId, setActiveThreadId] = createSignal<string>(initialActiveThreadId);
+  const [customRoles, setCustomRoles] = createSignal<ChatSystemRole[]>(initialCustomRoles);
+  const [activeRoleId, setActiveRoleId] = createSignal<string>(initialPrefs.activeRoleId);
+  const [includeVideoContext, setIncludeVideoContext] = createSignal<boolean>(
+    initialPrefs.includeVideoContext
+  );
+
+  const allRoles = createMemo(() => getAllChatRoles(customRoles()));
+  const activeRole = createMemo(() => resolveActiveChatRole(customRoles(), activeRoleId()));
+  const activeThread = createMemo(
+    () => threads().find((t) => t.id === activeThreadId()) || threads()[0]
+  );
+  const messages = createMemo<ChatMessage[]>(() => activeThread()?.messages || []);
+
+  const setMessages = (updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
+    const targetId = activeThread().id;
+    setThreads((prevThreads) =>
+      prevThreads.map((thread) => {
+        if (thread.id !== targetId) return thread;
+        const nextRaw = typeof updater === 'function' ? updater(thread.messages) : updater;
+        const nextMsgs = normalizeChatHistory(nextRaw).slice(-MAX_CHAT_MESSAGES);
+        const firstUser = nextMsgs.find((m) => m.role === 'user');
+        const nextTitle =
+          thread.title === DEFAULT_THREAD_TITLE && firstUser
+            ? deriveThreadTitleFromMessage(firstUser.content)
+            : thread.title;
+        return {
+          ...thread,
+          title: nextTitle,
+          messages: nextMsgs,
+          updatedAt: Date.now()
+        };
+      })
+    );
+  };
+
+  createEffect(
+    on(threads, (next) => {
+      const bounded = next.slice(0, MAX_CHAT_THREADS);
+      safeSimSetJson(getBrowserLocalStorage(), AI_CHAT_THREADS_STORAGE_KEY, bounded);
+      const current = bounded.find((t) => t.id === activeThreadId()) || bounded[0];
+      // Keep legacy history key mirrored with active thread for backward compatibility
+      safeSimSetJson(
+        getBrowserLocalStorage(),
+        AI_CHAT_HISTORY_STORAGE_KEY,
+        (current?.messages || []).slice(-MAX_CHAT_MESSAGES)
+      );
+    })
+  );
+
+  createEffect(
+    on(customRoles, (next) => {
+      safeSimSetJson(getBrowserLocalStorage(), AI_CHAT_ROLES_STORAGE_KEY, next);
+    })
+  );
+
+  createEffect(
+    on([activeRoleId, includeVideoContext, activeThreadId], ([roleId, includeCtx, threadId]) => {
+      safeSimSetJson(getBrowserLocalStorage(), AI_CHAT_PREFS_STORAGE_KEY, {
+        activeRoleId: roleId,
+        includeVideoContext: includeCtx,
+        activeThreadId: threadId
+      });
+    })
+  );
+
+  const createThread = (videoTitle?: string) => {
+    const fresh = createChatThread({ roleId: activeRoleId(), videoTitle });
+    setThreads((prev) => [fresh, ...prev].slice(0, MAX_CHAT_THREADS));
+    setActiveThreadId(fresh.id);
+    return fresh;
+  };
+
+  const selectThread = (threadId: string) => {
+    const found = threads().find((t) => t.id === threadId);
+    if (!found) return;
+    setActiveThreadId(found.id);
+    if (found.roleId) {
+      setActiveRoleId(found.roleId);
+    }
+  };
+
+  const renameThread = (threadId: string, nextTitle: string) => {
+    setThreads((prev) => renameChatThread(prev, threadId, nextTitle));
+  };
+
+  const deleteThread = (threadId: string) => {
+    const res = deleteChatThread(threads(), threadId, activeRoleId());
+    if (res.removed) {
+      setThreads(res.threads);
+      if (activeThreadId() === threadId) {
+        setActiveThreadId(res.nextActiveId);
+      }
+    }
+    return res;
+  };
+
+  const setSelectedRoleId = (roleId: string) => {
+    setActiveRoleId(roleId);
+    const tid = activeThread().id;
+    setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, roleId } : t)));
+  };
+
+  const createRole = (label: string, instruction: string) => {
+    const res = addCustomRole(customRoles(), label, instruction);
+    if (res.added) {
+      setCustomRoles(res.roles);
+      setSelectedRoleId(res.added.id);
+    }
+    return res;
+  };
+
+  const deleteRole = (roleId: string) => {
+    const res = removeCustomRole(customRoles(), roleId);
+    if (res.removed) {
+      setCustomRoles(res.roles);
+      if (activeRoleId() === roleId) {
+        setSelectedRoleId(resolveActiveChatRole(res.roles, '').id);
+      }
+    }
+    return res;
+  };
+
+  const clearHistory = () => {
+    const targetId = activeThread().id;
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === targetId
+          ? { ...t, title: DEFAULT_THREAD_TITLE, messages: [], updatedAt: Date.now() }
+          : t
+      )
+    );
+  };
+
+  return {
+    chatDrawerOpen,
+    setChatDrawerOpen,
+    toggleChatDrawer: () => setChatDrawerOpen((v) => !v),
+    threads,
+    activeThreadId,
+    activeThread,
+    createThread,
+    selectThread,
+    renameThread,
+    deleteThread,
+    messages,
+    setMessages,
+    customRoles,
+    allRoles,
+    activeRoleId,
+    setActiveRoleId: setSelectedRoleId,
+    activeRole,
+    includeVideoContext,
+    setIncludeVideoContext,
+    createRole,
+    deleteRole,
+    clearHistory
+  };
+}

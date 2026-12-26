@@ -24,7 +24,15 @@ export const PodcastWaveformVisualizer: Component<PodcastWaveformVisualizerProps
 
   // Gather unique speakers involved in the podcast (primary hosts, plus user if in active conversation)
   const speakerTracks = createMemo(() => {
-    const list = (props.hosts || []).slice(0, 4).map((h) => {
+    const list: Array<{
+      speakerId: string;
+      name: string;
+      role: string;
+      voiceName: string;
+      color: string;
+      pitch: number;
+      isSpeaking: boolean;
+    }> = (props.hosts || []).slice(0, 4).map((h) => {
       const isSpeaking = Boolean(
         props.activeTurn &&
           props.activeTurn.speaker.toLowerCase() === h.name.toLowerCase()

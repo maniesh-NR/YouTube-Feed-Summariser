@@ -1,32 +1,63 @@
-import { For, Show, createSignal, onMount, type Component } from 'solid-js';
-import { MessageSquare, X, Send, Bot, User, Sparkles, Trash2 } from 'lucide-solid';
-
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'model' | 'system';
-  content: string;
-  timestamp: number;
-}
+import { Show, createEffect, createSignal, onCleanup, onMount, type Component } from 'solid-js';
+import { Bot, Check, Copy, Download, Send, Square, Trash2, X } from 'lucide-solid';
+import { copyTextWithFallback } from '../utils/clipboard';
+import { triggerTextFileDownload } from '../utils/simulator-exports';
+import {
+  buildChatHistoryPayload,
+  buildVideoChatContext,
+  formatChatThreadExportMarkdown,
+  parseSseChunkBuffer,
+  sanitizeMarkdownFilename,
+  type ChatMessage,
+  type ChatSystemRole,
+  type ChatThread,
+  type ChatVideoContext
+} from '../utils/chat-drawer';
+import { ChatMessageList } from './chat-drawer/ChatMessageList';
+import { ChatRolePanel } from './chat-drawer/ChatRolePanel';
+import { ChatThreadBar } from './chat-drawer/ChatThreadBar';
 
 interface AiChatDrawerProps {
   open: boolean;
-  onToggle: () => void;
-  currentVideoContext?: { title?: string; channel?: string; summary?: string } | null;
+  onClose: () => void;
+  threads: ChatThread[];
+  activeThread: ChatThread;
+  onCreateThread: (videoTitle?: string) => void;
+  onSelectThread: (threadId: string) => void;
+  onRenameThread: (threadId: string, nextTitle: string) => void;
+  onDeleteThread: (threadId: string) => void;
+  messages: ChatMessage[];
+  setMessages: (updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => void;
+  allRoles: ChatSystemRole[];
+  activeRoleId: string;
+  onSelectRoleId: (id: string) => void;
+  activeRole: ChatSystemRole;
+  onCreateRole: (label: string, instruction: string) => { added: ChatSystemRole | null; error?: string };
+  onDeleteRole: (roleId: string) => void;
+  onClearHistory: () => void;
+  includeVideoContext: boolean;
+  onToggleIncludeVideoContext: (enabled: boolean) => void;
+  currentVideoContext?: ChatVideoContext | null;
 }
 
 export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
-  const [messages, setMessages] = createSignal<ChatMessage[]>([
-    {
-      id: 'init',
-      role: 'model',
-      content: 'Hello! I am your Gemini Helium AI Assistant. Ask me anything about your YouTube feed, summaries, or general questions with system role tuning.',
-      timestamp: Date.now()
-    }
-  ]);
   const [inputVal, setInputVal] = createSignal('');
-  const [systemRole, setSystemRole] = createSignal('Helpful, concise YouTube research assistant with expert formatting');
-  const [loading, setLoading] = createSignal(false);
+  const [streaming, setStreaming] = createSignal(false);
+  const [streamModelLabel, setStreamModelLabel] = createSignal('gemini-helium');
+  const [streamFallbackFrom, setStreamFallbackFrom] = createSignal<string | null>(null);
+  const [showRoleForm, setShowRoleForm] = createSignal(false);
+  const [newRoleLabel, setNewRoleLabel] = createSignal('');
+  const [newRoleInstruction, setNewRoleInstruction] = createSignal('');
+  const [roleError, setRoleError] = createSignal<string | null>(null);
+  const [exportStatus, setExportStatus] = createSignal<'idle' | 'copied' | 'downloaded'>('idle');
+  const [isRenamingThread, setIsRenamingThread] = createSignal(false);
+  const [renameDraft, setRenameDraft] = createSignal('');
+
   let scrollContainerRef: HTMLDivElement | undefined;
+  let inputRef: HTMLTextAreaElement | undefined;
+  let renameInputRef: HTMLInputElement | undefined;
+  let activeAbortController: AbortController | null = null;
+  let exportTimer: ReturnType<typeof setTimeout> | null = null;
 
   const scrollToBottom = () => {
     if (scrollContainerRef) {
@@ -34,180 +65,444 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
     }
   };
 
-  const handleSend = async () => {
-    const text = inputVal().trim();
-    if (!text || loading()) return;
+  const startThreadRename = () => {
+    setRenameDraft(props.activeThread.title);
+    setIsRenamingThread(true);
+    queueMicrotask(() => {
+      renameInputRef?.focus();
+      renameInputRef?.select();
+    });
+  };
 
+  const cancelThreadRename = () => {
+    setIsRenamingThread(false);
+    setRenameDraft('');
+  };
+
+  const saveThreadRename = () => {
+    const cleaned = renameDraft().trim();
+    if (cleaned) {
+      props.onRenameThread(props.activeThread.id, cleaned);
+    }
+    setIsRenamingThread(false);
+    setRenameDraft('');
+  };
+
+  createEffect(() => {
+    void props.activeThread.id;
+    setIsRenamingThread(false);
+    setRenameDraft('');
+  });
+
+  createEffect(() => {
+    if (props.open) {
+      void props.messages.length;
+      queueMicrotask(() => {
+        scrollToBottom();
+        if (!showRoleForm() && !isRenamingThread()) inputRef?.focus();
+      });
+    }
+  });
+
+  onMount(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!props.open || e.key !== 'Escape') return;
+      if (isRenamingThread()) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelThreadRename();
+        return;
+      }
+      if (showRoleForm()) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowRoleForm(false);
+        setRoleError(null);
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      props.onClose();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    onCleanup(() => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      activeAbortController?.abort();
+      if (exportTimer) clearTimeout(exportTimer);
+    });
+  });
+
+  const resolvedVideoContext = () => buildVideoChatContext(props.currentVideoContext);
+
+  const flashExportStatus = (kind: 'copied' | 'downloaded') => {
+    setExportStatus(kind);
+    if (exportTimer) clearTimeout(exportTimer);
+    exportTimer = setTimeout(() => setExportStatus('idle'), 2000);
+  };
+
+  const handleExportDownload = () => {
+    const ctx = props.includeVideoContext ? resolvedVideoContext() : null;
+    const md = formatChatThreadExportMarkdown(props.activeThread, props.activeRole, ctx);
+    triggerTextFileDownload(
+      sanitizeMarkdownFilename(props.activeThread.title),
+      md,
+      'text/markdown;charset=utf-8'
+    );
+    flashExportStatus('downloaded');
+  };
+
+  const handleExportCopy = async () => {
+    const ctx = props.includeVideoContext ? resolvedVideoContext() : null;
+    const md = formatChatThreadExportMarkdown(props.activeThread, props.activeRole, ctx);
+    await copyTextWithFallback(md);
+    flashExportStatus('copied');
+  };
+
+  const handleStopStream = () => {
+    activeAbortController?.abort();
+    activeAbortController = null;
+    setStreaming(false);
+  };
+
+  const handleSaveCustomRole = () => {
+    const res = props.onCreateRole(newRoleLabel(), newRoleInstruction());
+    if (!res.added) {
+      setRoleError(res.error || 'Could not save custom role.');
+      return;
+    }
+    setNewRoleLabel('');
+    setNewRoleInstruction('');
+    setRoleError(null);
+    setShowRoleForm(false);
+  };
+
+  const executeChatTurn = async (
+    promptText: string,
+    displayMessages: ChatMessage[],
+    historyMessages: ChatMessage[],
+    clearInput: boolean
+  ) => {
+    const text = promptText.trim();
+    if (!text || streaming()) return;
+
+    const historyPayload = buildChatHistoryPayload(historyMessages);
+    const role = props.activeRole;
+    const context = props.includeVideoContext ? resolvedVideoContext() : null;
+
+    props.setMessages(displayMessages);
+    if (clearInput) {
+      setInputVal('');
+    }
+
+    const assistantId = `mod_${Date.now() + 1}`;
+    let respondingModel = 'gemini-helium';
+    let fallbackFrom: string | undefined;
+
+    setStreamModelLabel('gemini-helium');
+    setStreamFallbackFrom(null);
+    setStreaming(true);
+    queueMicrotask(scrollToBottom);
+
+    const controller = new AbortController();
+    activeAbortController = controller;
+    let assistantInserted = false;
+
+    const upsertAssistantText = (content: string, isError = false) => {
+      const meta = {
+        roleId: role.id,
+        model: respondingModel,
+        ...(fallbackFrom ? { fallbackFrom } : {}),
+        retryPrompt: text,
+        ...(isError ? { error: true } : {})
+      };
+      if (!assistantInserted) {
+        assistantInserted = true;
+        props.setMessages((prev) => [
+          ...prev,
+          { id: assistantId, role: 'model', content, timestamp: Date.now(), ...meta }
+        ]);
+      } else {
+        props.setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, content, ...meta } : m))
+        );
+      }
+      queueMicrotask(scrollToBottom);
+    };
+
+    try {
+      const res = await fetch('/api/gemini/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream'
+        },
+        body: JSON.stringify({
+          message: text,
+          systemInstruction: role.instruction,
+          history: historyPayload,
+          context,
+          includeContext: Boolean(props.includeVideoContext && context),
+          stream: true
+        }),
+        signal: controller.signal
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok && !contentType.includes('text/event-stream')) {
+        const errData = (await res.json().catch(() => null)) as { error?: string; model?: string } | null;
+        if (errData?.model) respondingModel = errData.model;
+        throw new Error(errData?.error || `Request failed (${res.status}).`);
+      }
+
+      if (contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let accumulated = '';
+        let streamError: string | null = null;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const parsed = parseSseChunkBuffer(buffer, decoder.decode(value, { stream: true }));
+          buffer = parsed.rest;
+          for (const evt of parsed.events) {
+            if (evt.type === 'start') {
+              if (evt.model) {
+                respondingModel = evt.model;
+                setStreamModelLabel(evt.model);
+              }
+              fallbackFrom = evt.fallbackFrom;
+              setStreamFallbackFrom(evt.fallbackFrom || null);
+            } else if (evt.type === 'delta' && evt.text) {
+              if (evt.model) {
+                respondingModel = evt.model;
+                setStreamModelLabel(evt.model);
+              }
+              accumulated += evt.text;
+              upsertAssistantText(accumulated, false);
+            } else if (evt.type === 'done') {
+              if (evt.model) respondingModel = evt.model;
+              if (evt.fallbackFrom) fallbackFrom = evt.fallbackFrom;
+              if (evt.reply && !accumulated) {
+                accumulated = evt.reply;
+                upsertAssistantText(accumulated, false);
+              }
+            } else if (evt.type === 'error') {
+              if (evt.model) respondingModel = evt.model;
+              streamError = evt.error;
+            }
+          }
+        }
+
+        if (streamError) {
+          throw new Error(streamError);
+        }
+        if (!accumulated.trim()) {
+          upsertAssistantText('No response text was returned by Gemini.', true);
+        } else {
+          upsertAssistantText(accumulated, false);
+        }
+      } else {
+        const data = (await res.json()) as { reply?: string; error?: string; model?: string; fallbackFrom?: string };
+        if (data.model) respondingModel = data.model;
+        if (data.fallbackFrom) fallbackFrom = data.fallbackFrom;
+        if (data.error) throw new Error(data.error);
+        upsertAssistantText(data.reply || 'No response text was returned.', false);
+      }
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (!assistantInserted) {
+          upsertAssistantText('Generation stopped.', true);
+        }
+      } else {
+        const msg = err instanceof Error ? err.message : 'Could not reach Gemini chat server route.';
+        upsertAssistantText(msg, true);
+      }
+    } finally {
+      if (activeAbortController === controller) {
+        activeAbortController = null;
+      }
+      setStreaming(false);
+      queueMicrotask(scrollToBottom);
+    }
+  };
+
+  const sendPromptText = (rawText: string, clearInput: boolean) => {
+    const text = rawText.trim();
+    if (!text || streaming()) return;
+    const baseMessages = props.messages;
     const userMsg: ChatMessage = {
       id: `usr_${Date.now()}`,
       role: 'user',
       content: text,
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      roleId: props.activeRole.id
     };
+    void executeChatTurn(text, [...baseMessages, userMsg], baseMessages, clearInput);
+  };
 
-    setMessages((prev) => [...prev, userMsg]);
-    setInputVal('');
-    scrollToBottom();
-    setLoading(true);
+  const handleSend = () => sendPromptText(inputVal(), true);
 
-    try {
-      const historyPayload = messages().map((m) => ({
-        role: m.role === 'model' ? 'model' : 'user',
-        parts: [{ text: m.content }]
-      }));
+  const handleRetryClean = (targetMsgId: string) => {
+    if (streaming()) return;
+    const list = props.messages;
+    const idx = list.findIndex((m) => m.id === targetMsgId);
+    if (idx === -1) return;
+    const target = list[idx];
 
-      const res = await fetch('/api/gemini/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          systemInstruction: systemRole(),
-          history: historyPayload,
-          context: props.currentVideoContext || null
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to generate response from Gemini chat');
+    let prompt = target.retryPrompt || '';
+    let userTurnIdx = -1;
+    for (let i = idx - 1; i >= 0; i--) {
+      if (list[i].role === 'user') {
+        userTurnIdx = i;
+        if (!prompt) prompt = list[i].content;
+        break;
       }
-
-      const modelMsg: ChatMessage = {
-        id: `mod_${Date.now()}`,
-        role: 'model',
-        content: data.reply || 'No response returned.',
-        timestamp: Date.now()
-      };
-
-      setMessages((prev) => [...prev, modelMsg]);
-    } catch (err: any) {
-      const errMsg: ChatMessage = {
-        id: `err_${Date.now()}`,
-        role: 'model',
-        content: `Error: ${err.message || 'Could not reach Gemini API.'}`,
-        timestamp: Date.now()
-      };
-      setMessages((prev) => [...prev, errMsg]);
-    } finally {
-      setLoading(false);
-      scrollToBottom();
     }
+    if (!prompt.trim()) return;
+
+    const keptMessages = list.filter((m) => m.id !== targetMsgId);
+    const historyBeforeUser = userTurnIdx >= 0 ? keptMessages.slice(0, userTurnIdx) : keptMessages;
+    void executeChatTurn(prompt, keptMessages, historyBeforeUser, false);
   };
 
   return (
     <Show when={props.open}>
-      <div
+      <aside
         data-testid="ai-chat-drawer"
-        class="fixed right-0 top-0 bottom-0 w-80 sm:w-96 bg-[var(--md-sys-color-surface-container-low)] border-l border-[var(--md-sys-color-outline-variant)] shadow-2xl z-50 flex flex-col font-sans transition-transform duration-300"
+        role="complementary"
+        aria-label="Gemini Helium AI Chat Drawer"
+        class="fixed right-0 top-0 bottom-0 w-full sm:w-96 bg-[var(--md-sys-color-surface-container-low)] border-l border-[var(--md-sys-color-outline-variant)] shadow-2xl z-[60] flex flex-col font-sans"
       >
-        {/* Header */}
-        <div class="px-4 py-3.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <Bot class="w-5 h-5 text-[var(--md-sys-color-primary)]" />
-            <div>
-              <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--md-sys-color-on-surface)] flex items-center gap-1.5">
-                <span>Gemini Chat Assistant</span>
-                <span class="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-[var(--md-sys-color-primary)]/15 text-[var(--md-sys-color-primary)]">
-                  Helium
+        <div class="px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center shrink-0">
+              <Bot class="w-4 h-4" />
+            </div>
+            <div class="min-w-0">
+              <h2 class="text-xs font-semibold text-[var(--md-sys-color-on-surface)] flex items-center gap-1.5 truncate">
+                <span>AI Chat Assistant</span>
+                <span class="text-[10px] font-mono text-[var(--md-sys-color-primary)]">
+                  gemini-helium
                 </span>
-              </h3>
+              </h2>
               <p class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
-                Multi-turn conversation &amp; system roles
+                Fallback-enabled · Saved locally
               </p>
             </div>
           </div>
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
-              onClick={() => setMessages([])}
-              title="Clear chat history"
-              class="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] cursor-pointer"
+              data-testid="chat-copy-md-btn"
+              onClick={() => void handleExportCopy()}
+              disabled={props.messages.length === 0}
+              title="Copy thread as Markdown"
+              aria-label="Copy chat thread as Markdown"
+              class="p-1.5 rounded-lg hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] disabled:opacity-40 cursor-pointer"
             >
-              <Trash2 class="w-4 h-4" />
+              {exportStatus() === 'copied' ? (
+                <Check class="w-3.5 h-3.5 text-[var(--md-sys-color-success)]" />
+              ) : (
+                <Copy class="w-3.5 h-3.5" />
+              )}
             </button>
             <button
               type="button"
-              onClick={props.onToggle}
-              title="Close chat drawer"
-              class="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] cursor-pointer"
+              data-testid="chat-export-md-btn"
+              onClick={handleExportDownload}
+              disabled={props.messages.length === 0}
+              title="Export thread as Markdown (.md)"
+              aria-label="Download chat thread as Markdown"
+              class="p-1.5 rounded-lg hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] disabled:opacity-40 cursor-pointer"
+            >
+              {exportStatus() === 'downloaded' ? (
+                <Check class="w-3.5 h-3.5 text-[var(--md-sys-color-success)]" />
+              ) : (
+                <Download class="w-3.5 h-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              data-testid="chat-clear-history-btn"
+              onClick={() => props.onClearHistory()}
+              disabled={props.messages.length === 0 || streaming()}
+              title="Clear current thread messages"
+              aria-label="Clear chat history"
+              class="p-1.5 rounded-lg hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] disabled:opacity-40 cursor-pointer"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="chat-close-btn"
+              onClick={() => props.onClose()}
+              title="Close chat drawer (Esc)"
+              aria-label="Close AI chat drawer"
+              class="p-1.5 rounded-lg hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] cursor-pointer"
             >
               <X class="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* System Role Selector */}
-        <div class="px-3 py-2 bg-[var(--md-sys-color-surface-container-low)] border-b border-[var(--md-sys-color-outline-variant)] text-xs space-y-1">
-          <div class="flex items-center justify-between text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)]">
-            <span>System Persona / Role</span>
-            <Sparkles class="w-3 h-3 text-[var(--md-sys-color-primary)]" />
-          </div>
-          <select
-            aria-label="System Role Preset"
-            value={systemRole()}
-            onChange={(e) => setSystemRole(e.currentTarget.value)}
-            class="w-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2 py-1 text-xs text-[var(--md-sys-color-on-surface)]"
-          >
-            <option value="Helpful, concise YouTube research assistant with expert formatting">
-              YouTube Research Assistant
-            </option>
-            <option value="Socratic tutor who asks guiding questions and explains complex AI concepts simply">
-              Socratic AI Tutor
-            </option>
-            <option value="Critical fact-checker and debunker with rigorous skepticism">
-              Critical Fact-Checker
-            </option>
-            <option value="Witty podcast scriptwriter and conversational co-host">
-              Witty Podcast Co-Host
-            </option>
-          </select>
-        </div>
+        <ChatThreadBar
+          threads={props.threads}
+          activeThread={props.activeThread}
+          streaming={streaming()}
+          isRenaming={isRenamingThread()}
+          renameDraft={renameDraft()}
+          setRenameInputRef={(el) => {
+            renameInputRef = el;
+          }}
+          onRenameDraftChange={setRenameDraft}
+          onStartRename={startThreadRename}
+          onSaveRename={saveThreadRename}
+          onCancelRename={cancelThreadRename}
+          onSelectThread={props.onSelectThread}
+          onCreateThread={() => props.onCreateThread(resolvedVideoContext()?.title)}
+          onDeleteThread={props.onDeleteThread}
+        />
 
-        {/* Message Thread */}
-        <div
-          ref={scrollContainerRef}
-          class="flex-1 p-3 overflow-y-auto space-y-3 bg-[var(--md-sys-color-surface-container-lowest)] text-xs"
-        >
-          <For each={messages()}>
-            {(msg) => (
-              <div
-                class={`flex items-start gap-2 ${
-                  msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'
-                }`}
-              >
-                <div
-                  class={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[10px] ${
-                    msg.role === 'user'
-                      ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
-                      : 'bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-primary)] border border-[var(--md-sys-color-outline-variant)]'
-                  }`}
-                >
-                  {msg.role === 'user' ? <User class="w-3.5 h-3.5" /> : <Bot class="w-3.5 h-3.5" />}
-                </div>
-                <div
-                  class={`max-w-[80%] rounded-2xl px-3 py-2 leading-relaxed ${
-                    msg.role === 'user'
-                      ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] rounded-tr-none'
-                      : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-tl-none'
-                  }`}
-                >
-                  <div class="whitespace-pre-wrap">{msg.content}</div>
-                </div>
-              </div>
-            )}
-          </For>
-          <Show when={loading()}>
-            <div class="flex items-center gap-2 text-[var(--md-sys-color-on-surface-variant)] italic text-[11px] animate-pulse">
-              <Bot class="w-4 h-4 text-[var(--md-sys-color-primary)]" />
-              <span>Gemini Helium is thinking...</span>
-            </div>
-          </Show>
-        </div>
+        <ChatRolePanel
+          allRoles={props.allRoles}
+          activeRole={props.activeRole}
+          showRoleForm={showRoleForm()}
+          newRoleLabel={newRoleLabel()}
+          newRoleInstruction={newRoleInstruction()}
+          roleError={roleError()}
+          includeVideoContext={props.includeVideoContext}
+          videoContextTitle={resolvedVideoContext()?.title || null}
+          onSelectRoleId={props.onSelectRoleId}
+          onToggleRoleForm={() => {
+            setShowRoleForm((v) => !v);
+            setRoleError(null);
+          }}
+          onDeleteRole={props.onDeleteRole}
+          onNewRoleLabelChange={setNewRoleLabel}
+          onNewRoleInstructionChange={setNewRoleInstruction}
+          onSaveCustomRole={handleSaveCustomRole}
+          onToggleIncludeVideoContext={props.onToggleIncludeVideoContext}
+        />
 
-        {/* Input Footer */}
-        <div class="p-3 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center gap-2">
-          <input
-            type="text"
+        <ChatMessageList
+          messages={props.messages}
+          streaming={streaming()}
+          streamModelLabel={streamModelLabel()}
+          streamFallbackFrom={streamFallbackFrom()}
+          hasActiveVideoContext={Boolean(props.includeVideoContext && resolvedVideoContext())}
+          setScrollRef={(el) => {
+            scrollContainerRef = el;
+          }}
+          onRetryMessage={handleRetryClean}
+          onQuickPrompt={(prompt) => sendPromptText(prompt, false)}
+        />
+
+        <div class="p-3 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-end gap-2">
+          <textarea
+            ref={inputRef}
+            data-testid="chat-message-input"
             value={inputVal()}
             onInput={(e) => setInputVal(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -216,22 +511,40 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
                 handleSend();
               }
             }}
-            placeholder="Ask Gemini anything..."
+            rows={1}
+            placeholder="Ask Gemini Helium... (Enter to send)"
             aria-label="Chat message input"
-            class="flex-1 bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-3 py-2 text-xs text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
+            class="flex-1 max-h-28 bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-3 py-2 text-xs text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] resize-none"
           />
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={loading() || !inputVal().trim()}
-            class="p-2 rounded-xl bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40 cursor-pointer transition-opacity"
-            title="Send message"
-            aria-label="Send message"
+          <Show
+            when={!streaming()}
+            fallback={
+              <button
+                type="button"
+                data-testid="chat-stop-btn"
+                onClick={handleStopStream}
+                class="p-2 rounded-xl bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] hover:opacity-90 cursor-pointer transition-opacity shrink-0"
+                title="Stop streaming"
+                aria-label="Stop streaming response"
+              >
+                <Square class="w-4 h-4 fill-current" />
+              </button>
+            }
           >
-            <Send class="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              data-testid="chat-send-btn"
+              onClick={handleSend}
+              disabled={!inputVal().trim()}
+              class="p-2 rounded-xl bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40 cursor-pointer transition-opacity shrink-0"
+              title="Send message"
+              aria-label="Send message"
+            >
+              <Send class="w-4 h-4" />
+            </button>
+          </Show>
         </div>
-      </div>
+      </aside>
     </Show>
   );
 };

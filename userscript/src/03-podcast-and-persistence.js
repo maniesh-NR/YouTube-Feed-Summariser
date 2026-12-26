@@ -1686,13 +1686,20 @@
       };
     }
 
-    if (status === 404 || status === 503 || /not found|overloaded|model.*unavailable|does not support generatecontent/.test(combined)) {
+    if (
+      status === 404 ||
+      status === 503 ||
+      /not found|overloaded|high demand|at capacity|model.*unavailable|does not support generatecontent/.test(combined)
+    ) {
+      const isBusy = status === 503 || /overloaded|high demand|at capacity/.test(combined);
       return {
         kind: 'MODEL_UNAVAILABLE',
         shouldDropFileData: false,
         shouldDropTools: false,
         shouldCooldownModel: true,
-        userFriendlyMessage: 'This model is currently unavailable — switching to next free model.'
+        userFriendlyMessage: isBusy
+          ? 'This model is experiencing high demand — automatically switching to the next free model.'
+          : 'This model is currently unavailable — switching to next free model.'
       };
     }
 

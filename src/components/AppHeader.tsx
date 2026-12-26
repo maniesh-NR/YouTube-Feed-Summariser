@@ -7,7 +7,8 @@ import {
   FileCode,
   Info,
   Clock,
-  SlidersHorizontal
+  SlidersHorizontal,
+  MessageSquare
 } from 'lucide-solid';
 
 export type MainAppTab = 'simulator' | 'code' | 'tests' | 'docs';
@@ -21,6 +22,8 @@ interface AppHeaderProps {
   onOpenHistory: () => void;
   copied: boolean;
   onCopyUserscript: () => void;
+  chatDrawerOpen?: boolean;
+  onToggleChatDrawer?: () => void;
 }
 
 export function AppHeader(props: AppHeaderProps) {
@@ -121,15 +124,35 @@ export function AppHeader(props: AppHeaderProps) {
         </button>
       </nav>
 
-      <button
-        type="button"
-        onClick={() => props.onCopyUserscript()}
-        class="order-2 lg:order-3 flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-semibold rounded-full bg-[var(--md-sys-color-primary)] hover:opacity-90 text-[var(--md-sys-color-on-primary)] transition-opacity shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
-      >
-        {props.copied ? <Check class="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Copy class="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-        <span class="hidden sm:inline">{props.copied ? 'Copied!' : 'Copy Userscript'}</span>
-        <span class="sm:hidden">{props.copied ? 'Copied!' : 'Copy'}</span>
-      </button>
+      <div class="order-2 lg:order-3 flex items-center gap-2 shrink-0">
+        {props.onToggleChatDrawer && (
+          <button
+            type="button"
+            data-testid="toggle-ai-chat-btn"
+            aria-label="Toggle Gemini AI Chat Drawer"
+            aria-expanded={Boolean(props.chatDrawerOpen)}
+            onClick={() => props.onToggleChatDrawer?.()}
+            class={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 text-xs font-medium rounded-full border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              props.chatDrawerOpen
+                ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 font-semibold'
+                : 'bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)]'
+            }`}
+            title="Open Gemini Helium AI Chat Drawer"
+          >
+            <MessageSquare class="w-3.5 h-3.5" />
+            <span class="hidden sm:inline">AI Chat</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => props.onCopyUserscript()}
+          class="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-semibold rounded-full bg-[var(--md-sys-color-primary)] hover:opacity-90 text-[var(--md-sys-color-on-primary)] transition-opacity shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {props.copied ? <Check class="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Copy class="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+          <span class="hidden sm:inline">{props.copied ? 'Copied!' : 'Copy Userscript'}</span>
+          <span class="sm:hidden">{props.copied ? 'Copied!' : 'Copy'}</span>
+        </button>
+      </div>
     </header>
   );
 }

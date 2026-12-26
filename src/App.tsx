@@ -20,10 +20,15 @@ import {
 } from './utils/simulator-exports';
 import { resolveSimulatedFollowUpOutcome } from './utils/simulator-followup';
 import { useSimWindowDragResize } from './hooks/useSimWindowDragResize';
+import { useSimPreferences } from './hooks/useSimPreferences';
+import { useSimTtsAndPodcastAudio } from './hooks/useSimTtsAndPodcastAudio';
+import { useSimVoiceAndPodcastGen } from './hooks/useSimVoiceAndPodcastGen';
+import { useSimFollowUpAndTranslate } from './hooks/useSimFollowUpAndTranslate';
+import { useChatDrawerState } from './hooks/useChatDrawerState';
+import { AiChatDrawer } from './components/AiChatDrawer';
 import {
   cleanTextForSpeech,
   parseTranscriptCues,
-  findActiveCueByCharIndex,
   findTranscriptCueIndexForSeconds,
   formatSummaryExportJson,
   formatSummaryExportMarkdown,
@@ -61,14 +66,12 @@ import {
   resolveFormattingCssVars,
   buildFollowUpModelCandidates,
   buildFactCheckModelCandidates,
-  normalizeAutoFactCheckSetting,
   getActiveFollowUpVersion,
   appendFollowUpTurnVersion,
   stepFollowUpTurnVersion,
   splitSummaryIntoPodcastSections,
   buildDeterministicPodcastEpisodePart,
   appendPodcastEpisodeTurns,
-  sanitizeSpokenTurnText,
   normalizeAltTitleMode,
   normalizeHistoryPageScope,
   normalizePodcastSynthesisMode,
@@ -110,20 +113,11 @@ import {
   buildBestFrameDecisionBody,
   resolveRepresentativeVideoFrame,
   NO_BEST_FRAME_CHOICE,
-  isTtsPlaybackSessionCurrent,
-  classifySpeechSynthesisError,
   resolveVoiceInputCapability,
   classifyVoiceRecognitionError,
-  validateSentencePlaybackInput,
-  resolveExclusiveMediaStopTargets,
-  splitTextIntoTtsSentences,
-  computeSteppedTtsSentenceIndex,
-  recalculateTtsProgressOnRateChange,
   resolveVoiceResultLifecycle,
   shouldPausePodcastForVoiceInput,
   resolveWindowKeyboardShortcut,
-  computeTtsSentenceOffsets,
-  findSentenceIndexForCharOffset,
   safeWatchUrl,
   createPodcastEpisodeId,
   isAsyncContextMatch,
@@ -133,7 +127,6 @@ import {
   resolveEscapeDismissTarget,
   resolveFocusTrapStep,
   hasPodcastUserInteractions,
-  type TranscriptCue,
   type HistoryTabVisibility,
   type HistoryPageScope,
   type AltTitleGenerationMode,
@@ -838,241 +831,80 @@ export default function App() {
     }, 280);
   };
 
-  const [defaultSummaryModel, setDefaultSummaryModel] = createSignal<string>((() => {
-    try {
-      return localStorage.getItem('yt_default_summary_model') || 'gemini-3.8-flash';
-    } catch {
-      return 'gemini-3.8-flash';
-    }
-  })());
-  createEffect(on(() => [defaultSummaryModel()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_summary_model', defaultSummaryModel());
-  }));
+  const {
+    defaultSummaryModel,
+    setDefaultSummaryModel,
+    defaultSummarySource,
+    setDefaultSummarySource,
+    outputLanguage,
+    setOutputLanguage,
+    autoStartSummary,
+    setAutoStartSummary,
+    summaryDefaults,
+    setSummaryDefaults,
+    defaultReadabilityTheme,
+    setDefaultReadabilityTheme,
+    defaultSyncYouTubeTheme,
+    setDefaultSyncYouTubeTheme,
+    defaultPodcastHostCount,
+    setDefaultPodcastHostCount,
+    defaultPodcastHosts,
+    setDefaultPodcastHosts,
+    podcastSynthesisMode,
+    setPodcastSynthesisMode,
+    defaultPodcastRate,
+    setDefaultPodcastRate,
+    defaultSkipSilence,
+    setDefaultSkipSilence,
+    voiceInputEngine,
+    setVoiceInputEngine,
+    defaultTtsVoice,
+    setDefaultTtsVoice,
+    defaultTtsRate,
+    setDefaultTtsRate,
+    defaultTtsPitch,
+    setDefaultTtsPitch,
+    defaultTtsVolume,
+    setDefaultTtsVolume,
+    simApiKeys,
+    setSimApiKeys,
+    customModels,
+    setCustomModels,
+    decisionCoordinatorEnabled,
+    setDecisionCoordinatorEnabled,
+    decisionCoordinatorSessionUnavailable,
+    setDecisionCoordinatorSessionUnavailable,
+    transcribeModel,
+    setTranscribeModel,
+    translatedTranscriptEnabled,
+    setTranslatedTranscriptEnabled,
+    translateModel,
+    setTranslateModel,
+    translateTargetLang,
+    setTranslateTargetLang,
+    selectedTtsModel,
+    setSelectedTtsModel,
+    liveFollowUpModel,
+    setLiveFollowUpModel,
+    customVoiceProfiles,
+    setCustomVoiceProfiles
+  } = useSimPreferences(DEFAULT_SUMMARY_OPTS);
 
-  const [defaultSummarySource, setDefaultSummarySource] = createSignal<'video' | 'text'>((() => {
-    try {
-      return localStorage.getItem('yt_default_summary_source') === 'text' ? 'text' : 'video';
-    } catch {
-      return 'video';
-    }
-  })());
-  createEffect(on(() => [defaultSummarySource()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_summary_source', defaultSummarySource());
-  }));
-
-  const [outputLanguage, setOutputLanguage] = createSignal<string>((() => {
-    try {
-      return normalizeOutputLanguage(localStorage.getItem('yt_output_language') || 'English');
-    } catch {
-      return 'English';
-    }
-  })());
-  createEffect(on(() => [outputLanguage()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_output_language', normalizeOutputLanguage(outputLanguage()));
-  }));
-
-  const [autoStartSummary, setAutoStartSummary] = createSignal<boolean>((() => {
-    try {
-      return localStorage.getItem('yt_auto_start_summary') !== 'false';
-    } catch {
-      return true;
-    }
-  })());
-  createEffect(on(() => [autoStartSummary()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_auto_start_summary', String(autoStartSummary()));
-  }));
-
-  const [summaryDefaults, setSummaryDefaults] = createSignal<SummaryDefaultOpts>((() => {
-    try {
-      const raw = localStorage.getItem('yt_summary_default_opts');
-      if (!raw) return DEFAULT_SUMMARY_OPTS;
-      const parsed = JSON.parse(raw);
-      return {
-        ...DEFAULT_SUMMARY_OPTS,
-        ...parsed,
-        autoFactCheck: normalizeAutoFactCheckSetting(parsed?.autoFactCheck)
-      };
-    } catch {
-      return DEFAULT_SUMMARY_OPTS;
-    }
-  })());
-  createEffect(on(() => [summaryDefaults()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_summary_default_opts', JSON.stringify(summaryDefaults()));
-  }));
-
-  const [defaultReadabilityTheme, setDefaultReadabilityTheme] = createSignal<'system' | 'light' | 'sepia' | 'dark'>((() => {
-    try {
-      const v = localStorage.getItem('yt_default_readability_theme');
-      return v === 'light' || v === 'sepia' || v === 'dark' ? v : 'system';
-    } catch {
-      return 'system';
-    }
-  })());
-  createEffect(on(() => [defaultReadabilityTheme()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_readability_theme', defaultReadabilityTheme());
-  }));
-
-  const [defaultSyncYouTubeTheme, setDefaultSyncYouTubeTheme] = createSignal<boolean>((() => {
-    try {
-      return localStorage.getItem('yt_default_sync_yt_theme') !== 'false';
-    } catch {
-      return true;
-    }
-  })());
-  createEffect(on(() => [defaultSyncYouTubeTheme()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_sync_yt_theme', String(defaultSyncYouTubeTheme()));
-  }));
-
-  const [defaultPodcastHostCount, setDefaultPodcastHostCount] = createSignal<number>((() => {
-    try {
-      return normalizePodcastHostCount(Number(localStorage.getItem('yt_default_podcast_host_count') || 2));
-    } catch {
-      return 2;
-    }
-  })());
-  const [defaultPodcastHosts, setDefaultPodcastHosts] = createSignal<PodcastHost[]>((() => {
-    try {
-      const cnt = normalizePodcastHostCount(Number(localStorage.getItem('yt_default_podcast_host_count') || 2));
-      const raw = localStorage.getItem('yt_default_podcast_hosts');
-      return buildDefaultPodcastHosts(cnt, raw ? JSON.parse(raw) : undefined);
-    } catch {
-      return buildDefaultPodcastHosts(2);
-    }
-  })());
-  createEffect(on(() => [defaultPodcastHostCount(), defaultPodcastHosts()], () => {
-    const simStorage = getBrowserLocalStorage();
-    safeSimSetString(simStorage, 'yt_default_podcast_host_count', String(defaultPodcastHostCount()));
-    safeSimSetString(simStorage, 'yt_default_podcast_hosts', JSON.stringify(defaultPodcastHosts()));
-  }));
-
-  const [podcastSynthesisMode, setPodcastSynthesisMode] = createSignal<PodcastSynthesisMode>((() => {
-    try {
-      return normalizePodcastSynthesisMode(localStorage.getItem('yt_podcast_synthesis_mode'));
-    } catch {
-      return 'gemini_tts';
-    }
-  })());
-  createEffect(on(() => [podcastSynthesisMode()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_podcast_synthesis_mode', podcastSynthesisMode());
-  }));
-
-  const [defaultPodcastRate, setDefaultPodcastRate] = createSignal<number>((() => {
-    try {
-      const n = parseFloat(localStorage.getItem('yt_default_podcast_rate') || '1.0');
-      return Number.isFinite(n) ? Math.max(0.75, Math.min(2.0, n)) : 1.0;
-    } catch {
-      return 1.0;
-    }
-  })());
-  createEffect(on(() => [defaultPodcastRate()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_podcast_rate', String(defaultPodcastRate()));
-  }));
-
-  const [defaultSkipSilence, setDefaultSkipSilence] = createSignal<boolean>((() => {
-    try {
-      return localStorage.getItem('yt_default_skip_silence') !== 'false';
-    } catch {
-      return true;
-    }
-  })());
-  createEffect(on(() => [defaultSkipSilence()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_skip_silence', String(defaultSkipSilence()));
-  }));
-
-  const [voiceInputEngine, setVoiceInputEngine] = createSignal<VoiceInputEngine>((() => {
-    try {
-      return normalizeVoiceInputEngine(localStorage.getItem('yt_voice_input_engine'));
-    } catch {
-      return 'browser';
-    }
-  })());
-  createEffect(on(() => [voiceInputEngine()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_voice_input_engine', voiceInputEngine());
-  }));
-
-  const [defaultTtsVoice, setDefaultTtsVoice] = createSignal<string>((() => {
-    try {
-      return localStorage.getItem('yt_default_tts_voice') || 'ai:Kore';
-    } catch {
-      return 'ai:Kore';
-    }
-  })());
-  createEffect(on(() => [defaultTtsVoice()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_tts_voice', defaultTtsVoice());
-  }));
-
-  const [defaultTtsRate, setDefaultTtsRate] = createSignal<number>((() => {
-    try {
-      const n = parseFloat(localStorage.getItem('yt_default_tts_rate') || '1.0');
-      return Number.isFinite(n) ? Math.max(0.5, Math.min(2.0, n)) : 1.0;
-    } catch {
-      return 1.0;
-    }
-  })());
-  createEffect(on(() => [defaultTtsRate()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_tts_rate', String(defaultTtsRate()));
-  }));
-
-  const [defaultTtsPitch, setDefaultTtsPitch] = createSignal<number>((() => {
-    try {
-      const n = parseFloat(localStorage.getItem('lastTtsPitch') || '1.0');
-      return Number.isFinite(n) ? clampPitch(n) : 1.0;
-    } catch {
-      return 1.0;
-    }
-  })());
-  createEffect(on(() => [defaultTtsPitch()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'lastTtsPitch', String(defaultTtsPitch()));
-  }));
-
-  const [defaultTtsVolume, setDefaultTtsVolume] = createSignal<number>((() => {
-    try {
-      const n = parseFloat(localStorage.getItem('yt_default_tts_volume') || '1.0');
-      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 1.0;
-    } catch {
-      return 1.0;
-    }
-  })());
-  createEffect(on(() => [defaultTtsVolume()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_default_tts_volume', String(defaultTtsVolume()));
-  }));
-
-  const [simApiKeys, setSimApiKeys] = createSignal<StoredApiKeyEntry[]>((() => {
-    try {
-      const raw = localStorage.getItem('yt_sim_api_keys');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  })());
-  createEffect(on(() => [simApiKeys()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_sim_api_keys', JSON.stringify(simApiKeys()));
-  }));
-
-  const [customModels, setCustomModels] = createSignal<string[]>((() => {
-    try {
-      const raw = localStorage.getItem('yt_custom_models');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  })());
-  createEffect(on(() => [customModels()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_custom_models', JSON.stringify(customModels()));
-  }));
-
-  // Request 10: New Free Model & Feature Preferences
-  const [decisionCoordinatorEnabled, setDecisionCoordinatorEnabled] = createSignal<boolean>((() => {
-    try {
-      return localStorage.getItem('yt_decision_coordinator_enabled') !== 'false';
-    } catch {
-      return true;
-    }
-  })());
-  createEffect(on(() => [decisionCoordinatorEnabled()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_decision_coordinator_enabled', String(decisionCoordinatorEnabled()));
-  }));
-  const [decisionCoordinatorSessionUnavailable, setDecisionCoordinatorSessionUnavailable] = createSignal<boolean>(false);
+  const chatDrawer = useChatDrawerState();
+  const activeChatVideoContext = createMemo(() => {
+    const windows = openWindows();
+    const focused = focusedVideoId();
+    const targetId = focused && windows[focused] ? focused : Object.keys(windows)[0] || null;
+    if (!targetId) return null;
+    const vid = effectiveVideos().find((v) => v.id === targetId);
+    if (!vid) return null;
+    return {
+      videoId: vid.id,
+      title: vid.aiTitle || vid.originalTitle || vid.title,
+      channel: vid.channel,
+      summary: vid.summary
+    };
+  });
 
   const cardFrameSelections = createMemo<Record<string, ResolvedVideoFrameSelection>>(() => {
     const out: Record<string, ResolvedVideoFrameSelection> = {};
@@ -1142,84 +974,6 @@ export default function App() {
     }
     return out;
   });
-
-  const [transcribeModel, setTranscribeModel] = createSignal<string>((() => {
-    try {
-      return localStorage.getItem('yt_transcribe_model') || FREE_TRANSCRIBE_MODELS[0];
-    } catch {
-      return FREE_TRANSCRIBE_MODELS[0];
-    }
-  })());
-  createEffect(on(() => [transcribeModel()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_transcribe_model', transcribeModel());
-  }));
-
-  const [translatedTranscriptEnabled, setTranslatedTranscriptEnabled] = createSignal<boolean>((() => {
-    try {
-      return localStorage.getItem('yt_translated_transcript_enabled') === 'true';
-    } catch {
-      return false;
-    }
-  })());
-  createEffect(on(() => [translatedTranscriptEnabled()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_translated_transcript_enabled', String(translatedTranscriptEnabled()));
-  }));
-
-  const [translateModel, setTranslateModel] = createSignal<string>((() => {
-    try {
-      return localStorage.getItem('yt_translate_model') || FREE_TRANSLATE_MODELS[0];
-    } catch {
-      return FREE_TRANSLATE_MODELS[0];
-    }
-  })());
-  createEffect(on(() => [translateModel()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_translate_model', translateModel());
-  }));
-
-  const [translateTargetLang, setTranslateTargetLang] = createSignal<string>((() => {
-    try {
-      return localStorage.getItem('yt_translate_target_lang') || 'Spanish';
-    } catch {
-      return 'Spanish';
-    }
-  })());
-  createEffect(on(() => [translateTargetLang()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_translate_target_lang', translateTargetLang());
-  }));
-
-  const [selectedTtsModel, setSelectedTtsModel] = createSignal<string>((() => {
-    try {
-      return localStorage.getItem('yt_tts_model') || FREE_TTS_MODELS[0];
-    } catch {
-      return FREE_TTS_MODELS[0];
-    }
-  })());
-  createEffect(on(() => [selectedTtsModel()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_tts_model', selectedTtsModel());
-  }));
-
-  const [liveFollowUpModel, setLiveFollowUpModel] = createSignal<string>((() => {
-    try {
-      return localStorage.getItem('yt_live_followup_model') || FREE_LIVE_MODELS[0];
-    } catch {
-      return FREE_LIVE_MODELS[0];
-    }
-  })());
-  createEffect(on(() => [liveFollowUpModel()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_live_followup_model', liveFollowUpModel());
-  }));
-
-  const [customVoiceProfiles, setCustomVoiceProfiles] = createSignal<CustomVoiceProfile[]>((() => {
-    try {
-      const raw = localStorage.getItem('yt_custom_voice_profiles');
-      return raw ? normalizeCustomVoiceProfiles(JSON.parse(raw)) : [];
-    } catch {
-      return [];
-    }
-  })());
-  createEffect(on(() => [customVoiceProfiles()], () => {
-    safeSimSetString(getBrowserLocalStorage(), 'yt_custom_voice_profiles', JSON.stringify(customVoiceProfiles()));
-  }));
 
   const [altTitleMode, setAltTitleMode] = createSignal<AltTitleGenerationMode>((() => {
     try {
@@ -1843,37 +1597,10 @@ export default function App() {
   const [skipSilence, setSkipSilence] = createSignal<{ [id: string]: boolean }>({});
   const [activeTtsLine, setActiveTtsLine] = createSignal<{ [id: string]: number | null }>({});
   const [activeTtsTs, setActiveTtsTs] = createSignal<{ [id: string]: string | null }>({});
-  const activeTtsTimerRef = ({ current: null } as { current: ReturnType<typeof setInterval> | null });
   const [ttsToasts, setTtsToasts] = createSignal<Record<string, { message: string; visible: boolean }>>({});
   const ttsToastTimersRef = ({ current: {} } as { current: Record<string, ReturnType<typeof setTimeout>> });
-  const activeUtteranceRef = ({ current: null } as { current: SpeechSynthesisUtterance | null });
-  const activeTtsVideoIdRef = ({ current: null } as { current: string | null });
-  const ttsRunSeqRef = ({ current: {} } as { current: Record<string, number> });
-  const ttsDelayTimerRef = ({ current: {} } as { current: Record<string, ReturnType<typeof setTimeout>> });
   const ttsStateRef: { current: ReturnType<typeof ttsState> } = { current: ttsState() };
   createEffect(() => { ttsStateRef.current = ttsState(); });
-  const ttsProgressStateRef = ({ current: {} } as { current: Record<
-      string,
-      {
-        cues: TranscriptCue[];
-        totalChars: number;
-        estMs: number;
-        elapsedBeforePauseMs: number;
-        segmentStartedAt: number;
-        rate: number;
-        charOffset: number;
-        fullSpokenLength: number;
-        sentenceOffsets: number[];
-      }
-    > });
-  const ttsSentenceIndexRef = ({ current: {} } as { current: Record<string, number> });
-  const ttsPendingRestartRef = ({ current: {} } as { current: Record<
-      string,
-      {
-        startSentenceIndex: number;
-        elapsedBeforePauseMs?: number;
-      } | null
-    > });
   const selectedVoiceRef: { current: ReturnType<typeof selectedVoice> } = { current: selectedVoice() };
   createEffect(() => { selectedVoiceRef.current = selectedVoice(); });
   const skipSilenceRef: { current: ReturnType<typeof skipSilence> } = { current: skipSilence() };
@@ -2055,17 +1782,11 @@ export default function App() {
   const [podcastActiveTurnIdx, setPodcastActiveTurnIdx] = createSignal<Record<string, number>>({});
   const [podcastRate, setPodcastRate] = createSignal<Record<string, number>>({});
   const [podcastQaDraft, setPodcastQaDraft] = createSignal<Record<string, string>>({});
-  const podcastRunSeqRef = ({ current: {} } as { current: Record<string, number> });
   const podcastEpisodesRef = ({ current: {} } as { current: Record<string, PodcastEpisode | null> });
-  const podcastFallbackTimerRef = ({ current: {} } as { current: Record<string, ReturnType<typeof setTimeout>> });
   const podcastRateRef = ({ current: {} } as { current: Record<string, number> });
-  const podcastStatusRef = ({ current: {} } as { current: Record<string, 'idle' | 'playing' | 'paused'> });
-  const activePodcastUtteranceRef = ({ current: null } as { current: SpeechSynthesisUtterance | null });
-  const activePodcastVideoIdRef = ({ current: null } as { current: string | null });
   const translationsMapRef = ({ current: {} } as { current: Record<string, TranslationCacheEntry> });
   createEffect(() => {
     podcastEpisodesRef.current = podcastEpisodes();
-    podcastStatusRef.current = podcastPlaybackStatus();
     translationsMapRef.current = translationsMap();
   });
 
@@ -2396,98 +2117,104 @@ export default function App() {
     }
   };
 
-  const clearTtsDelayTimer = (id: string) => {
-    if (ttsDelayTimerRef.current[id]) {
-      clearTimeout(ttsDelayTimerRef.current[id]);
-      delete ttsDelayTimerRef.current[id];
-    }
-  };
+  const {
+    ttsRunSeqRef,
+    ttsDelayTimerRef,
+    ttsProgressStateRef,
+    ttsSentenceIndexRef,
+    ttsPendingRestartRef,
+    podcastStatusRef,
+    resolveSimulatorTtsText,
+    buildTtsSentencePlan,
+    stopPodcastPlayback,
+    pausePodcastPlayback,
+    playPodcastTurns,
+    stopTts,
+    stopOtherSimulatorTts,
+    cancelSimulatorSpeechKeepPaused,
+    startTtsPlayback,
+    scheduleTtsRestart,
+    toggleTts,
+    setTtsRate,
+    cycleTtsRate,
+    rewindTts,
+    skipTts,
+    applyTtsVolume,
+    applyTtsPitch
+  } = useSimTtsAndPodcastAudio({
+    openWindowsRef,
+    effectiveVideosRef,
+    translationsMapRef,
+    podcastEpisodesRef,
+    podcastRateRef,
+    podcastRate,
+    podcastPlaybackStatus,
+    setPodcastPlaybackStatus,
+    setPodcastActiveTurnIdx,
+    ttsStateRef,
+    setTtsState,
+    ttsVolumeRef,
+    setTtsVolume,
+    ttsPitchRef,
+    setTtsPitch,
+    skipSilenceRef,
+    selectedVoiceRef,
+    defaultTtsVoiceRef,
+    browserVoicesRef,
+    customVoiceProfilesRef,
+    selectedTtsModelRef,
+    setActiveTtsLine,
+    setActiveTtsTs,
+    showTtsToast,
+    announceLive,
+    getStorage: getBrowserLocalStorage
+  });
 
-  const clearActiveTtsInterval = () => {
-    if (activeTtsTimerRef.current) {
-      clearInterval(activeTtsTimerRef.current);
-      activeTtsTimerRef.current = null;
-    }
-  };
-
-  const detachUtteranceHandlers = (utt: SpeechSynthesisUtterance | null) => {
-    if (!utt) return;
-    try {
-      utt.onend = null;
-      utt.onerror = null;
-      utt.onboundary = null;
-    } catch {}
-  };
-
-  const startTtsProgressInterval = (id: string, sessionId: number) => {
-    clearActiveTtsInterval();
-    const prog = ttsProgressStateRef.current[id];
-    if (!prog) return;
-    prog.segmentStartedAt = Date.now();
-    activeTtsTimerRef.current = setInterval(() => {
-      if ((ttsRunSeqRef.current[id] || 0) !== sessionId || !openWindowsRef.current[id]) {
-        clearActiveTtsInterval();
-        return;
-      }
-      const curProg = ttsProgressStateRef.current[id];
-      if (!curProg) {
-        clearActiveTtsInterval();
-        return;
-      }
-      const elapsed =
-        curProg.elapsedBeforePauseMs +
-        (curProg.segmentStartedAt > 0 ? Math.max(0, Date.now() - curProg.segmentStartedAt) : 0);
-      const progress = curProg.estMs > 0 ? Math.min(1, elapsed / curProg.estMs) : 1;
-      const targetChar = Math.min(
-        curProg.fullSpokenLength,
-        Math.round(progress * Math.max(1, curProg.totalChars))
-      );
-      ttsSentenceIndexRef.current[id] = findSentenceIndexForCharOffset(curProg.sentenceOffsets, targetChar);
-      if (curProg.cues.length > 0) {
-        const cue = findActiveCueByCharIndex(curProg.cues, targetChar);
-        if (cue) {
-          setActiveTtsLine((prev) => ({ ...prev, [id]: cue.lineIndex }));
-          setActiveTtsTs((prev) => ({ ...prev, [id]: cue.tsStr }));
-        }
-      }
-    }, 250);
-  };
-
-  const stopVoiceRecognition = (videoId: string) => {
-    voiceRunSeqRef.current[videoId] = (voiceRunSeqRef.current[videoId] || 0) + 1;
-    const rec = voiceRecRef.current[videoId];
-    if (rec) {
-      try {
-        rec.onresult = null;
-        rec.onerror = null;
-        rec.onend = null;
-      } catch {}
-      try {
-        if (typeof rec.abort === 'function') rec.abort();
-        else if (typeof rec.stop === 'function') rec.stop();
-      } catch {}
-      delete voiceRecRef.current[videoId];
-    }
-    setIsRecordingVoice((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
-  };
-
-  const stopPodcastVoiceRecognition = (videoId: string) => {
-    podcastVoiceRunSeqRef.current[videoId] = (podcastVoiceRunSeqRef.current[videoId] || 0) + 1;
-    const rec = podcastVoiceRecRef.current[videoId];
-    if (rec) {
-      try {
-        rec.onresult = null;
-        rec.onerror = null;
-        rec.onend = null;
-      } catch {}
-      try {
-        if (typeof rec.abort === 'function') rec.abort();
-        else if (typeof rec.stop === 'function') rec.stop();
-      } catch {}
-      delete podcastVoiceRecRef.current[videoId];
-    }
-    setPodcastListeningVoice((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
-  };
+  const {
+    stopVoiceRecognition,
+    stopPodcastVoiceRecognition,
+    cleanupAllVoiceRecognizers,
+    handleToggleVoiceInput,
+    handleGeneratePodcast,
+    handleSubmitPodcastInteraction,
+    handleTogglePodcastVoiceQuestion
+  } = useSimVoiceAndPodcastGen({
+    openWindowsRef,
+    isMountedRef,
+    voiceRecRef,
+    voiceRunSeqRef,
+    podcastVoiceRecRef,
+    podcastVoiceRunSeqRef,
+    podcastGenSeqRef,
+    podcastGenTimersRef,
+    podcastInteractSeqRef,
+    podcastInteractTimersRef,
+    podcastEpisodesRef,
+    podcastStatusRef,
+    podcastEpisodes,
+    setPodcastEpisodes,
+    setPodcastGenerating,
+    setPodcastInteracting,
+    setPodcastActiveTurnIdx,
+    setPodcastPlaybackStatus,
+    podcastActiveTurnIdx,
+    podcastQaDraft,
+    setPodcastQaDraft,
+    setComposerText,
+    setIsRecordingVoice,
+    setPodcastListeningVoice,
+    voiceInputEngine,
+    continueAudioOnMinimize,
+    stopPodcastPlayback,
+    pausePodcastPlayback,
+    playPodcastTurns,
+    cancelWindowPodcastInteraction,
+    clearTimerMapKey,
+    getPodcastHostsForVideo: (videoId) => getPodcastHostsForVideo(videoId),
+    showTtsToast,
+    announceLive,
+    getStorage: getBrowserLocalStorage
+  });
 
   onMount(() => {
     isMountedRef.current = true;
@@ -2521,746 +2248,9 @@ export default function App() {
       Array.from(miscTimersRef.current).forEach((t) => clearTimeout(t));
       miscTimersRef.current.clear();
 
-      Object.keys(ttsDelayTimerRef.current).forEach((vid) => {
-        clearTimeout(ttsDelayTimerRef.current[vid]);
-      });
-      ttsDelayTimerRef.current = {};
-      Object.keys(ttsRunSeqRef.current).forEach((vid) => {
-        ttsRunSeqRef.current[vid] = (ttsRunSeqRef.current[vid] || 0) + 1;
-      });
-      Object.keys(podcastRunSeqRef.current).forEach((vid) => {
-        podcastRunSeqRef.current[vid] = (podcastRunSeqRef.current[vid] || 0) + 1;
-      });
-      clearActiveTtsInterval();
-      detachUtteranceHandlers(activeUtteranceRef.current);
-      activeUtteranceRef.current = null;
-      activeTtsVideoIdRef.current = null;
-      detachUtteranceHandlers(activePodcastUtteranceRef.current);
-      activePodcastUtteranceRef.current = null;
-      activePodcastVideoIdRef.current = null;
-      Object.values(podcastFallbackTimerRef.current).forEach((t) => clearTimeout(t));
-      podcastFallbackTimerRef.current = {};
-      Object.keys(voiceRecRef.current).forEach((vid) => {
-        voiceRunSeqRef.current[vid] = (voiceRunSeqRef.current[vid] || 0) + 1;
-        try {
-          voiceRecRef.current[vid]?.abort?.();
-        } catch {}
-      });
-      voiceRecRef.current = {};
-      Object.keys(podcastVoiceRecRef.current).forEach((vid) => {
-        podcastVoiceRunSeqRef.current[vid] = (podcastVoiceRunSeqRef.current[vid] || 0) + 1;
-        try {
-          podcastVoiceRecRef.current[vid]?.abort?.();
-        } catch {}
-      });
-      podcastVoiceRecRef.current = {};
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {}
-      }
+      cleanupAllVoiceRecognizers();
     }); return; }
   });
-
-  const isSimulatorTtsOwnedBy = (id: string): boolean =>
-    Boolean(
-      id &&
-        activeTtsVideoIdRef.current === id &&
-        activeUtteranceRef.current &&
-        (ttsRunSeqRef.current[id] || 0) > 0 &&
-        (ttsStateRef.current[id]?.status === 'playing' || ttsStateRef.current[id]?.status === 'paused')
-    );
-
-  const resolveSimulatorTtsText = (id: string, explicitText?: string): string => {
-    if (typeof explicitText === 'string' && explicitText.trim()) return explicitText;
-    const win = openWindowsRef.current[id];
-    const vid = effectiveVideosRef.current.find((v) => v.id === id);
-    if (!win || !vid || win.mode === 'podcast') return '';
-    const transEntry = translationsMapRef.current[`${id}::${win.mode}`];
-    if (transEntry?.showTranslated && transEntry.text) return transEntry.text;
-    return win.mode === 'transcript' ? vid.transcript : vid.summary;
-  };
-
-  const buildTtsSentencePlan = (id: string, text: string, skipSilOverride?: boolean) => {
-    const isTx = openWindowsRef.current[id]?.mode === 'transcript';
-    const skipSil = skipSilOverride !== undefined ? skipSilOverride : skipSilenceRef.current[id] !== false;
-    const clean = cleanTextForSpeech(text, { skipSilence: skipSil });
-    let fullBase = clean;
-    let cues: TranscriptCue[] = [];
-    if (isTx && clean) {
-      const parsed = parseTranscriptCues(text, { skipSilence: skipSil });
-      cues = parsed.cues;
-      if (parsed.fullSpokenText) fullBase = parsed.fullSpokenText;
-    }
-    const sentences = splitTextIntoTtsSentences(fullBase);
-    const sentenceOffsets = computeTtsSentenceOffsets(fullBase, sentences);
-    return { isTx, clean, fullBase, sentences, sentenceOffsets, cues };
-  };
-
-  const stopTts = (id: string, options?: { skipGlobalSpeechCancel?: boolean }) => {
-    ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
-    clearTtsDelayTimer(id);
-    delete ttsPendingRestartRef.current[id];
-    delete ttsProgressStateRef.current[id];
-    ttsSentenceIndexRef.current[id] = 0;
-    if (activeTtsVideoIdRef.current === id || activeTtsVideoIdRef.current === null) {
-      clearActiveTtsInterval();
-      detachUtteranceHandlers(activeUtteranceRef.current);
-      activeUtteranceRef.current = null;
-      activeTtsVideoIdRef.current = null;
-    }
-    if (!options?.skipGlobalSpeechCancel && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
-    }
-    setTtsState((prev) => {
-      const cur = prev[id] || { status: 'idle', rate: 1.0 };
-      const nextRate = cur.rate ?? 1.0;
-      ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...cur, status: 'idle', rate: nextRate } };
-      return { ...prev, [id]: { ...cur, status: 'idle', rate: nextRate } };
-    });
-    setActiveTtsLine((prev) => ({ ...prev, [id]: null }));
-    setActiveTtsTs((prev) => ({ ...prev, [id]: null }));
-  };
-
-  const enforceExclusiveAudioStart = (
-    starterId: string,
-    kind: 'tts' | 'podcast',
-    options?: { skipGlobalSpeechCancel?: boolean }
-  ) => {
-    const allIds = new Set<string>([
-      ...Object.keys(openWindowsRef.current),
-      ...Object.keys(ttsStateRef.current),
-      ...Object.keys(ttsDelayTimerRef.current),
-      ...Object.keys(podcastStatusRef.current),
-      ...Object.keys(podcastFallbackTimerRef.current)
-    ]);
-    if (activeTtsVideoIdRef.current) allIds.add(activeTtsVideoIdRef.current);
-    if (activePodcastVideoIdRef.current) allIds.add(activePodcastVideoIdRef.current);
-
-    const windows = Array.from(allIds).map((wid) => ({
-      id: wid,
-      hasActiveTts: Boolean(
-        (ttsStateRef.current[wid]?.status && ttsStateRef.current[wid].status !== 'idle') ||
-          ttsDelayTimerRef.current[wid] ||
-          ttsPendingRestartRef.current[wid] ||
-          activeTtsVideoIdRef.current === wid
-      ),
-      hasActivePodcast: Boolean(
-        (podcastStatusRef.current[wid] && podcastStatusRef.current[wid] !== 'idle') ||
-          podcastFallbackTimerRef.current[wid] ||
-          activePodcastVideoIdRef.current === wid
-      )
-    }));
-
-    const plan = resolveExclusiveMediaStopTargets({ starterId, kind, windows });
-    const selfStopOpts = { skipGlobalSpeechCancel: Boolean(options?.skipGlobalSpeechCancel) };
-
-    if (kind === 'tts' && plan.stopSelfPodcast) {
-      stopPodcastPlayback(starterId, true, selfStopOpts);
-    }
-    if (kind === 'podcast' && plan.stopSelfTts) {
-      stopTts(starterId, selfStopOpts);
-    }
-    plan.stopOtherTtsIds.forEach((otherId) => {
-      stopTts(otherId, { skipGlobalSpeechCancel: true });
-    });
-    plan.stopOtherPodcastIds.forEach((otherId) => {
-      stopPodcastPlayback(otherId, true, { skipGlobalSpeechCancel: true });
-    });
-  };
-
-  const stopOtherSimulatorTts = (exceptId: string) => {
-    enforceExclusiveAudioStart(exceptId, 'tts', { skipGlobalSpeechCancel: true });
-  };
-
-  const cancelSimulatorSpeechKeepPaused = (
-    id: string,
-    startSentenceIndex: number,
-    elapsedBeforePauseMs?: number
-  ) => {
-    ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
-    clearTtsDelayTimer(id);
-    clearActiveTtsInterval();
-    if (activeTtsVideoIdRef.current === id) {
-      detachUtteranceHandlers(activeUtteranceRef.current);
-      activeUtteranceRef.current = null;
-      activeTtsVideoIdRef.current = null;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {}
-      }
-    }
-    ttsSentenceIndexRef.current[id] = startSentenceIndex;
-    ttsPendingRestartRef.current[id] = {
-      startSentenceIndex,
-      elapsedBeforePauseMs
-    };
-  };
-
-  const startTtsPlayback = (
-    id: string,
-    text: string,
-    optionsOrRate?:
-      | number
-      | {
-          rateOverride?: number;
-          startSentenceIndex?: number;
-          voiceOverride?: string;
-          skipSilenceOverride?: boolean;
-          initialElapsedMs?: number;
-          suppressVoiceToast?: boolean;
-        }
-  ) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      showTtsToast('Speech Synthesis API is not supported in this browser.', id);
-      announceLive('Speech Synthesis API is not supported in this browser.');
-      return;
-    }
-
-    const opts =
-      typeof optionsOrRate === 'number'
-        ? { rateOverride: optionsOrRate }
-        : optionsOrRate || {};
-
-    enforceExclusiveAudioStart(id, 'tts');
-    const prevRate = ttsStateRef.current[id]?.rate ?? 1.0;
-    const rate = opts.rateOverride ?? prevRate;
-    const desiredStartIdx = Math.max(0, Math.floor(opts.startSentenceIndex ?? 0));
-
-    ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
-    clearTtsDelayTimer(id);
-    delete ttsPendingRestartRef.current[id];
-    if (activeTtsVideoIdRef.current === id || activeTtsVideoIdRef.current === null) {
-      clearActiveTtsInterval();
-      detachUtteranceHandlers(activeUtteranceRef.current);
-      activeUtteranceRef.current = null;
-      activeTtsVideoIdRef.current = null;
-    }
-    try {
-      window.speechSynthesis.cancel();
-    } catch {}
-
-    const resolvedSource = resolveSimulatorTtsText(id, text);
-    const plan = buildTtsSentencePlan(id, resolvedSource, opts.skipSilenceOverride);
-    if (!plan.clean) {
-      stopTts(id, { skipGlobalSpeechCancel: true });
-      return;
-    }
-
-    const validated = validateSentencePlaybackInput(plan.sentences, desiredStartIdx);
-    const startIdx = validated.valid ? validated.startIndex : 0;
-    const fullSpoken = validated.valid && validated.remainingText ? validated.remainingText : plan.fullBase;
-    const charOffset = plan.sentenceOffsets[startIdx] ?? 0;
-    ttsSentenceIndexRef.current[id] = startIdx;
-
-    if (plan.isTx && plan.cues.length > 0) {
-      const initCue = findActiveCueByCharIndex(plan.cues, charOffset) || plan.cues[0];
-      if (initCue) {
-        setActiveTtsLine((prev) => ({ ...prev, [id]: initCue.lineIndex }));
-        setActiveTtsTs((prev) => ({ ...prev, [id]: initCue.tsStr }));
-      }
-    } else {
-      setActiveTtsLine((prev) => ({ ...prev, [id]: null }));
-      setActiveTtsTs((prev) => ({ ...prev, [id]: null }));
-    }
-
-    const sessionId = (ttsRunSeqRef.current[id] || 0) + 1;
-    ttsRunSeqRef.current[id] = sessionId;
-
-    const utt = new SpeechSynthesisUtterance(fullSpoken);
-    utt.rate = rate;
-    utt.volume = ttsVolumeRef.current[id] ?? 1.0;
-    utt.pitch = ttsPitchRef.current[id] ?? 1.0;
-
-    const chosenVoiceId = opts.voiceOverride ?? selectedVoiceRef.current[id] ?? defaultTtsVoiceRef.current ?? 'ai:Kore';
-    const customProfile = chosenVoiceId.startsWith('design:')
-      ? customVoiceProfilesRef.current.find((vp) => vp.id === chosenVoiceId)
-      : undefined;
-    if (!opts.suppressVoiceToast && (chosenVoiceId.startsWith('ai:') || customProfile)) {
-      const label = customProfile
-        ? `${customProfile.name} (${customProfile.baseVoiceName})`
-        : chosenVoiceId.replace(/^ai:/, '');
-      showTtsToast(`Natural TTS (${selectedTtsModelRef.current} · ${label})`, id);
-    }
-
-    const rankedVoices = rankBrowserSpeechVoices(browserVoicesRef.current);
-    if (!chosenVoiceId.startsWith('ai:') && !chosenVoiceId.startsWith('design:') && rankedVoices.length > 0) {
-      const found = rankedVoices.find((v) => v.voiceURI === chosenVoiceId) || rankedVoices[0];
-      if (found) {
-        try {
-          utt.voice = found;
-        } catch {}
-      }
-    } else if (rankedVoices.length > 0) {
-      try {
-        utt.voice = rankedVoices[0];
-      } catch {}
-    }
-
-    const isSessionValid = () =>
-      isTtsPlaybackSessionCurrent({
-        sessionId,
-        activeSessionId: ttsRunSeqRef.current[id] || 0,
-        closed: !openWindowsRef.current[id],
-        utterance: utt,
-        activeUtterance: activeUtteranceRef.current
-      });
-
-    utt.onboundary = (e) => {
-      if (!isSessionValid()) return;
-      const absChar = charOffset + (typeof e.charIndex === 'number' ? e.charIndex : 0);
-      ttsSentenceIndexRef.current[id] = findSentenceIndexForCharOffset(plan.sentenceOffsets, absChar);
-      if (plan.isTx && plan.cues.length > 0) {
-        const cue = findActiveCueByCharIndex(plan.cues, absChar);
-        if (cue) {
-          setActiveTtsLine((prev) => ({ ...prev, [id]: cue.lineIndex }));
-          setActiveTtsTs((prev) => ({ ...prev, [id]: cue.tsStr }));
-        }
-      }
-    };
-
-    const totalChars =
-      plan.cues.length > 0
-        ? plan.cues[plan.cues.length - 1].charEnd || plan.fullBase.length
-        : Math.max(1, plan.fullBase.length);
-    const estMs = Math.max(1000, (totalChars / 14) * (1000 / Math.max(0.5, rate)));
-    const initialElapsed =
-      typeof opts.initialElapsedMs === 'number' && Number.isFinite(opts.initialElapsedMs)
-        ? Math.max(0, Math.min(estMs, opts.initialElapsedMs))
-        : totalChars > 0 && charOffset > 0
-          ? (charOffset / totalChars) * estMs
-          : 0;
-
-    ttsProgressStateRef.current[id] = {
-      cues: plan.cues,
-      totalChars,
-      estMs,
-      elapsedBeforePauseMs: initialElapsed,
-      segmentStartedAt: Date.now(),
-      rate,
-      charOffset,
-      fullSpokenLength: plan.fullBase.length,
-      sentenceOffsets: plan.sentenceOffsets
-    };
-    if (plan.isTx && plan.cues.length > 0) {
-      startTtsProgressInterval(id, sessionId);
-    }
-
-    const cleanupUtterance = (ev?: unknown, isErr = false) => {
-      if (!isSessionValid()) return;
-      clearActiveTtsInterval();
-      delete ttsProgressStateRef.current[id];
-      delete ttsPendingRestartRef.current[id];
-      ttsSentenceIndexRef.current[id] = 0;
-      detachUtteranceHandlers(utt);
-      if (activeUtteranceRef.current === utt) {
-        activeUtteranceRef.current = null;
-      }
-      if (activeTtsVideoIdRef.current === id) {
-        activeTtsVideoIdRef.current = null;
-      }
-      if (isErr) {
-        const errInfo = classifySpeechSynthesisError(ev);
-        if (!errInfo.isCancellation && errInfo.message) {
-          showTtsToast(errInfo.message, id);
-          announceLive(errInfo.message);
-        }
-      }
-      ttsStateRef.current = { ...ttsStateRef.current, [id]: { status: 'idle', rate } };
-      setTtsState((prev) => ({ ...prev, [id]: { status: 'idle', rate } }));
-      setActiveTtsLine((prev) => ({ ...prev, [id]: null }));
-      setActiveTtsTs((prev) => ({ ...prev, [id]: null }));
-    };
-
-    utt.onend = () => cleanupUtterance(undefined, false);
-    utt.onerror = (ev) => cleanupUtterance(ev, true);
-
-    activeUtteranceRef.current = utt;
-    activeTtsVideoIdRef.current = id;
-    ttsStateRef.current = { ...ttsStateRef.current, [id]: { status: 'playing', rate } };
-    setTtsState((prev) => ({ ...prev, [id]: { status: 'playing', rate } }));
-    try {
-      window.speechSynthesis.speak(utt);
-    } catch (err) {
-      cleanupUtterance(err, true);
-    }
-  };
-
-  const scheduleTtsRestart = (
-    id: string,
-    text: string,
-    options?: {
-      rate?: number;
-      startSentenceIndex?: number;
-      voiceOverride?: string;
-      skipSilenceOverride?: boolean;
-      initialElapsedMs?: number;
-      delayMs?: number;
-      suppressVoiceToast?: boolean;
-    }
-  ) => {
-    const rate = options?.rate ?? ttsStateRef.current[id]?.rate ?? 1.0;
-    const nextIdx = Math.max(0, Math.floor(options?.startSentenceIndex ?? ttsSentenceIndexRef.current[id] ?? 0));
-    ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
-    clearTtsDelayTimer(id);
-    delete ttsPendingRestartRef.current[id];
-    ttsSentenceIndexRef.current[id] = nextIdx;
-    if (activeTtsVideoIdRef.current === id) {
-      clearActiveTtsInterval();
-      detachUtteranceHandlers(activeUtteranceRef.current);
-      activeUtteranceRef.current = null;
-      activeTtsVideoIdRef.current = null;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {}
-      }
-    }
-    ttsStateRef.current = { ...ttsStateRef.current, [id]: { status: 'playing', rate } };
-    setTtsState((prev) => ({ ...prev, [id]: { status: 'playing', rate } }));
-    const pendingSeq = ttsRunSeqRef.current[id] || 0;
-    ttsDelayTimerRef.current[id] = setTimeout(() => {
-      delete ttsDelayTimerRef.current[id];
-      if ((ttsRunSeqRef.current[id] || 0) !== pendingSeq) return;
-      if (!openWindowsRef.current[id]) return;
-      startTtsPlayback(id, resolveSimulatorTtsText(id, text), {
-        rateOverride: rate,
-        startSentenceIndex: nextIdx,
-        voiceOverride: options?.voiceOverride,
-        skipSilenceOverride: options?.skipSilenceOverride,
-        initialElapsedMs: options?.initialElapsedMs,
-        suppressVoiceToast: options?.suppressVoiceToast
-      });
-    }, options?.delayMs ?? 40);
-  };
-
-  const toggleTts = (id: string, text: string) => {
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      showTtsToast('Speech Synthesis API is not supported in this browser.', id);
-      announceLive('Speech Synthesis API is not supported in this browser.');
-      return;
-    }
-
-    if (current.status === 'playing') {
-      const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
-      const prog = ttsProgressStateRef.current[id];
-      if (prog && prog.segmentStartedAt > 0) {
-        prog.elapsedBeforePauseMs += Math.max(0, Date.now() - prog.segmentStartedAt);
-        prog.segmentStartedAt = 0;
-      }
-      clearActiveTtsInterval();
-      if (hasPendingDelay) {
-        cancelSimulatorSpeechKeepPaused(
-          id,
-          ttsSentenceIndexRef.current[id] ?? 0,
-          prog?.elapsedBeforePauseMs
-        );
-      } else {
-        try {
-          window.speechSynthesis.pause();
-        } catch {
-          showTtsToast('Unable to pause browser speech playback.', id);
-          stopTts(id);
-          return;
-        }
-      }
-      ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, status: 'paused' } };
-      setTtsState((prev) => ({ ...prev, [id]: { ...current, status: 'paused' } }));
-      showTtsToast('Paused', id);
-    } else if (current.status === 'paused') {
-      const pendingRestart = ttsPendingRestartRef.current[id];
-      if (pendingRestart) {
-        delete ttsPendingRestartRef.current[id];
-        startTtsPlayback(id, resolveSimulatorTtsText(id, text), {
-          rateOverride: current.rate,
-          startSentenceIndex: pendingRestart.startSentenceIndex,
-          initialElapsedMs: pendingRestart.elapsedBeforePauseMs,
-          suppressVoiceToast: true
-        });
-        showTtsToast('Playing', id);
-        return;
-      }
-      enforceExclusiveAudioStart(id, 'tts', { skipGlobalSpeechCancel: true });
-      try {
-        window.speechSynthesis.resume();
-      } catch {
-        showTtsToast('Unable to resume browser speech playback.', id);
-        stopTts(id);
-        return;
-      }
-      const activeSessionId = ttsRunSeqRef.current[id] || 0;
-      if (activeSessionId > 0 && ttsProgressStateRef.current[id]?.cues?.length) {
-        startTtsProgressInterval(id, activeSessionId);
-      } else if (ttsProgressStateRef.current[id]) {
-        ttsProgressStateRef.current[id].segmentStartedAt = Date.now();
-      }
-      ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, status: 'playing' } };
-      setTtsState((prev) => ({ ...prev, [id]: { ...current, status: 'playing' } }));
-      showTtsToast('Playing', id);
-    } else {
-      const resolved = resolveSimulatorTtsText(id, text);
-      if (!resolved) return;
-      startTtsPlayback(id, resolved);
-      if (ttsStateRef.current[id]?.status === 'playing') {
-        showTtsToast('Playing', id);
-      }
-    }
-  };
-
-  const setTtsRate = (id: string, rawRate: number, explicitText?: string) => {
-    const rate =
-      typeof rawRate === 'number' && Number.isFinite(rawRate)
-        ? Math.max(0.5, Math.min(2.0, Math.round(rawRate * 100) / 100))
-        : 1.0;
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    const prevRate = current.rate ?? 1.0;
-    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
-    const isPlayingOrPending = current.status === 'playing' || hasPendingDelay;
-
-    let recalcElapsed: number | undefined;
-    const prog = ttsProgressStateRef.current[id];
-    if (prog) {
-      const recalc = recalculateTtsProgressOnRateChange({
-        totalChars: prog.totalChars || 1,
-        previousRate: prog.rate || prevRate,
-        nextRate: rate,
-        elapsedBeforePauseMs: prog.elapsedBeforePauseMs || 0,
-        segmentStartedAt: prog.segmentStartedAt || 0,
-        nowMs: Date.now(),
-        isPlaying: isPlayingOrPending && prog.segmentStartedAt > 0
-      });
-      prog.estMs = recalc.estMs;
-      prog.elapsedBeforePauseMs = recalc.elapsedBeforePauseMs;
-      prog.segmentStartedAt = recalc.segmentStartedAt;
-      prog.rate = rate;
-      recalcElapsed = recalc.elapsedBeforePauseMs;
-    }
-
-    ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, rate } };
-    setTtsState((prev) => ({ ...prev, [id]: { ...current, rate } }));
-
-    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
-      activeUtteranceRef.current.rate = rate;
-    }
-
-    if (isPlayingOrPending) {
-      scheduleTtsRestart(id, resolveSimulatorTtsText(id, explicitText), {
-        rate,
-        startSentenceIndex: ttsSentenceIndexRef.current[id] ?? 0,
-        initialElapsedMs: recalcElapsed,
-        suppressVoiceToast: true,
-        delayMs: 40
-      });
-    } else if (current.status === 'paused') {
-      cancelSimulatorSpeechKeepPaused(
-        id,
-        ttsSentenceIndexRef.current[id] ?? 0,
-        recalcElapsed ?? ttsPendingRestartRef.current[id]?.elapsedBeforePauseMs
-      );
-    }
-  };
-
-  const cycleTtsRate = (id: string, text: string) => {
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
-    const curIdx = rates.findIndex((r) => Math.abs(r - current.rate) < 0.05);
-    const nextIdx = curIdx === -1 ? 2 : (curIdx + 1) % rates.length;
-    const nextRate = rates[nextIdx];
-    setTtsRate(id, nextRate, text);
-    showTtsToast(`Speed: ${nextRate}x`, id);
-  };
-
-  const stepTtsSentence = (id: string, text: string, delta: number) => {
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
-    const isPlayingOrPending = current.status === 'playing' || hasPendingDelay;
-    const resolvedText = resolveSimulatorTtsText(id, text);
-    if (!isPlayingOrPending && current.status !== 'paused') {
-      if (!resolvedText) return;
-      startTtsPlayback(id, resolvedText, { startSentenceIndex: 0 });
-      if (ttsStateRef.current[id]?.status === 'playing') {
-        showTtsToast('Starting speech', id);
-      }
-      return;
-    }
-
-    const plan = buildTtsSentencePlan(id, resolvedText);
-    if (!plan.clean || plan.sentences.length === 0) return;
-
-    const curSentenceIdx = ttsSentenceIndexRef.current[id] ?? 0;
-    const stepped = computeSteppedTtsSentenceIndex({
-      sentenceCount: plan.sentences.length,
-      currentIndex: curSentenceIdx,
-      delta
-    });
-    const nextIdx = stepped.targetIndex;
-    ttsSentenceIndexRef.current[id] = nextIdx;
-    const nextCharOffset = plan.sentenceOffsets[nextIdx] ?? 0;
-
-    const totalChars =
-      plan.cues.length > 0
-        ? plan.cues[plan.cues.length - 1].charEnd || plan.fullBase.length
-        : Math.max(1, plan.fullBase.length);
-    const estMs = Math.max(1000, (totalChars / 14) * (1000 / Math.max(0.5, current.rate || 1.0)));
-    const nextElapsed = totalChars > 0 ? (nextCharOffset / totalChars) * estMs : 0;
-
-    if (plan.isTx && plan.cues.length > 0) {
-      const cue = findActiveCueByCharIndex(plan.cues, nextCharOffset) || plan.cues[0];
-      if (cue) {
-        setActiveTtsLine((prev) => ({ ...prev, [id]: cue.lineIndex }));
-        setActiveTtsTs((prev) => ({ ...prev, [id]: cue.tsStr }));
-      }
-    }
-
-    if (ttsProgressStateRef.current[id]) {
-      ttsProgressStateRef.current[id].charOffset = nextCharOffset;
-      ttsProgressStateRef.current[id].elapsedBeforePauseMs = nextElapsed;
-    }
-
-    const label = delta < 0 ? 'Rewound' : 'Skipped';
-    if (current.status === 'paused' && !hasPendingDelay) {
-      cancelSimulatorSpeechKeepPaused(id, nextIdx, nextElapsed);
-      showTtsToast(`${label} (${nextIdx + 1}/${plan.sentences.length})`, id);
-      return;
-    }
-
-    scheduleTtsRestart(id, resolvedText, {
-      rate: current.rate,
-      startSentenceIndex: nextIdx,
-      initialElapsedMs: nextElapsed,
-      suppressVoiceToast: true,
-      delayMs: 40
-    });
-    showTtsToast(`${label} (${nextIdx + 1}/${plan.sentences.length})`, id);
-  };
-
-  const rewindTts = (id: string, text: string) => {
-    stepTtsSentence(id, text, -1);
-  };
-
-  const skipTts = (id: string, text: string) => {
-    stepTtsSentence(id, text, 1);
-  };
-
-  const applyTtsVolume = (id: string, rawVal: number) => {
-    const val = typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.max(0, Math.min(1, rawVal)) : 1.0;
-    ttsVolumeRef.current = { ...ttsVolumeRef.current, [id]: val };
-    setTtsVolume((prev) => ({ ...prev, [id]: val }));
-    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
-      activeUtteranceRef.current.volume = val;
-    }
-  };
-
-  const applyTtsPitch = (id: string, rawVal: number) => {
-    const clamped =
-      typeof rawVal === 'number' && Number.isFinite(rawVal)
-        ? Math.max(0.5, Math.min(2.0, Math.round(rawVal * 100) / 100))
-        : 1.0;
-    ttsPitchRef.current = { ...ttsPitchRef.current, [id]: clamped };
-    setTtsPitch((prev) => ({ ...prev, [id]: clamped }));
-    safeSimSetString(getBrowserLocalStorage(), 'lastTtsPitch', String(clamped));
-    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
-      activeUtteranceRef.current.pitch = clamped;
-    }
-  };
-
-  const handleToggleVoiceInput = (videoId: string) => {
-    if (voiceRecRef.current[videoId]) {
-      stopVoiceRecognition(videoId);
-      return;
-    }
-
-    const SpeechRec =
-      typeof window !== 'undefined'
-        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-        : null;
-    const capability = resolveVoiceInputCapability({
-      engine: voiceInputEngine(),
-      hasSpeechRecognition: Boolean(SpeechRec)
-    });
-    if (!capability.available || !SpeechRec) {
-      stopVoiceRecognition(videoId);
-      showTtsToast(capability.message, videoId);
-      announceLive(capability.message);
-      return;
-    }
-
-    try {
-      const rec = new SpeechRec();
-      rec.continuous = false;
-      rec.interimResults = false;
-      rec.lang = 'en-US';
-      const sessionSeq = (voiceRunSeqRef.current[videoId] || 0) + 1;
-      voiceRunSeqRef.current[videoId] = sessionSeq;
-      voiceRecRef.current[videoId] = rec;
-      setIsRecordingVoice((prev) => ({ ...prev, [videoId]: true }));
-
-      const isSessionCurrent = () =>
-        voiceRunSeqRef.current[videoId] === sessionSeq &&
-        voiceRecRef.current[videoId] === rec &&
-        Boolean(openWindowsRef.current[videoId]);
-
-      const finalizeSession = () => {
-        voiceRunSeqRef.current[videoId] = (voiceRunSeqRef.current[videoId] || 0) + 1;
-        try {
-          rec.onresult = null;
-          rec.onerror = null;
-          rec.onend = null;
-        } catch {}
-        if (voiceRecRef.current[videoId] === rec) {
-          delete voiceRecRef.current[videoId];
-        }
-        setIsRecordingVoice((prev) => ({ ...prev, [videoId]: false }));
-      };
-
-      let resultHandled = false;
-      rec.onresult = (evt: any) => {
-        if (!isSessionCurrent()) return;
-        if (rec.continuous !== true && resultHandled) return;
-        const resLife = resolveVoiceResultLifecycle({
-          continuous: rec.continuous,
-          transcript: evt?.results?.[0]?.[0]?.transcript
-        });
-        if (resLife.shouldFinalizeListening) {
-          resultHandled = true;
-          finalizeSession();
-        }
-        if (resLife.hasTranscript) {
-          setComposerText((prev) => {
-            const next = (prev[videoId] ? prev[videoId] + ' ' : '') + resLife.transcript;
-            saveSimDraft(getBrowserLocalStorage(), videoId, next, Object.keys(openWindowsRef.current));
-            return { ...prev, [videoId]: next };
-          });
-          showTtsToast('Voice captured', videoId);
-        } else {
-          showTtsToast('No speech detected. Please speak closer to the microphone and try again.', videoId);
-        }
-      };
-      rec.onerror = (evt: any) => {
-        if (!isSessionCurrent()) return;
-        const errInfo = classifyVoiceRecognitionError(evt);
-        stopVoiceRecognition(videoId);
-        if (!errInfo.isCancellation) {
-          showTtsToast(errInfo.message, videoId);
-          announceLive(errInfo.message);
-        }
-      };
-      rec.onend = () => {
-        if (!isSessionCurrent()) return;
-        finalizeSession();
-      };
-      rec.start();
-    } catch (err) {
-      stopVoiceRecognition(videoId);
-      const errInfo = classifyVoiceRecognitionError(err);
-      showTtsToast(errInfo.message, videoId);
-      announceLive(errInfo.message);
-    }
-  };
 
   const buildSimulatedFollowUpOutcome = (
     videoId: string,
@@ -3302,295 +2292,51 @@ export default function App() {
     };
   };
 
-  const handleSendFollowUp = (videoId: string, overrideQuestion?: string, overrideModel?: string) => {
-    if (isAnsweringFollowUp()[videoId] || followUpInFlightRef.current[videoId]) return;
-    const rawQ = overrideQuestion !== undefined ? overrideQuestion : composerText()[videoId] || '';
-    const q = rawQ.trim();
-    if (!q) return;
-
-    const activeMode = followUpMode()[videoId] || 'standard';
-    const selectedModel =
-      overrideModel ||
-      composerModel()[videoId] ||
-      (activeMode === 'live' ? liveFollowUpModel() : windowModels()[videoId] || 'gemini-3.8-flash');
-
-    const simErrKind = simFollowUpErrorKind()[videoId] || 'none';
-    clearTimerMapKey(followUpTimersRef.current, videoId);
-    const opSeq = (followUpSeqRef.current[videoId] = (followUpSeqRef.current[videoId] || 0) + 1);
-    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), videoId);
-    followUpInFlightRef.current[videoId] = true;
-    setFollowUpErrorState((prev) => ({ ...prev, [videoId]: null }));
-    setIsAnsweringFollowUp((prev) => ({ ...prev, [videoId]: true }));
-
-    followUpTimersRef.current[videoId] = setTimeout(() => {
-      delete followUpTimersRef.current[videoId];
-      if (
-        !isMountedRef.current ||
-        followUpSeqRef.current[videoId] !== opSeq ||
-        !openWindowsRef.current[videoId] ||
-        isSimCacheWriteSuppressed(
-          getBrowserLocalStorage(),
-          videoId,
-          cacheAsyncToken.cacheEpoch,
-          cacheAsyncToken.videoEpoch,
-          Object.keys(openWindowsRef.current)
-        )
-      ) {
-        return;
-      }
-      if (simErrKind === 'rate_limit' || simErrKind === 'quota_exhausted') {
-        const classified = classifyGeminiApiError(
-          429,
-          simErrKind === 'rate_limit'
-            ? 'Rate limit per minute exceeded for this model; retry in 5s.'
-            : 'Daily plan quota exhausted for this tier.'
-        );
-        if (classified.shouldCooldownModel && simErrKind === 'quota_exhausted') {
-          setModelCooldowns((prev) => ({ ...prev, [selectedModel]: true }));
-        }
-        // Keep user draft intact and NEVER freeze isAnsweringFollowUp
-        setComposerText((prev) => ({ ...prev, [videoId]: prev[videoId] || q }));
-        setFollowUpErrorState((prev) => ({
-          ...prev,
-          [videoId]: {
-            kind: classified.kind,
-            message: classified.userFriendlyMessage,
-            model: selectedModel,
-            pendingQuestion: q
-          }
-        }));
-        followUpInFlightRef.current[videoId] = false;
-        setIsAnsweringFollowUp((prev) => ({ ...prev, [videoId]: false }));
-        announceLive(`${classified.kind}: ${classified.userFriendlyMessage}`);
-        return;
-      }
-
-      // Auto-clear draft once request succeeds (even if tool_limit triggered auto-retry without tools)
-      saveSimDraft(getBrowserLocalStorage(), videoId, '', Object.keys(openWindowsRef.current));
-      setComposerText((prev) => ({ ...prev, [videoId]: '' }));
-
-      const outcome = buildSimulatedFollowUpOutcome(videoId, q, selectedModel, activeMode);
-      let notePrefix = '';
-      if (simErrKind === 'tool_limit') {
-        const classified = classifyGeminiApiError(429, 'SearchGroundingToolQuota exceeded');
-        if (classified.shouldDropTools) {
-          setSimFollowUpErrorKind((prev) => ({ ...prev, [videoId]: 'none' }));
-          notePrefix = 'Note: Search grounding tool hit its limit; answered directly without marking the model offline.\n\n';
-          setFollowUpFallbackNote((prev) => ({
-            ...prev,
-            [videoId]: 'Search grounding limit bypassed — answered cleanly using video context.'
-          }));
-        }
-      }
-      const finalAnswer = notePrefix + outcome.a;
-      const initialTurn: ChatTurn = {
-        q: outcome.q,
-        a: finalAnswer,
-        model: outcome.model,
-        mode: outcome.mode,
-        fallbackFrom: outcome.fallbackFrom,
-        versions: [
-          {
-            question: outcome.q,
-            answer: finalAnswer,
-            model: outcome.model,
-            ...(outcome.fallbackFrom ? { fallbackFrom: outcome.fallbackFrom } : {}),
-            createdAt: Date.now()
-          }
-        ],
-        activeVersionIndex: 0,
-        sources: outcome.sources,
-        imageUri: outcome.imageUri
-      };
-      setConversationTurns((prev) => {
-        const nextList = [...(prev[videoId] || []), initialTurn];
-        persistChatTurns(videoId, nextList);
-        return { ...prev, [videoId]: nextList };
-      });
-      followUpInFlightRef.current[videoId] = false;
-      setIsAnsweringFollowUp((prev) => ({ ...prev, [videoId]: false }));
-    }, 220);
-  };
-
-  const handleEditAndRegenerateTurn = (videoId: string, turnIdx: number, editedQuestion: string) => {
-    const cleanQ = editedQuestion.trim();
-    if (!cleanQ || !openWindowsRef.current[videoId]) return;
-    const regenKey = `${videoId}::regen`;
-    clearTimerMapKey(followUpTimersRef.current, regenKey);
-    const opSeq = (followUpSeqRef.current[videoId] = (followUpSeqRef.current[videoId] || 0) + 1);
-    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), videoId);
-    setRegeneratingTurnIdx((prev) => ({ ...prev, [videoId]: turnIdx }));
-    const chosenModel = composerModel()[videoId] || windowModels()[videoId] || 'gemini-3.8-flash';
-
-    followUpTimersRef.current[regenKey] = setTimeout(() => {
-      delete followUpTimersRef.current[regenKey];
-      if (
-        !isMountedRef.current ||
-        followUpSeqRef.current[videoId] !== opSeq ||
-        !openWindowsRef.current[videoId] ||
-        isSimCacheWriteSuppressed(
-          getBrowserLocalStorage(),
-          videoId,
-          cacheAsyncToken.cacheEpoch,
-          cacheAsyncToken.videoEpoch,
-          Object.keys(openWindowsRef.current)
-        )
-      ) {
-        return;
-      }
-      const outcome = buildSimulatedFollowUpOutcome(videoId, cleanQ, chosenModel);
-      setConversationTurns((prev) => {
-        const list = [...(prev[videoId] || [])];
-        const target = list[turnIdx];
-        if (!target) return prev;
-        const appended = appendFollowUpTurnVersion(target, {
-          question: outcome.q,
-          answer: outcome.a,
-          model: outcome.model,
-          ...(outcome.fallbackFrom ? { fallbackFrom: outcome.fallbackFrom } : {}),
-          createdAt: Date.now()
-        });
-        list[turnIdx] = {
-          ...target,
-          ...appended,
-          fallbackFrom: outcome.fallbackFrom,
-          sources: outcome.sources || target.sources,
-          imageUri: outcome.imageUri ?? target.imageUri
-        };
-        persistChatTurns(videoId, list);
-        return { ...prev, [videoId]: list };
-      });
-      setRegeneratingTurnIdx((prev) => ({ ...prev, [videoId]: null }));
-      showTtsToast(`Regenerated answer (${chosenModel})`, videoId);
-      announceLive(`Updated question and regenerated answer with ${chosenModel}`);
-    }, 260);
-  };
-
-  const handleRegenerateTurn = (videoId: string, turnIdx: number) => {
-    const target = (conversationTurns()[videoId] || [])[turnIdx];
-    if (!target) return;
-    const activeVer = getActiveFollowUpVersion(target);
-    handleEditAndRegenerateTurn(videoId, turnIdx, activeVer.question);
-  };
-
-  const handleStepTurnVersion = (videoId: string, turnIdx: number, delta: number) => {
-    setConversationTurns((prev) => {
-      const list = [...(prev[videoId] || [])];
-      const target = list[turnIdx];
-      if (!target) return prev;
-      const stepped = stepFollowUpTurnVersion(target, delta);
-      list[turnIdx] = { ...target, ...stepped };
-      persistChatTurns(videoId, list);
-      return { ...prev, [videoId]: list };
-    });
-  };
-
-  const handleDeleteFollowUpTurn = (videoId: string, turnIdx: number) => {
-    setConversationTurns((prev) => {
-      const nextList = deleteFollowUpTurnAtIndex(prev[videoId] || [], turnIdx) as unknown as ChatTurn[];
-      persistChatTurns(videoId, nextList);
-      return { ...prev, [videoId]: nextList };
-    });
-    showTtsToast('Deleted message from chat history', videoId);
-    announceLive('Deleted follow-up message');
-  };
-
-  const handleClearFollowUpHistory = (videoId: string) => {
-    const empty = clearFollowUpTurns() as unknown as ChatTurn[];
-    persistChatTurns(videoId, empty);
-    setConversationTurns((prev) => ({ ...prev, [videoId]: empty }));
-    showTtsToast('Cleared follow-up chat history', videoId);
-    announceLive('Cleared all follow-up chat history for this video');
-  };
-
-  const handleTranslateActive = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    if (mode === 'podcast') return;
-    const videoId = video.id;
-    const activeWin = openWindowsRef.current[videoId];
-    if (!activeWin) return;
-    const key = `${videoId}::${mode}`;
-    const lang = windowTranslateTargetLang()[videoId] || translateTargetLang() || 'Spanish';
-    const rawText = mode === 'transcript' ? video.transcript : video.summary;
-    const expectedSource = activeWin.source || 'video';
-    const chosenModel =
-      mode === 'transcript'
-        ? FREE_TRANSCRIBE_MODELS[2] // gemini-3.5-live-translate-preview
-        : translateModel() || FREE_TRANSLATE_MODELS[0];
-
-    clearTimerMapKey(translateTimersRef.current, key);
-    const opSeq = (translateSeqRef.current[key] = (translateSeqRef.current[key] || 0) + 1);
-    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), videoId);
-    setTranslatingMap((prev) => ({ ...prev, [key]: true }));
-    setTranslatingLangMap((prev) => ({ ...prev, [key]: lang }));
-
-    translateTimersRef.current[key] = setTimeout(() => {
-      delete translateTimersRef.current[key];
-      const liveWin = openWindowsRef.current[videoId];
-      if (
-        !isMountedRef.current ||
-        isSimCacheWriteSuppressed(
-          getBrowserLocalStorage(),
-          videoId,
-          cacheAsyncToken.cacheEpoch,
-          cacheAsyncToken.videoEpoch,
-          Object.keys(openWindowsRef.current)
-        ) ||
-        !isAsyncContextMatch(
-          {
-            opSeq,
-            videoId,
-            mode,
-            source: expectedSource,
-            targetLang: lang
-          },
-          {
-            closed: !liveWin,
-            opSeq: translateSeqRef.current[key],
-            videoId,
-            mode: liveWin?.mode,
-            source: liveWin?.source,
-            targetLang: lang
-          }
-        )
-      ) {
-        return;
-      }
-
-      const translatedLines = rawText
-        .split('\n')
-        .map((line) => {
-          const trimmed = line.trim();
-          if (!trimmed || /^\[\[(?:FRAME|IMG|IMAGE|GEN)\b/i.test(trimmed)) return line;
-          const tsMatch = /^(\[(?:\d{1,2}:)?\d{1,2}:\d{2}\])\s*(.*)$/.exec(trimmed);
-          if (tsMatch) {
-            return `${tsMatch[1]} [${lang}] ${tsMatch[2]}`;
-          }
-          if (/^#{1,6}\s+/.test(trimmed)) {
-            return trimmed.replace(/^(#{1,6}\s+)/, `$1[${lang}] `);
-          }
-          return `[${lang}] ${line}`;
-        })
-        .join('\n');
-
-      setTranslationsMap((prev) => ({
-        ...prev,
-        [key]: {
-          text: translatedLines,
-          targetLanguage: lang,
-          model: chosenModel,
-          showTranslated: true
-        }
-      }));
-      setTranslatingMap((prev) => ({ ...prev, [key]: false }));
-      setTranslatingLangMap((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      showTtsToast(`Translated ${mode} to ${lang} (${chosenModel})`, videoId);
-      announceLive(`Translated ${mode} into ${lang}`);
-    }, 180);
-  };
+  const {
+    handleSendFollowUp,
+    handleEditAndRegenerateTurn,
+    handleRegenerateTurn,
+    handleStepTurnVersion,
+    handleDeleteFollowUpTurn,
+    handleClearFollowUpHistory,
+    handleTranslateActive
+  } = useSimFollowUpAndTranslate({
+    openWindowsRef,
+    isMountedRef,
+    followUpTimersRef,
+    followUpSeqRef,
+    followUpInFlightRef,
+    translateTimersRef,
+    translateSeqRef,
+    isAnsweringFollowUp,
+    setIsAnsweringFollowUp,
+    composerText,
+    setComposerText,
+    followUpMode,
+    composerModel,
+    liveFollowUpModel,
+    windowModels,
+    simFollowUpErrorKind,
+    setSimFollowUpErrorKind,
+    setFollowUpErrorState,
+    setModelCooldowns,
+    setFollowUpFallbackNote,
+    conversationTurns,
+    setConversationTurns,
+    setRegeneratingTurnIdx,
+    windowTranslateTargetLang,
+    translateTargetLang,
+    translateModel,
+    setTranslatingMap,
+    setTranslatingLangMap,
+    setTranslationsMap,
+    clearTimerMapKey,
+    buildSimulatedFollowUpOutcome,
+    persistChatTurns,
+    showTtsToast,
+    announceLive,
+    getStorage: getBrowserLocalStorage
+  });
 
   // FEAT-07 Interactive Multi-Host Podcast Helpers & Handlers
   const getPodcastHostsForVideo = (videoId: string): PodcastHost[] => {
@@ -3598,539 +2344,6 @@ export default function App() {
     return buildDefaultPodcastHosts(count, podcastHostsMap()[videoId]);
   };
 
-  const stopPodcastPlayback = (
-    videoId: string,
-    resetTurn = true,
-    options?: { skipGlobalSpeechCancel?: boolean }
-  ) => {
-    podcastRunSeqRef.current[videoId] = (podcastRunSeqRef.current[videoId] || 0) + 1;
-    if (podcastFallbackTimerRef.current[videoId]) {
-      clearTimeout(podcastFallbackTimerRef.current[videoId]);
-      delete podcastFallbackTimerRef.current[videoId];
-    }
-    if (activePodcastVideoIdRef.current === videoId || activePodcastVideoIdRef.current === null) {
-      detachUtteranceHandlers(activePodcastUtteranceRef.current);
-      activePodcastUtteranceRef.current = null;
-      activePodcastVideoIdRef.current = null;
-    }
-    if (!options?.skipGlobalSpeechCancel && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
-    }
-    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'idle' };
-    setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'idle' }));
-    if (resetTurn) {
-      setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: 0 }));
-    }
-  };
-
-  const pausePodcastPlayback = (videoId: string) => {
-    if (podcastStatusRef.current[videoId] !== 'playing') {
-      return;
-    }
-    podcastRunSeqRef.current[videoId] = (podcastRunSeqRef.current[videoId] || 0) + 1;
-    if (podcastFallbackTimerRef.current[videoId]) {
-      clearTimeout(podcastFallbackTimerRef.current[videoId]);
-      delete podcastFallbackTimerRef.current[videoId];
-    }
-    if (activePodcastVideoIdRef.current === videoId || activePodcastVideoIdRef.current === null) {
-      detachUtteranceHandlers(activePodcastUtteranceRef.current);
-      activePodcastUtteranceRef.current = null;
-      activePodcastVideoIdRef.current = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
-    }
-    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'paused' };
-    setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'paused' }));
-  };
-
-  const playPodcastTurns = (videoId: string, initialEpisode: PodcastEpisode, startIdx = 0) => {
-    const liveEpInit = podcastEpisodesRef.current[videoId] || initialEpisode;
-    if (!liveEpInit || !liveEpInit.turns.length) return;
-    enforceExclusiveAudioStart(videoId, 'podcast');
-    stopPodcastPlayback(videoId, false);
-    const runSeq = (podcastRunSeqRef.current[videoId] || 0) + 1;
-    podcastRunSeqRef.current[videoId] = runSeq;
-    const boundedStart = Math.max(0, Math.min(startIdx, liveEpInit.turns.length - 1));
-    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'playing' };
-    setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'playing' }));
-
-    const speakIdx = (idx: number) => {
-      if (podcastRunSeqRef.current[videoId] !== runSeq || !openWindowsRef.current[videoId]) return;
-      const episode = podcastEpisodesRef.current[videoId] || initialEpisode;
-      if (!episode || idx >= episode.turns.length) {
-        if (activePodcastVideoIdRef.current === videoId) {
-          detachUtteranceHandlers(activePodcastUtteranceRef.current);
-          activePodcastUtteranceRef.current = null;
-          activePodcastVideoIdRef.current = null;
-        }
-        podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'idle' };
-        setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'idle' }));
-        setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: 0 }));
-        showTtsToast('Podcast episode finished', videoId);
-        return;
-      }
-      setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: idx }));
-      const turn: PodcastTurn = episode.turns[idx];
-      const hostNames = episode.hosts.map((h) => h.name);
-      const host =
-        episode.hosts.find((h) => h.name.toLowerCase() === turn.speaker.toLowerCase()) || episode.hosts[0];
-      const rate = podcastRateRef.current[videoId] ?? podcastRate()[videoId] ?? 1.0;
-
-      let advanced = false;
-      let turnUtt: SpeechSynthesisUtterance | null = null;
-      const advanceNext = () => {
-        if (advanced) return;
-        advanced = true;
-        if (turnUtt) {
-          detachUtteranceHandlers(turnUtt);
-          if (activePodcastUtteranceRef.current === turnUtt) {
-            activePodcastUtteranceRef.current = null;
-            activePodcastVideoIdRef.current = null;
-          }
-        }
-        if (podcastFallbackTimerRef.current[videoId]) {
-          clearTimeout(podcastFallbackTimerRef.current[videoId]);
-          delete podcastFallbackTimerRef.current[videoId];
-        }
-        if (podcastRunSeqRef.current[videoId] === runSeq && openWindowsRef.current[videoId]) {
-          speakIdx(idx + 1);
-        }
-      };
-
-      const spokenNoSelfName = sanitizeSpokenTurnText(turn.text, hostNames);
-      const cleaned = cleanTextForSpeech(spokenNoSelfName, { skipSilence: false });
-      const approxMs = Math.max(1200, Math.min(6000, Math.round((cleaned.length / 19) * (1000 / rate))));
-      const turnStartedAt = Date.now();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window && cleaned) {
-        try {
-          const utt = new SpeechSynthesisUtterance(cleaned);
-          turnUtt = utt;
-          utt.rate = rate;
-          utt.pitch = turn.pitch || host?.pitch || 1.0;
-          if (browserVoicesRef.current.length > 0) {
-            const voiceSlot = Math.max(0, episode.hosts.indexOf(host));
-            const picked = browserVoicesRef.current[voiceSlot % browserVoicesRef.current.length];
-            if (picked) {
-              try {
-                utt.voice = picked;
-              } catch {}
-            }
-          }
-          utt.onend = () => {
-            if (podcastRunSeqRef.current[videoId] !== runSeq) return;
-            if (Date.now() - turnStartedAt < 250) return;
-            advanceNext();
-          };
-          utt.onerror = () => {
-            if (podcastRunSeqRef.current[videoId] !== runSeq) return;
-            detachUtteranceHandlers(utt);
-            if (activePodcastUtteranceRef.current === utt) {
-              activePodcastUtteranceRef.current = null;
-              activePodcastVideoIdRef.current = null;
-            }
-          };
-          activePodcastUtteranceRef.current = utt;
-          activePodcastVideoIdRef.current = videoId;
-          window.speechSynthesis.speak(utt);
-        } catch {}
-      }
-      podcastFallbackTimerRef.current[videoId] = setTimeout(advanceNext, approxMs);
-    };
-
-    speakIdx(boundedStart);
-  };
-
-  const handleGeneratePodcast = (video: MockVideo) => {
-    if (!openWindowsRef.current[video.id]) return;
-    stopPodcastPlayback(video.id);
-    cancelWindowPodcastInteraction(video.id);
-    clearTimerMapKey(podcastGenTimersRef.current, video.id);
-    const genSeq = (podcastGenSeqRef.current[video.id] || 0) + 1;
-    podcastGenSeqRef.current[video.id] = genSeq;
-    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), video.id);
-    const expectedEpisodeId = createPodcastEpisodeId(genSeq);
-    const hosts = getPodcastHostsForVideo(video.id);
-    setPodcastGenerating((prev) => ({ ...prev, [video.id]: true }));
-
-    const sections = splitSummaryIntoPodcastSections(video.summary, 680);
-    const totalParts = Math.max(1, sections.length);
-
-    podcastGenTimersRef.current[video.id] = setTimeout(() => {
-      delete podcastGenTimersRef.current[video.id];
-      if (
-        !isMountedRef.current ||
-        podcastGenSeqRef.current[video.id] !== genSeq ||
-        !openWindowsRef.current[video.id] ||
-        isSimCacheWriteSuppressed(
-          getBrowserLocalStorage(),
-          video.id,
-          cacheAsyncToken.cacheEpoch,
-          cacheAsyncToken.videoEpoch,
-          Object.keys(openWindowsRef.current)
-        )
-      ) {
-        return;
-      }
-      const part1 = buildDeterministicPodcastEpisodePart({
-        videoTitle: video.title,
-        sectionText: sections[0] || video.summary,
-        partIndex: 0,
-        totalParts,
-        hosts,
-        startTurnNumber: 1
-      });
-      // Ensure Part 1 introduces all configured hosts cleanly and has >= 5 turns for rich opening dialogue
-      const existingSpeakers = new Set(part1.turns.map((t) => t.speaker));
-      let extraTurnSeq = part1.turns.length;
-      for (const h of hosts) {
-        if (!existingSpeakers.has(h.name)) {
-          extraTurnSeq += 1;
-          part1.turns.push({
-            id: `pod_turn_${extraTurnSeq}`,
-            speaker: h.name,
-            role: h.role,
-            voiceName: h.voiceName,
-            pitch: h.pitch,
-            text: `Looking closely at the opening evidence, the framing around "${video.title}" sets up key engineering tradeoffs ahead.`,
-            timestampSec: 0
-          });
-          existingSpeakers.add(h.name);
-        }
-      }
-      while (part1.turns.length < 5 && hosts.length > 0) {
-        extraTurnSeq += 1;
-        const h = hosts[(extraTurnSeq - 1) % hosts.length];
-        part1.turns.push({
-          id: `pod_turn_${extraTurnSeq}`,
-          speaker: h.name,
-          role: h.role,
-          voiceName: h.voiceName,
-          pitch: h.pitch,
-          text: totalParts > 1
-            ? `That gives a clear baseline before diving into the next mechanism covered in the summary.`
-            : `Connecting all of those constraints clarifies the practical takeaway for builders.`,
-          timestampSec: 0
-        });
-      }
-
-      const initialEp: PodcastEpisode = {
-        episodeId: expectedEpisodeId,
-        title: part1.title,
-        hostCount: hosts.length,
-        hosts,
-        turns: part1.turns,
-        createdAt: Date.now(),
-        isComplete: totalParts === 1,
-        generatedParts: 1,
-        totalParts
-      };
-      setPodcastEpisodes((prev) => ({ ...prev, [video.id]: initialEp }));
-      const podSaveRes = saveSimPodcastEpisode(
-        getBrowserLocalStorage(),
-        video.id,
-        initialEp,
-        Object.keys(openWindowsRef.current),
-        cacheAsyncToken
-      );
-      setPodcastGenerating((prev) => ({ ...prev, [video.id]: false }));
-      setPodcastActiveTurnIdx((prev) => ({ ...prev, [video.id]: 0 }));
-      setPodcastPlaybackStatus((prev) => ({ ...prev, [video.id]: 'idle' }));
-      if (!podSaveRes.ok && (podSaveRes.reason === 'quota_exceeded' || podSaveRes.reason === 'oversized_entry')) {
-        showTtsToast('Podcast kept in open window (persistent storage full or limit reached).', video.id);
-      } else {
-        showTtsToast(
-          totalParts > 1
-            ? `Podcast Part 1/${totalParts} ready (${initialEp.turns.length} turns) — composing rest live…`
-            : `Podcast ready (${initialEp.hostCount} hosts · ${initialEp.turns.length} turns)`,
-          video.id
-        );
-      }
-      announceLive(
-        totalParts > 1
-          ? `Podcast part 1 of ${totalParts} ready with ${initialEp.hostCount} hosts`
-          : `Podcast generated with ${initialEp.hostCount} hosts`
-      );
-
-      // Stream remaining summary parts progressively so full summary is covered without blocking initial playback
-      if (totalParts > 1) {
-        const appendRemaining = (partIdx: number, curStartSeq: number) => {
-          if (
-            partIdx >= totalParts ||
-            !isMountedRef.current ||
-            podcastGenSeqRef.current[video.id] !== genSeq ||
-            !openWindowsRef.current[video.id]
-          ) {
-            return;
-          }
-          clearTimerMapKey(podcastGenTimersRef.current, video.id);
-          podcastGenTimersRef.current[video.id] = setTimeout(() => {
-            delete podcastGenTimersRef.current[video.id];
-            const liveWin = openWindowsRef.current[video.id];
-            const curEpLive = podcastEpisodesRef.current[video.id];
-            if (
-              !isMountedRef.current ||
-              isSimCacheWriteSuppressed(
-                getBrowserLocalStorage(),
-                video.id,
-                cacheAsyncToken.cacheEpoch,
-                cacheAsyncToken.videoEpoch,
-                Object.keys(openWindowsRef.current)
-              ) ||
-              !isAsyncContextMatch(
-                {
-                  genToken: genSeq,
-                  videoId: video.id,
-                  episodeId: expectedEpisodeId
-                },
-                {
-                  closed: !liveWin,
-                  genToken: podcastGenSeqRef.current[video.id],
-                  videoId: video.id,
-                  episodeId: curEpLive?.episodeId
-                }
-              )
-            ) {
-              return;
-            }
-            const nextPart = buildDeterministicPodcastEpisodePart({
-              videoTitle: video.title,
-              sectionText: sections[partIdx],
-              partIndex: partIdx,
-              totalParts,
-              hosts,
-              startTurnNumber: curStartSeq + 1
-            });
-            let nextUpdatedEp: PodcastEpisode | null = null;
-            setPodcastEpisodes((prev) => {
-              const curEp = prev[video.id];
-              if (!curEp || curEp.episodeId !== expectedEpisodeId) return prev;
-              nextUpdatedEp = {
-                ...appendPodcastEpisodeTurns(curEp, nextPart.turns, {
-                  generatedParts: partIdx + 1,
-                  totalParts,
-                  isComplete: partIdx + 1 >= totalParts
-                }),
-                episodeId: expectedEpisodeId
-              };
-              return { ...prev, [video.id]: nextUpdatedEp };
-            });
-            if (nextUpdatedEp) {
-              saveSimPodcastEpisode(
-                getBrowserLocalStorage(),
-                video.id,
-                nextUpdatedEp,
-                Object.keys(openWindowsRef.current),
-                cacheAsyncToken
-              );
-            }
-            if (partIdx + 1 >= totalParts) {
-              showTtsToast(`Full podcast script ready (${totalParts} parts)`, video.id);
-              announceLive('Full multi-part podcast script completed');
-            } else {
-              appendRemaining(partIdx + 1, curStartSeq + nextPart.turns.length);
-            }
-          }, 220);
-        };
-        appendRemaining(1, initialEp.turns.length);
-      }
-    }, 150);
-  };
-
-  const handleSubmitPodcastInteraction = (
-    video: MockVideo,
-    queryOverride?: string,
-    isVoice = false
-  ) => {
-    const ep = podcastEpisodes()[video.id];
-    const startWin = openWindowsRef.current[video.id];
-    if (!ep || !startWin || startWin.mode !== 'podcast') return;
-    const rawQuery = (queryOverride ?? podcastQaDraft()[video.id] ?? '').trim();
-    if (!rawQuery) return;
-
-    clearTimerMapKey(podcastInteractTimersRef.current, video.id);
-    const opSeq = (podcastInteractSeqRef.current[video.id] =
-      (podcastInteractSeqRef.current[video.id] || 0) + 1);
-    const expectedGenSeq = podcastGenSeqRef.current[video.id] || 0;
-    const expectedEpisodeId = ep.episodeId || '';
-    const cacheAsyncToken = captureSimCacheAsyncToken(getBrowserLocalStorage(), video.id);
-
-    pausePodcastPlayback(video.id);
-    setPodcastQaDraft((prev) => ({ ...prev, [video.id]: '' }));
-    setPodcastInteracting((prev) => ({ ...prev, [video.id]: true }));
-
-    podcastInteractTimersRef.current[video.id] = setTimeout(() => {
-      delete podcastInteractTimersRef.current[video.id];
-      const liveWin = openWindowsRef.current[video.id];
-      const curEp = podcastEpisodesRef.current[video.id];
-      if (
-        !isMountedRef.current ||
-        !curEp ||
-        isSimCacheWriteSuppressed(
-          getBrowserLocalStorage(),
-          video.id,
-          cacheAsyncToken.cacheEpoch,
-          cacheAsyncToken.videoEpoch,
-          Object.keys(openWindowsRef.current)
-        ) ||
-        !isAsyncContextMatch(
-          {
-            opSeq,
-            genToken: expectedGenSeq,
-            videoId: video.id,
-            mode: 'podcast',
-            episodeId: expectedEpisodeId || undefined
-          },
-          {
-            closed: !liveWin,
-            opSeq: podcastInteractSeqRef.current[video.id],
-            genToken: podcastGenSeqRef.current[video.id] || 0,
-            videoId: video.id,
-            mode: liveWin?.mode,
-            episodeId: curEp.episodeId || ''
-          }
-        )
-      ) {
-        return;
-      }
-
-      const hosts = curEp.hosts.length >= 2 ? curEp.hosts : getPodcastHostsForVideo(video.id);
-      const { userTurn, responseTurns } = buildDeterministicPodcastInteractionResponse({
-        videoTitle: video.title,
-        summaryText: video.summary,
-        hosts,
-        listenerQuery: rawQuery,
-        isVoice
-      });
-      const curIdx = podcastActiveTurnIdx()[video.id] ?? 0;
-      const spliced = splicePodcastInteractionTurns(curEp.turns, curIdx, userTurn, responseTurns);
-      const updatedEp: PodcastEpisode = { ...curEp, turns: spliced.nextTurns, updatedAt: Date.now() };
-      setPodcastEpisodes((prev) => ({ ...prev, [video.id]: updatedEp }));
-      const qaSaveRes = saveSimPodcastEpisode(
-        getBrowserLocalStorage(),
-        video.id,
-        updatedEp,
-        Object.keys(openWindowsRef.current),
-        cacheAsyncToken
-      );
-      setPodcastInteracting((prev) => ({ ...prev, [video.id]: false }));
-      setPodcastActiveTurnIdx((prev) => ({ ...prev, [video.id]: spliced.firstResponseIndex }));
-      if (!qaSaveRes.ok && qaSaveRes.reason === 'quota_exceeded') {
-        showTtsToast('Hosts answered (browser storage full — kept in open window).', video.id);
-      } else {
-        showTtsToast('Hosts are answering your question', video.id);
-      }
-      announceLive('Podcast hosts responded to your question');
-      if (
-        canPodcastInteractionPlayOnCompletion({
-          closed: !liveWin,
-          mode: liveWin.mode,
-          isOpen: !liveWin.minimized,
-          continueAudioOnMinimize: continueAudioOnMinimize()
-        })
-      ) {
-        playPodcastTurns(video.id, updatedEp, spliced.firstResponseIndex);
-      }
-    }, 180);
-  };
-
-  const handleTogglePodcastVoiceQuestion = (video: MockVideo) => {
-    if (podcastVoiceRecRef.current[video.id]) {
-      stopPodcastVoiceRecognition(video.id);
-      return;
-    }
-
-    const SpeechRec =
-      typeof window !== 'undefined'
-        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-        : null;
-    const capability = resolveVoiceInputCapability({
-      engine: voiceInputEngine(),
-      hasSpeechRecognition: Boolean(SpeechRec)
-    });
-    if (!capability.available || !SpeechRec) {
-      stopPodcastVoiceRecognition(video.id);
-      showTtsToast(capability.message, video.id);
-      announceLive(capability.message);
-      return;
-    }
-
-    if (shouldPausePodcastForVoiceInput(podcastStatusRef.current[video.id])) {
-      pausePodcastPlayback(video.id);
-    }
-
-    try {
-      const rec = new SpeechRec();
-      rec.continuous = false;
-      rec.interimResults = false;
-      rec.lang = 'en-US';
-      const sessionSeq = (podcastVoiceRunSeqRef.current[video.id] || 0) + 1;
-      podcastVoiceRunSeqRef.current[video.id] = sessionSeq;
-      podcastVoiceRecRef.current[video.id] = rec;
-      setPodcastListeningVoice((prev) => ({ ...prev, [video.id]: true }));
-
-      const isSessionCurrent = () =>
-        podcastVoiceRunSeqRef.current[video.id] === sessionSeq &&
-        podcastVoiceRecRef.current[video.id] === rec &&
-        Boolean(openWindowsRef.current[video.id]);
-
-      const finalizePodVoiceSession = () => {
-        podcastVoiceRunSeqRef.current[video.id] = (podcastVoiceRunSeqRef.current[video.id] || 0) + 1;
-        try {
-          rec.onresult = null;
-          rec.onerror = null;
-          rec.onend = null;
-        } catch {}
-        if (podcastVoiceRecRef.current[video.id] === rec) {
-          delete podcastVoiceRecRef.current[video.id];
-        }
-        setPodcastListeningVoice((prev) => ({ ...prev, [video.id]: false }));
-      };
-
-      let resultHandled = false;
-      rec.onresult = (evt: any) => {
-        if (!isSessionCurrent()) return;
-        if (rec.continuous !== true && resultHandled) return;
-        const resLife = resolveVoiceResultLifecycle({
-          continuous: rec.continuous,
-          transcript: evt?.results?.[0]?.[0]?.transcript
-        });
-        if (resLife.shouldFinalizeListening) {
-          resultHandled = true;
-          finalizePodVoiceSession();
-        }
-        if (resLife.hasTranscript) {
-          setPodcastQaDraft((prev) => ({ ...prev, [video.id]: resLife.transcript }));
-          handleSubmitPodcastInteraction(video, resLife.transcript, true);
-        } else {
-          showTtsToast('No speech detected. Please speak closer to the microphone and try again.', video.id);
-        }
-      };
-      rec.onerror = (evt: any) => {
-        if (!isSessionCurrent()) return;
-        const errInfo = classifyVoiceRecognitionError(evt);
-        stopPodcastVoiceRecognition(video.id);
-        if (!errInfo.isCancellation) {
-          showTtsToast(errInfo.message, video.id);
-          announceLive(errInfo.message);
-        }
-      };
-      rec.onend = () => {
-        if (!isSessionCurrent()) return;
-        finalizePodVoiceSession();
-      };
-      rec.start();
-    } catch (err) {
-      stopPodcastVoiceRecognition(video.id);
-      const errInfo = classifyVoiceRecognitionError(err);
-      showTtsToast(errInfo.message, video.id);
-      announceLive(errInfo.message);
-    }
-  };
 
   // Top-layer accessible confirmation modal state (Escape closes confirmation without closing parent modal)
   const [confirmDialog, setConfirmDialog] = createSignal<{
@@ -4799,6 +3012,8 @@ export default function App() {
         }}
         copied={copied()}
         onCopyUserscript={copyUserscriptCode}
+        chatDrawerOpen={chatDrawer.chatDrawerOpen()}
+        onToggleChatDrawer={chatDrawer.toggleChatDrawer}
       />
 
       {/* Main Content Area */}
@@ -5653,6 +3868,29 @@ export default function App() {
         cancelBtnRef={confirmCancelBtnRef}
         acceptBtnRef={confirmAcceptBtnRef}
         onResolve={closeConfirmDialog}
+      />
+
+      <AiChatDrawer
+        open={chatDrawer.chatDrawerOpen()}
+        onClose={() => chatDrawer.setChatDrawerOpen(false)}
+        threads={chatDrawer.threads()}
+        activeThread={chatDrawer.activeThread()}
+        onCreateThread={chatDrawer.createThread}
+        onSelectThread={chatDrawer.selectThread}
+        onRenameThread={chatDrawer.renameThread}
+        onDeleteThread={chatDrawer.deleteThread}
+        messages={chatDrawer.messages()}
+        setMessages={chatDrawer.setMessages}
+        allRoles={chatDrawer.allRoles()}
+        activeRoleId={chatDrawer.activeRoleId()}
+        onSelectRoleId={chatDrawer.setActiveRoleId}
+        activeRole={chatDrawer.activeRole()}
+        onCreateRole={chatDrawer.createRole}
+        onDeleteRole={chatDrawer.deleteRole}
+        onClearHistory={chatDrawer.clearHistory}
+        includeVideoContext={chatDrawer.includeVideoContext()}
+        onToggleIncludeVideoContext={chatDrawer.setIncludeVideoContext}
+        currentVideoContext={activeChatVideoContext()}
       />
     </div>
   );

@@ -1248,6 +1248,50 @@
     return lines.join('\n');
   }
 
+  function formatFollowUpThreadExportMarkdown(data) {
+    const title = String(data?.title || data?.videoTitle || 'Follow-Up Chat Thread').trim() || 'Follow-Up Chat Thread';
+    const roleLabel = String(data?.roleLabel || 'Assistant').trim();
+    const exportedAt = String(data?.exportedAt || new Date().toISOString());
+    const videoId = String(data?.videoId || '').trim();
+    const videoUrl = videoId ? safeWatchUrl(videoId) || '' : '';
+    const turns = Array.isArray(data?.turns) ? data.turns : [];
+
+    const lines = [
+      '---',
+      `title: ${JSON.stringify(title)}`,
+      `role: ${JSON.stringify(roleLabel)}`,
+      ...(videoId ? [`video_id: ${JSON.stringify(videoId)}`] : []),
+      ...(videoUrl ? [`url: ${JSON.stringify(videoUrl)}`] : []),
+      `exported_at: ${JSON.stringify(exportedAt)}`,
+      `message_count: ${turns.length}`,
+      '---',
+      '',
+      `# ${title}`,
+      '',
+      `> **Role:** ${roleLabel}${videoUrl ? ` | **Video:** [Watch on YouTube](${videoUrl})` : ''}`,
+      ''
+    ];
+
+    if (turns.length === 0) {
+      lines.push('*No messages yet.*', '');
+    } else {
+      for (const turn of turns) {
+        const isUser = turn?.role === 'user';
+        const speaker = isUser ? 'User' : 'Gemini';
+        const modelTag = !isUser && turn?.model
+          ? ` (\`${turn.model}\`${turn?.fallbackFrom ? `, fallback from \`${turn.fallbackFrom}\`` : ''})`
+          : '';
+        const errTag = turn?.error ? ' [Error]' : '';
+        lines.push(`## ${speaker}${modelTag}${errTag}`, '');
+        const body = String(turn?.content ?? turn?.answer ?? '').trim();
+        lines.push(body || '*(empty)*', '');
+      }
+    }
+
+    lines.push('---', `*Exported by YouTube Feed Summariser (Gemini) on ${exportedAt}*`, '');
+    return lines.join('\n');
+  }
+
   function formatAsExportMarkdown(win) {
     const isTranscript = win.mode === 'transcript';
     const processingMode = win.opts?.transcriptMode || (isTranscript ? 'fast' : 'standard');
