@@ -1,11 +1,12 @@
-import { For, createSignal, onCleanup, type Component } from 'solid-js';
+import { For, Show, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
 import { Check, CheckSquare, Copy, Square, WrapText } from 'lucide-solid';
 import { copyTextWithFallback } from '../../utils/clipboard';
+import { type TableColumnAlignment } from '../../utils/chat-markdown';
 import {
-  parseInlineMarkdown,
-  parseMarkdownBlocks,
-  type TableColumnAlignment
-} from '../../utils/chat-markdown';
+  buildHighlightedMarkdownBlocks,
+  type HighlightedInlineToken,
+  type SearchTextSegment
+} from '../../utils/chat-message-search';
 
 function alignmentClass(align: TableColumnAlignment | undefined): string {
   if (align === 'center') return 'text-center';
@@ -13,12 +14,53 @@ function alignmentClass(align: TableColumnAlignment | undefined): string {
   return 'text-left';
 }
 
+const HighlightedSegments: Component<{
+  segments: SearchTextSegment[];
+  isUserBubble: boolean;
+  activeLocalMatchIdx?: number;
+}> = (props) => {
+  return (
+    <For each={props.segments}>
+      {(seg) => (
+        <Show when={seg.isMatch} fallback={<>{seg.text}</>}>
+          {(() => {
+            const isActive = () =>
+              props.activeLocalMatchIdx !== undefined &&
+              props.activeLocalMatchIdx >= 0 &&
+              seg.localMatchIndex === props.activeLocalMatchIdx;
+            return (
+              <mark
+                data-testid="chat-search-highlight"
+                data-active={isActive() ? 'true' : undefined}
+                class={`rounded px-0.5 transition-colors ${
+                  props.isUserBubble
+                    ? isActive()
+                      ? 'bg-amber-300 text-slate-950 font-semibold ring-2 ring-white/90'
+                      : 'bg-amber-200/85 text-slate-950'
+                    : isActive()
+                    ? 'bg-amber-400 text-slate-950 dark:bg-amber-300 dark:text-slate-950 font-semibold ring-2 ring-amber-600/80 dark:ring-amber-200'
+                    : 'bg-amber-200/80 text-slate-950 dark:bg-amber-500/35 dark:text-amber-100'
+                }`}
+              >
+                {seg.text}
+              </mark>
+            );
+          })()}
+        </Show>
+      )}
+    </For>
+  );
+};
+
 /**
- * Renders inline Markdown tokens as safe SolidJS JSX (zero innerHTML).
+ * Renders inline Markdown tokens as safe SolidJS JSX (zero innerHTML) with search highlighting.
  * External links strictly come from http/https validated URLs.
  */
-function renderInlineTokens(text: string, isUserBubble: boolean) {
-  const tokens = parseInlineMarkdown(text);
+function renderHighlightedInlineTokens(
+  tokens: HighlightedInlineToken[],
+  isUserBubble: boolean,
+  getActiveLocalIdx: () => number | undefined
+) {
   return (
     <For each={tokens}>
       {(tok) => {
@@ -31,18 +73,46 @@ function renderInlineTokens(text: string, isUserBubble: boolean) {
                   : 'bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)]/60'
               }`}
             >
-              {tok.value}
+              <HighlightedSegments
+                segments={tok.segments}
+                isUserBubble={isUserBubble}
+                activeLocalMatchIdx={getActiveLocalIdx()}
+              />
             </code>
           );
         }
         if (tok.type === 'bold') {
-          return <strong class="font-semibold">{tok.value}</strong>;
+          return (
+            <strong class="font-semibold">
+              <HighlightedSegments
+                segments={tok.segments}
+                isUserBubble={isUserBubble}
+                activeLocalMatchIdx={getActiveLocalIdx()}
+              />
+            </strong>
+          );
         }
         if (tok.type === 'italic') {
-          return <em class="italic">{tok.value}</em>;
+          return (
+            <em class="italic">
+              <HighlightedSegments
+                segments={tok.segments}
+                isUserBubble={isUserBubble}
+                activeLocalMatchIdx={getActiveLocalIdx()}
+              />
+            </em>
+          );
         }
         if (tok.type === 'strike') {
-          return <del class="line-through opacity-75">{tok.value}</del>;
+          return (
+            <del class="line-through opacity-75">
+              <HighlightedSegments
+                segments={tok.segments}
+                isUserBubble={isUserBubble}
+                activeLocalMatchIdx={getActiveLocalIdx()}
+              />
+            </del>
+          );
         }
         if (tok.type === 'link') {
           return (
@@ -56,17 +126,32 @@ function renderInlineTokens(text: string, isUserBubble: boolean) {
                   : 'text-[var(--md-sys-color-primary)] hover:opacity-80'
               }`}
             >
-              {tok.label}
+              <HighlightedSegments
+                segments={tok.segments}
+                isUserBubble={isUserBubble}
+                activeLocalMatchIdx={getActiveLocalIdx()}
+              />
             </a>
           );
         }
-        return <>{tok.value}</>;
+        return (
+          <HighlightedSegments
+            segments={tok.segments}
+            isUserBubble={isUserBubble}
+            activeLocalMatchIdx={getActiveLocalIdx()}
+          />
+        );
       }}
     </For>
   );
 }
 
-const CodeBlockView: Component<{ lang: string; code: string }> = (props) => {
+const CodeBlockView: Component<{
+  lang: string;
+  code: string;
+  codeSegments: SearchTextSegment[];
+  activeLocalMatchIdx?: number;
+}> = (props) => {
   const [copied, setCopied] = createSignal(false);
   const [wrapped, setWrapped] = createSignal(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -143,17 +228,30 @@ const CodeBlockView: Component<{ lang: string; code: string }> = (props) => {
           wrapped() ? 'whitespace-pre-wrap break-words overflow-x-hidden' : 'whitespace-pre overflow-x-auto'
         }`}
       >
-        <code>{props.code}</code>
+        <code>
+          <HighlightedSegments
+            segments={props.codeSegments}
+            isUserBubble={false}
+            activeLocalMatchIdx={props.activeLocalMatchIdx}
+          />
+        </code>
       </pre>
     </div>
   );
 };
 
-export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolean }> = (props) => {
-  const blocks = () => parseMarkdownBlocks(props.text);
+export const ChatMarkdownMessage: Component<{
+  text: string;
+  isUserBubble: boolean;
+  searchQuery?: string;
+  activeLocalMatchIdx?: number;
+}> = (props) => {
+  const parsed = createMemo(() => buildHighlightedMarkdownBlocks(props.text, props.searchQuery || ''));
+  const getActiveLocalIdx = () => props.activeLocalMatchIdx;
+
   return (
     <div class="space-y-1.5 break-words min-w-0">
-      <For each={blocks()}>
+      <For each={parsed().blocks}>
         {(block) => {
           if (block.type === 'spacer') {
             return <div class="h-0.5" aria-hidden="true" />;
@@ -170,7 +268,14 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
             );
           }
           if (block.type === 'code') {
-            return <CodeBlockView lang={block.lang} code={block.code} />;
+            return (
+              <CodeBlockView
+                lang={block.lang}
+                code={block.code}
+                codeSegments={block.codeSegments}
+                activeLocalMatchIdx={props.activeLocalMatchIdx}
+              />
+            );
           }
           if (block.type === 'heading') {
             return (
@@ -183,7 +288,7 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
                     : 'text-[var(--md-sys-color-on-surface)]'
                 }`}
               >
-                {renderInlineTokens(block.text, props.isUserBubble)}
+                {renderHighlightedInlineTokens(block.tokens, props.isUserBubble, getActiveLocalIdx)}
               </p>
             );
           }
@@ -197,7 +302,11 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
                 }`}
               >
                 <For each={block.lines}>
-                  {(ln) => <p class="break-words">{renderInlineTokens(ln, props.isUserBubble)}</p>}
+                  {(ln) => (
+                    <p class="break-words">
+                      {renderHighlightedInlineTokens(ln, props.isUserBubble, getActiveLocalIdx)}
+                    </p>
+                  )}
                 </For>
               </blockquote>
             );
@@ -228,7 +337,7 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
                               block.alignments[idx()]
                             )}`}
                           >
-                            {renderInlineTokens(header, props.isUserBubble)}
+                            {renderHighlightedInlineTokens(header, props.isUserBubble, getActiveLocalIdx)}
                           </th>
                         )}
                       </For>
@@ -257,7 +366,7 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
                                   block.alignments[colIdx()]
                                 )}`}
                               >
-                                {renderInlineTokens(cell, props.isUserBubble)}
+                                {renderHighlightedInlineTokens(cell, props.isUserBubble, getActiveLocalIdx)}
                               </td>
                             )}
                           </For>
@@ -293,10 +402,8 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
                           <Square class="w-3.5 h-3.5" />
                         )}
                       </span>
-                      <span
-                        class={`min-w-0 break-words ${item.checked ? 'opacity-80' : ''}`}
-                      >
-                        {renderInlineTokens(item.text, props.isUserBubble)}
+                      <span class={`min-w-0 break-words ${item.checked ? 'opacity-80' : ''}`}>
+                        {renderHighlightedInlineTokens(item.tokens, props.isUserBubble, getActiveLocalIdx)}
                       </span>
                     </li>
                   )}
@@ -321,7 +428,7 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
                         •
                       </span>
                       <span class="min-w-0 break-words">
-                        {renderInlineTokens(item, props.isUserBubble)}
+                        {renderHighlightedInlineTokens(item, props.isUserBubble, getActiveLocalIdx)}
                       </span>
                     </li>
                   )}
@@ -334,7 +441,9 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
               <ol start={block.start} class="list-decimal list-inside space-y-1 pl-0.5">
                 <For each={block.items}>
                   {(item) => (
-                    <li class="break-words">{renderInlineTokens(item, props.isUserBubble)}</li>
+                    <li class="break-words">
+                      {renderHighlightedInlineTokens(item, props.isUserBubble, getActiveLocalIdx)}
+                    </li>
                   )}
                 </For>
               </ol>
@@ -345,7 +454,7 @@ export const ChatMarkdownMessage: Component<{ text: string; isUserBubble: boolea
               <For each={block.lines}>
                 {(ln) => (
                   <p class="whitespace-pre-wrap break-words">
-                    {renderInlineTokens(ln, props.isUserBubble)}
+                    {renderHighlightedInlineTokens(ln, props.isUserBubble, getActiveLocalIdx)}
                   </p>
                 )}
               </For>

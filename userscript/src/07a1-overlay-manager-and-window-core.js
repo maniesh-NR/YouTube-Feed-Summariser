@@ -328,6 +328,8 @@
       this.editingTurnIdx = -1;
       this.regeneratingTurnIdx = -1;
       this.lastFollowUpError = null;
+      this.speakingTurnIdx = -1;
+      this.turnUtterance = null;
       this.images = {};
       this.fact = null;
       this.factStatus = 'idle'; // 'idle' | 'loading' | 'done' | 'error'

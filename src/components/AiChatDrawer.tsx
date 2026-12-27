@@ -1,7 +1,8 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Component } from 'solid-js';
-import { BookMarked, Bot, Check, Copy, Download, Keyboard, Trash2, X } from 'lucide-solid';
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type Component } from 'solid-js';
+import { BookMarked, Bot, Check, ChevronDown, ChevronUp, Copy, Download, Keyboard, Search, Trash2, X } from 'lucide-solid';
 import { copyTextWithFallback } from '../utils/clipboard';
 import { triggerTextFileDownload } from '../utils/simulator-exports';
+import { rankBrowserSpeechVoices } from '../utils/userscript-helpers';
 import {
   CHAT_DRAWER_SHORTCUTS,
   DEFAULT_CHAT_DRAWER_WIDTH,
@@ -13,6 +14,7 @@ import {
   buildVideoChatContext,
   clampChatDrawerWidth,
   computeChatUsageMetrics,
+  findThreadMessageMatches,
   formatChatThreadExportMarkdown,
   getChatModelOption,
   matchSlashCommandTemplates,
@@ -24,8 +26,12 @@ import {
   replaceActiveChatMessageVersion,
   resolveChatDrawerShortcutAction,
   resolveSelectedChatVideoContext,
+  resolveThreadSearchSummary,
   sanitizeMarkdownFilename,
   selectChatMessageVersion,
+  stepThreadSearchMatchIndex,
+  createSpeechUtterance,
+  prepareChatMessageForSpeech,
   type ChatMessage,
   type ChatModelId,
   type ChatPromptTemplate,
@@ -78,6 +84,7 @@ interface AiChatDrawerProps {
     error?: string;
   };
   onDeletePromptTemplate: (idOrCommand: string) => void;
+  onBranchThreadFromMessage?: (msgId: string) => void;
 }
 
 export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
@@ -104,6 +111,96 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   const [slashActiveIdx, setSlashActiveIdx] = createSignal(0);
   const [streamingMsgId, setStreamingMsgId] = createSignal<string | null>(null);
   const [streamingMsgIsRetry, setStreamingMsgIsRetry] = createSignal(false);
+  const [showMsgSearch, setShowMsgSearch] = createSignal(false);
+  const [msgSearchQuery, setMsgSearchQuery] = createSignal('');
+  const [msgSearchActiveIdx, setMsgSearchActiveIdx] = createSignal(-1);
+  const [ttsMsgId, setTtsMsgId] = createSignal<string | null>(null);
+  const [ttsStatus, setTtsStatus] = createSignal<'idle' | 'playing' | 'paused'>('idle');
+  let activeUtterance: any = null;
+
+  const stopChatTts = () => {
+    if (typeof window !== 'undefined' && (window as any).speechSynthesis) {
+      try {
+        (window as any).speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    setTtsMsgId(null);
+    setTtsStatus('idle');
+    activeUtterance = null;
+  };
+
+  createEffect(
+    on(
+      () => props.open,
+      (open) => {
+        if (!open) stopChatTts();
+      }
+    )
+  );
+
+  createEffect(
+    on(
+      () => props.activeThread?.id,
+      () => {
+        stopChatTts();
+      }
+    )
+  );
+
+  const toggleMessageTts = (msgId: string, content: string, _role: 'user' | 'model') => {
+    if (ttsMsgId() === msgId && (ttsStatus() === 'playing' || ttsStatus() === 'paused')) {
+      stopChatTts();
+      return;
+    }
+    stopChatTts();
+
+    if (typeof window === 'undefined' || !(window as any).speechSynthesis) {
+      return;
+    }
+
+    const cleaned = prepareChatMessageForSpeech(content);
+    if (!cleaned) return;
+
+    let targetVoice: any = null;
+    try {
+      const rawVoices = (window as any).speechSynthesis.getVoices
+        ? (window as any).speechSynthesis.getVoices()
+        : [];
+      const ranked = rankBrowserSpeechVoices(rawVoices);
+      targetVoice = ranked[0] || rawVoices[0] || null;
+    } catch (_) {}
+
+    const utt = createSpeechUtterance(cleaned, { rate: 1.0, voice: targetVoice });
+    if (!utt) return;
+
+    utt.onstart = () => {
+      setTtsMsgId(msgId);
+      setTtsStatus('playing');
+    };
+    utt.onend = () => {
+      if (ttsMsgId() === msgId) {
+        setTtsMsgId(null);
+        setTtsStatus('idle');
+        activeUtterance = null;
+      }
+    };
+    utt.onerror = () => {
+      if (ttsMsgId() === msgId) {
+        setTtsMsgId(null);
+        setTtsStatus('idle');
+        activeUtterance = null;
+      }
+    };
+
+    activeUtterance = utt;
+    setTtsMsgId(msgId);
+    setTtsStatus('playing');
+    try {
+      (window as any).speechSynthesis.speak(utt);
+    } catch (_) {
+      stopChatTts();
+    }
+  };
 
   const slashQuery = createMemo(() => parseSlashCommandQuery(inputVal()));
   const slashMatches = createMemo(() =>
@@ -145,11 +242,52 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   let inputRef: HTMLTextAreaElement | undefined;
   let renameInputRef: HTMLInputElement | undefined;
   let searchInputRef: HTMLInputElement | undefined;
+  let msgSearchInputRef: HTMLInputElement | undefined;
   let editInputRef: HTMLTextAreaElement | undefined;
   let activeAbortController: AbortController | null = null;
   let exportTimer: ReturnType<typeof setTimeout> | null = null;
   let dragStartX = 0;
   let dragStartWidth = DEFAULT_CHAT_DRAWER_WIDTH;
+
+  const threadSearchResults = createMemo(() =>
+    showMsgSearch()
+      ? findThreadMessageMatches(props.messages, msgSearchQuery())
+      : { query: '', totalMatches: 0, matches: [], perMessageCounts: {} }
+  );
+
+  const msgSearchSummary = createMemo(() =>
+    resolveThreadSearchSummary(
+      msgSearchActiveIdx(),
+      threadSearchResults().totalMatches,
+      msgSearchQuery()
+    )
+  );
+
+  const jumpToThreadSearchMatch = (delta: number) => {
+    const total = threadSearchResults().totalMatches;
+    if (total <= 0) return;
+    setMsgSearchActiveIdx((prev) => stepThreadSearchMatchIndex(prev, total, delta));
+  };
+
+  const openMsgSearch = () => {
+    setShowMsgSearch(true);
+    setShowShortcuts(false);
+    setShowTemplatesPanel(false);
+    queueMicrotask(() => {
+      msgSearchInputRef?.focus();
+      msgSearchInputRef?.select();
+    });
+  };
+
+  const toggleMsgSearch = () => {
+    if (showMsgSearch()) {
+      setShowMsgSearch(false);
+      setMsgSearchQuery('');
+      setMsgSearchActiveIdx(-1);
+    } else {
+      openMsgSearch();
+    }
+  };
 
   const getMaxAllowedWidth = () =>
     typeof window !== 'undefined'
@@ -258,14 +396,50 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
     setRenameDraft('');
     setEditingMsgId(null);
     setEditMsgDraft('');
+    setMsgSearchActiveIdx(threadSearchResults().totalMatches > 0 ? 0 : -1);
+  });
+
+  createEffect(() => {
+    void msgSearchQuery();
+    const total = threadSearchResults().totalMatches;
+    setMsgSearchActiveIdx(total > 0 ? 0 : -1);
+  });
+
+  createEffect(() => {
+    const total = threadSearchResults().totalMatches;
+    const active = msgSearchActiveIdx();
+    if (total <= 0 && active !== -1) {
+      setMsgSearchActiveIdx(-1);
+    } else if (total > 0 && (active < 0 || active >= total)) {
+      setMsgSearchActiveIdx(Math.max(0, Math.min(total - 1, active)));
+    }
+  });
+
+  createEffect(() => {
+    const active = msgSearchActiveIdx();
+    const query = msgSearchQuery().trim();
+    void props.activeThread.id;
+    if (!props.open || !showMsgSearch() || !query || active < 0) return;
+    requestAnimationFrame(() => {
+      const el = scrollContainerRef?.querySelector<HTMLElement>(
+        '[data-testid="chat-search-highlight"][data-active="true"]'
+      );
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    });
   });
 
   createEffect(() => {
     if (props.open) {
       void props.messages.length;
       queueMicrotask(() => {
-        scrollToBottom();
-        if (!showRoleForm() && !isRenamingThread() && !editingMsgId()) inputRef?.focus();
+        if (!showMsgSearch() || !msgSearchQuery().trim()) {
+          scrollToBottom();
+        }
+        if (!showRoleForm() && !isRenamingThread() && !editingMsgId() && !showMsgSearch()) {
+          inputRef?.focus();
+        }
       });
     }
   });
@@ -301,6 +475,12 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
           searchInputRef?.focus();
           searchInputRef?.select();
         });
+        return;
+      }
+      if (shortcut === 'toggle_msg_search') {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleMsgSearch();
         return;
       }
       if (shortcut === 'rename_thread') {
@@ -363,6 +543,16 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
         setRoleError(null);
         return;
       }
+      if (showMsgSearch()) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (msgSearchQuery().trim()) {
+          setMsgSearchQuery('');
+        } else {
+          setShowMsgSearch(false);
+        }
+        return;
+      }
       if (threadSearchQuery().trim()) {
         e.preventDefault();
         e.stopPropagation();
@@ -384,6 +574,7 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
       window.removeEventListener('keydown', onKeyDown, true);
       activeAbortController?.abort();
       if (exportTimer) clearTimeout(exportTimer);
+      stopChatTts();
     });
   });
 
@@ -769,6 +960,21 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
           <div class="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
+              data-testid="chat-msg-search-toggle-btn"
+              onClick={toggleMsgSearch}
+              aria-pressed={showMsgSearch()}
+              title="Search messages inside this conversation (Alt+Shift+M)"
+              aria-label="Search messages inside conversation"
+              class={`p-1.5 rounded-lg hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer ${
+                showMsgSearch()
+                  ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                  : 'text-[var(--md-sys-color-on-surface-variant)]'
+              }`}
+            >
+              <Search class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               data-testid="chat-templates-btn"
               onClick={() => {
                 setShowTemplatesPanel((v) => !v);
@@ -949,6 +1155,96 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
           onSelectContextVideoId={props.onSelectContextVideoId}
         />
 
+        <Show when={showMsgSearch()}>
+          <div
+            data-testid="chat-msg-search-bar"
+            class="px-3.5 py-2 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center gap-1.5 text-xs"
+          >
+            <div class="relative flex-1 min-w-0">
+              <Search class="w-3 h-3 text-[var(--md-sys-color-on-surface-variant)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={(el) => {
+                  msgSearchInputRef = el;
+                }}
+                type="text"
+                data-testid="chat-msg-search-input"
+                value={msgSearchQuery()}
+                onInput={(e) => setMsgSearchQuery(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    jumpToThreadSearchMatch(e.shiftKey ? -1 : 1);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (msgSearchQuery().trim()) {
+                      setMsgSearchQuery('');
+                    } else {
+                      setShowMsgSearch(false);
+                      inputRef?.focus();
+                    }
+                  }
+                }}
+                aria-label="Find text in current conversation"
+                placeholder="Find in conversation... (Enter next)"
+                class="w-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-lg pl-6 pr-2 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
+              />
+            </div>
+            <Show when={msgSearchSummary()}>
+              <span
+                data-testid="chat-msg-search-count"
+                class={`font-mono tabular-nums text-[10px] whitespace-nowrap shrink-0 px-1 ${
+                  threadSearchResults().totalMatches === 0
+                    ? 'text-[var(--md-sys-color-error)] font-medium'
+                    : 'text-[var(--md-sys-color-on-surface-variant)]'
+                }`}
+              >
+                {msgSearchSummary()}
+              </span>
+            </Show>
+            <button
+              type="button"
+              data-testid="chat-msg-search-prev-btn"
+              onClick={() => jumpToThreadSearchMatch(-1)}
+              disabled={threadSearchResults().totalMatches === 0}
+              title="Previous match (Shift+Enter)"
+              aria-label="Previous matching message"
+              class="p-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-35 cursor-pointer shrink-0"
+            >
+              <ChevronUp class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="chat-msg-search-next-btn"
+              onClick={() => jumpToThreadSearchMatch(1)}
+              disabled={threadSearchResults().totalMatches === 0}
+              title="Next match (Enter)"
+              aria-label="Next matching message"
+              class="p-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-35 cursor-pointer shrink-0"
+            >
+              <ChevronDown class="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="chat-msg-search-clear-btn"
+              onClick={() => {
+                if (msgSearchQuery().trim()) {
+                  setMsgSearchQuery('');
+                  msgSearchInputRef?.focus();
+                } else {
+                  setShowMsgSearch(false);
+                }
+              }}
+              title={msgSearchQuery().trim() ? 'Clear search text' : 'Close message search'}
+              aria-label={msgSearchQuery().trim() ? 'Clear message search' : 'Close message search'}
+              class="p-1 rounded-lg text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer shrink-0"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </Show>
+
         <ChatMessageList
           messages={props.messages}
           streaming={streaming()}
@@ -976,6 +1272,13 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
             props.onDeleteMessage(msgId);
           }}
           onQuickPrompt={(prompt) => sendPromptText(prompt, false)}
+          searchQuery={showMsgSearch() ? msgSearchQuery() : ''}
+          searchPerMessageCounts={threadSearchResults().perMessageCounts}
+          activeGlobalMatchIdx={msgSearchActiveIdx()}
+          ttsMsgId={ttsMsgId()}
+          ttsStatus={ttsStatus()}
+          onToggleMessageTts={toggleMessageTts}
+          onBranchThreadFromMessage={props.onBranchThreadFromMessage}
         />
 
         <Show when={showTemplatesPanel()}>

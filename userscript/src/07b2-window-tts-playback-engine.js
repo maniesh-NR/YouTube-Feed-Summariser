@@ -527,6 +527,9 @@
     }
 
     stopTts(options = {}) {
+      if (typeof this.stopTurnSpeech === 'function' && this.speakingTurnIdx !== -1) {
+        this.stopTurnSpeech();
+      }
       this._ttsSessionId = (this._ttsSessionId || 0) + 1;
       if (this._ttsAbortCtrl) {
         try {

@@ -695,11 +695,21 @@
   :host(.yt-ui-light) .yt-tts-speed-btn,
   :host(.yt-ui-light) .yt-win-title-switch-btn,
   :host(.yt-ui-light) .yt-win-title-regen-btn,
+  :host(.yt-ui-light) .yt-transcript-nav-btn,
+  :host(.yt-ui-light) .yt-thread-search-prev-btn,
+  :host(.yt-ui-light) .yt-thread-search-next-btn,
   :host(.yt-ui-light) .yt-turn-ver-pager,
-  :host(.yt-ui-light) .yt-turn-regen-btn {
+  :host(.yt-ui-light) .yt-turn-regen-btn,
+  :host(.yt-ui-light) .yt-turn-tts-btn {
     background: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
     border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-turn-regen-btn.active,
+  :host(.yt-ui-light) .yt-turn-tts-btn.active {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
   }
   :host(.yt-ui-light) .yt-turn-model-pill,
   :host(.yt-ui-light) .yt-podcast-gen-badge {
@@ -711,6 +721,8 @@
   :host(.yt-ui-light) .yt-composer-textarea,
   :host(.yt-ui-light) .yt-transcript-input-wrap,
   :host(.yt-ui-light) .yt-transcript-search-input,
+  :host(.yt-ui-light) .yt-thread-search-bar,
+  :host(.yt-ui-light) .yt-thread-search-input,
   :host(.yt-ui-light) .yt-history-search-bar,
   :host(.yt-ui-light) .yt-history-search-input,
   :host(.yt-ui-light) .yt-podcast-qa-input,
@@ -719,6 +731,12 @@
     background: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
     border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-thread-search-count {
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  :host(.yt-ui-light) .yt-thread-highlight.active {
+    outline: 2px solid var(--md-sys-color-on-surface);
   }
   :host(.yt-ui-light) .yt-export-popover,
   :host(.yt-ui-light) .yt-win-overflow-menu {

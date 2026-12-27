@@ -100,6 +100,9 @@ import {
   resolveFollowUpModelBudgetTokens,
   estimateFollowUpPromptTokens,
   computeFollowUpUsageMetrics,
+  findFollowUpThreadMatches,
+  stepFollowUpMatchIndex,
+  resolveFollowUpSearchSummary,
   buildFactCheckModelCandidates,
   parseStoryboardSpecString,
   computeStoryboardFrameInfo,
@@ -1270,6 +1273,20 @@ test('50. AUD-08 VM Parity: sponsor/promo stripping, UI/generated formatting CSS
     computeFollowUpUsageMetrics(usageSampleOpts)
   );
 
+  // Follow-up thread message search & jump navigation AUD-08 parity
+  const threadSearchTurns = [
+    { q: 'What is sodium separator thickness?', a: 'Around 18um separator limits sodium dendrite growth.' },
+    { q: 'Check Sodium cycle life?', a: 'Reaches 3,000 cycles cleanly.' }
+  ];
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(u.findFollowUpThreadMatches(threadSearchTurns, 'sodium'))),
+    findFollowUpThreadMatches(threadSearchTurns, 'sodium')
+  );
+  assert.equal(u.stepFollowUpMatchIndex(0, 3, -1), stepFollowUpMatchIndex(0, 3, -1));
+  assert.equal(u.stepFollowUpMatchIndex(2, 3, 1), stepFollowUpMatchIndex(2, 3, 1));
+  assert.equal(u.resolveFollowUpSearchSummary(1, 3, 'sodium'), resolveFollowUpSearchSummary(1, 3, 'sodium'));
+  assert.equal(u.resolveFollowUpSearchSummary(0, 0, 'missing'), resolveFollowUpSearchSummary(0, 0, 'missing'));
+
   // Visuals & Fact-Check AUD-08 Parity
   const fcArgs = {
     explicitModel: 'gemma-4-26b-a4b-it',
@@ -1606,6 +1623,40 @@ test('54. Follow-up composer usage metrics track char limit, model budgets, and 
   assert.equal(over.draftOverLimit, true);
   assert.equal(over.level, 'critical');
   assert.equal(over.statusLabel, 'Over limit');
+});
+
+test('55. Follow-up thread search helpers scan active versions and wrap match navigation cyclically', () => {
+  const turns = [
+    {
+      q: 'Compare RISC-V vector length?',
+      a: 'Supports flexible vector registers up to 1024 bits.',
+      versions: [
+        { question: 'Old draft?', answer: 'Ignore stale answer text', createdAt: 10 },
+        { question: 'Compare RISC-V vector length?', answer: 'Vector registers scale with vector width.', createdAt: 20 }
+      ],
+      activeVersionIndex: 1
+    },
+    { q: 'Power budget?', a: 'Under 3W for vector workloads.' }
+  ];
+
+  const empty = findFollowUpThreadMatches(turns, '   ');
+  assert.equal(empty.totalMatches, 0);
+
+  const res = findFollowUpThreadMatches(turns, 'vector');
+  assert.equal(res.totalMatches, 4);
+  assert.deepEqual(
+    res.matches.map((m) => `${m.turnIndex}:${m.field}:${m.globalIndex}`),
+    ['0:question:0', '0:answer:1', '0:answer:2', '1:answer:3']
+  );
+
+  assert.equal(stepFollowUpMatchIndex(0, 4, 1), 1);
+  assert.equal(stepFollowUpMatchIndex(3, 4, 1), 0);
+  assert.equal(stepFollowUpMatchIndex(0, 4, -1), 3);
+  assert.equal(stepFollowUpMatchIndex(0, 0, 1), -1);
+
+  assert.equal(resolveFollowUpSearchSummary(0, 0, ''), '');
+  assert.equal(resolveFollowUpSearchSummary(0, 0, 'vector'), 'No matches');
+  assert.equal(resolveFollowUpSearchSummary(1, 4, 'vector'), '2 of 4');
 });
 
 

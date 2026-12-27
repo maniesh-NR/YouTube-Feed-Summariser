@@ -12,6 +12,7 @@ import {
   cleanupEmptyChatThreads,
   cleanupUnpinnedChatThreads,
   createChatThread,
+  branchChatThreadFromMessage,
   deleteChatMessage,
   deleteChatThread,
   deriveThreadTitleFromMessage,
@@ -183,6 +184,19 @@ export function useChatDrawerState() {
     return fresh;
   };
 
+  const branchThreadFromMessage = (targetMsgId: string) => {
+    const parent = activeThread();
+    if (!parent) return null;
+    const res = branchChatThreadFromMessage(parent, targetMsgId);
+    if (!res) return null;
+    setThreads((prev) => sortChatThreads([res.newThread, ...prev]).slice(0, MAX_CHAT_THREADS));
+    setActiveThreadId(res.newThread.id);
+    if (res.newThread.roleId) {
+      setActiveRoleId(res.newThread.roleId);
+    }
+    return res.newThread;
+  };
+
   const selectThread = (threadId: string) => {
     const found = threads().find((t) => t.id === threadId);
     if (!found) return;
@@ -308,6 +322,7 @@ export function useChatDrawerState() {
     activeThreadId,
     activeThread,
     createThread,
+    branchThreadFromMessage,
     selectThread,
     renameThread,
     togglePinThread,

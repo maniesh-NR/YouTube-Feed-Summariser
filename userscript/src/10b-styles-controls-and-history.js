@@ -735,6 +735,13 @@
     background: var(--yt-accent-tint, rgba(62, 166, 255, 0.2));
     border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.45));
   }
+  .yt-turn-regen-btn.active,
+  .yt-turn-tts-btn.active {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.25));
+    border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.6));
+    color: var(--yt-spec-call-to-action, #3ea6ff);
+    font-weight: 600;
+  }
   .yt-followup-busy {
     font-size: 12px;
     color: var(--yt-spec-call-to-action, #3ea6ff);
@@ -835,12 +842,61 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     margin: 12px 0 6px;
-    padding-bottom: 4px;
+    padding-bottom: 6px;
     border-bottom: 1px solid rgba(255,255,255,0.08);
     font-size: 12px;
     font-weight: 600;
+  }
+  .yt-thread-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
+  .yt-thread-search-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .yt-thread-search-input {
+    width: 118px;
+    min-width: 80px;
+    background: transparent;
+    border: none;
+    color: #f1f1f1;
+    font-size: 11.5px;
+    font-weight: 400;
+    outline: none;
+  }
+  .yt-thread-search-input::placeholder {
+    color: #8e9299;
+  }
+  .yt-thread-search-count {
+    font-size: 10.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    color: #a1a1aa;
+    white-space: nowrap;
+  }
+  .yt-thread-highlight {
+    background: #fde047;
+    color: #111827;
+    padding: 0 2px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+  .yt-thread-highlight.active {
+    background: #fb923c;
+    color: #09090b;
+    outline: 2px solid #ffffff;
   }
   .yt-turn-delete-btn {
     background: rgba(239, 68, 68, 0.14);

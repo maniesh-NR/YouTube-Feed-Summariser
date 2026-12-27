@@ -1,10 +1,13 @@
 import { For, Show, createSignal, onCleanup, type Component } from 'solid-js';
-import { AlertCircle, Bot, Check, ChevronLeft, ChevronRight, Copy, Pencil, RotateCw, Trash2, User } from 'lucide-solid';
+import { AlertCircle, Bot, Check, ChevronLeft, ChevronRight, Copy, GitBranch, Pencil, RotateCw, Trash2, User, Volume2, VolumeX } from 'lucide-solid';
 import { copyTextWithFallback } from '../../utils/clipboard';
 import {
   formatChatMessageIsoTimestamp,
   formatChatMessageTimestamp,
   getChatMessageVersions,
+  isMessageTtsActive,
+  resolveMessageTtsAriaLabel,
+  resolveMessageTtsButtonTitle,
   type ChatMessage
 } from '../../utils/chat-drawer';
 import { ChatMarkdownMessage } from './ChatMarkdownMessage';
@@ -30,6 +33,13 @@ interface ChatMessageListProps {
   onSelectMessageVersion: (msgId: string, targetIndex: number) => void;
   onDeleteMessage: (msgId: string) => void;
   onQuickPrompt: (prompt: string) => void;
+  searchQuery?: string;
+  searchPerMessageCounts?: Record<string, { count: number; startGlobalIndex: number }>;
+  activeGlobalMatchIdx?: number;
+  ttsMsgId?: string | null;
+  ttsStatus?: 'idle' | 'playing' | 'paused';
+  onToggleMessageTts?: (msgId: string, content: string, role: 'user' | 'model') => void;
+  onBranchThreadFromMessage?: (msgId: string) => void;
 }
 
 const CopyMessageButton: Component<{ content: string; alignEnd?: boolean }> = (props) => {
@@ -211,6 +221,19 @@ export const ChatMessageList: Component<ChatMessageListProps> = (props) => {
                       <ChatMarkdownMessage
                         text={msg.content}
                         isUserBubble={msg.role === 'user'}
+                        searchQuery={props.searchQuery}
+                        activeLocalMatchIdx={(() => {
+                          const bucket = props.searchPerMessageCounts?.[msg.id];
+                          const globalIdx = props.activeGlobalMatchIdx;
+                          if (!bucket || globalIdx === undefined || globalIdx < 0) return -1;
+                          if (
+                            globalIdx >= bucket.startGlobalIndex &&
+                            globalIdx < bucket.startGlobalIndex + bucket.count
+                          ) {
+                            return globalIdx - bucket.startGlobalIndex;
+                          }
+                          return -1;
+                        })()}
                       />
                     </div>
                   </Show>
@@ -231,6 +254,18 @@ export const ChatMessageList: Component<ChatMessageListProps> = (props) => {
                           <div class="flex items-center justify-end gap-2 ml-auto">
                             <button
                               type="button"
+                              data-testid="chat-msg-branch-btn"
+                              onClick={() => props.onBranchThreadFromMessage?.(msg.id)}
+                              disabled={props.streaming}
+                              title="Branch new conversation from this message"
+                              aria-label="Branch new conversation from this message"
+                              class="inline-flex items-center gap-1 font-medium text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] disabled:opacity-40 cursor-pointer shrink-0"
+                            >
+                              <GitBranch class="w-2.5 h-2.5" />
+                              <span>Branch</span>
+                            </button>
+                            <button
+                              type="button"
                               data-testid="chat-msg-edit-btn"
                               onClick={() => props.onStartEditMessage(msg.id, msg.content)}
                               disabled={props.streaming}
@@ -240,6 +275,26 @@ export const ChatMessageList: Component<ChatMessageListProps> = (props) => {
                             >
                               <Pencil class="w-2.5 h-2.5" />
                               <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="chat-msg-tts-btn"
+                              data-tts-playing={props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused') ? 'true' : 'false'}
+                              onClick={() => props.onToggleMessageTts?.(msg.id, msg.content, 'user')}
+                              title={resolveMessageTtsButtonTitle(props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused'), 'user')}
+                              aria-label={resolveMessageTtsAriaLabel(props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused'), 'user')}
+                              class={`inline-flex items-center gap-1 font-medium transition-colors cursor-pointer shrink-0 ${
+                                props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused')
+                                  ? 'text-[var(--md-sys-color-primary)] font-semibold'
+                                  : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                              }`}
+                            >
+                              {props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused') ? (
+                                <VolumeX class="w-2.5 h-2.5 animate-pulse" />
+                              ) : (
+                                <Volume2 class="w-2.5 h-2.5" />
+                              )}
+                              <span>{props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused') ? 'Stop' : 'Read'}</span>
                             </button>
                             <CopyMessageButton content={msg.content} />
                             <button
@@ -284,6 +339,18 @@ export const ChatMessageList: Component<ChatMessageListProps> = (props) => {
                         </Show>
                       </span>
                       <div class="flex items-center gap-2 ml-auto shrink-0">
+                        <button
+                          type="button"
+                          data-testid="chat-msg-branch-btn"
+                          onClick={() => props.onBranchThreadFromMessage?.(msg.id)}
+                          disabled={props.streaming}
+                          title="Branch new conversation from this message"
+                          aria-label="Branch new conversation from this message"
+                          class="inline-flex items-center gap-1 font-medium text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] disabled:opacity-40 cursor-pointer shrink-0"
+                        >
+                          <GitBranch class="w-2.5 h-2.5" />
+                          <span>Branch</span>
+                        </button>
                         <Show when={msg.role === 'model' && getChatMessageVersions(msg).length > 1}>
                           {(() => {
                             const versions = () => getChatMessageVersions(msg);
@@ -336,6 +403,27 @@ export const ChatMessageList: Component<ChatMessageListProps> = (props) => {
                             );
                           })()}
                         </Show>
+                        <button
+                          type="button"
+                          data-testid="chat-msg-tts-btn"
+                          data-tts-playing={props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused') ? 'true' : 'false'}
+                          disabled={props.streaming && props.streamingMsgId === msg.id}
+                          onClick={() => props.onToggleMessageTts?.(msg.id, msg.content, 'model')}
+                          title={resolveMessageTtsButtonTitle(props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused'), 'model')}
+                          aria-label={resolveMessageTtsAriaLabel(props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused'), 'model')}
+                          class={`inline-flex items-center gap-1 font-medium transition-colors disabled:opacity-40 cursor-pointer shrink-0 ${
+                            props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused')
+                              ? 'text-[var(--md-sys-color-primary)] font-semibold'
+                              : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                          }`}
+                        >
+                          {props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused') ? (
+                            <VolumeX class="w-2.5 h-2.5 animate-pulse" />
+                          ) : (
+                            <Volume2 class="w-2.5 h-2.5" />
+                          )}
+                          <span>{props.ttsMsgId === msg.id && (props.ttsStatus === 'playing' || props.ttsStatus === 'paused') ? 'Stop' : 'Read'}</span>
+                        </button>
                         <CopyMessageButton content={msg.content} />
                         <button
                           type="button"

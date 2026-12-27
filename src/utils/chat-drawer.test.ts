@@ -21,6 +21,8 @@ import {
   cleanupUnpinnedChatThreads,
   countChatThreadCleanupCandidates,
   deleteChatThread,
+  deriveBranchThreadTitle,
+  branchChatThreadFromMessage,
   deriveThreadTitleFromMessage,
   filterChatThreads,
   formatChatMessageIsoTimestamp,
@@ -748,6 +750,64 @@ test('prompt template normalization, CRUD, duplicate/preset guards, and slash co
   assert.equal(applyPromptTemplate(normalized[0], 'quantum tunneling'), 'Explain quantum tunneling like I am 5.');
   assert.equal(applyPromptTemplate(normalized[1]), 'Summarize in 3 bullets.');
   assert.equal(applyPromptTemplate(normalized[1], 'battery chemistry'), 'Summarize in 3 bullets.\n\nFocus: battery chemistry');
+});
+
+test('deriveBranchThreadTitle formats and bounds branch thread titles cleanly', () => {
+  assert.equal(deriveBranchThreadTitle('Quantum Computing'), 'Branch: Quantum Computing');
+  // Avoids nested "Branch: Branch: ..."
+  assert.equal(deriveBranchThreadTitle('Branch: Quantum Computing'), 'Branch: Quantum Computing');
+  // Bounds to MAX_THREAD_TITLE_CHARS (64)
+  const longTitle = 'A'.repeat(80);
+  const branched = deriveBranchThreadTitle(longTitle);
+  assert.ok(branched.startsWith('Branch: '));
+  assert.ok(branched.length <= 64);
+  // Fallback to DEFAULT_THREAD_TITLE if empty
+  assert.equal(deriveBranchThreadTitle(''), 'Branch: New conversation');
+});
+
+test('branchChatThreadFromMessage forks thread messages up to target message and assigns fresh IDs', () => {
+  const parent = createChatThread({
+    id: 't_parent',
+    title: 'Distributed Systems Lecture',
+    roleId: 'role_custom_1',
+    videoTitle: 'Byzantine Fault Tolerance',
+    messages: [
+      { id: 'm1', role: 'user', content: 'What is Raft?', timestamp: 1000 },
+      { id: 'm2', role: 'model', content: 'Raft is a consensus algorithm.', timestamp: 2000, model: 'gemini-2.5-flash' },
+      { id: 'm3', role: 'user', content: 'How does leader election work?', timestamp: 3000 },
+      { id: 'm4', role: 'model', content: 'Candidates request votes.', timestamp: 4000, model: 'gemini-2.5-flash' },
+      { id: 'm5', role: 'user', content: 'What about network partitions?', timestamp: 5000 }
+    ],
+    now: 1000
+  });
+
+  // Branch from m2 (first assistant reply)
+  const branchAtM2 = branchChatThreadFromMessage(parent, 'm2', { now: 10000 });
+  assert.ok(branchAtM2);
+  assert.equal(branchAtM2.branchedCount, 2);
+  assert.equal(branchAtM2.newThread.title, 'Branch: Distributed Systems Lecture');
+  assert.equal(branchAtM2.newThread.roleId, 'role_custom_1');
+  assert.equal(branchAtM2.newThread.videoTitle, 'Byzantine Fault Tolerance');
+  assert.equal(branchAtM2.newThread.messages.length, 2);
+  assert.equal(branchAtM2.newThread.messages[0].content, 'What is Raft?');
+  assert.equal(branchAtM2.newThread.messages[1].content, 'Raft is a consensus algorithm.');
+  // Message IDs must be newly generated and distinct from parent messages
+  assert.notEqual(branchAtM2.newThread.messages[0].id, 'm1');
+  assert.notEqual(branchAtM2.newThread.messages[1].id, 'm2');
+
+  // Branch from m3 (user question)
+  const branchAtM3 = branchChatThreadFromMessage(parent, 'm3', { now: 10000, customTitle: 'Custom Fork' });
+  assert.ok(branchAtM3);
+  assert.equal(branchAtM3.branchedCount, 3);
+  assert.equal(branchAtM3.newThread.title, 'Custom Fork');
+  assert.equal(branchAtM3.newThread.messages.length, 3);
+  assert.equal(branchAtM3.newThread.messages[2].content, 'How does leader election work?');
+
+  // Non-existent target message returns null
+  assert.equal(branchChatThreadFromMessage(parent, 'nonexistent_id'), null);
+  // Empty thread returns null
+  const emptyParent = createChatThread({ id: 'empty', title: 'Empty' });
+  assert.equal(branchChatThreadFromMessage(emptyParent, 'm1'), null);
 });
 
 

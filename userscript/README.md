@@ -1,12 +1,13 @@
 # Modular Userscript Source (`userscript/src/`)
 
-This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime into 32 cohesive domain modules ordered by `userscript/manifest.json`:
+This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime into 35 cohesive domain modules ordered by `userscript/manifest.json`:
 
 | Module | Domain |
 |---|---|
 | `00-core-bootstrap-and-overlay.js` | Metadata header, test bootstrap allowlist, safe diagnostics, overlay stacking/ARIA/Escape/focus-trap core |
 | `01-storage-and-retention.js` | Storage namespace classification, retention taxonomy, cache index reconciliation, safe `GM_*` wrappers |
-| `02-dom-format-and-exports.js` | Trusted-Types DOM builders, math/editorial formatting, chapter chunking, Text/JSON/Markdown exporters |
+| `02a-dom-icons-and-formatting.js` | Trusted-Types DOM builders, SVG icons, math formatting, editorial blocks & chapter chunking |
+| `02b-chapters-exports-and-speech.js` | Text/JSON/Markdown/PDF exports, speech prep, transcript cues & follow-up search |
 | `03a-podcast-core.js` | Multi-host Podcast Studio core, prompt builders, deterministic episode fallback & follow-up version helpers |
 | `03b-persistence-themes-and-models.js` | Storage/persistence helpers, theme/formatting prefs, Material You accent math & Gemini error classification |
 | `04a-frames-themes-personas-watch.js` | Heatmap/frame selection, app theme/accent tokens, alt-title modes, summary personas & watch-page title syncing |
@@ -18,12 +19,14 @@ This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime 
 | `05e-async-gemini-and-decisions.js` | Async cancellation (`H-04`), model availability cache, Decisions coordinator, DeArrow comparison & Gemini API calls |
 | `05f-storyboard-frames-and-commons.js` | Storyboard & heatmap caching/fetching, best thumbnail frame selection, Commons SVG schematic & image search |
 | `05g-transcript-fetch-and-youtube-ask.js` | `fetchWithTimeout`, Route A/B transcript fetch, iframe media silencer, `getTranscriptText` & YouTube Ask provider |
-| `06-renderer-media-and-producer.js` | Markdown DOM renderer, fact-check pass, visual coordinator, neural TTS & image pipelines, core producer |
+| `06a-markdown-factcheck-and-visuals.js` | Markdown DOM renderer, visual card builders, fact-check pass & visual coordinator |
+| `06b-tts-images-and-producer.js` | Neural TTS & translation helpers, AI image pipeline, fallback retry policy & core `produce()` |
 | `07a1-overlay-manager-and-window-core.js` | Overlay manager, focus traps, `SummaryWindow` constructor, serialization, prompt builders, `onDone` & async cancel/job start |
 | `07a2-window-dock-bounds-and-header.js` | Dock tabs, focus/minimize/close lifecycle, window bounds/drag/resize, player seeking, modals & header UI |
 | `07b1-window-toolbar-and-tts-controls.js` | Summary toolbar, options row, TTS controls bar, voice picker & speed/volume/pitch setters |
 | `07b2-window-tts-playback-engine.js` | Transcript cue highlighting, Web Speech progress timer, neural/browser TTS playback engine, waveform animation & TTS UI sync |
-| `07c-window-composer-and-followups.js` | Advanced panel, follow-up composer, live WS follow-ups, voice input, follow-up lifecycle & translation |
+| `07c1-window-composer-and-options.js` | Advanced panel, options controls, follow-up composer layout, usage meters & incremental UI sync |
+| `07c2-window-followup-engine.js` | Follow-up query dispatch, Gemini live WS sessions, voice mic input, turn manipulation & translation |
 | `07d-window-body-and-transcript.js` | Body render signature, `renderBody`, response rating bar, transcript search/highlight & match jumping |
 | `07e-window-podcast-studio.js` | Multi-host Podcast Studio generation, playback, audio prefetch, voice input & UI |
 | `07f-window-readability-and-exports.js` | Mode/cache sync, Readability view, YouTube theme observer, export menu & `renderAll` |

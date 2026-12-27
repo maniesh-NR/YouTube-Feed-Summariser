@@ -23,7 +23,7 @@ import {
   SUMMARY_PERSONA_PRESETS,
   resolveSummaryPersonaPromptSuffix
 } from './helpers/summary-personas';
-import { normalizeFollowUpTurnsList, type NormalizedFollowUpTurn } from './helpers/followup-versions';
+import { normalizeFollowUpTurn, normalizeFollowUpTurnsList, type NormalizedFollowUpTurn } from './helpers/followup-versions';
 import {
   normalizeHistoryPageScope,
   normalizeHistoryTabVisibility,
@@ -1314,3 +1314,65 @@ export function computeFollowUpUsageMetrics(opts: {
   };
 }
 
+export interface FollowUpThreadSearchMatch {
+  turnIndex: number;
+  field: 'question' | 'answer';
+  globalIndex: number;
+}
+
+export function findFollowUpThreadMatches(
+  turns: Array<{ q?: string; a?: string; question?: string; answer?: string; versions?: any[]; activeVersionIndex?: number }>,
+  rawQuery = ''
+): { query: string; totalMatches: number; matches: FollowUpThreadSearchMatch[] } {
+  const query = String(rawQuery || '').trim();
+  if (!query || !Array.isArray(turns) || turns.length === 0) {
+    return { query, totalMatches: 0, matches: [] };
+  }
+  const qLower = query.toLowerCase();
+  const qLen = qLower.length;
+  const matches: FollowUpThreadSearchMatch[] = [];
+
+  const scanField = (text: string, turnIndex: number, field: 'question' | 'answer') => {
+    const lower = String(text || '').toLowerCase();
+    let cursor = 0;
+    while (cursor < lower.length) {
+      const idx = lower.indexOf(qLower, cursor);
+      if (idx === -1) break;
+      matches.push({ turnIndex, field, globalIndex: matches.length });
+      cursor = idx + qLen;
+    }
+  };
+
+  for (let i = 0; i < turns.length; i++) {
+    const raw = turns[i];
+    if (!raw) continue;
+    const norm = normalizeFollowUpTurn(raw);
+    const active = norm.versions[norm.activeVersionIndex];
+    scanField(active?.question || norm.q || '', i, 'question');
+    scanField(active?.answer || norm.a || '', i, 'answer');
+  }
+
+  return { query, totalMatches: matches.length, matches };
+}
+
+export function stepFollowUpMatchIndex(currentIndex: number, totalMatches: number, delta: number): number {
+  if (!Number.isFinite(totalMatches) || totalMatches <= 0) return -1;
+  const total = Math.floor(totalMatches);
+  const step = Number.isFinite(delta) ? Math.trunc(delta) : 0;
+  const base =
+    Number.isFinite(currentIndex) && currentIndex >= 0 && currentIndex < total
+      ? Math.floor(currentIndex)
+      : step < 0
+      ? 0
+      : -1;
+  return (((base + step) % total) + total) % total;
+}
+
+export function resolveFollowUpSearchSummary(activeIndex: number, totalMatches: number, rawQuery = ''): string {
+  const query = String(rawQuery || '').trim();
+  if (!query) return '';
+  if (!Number.isFinite(totalMatches) || totalMatches <= 0) return 'No matches';
+  const total = Math.floor(totalMatches);
+  const clamped = Math.max(0, Math.min(total - 1, Math.floor(activeIndex)));
+  return `${clamped + 1} of ${total}`;
+}

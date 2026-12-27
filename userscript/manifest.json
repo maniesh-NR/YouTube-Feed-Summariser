@@ -12,8 +12,12 @@
       "lineCount": 809
     },
     {
-      "path": "userscript/src/02-dom-format-and-exports.js",
-      "lineCount": 1799
+      "path": "userscript/src/02a-dom-icons-and-formatting.js",
+      "lineCount": 862
+    },
+    {
+      "path": "userscript/src/02b-chapters-exports-and-speech.js",
+      "lineCount": 1071
     },
     {
       "path": "userscript/src/03a-podcast-core.js",
@@ -60,8 +64,12 @@
       "lineCount": 1079
     },
     {
-      "path": "userscript/src/06-renderer-media-and-producer.js",
-      "lineCount": 1789
+      "path": "userscript/src/06a-markdown-factcheck-and-visuals.js",
+      "lineCount": 869
+    },
+    {
+      "path": "userscript/src/06b-tts-images-and-producer.js",
+      "lineCount": 1052
     },
     {
       "path": "userscript/src/07a1-overlay-manager-and-window-core.js",
@@ -80,8 +88,12 @@
       "lineCount": 1134
     },
     {
-      "path": "userscript/src/07c-window-composer-and-followups.js",
-      "lineCount": 1813
+      "path": "userscript/src/07c1-window-composer-and-options.js",
+      "lineCount": 857
+    },
+    {
+      "path": "userscript/src/07c2-window-followup-engine.js",
+      "lineCount": 1033
     },
     {
       "path": "userscript/src/07d-window-body-and-transcript.js",

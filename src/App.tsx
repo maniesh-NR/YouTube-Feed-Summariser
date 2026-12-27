@@ -1479,6 +1479,7 @@ export default function App() {
         promptTemplates={chatDrawer.allPromptTemplates()}
         onCreatePromptTemplate={chatDrawer.createPromptTemplate}
         onDeletePromptTemplate={chatDrawer.deletePromptTemplate}
+        onBranchThreadFromMessage={chatDrawer.branchThreadFromMessage}
       />
     </div>
   );

@@ -83,6 +83,7 @@ export type ChatDrawerShortcutAction =
   | 'toggle_drawer'
   | 'new_thread'
   | 'focus_search'
+  | 'toggle_msg_search'
   | 'rename_thread'
   | 'toggle_pin';
 
@@ -95,6 +96,7 @@ export const CHAT_DRAWER_SHORTCUTS: ChatDrawerShortcutEntry[] = [
   { keys: 'Alt+Shift+C', label: 'Toggle AI chat drawer' },
   { keys: 'Alt+Shift+N', label: 'New conversation thread' },
   { keys: 'Alt+Shift+F', label: 'Focus thread search' },
+  { keys: 'Alt+Shift+M', label: 'Search inside conversation' },
   { keys: 'Alt+Shift+R', label: 'Rename active thread' },
   { keys: 'Alt+Shift+P', label: 'Pin or unpin thread' },
   { keys: 'Esc', label: 'Dismiss active panel or close' }
@@ -250,6 +252,68 @@ export function createChatThread(
     updatedAt: now,
     ...(options.videoTitle && options.videoTitle.trim() ? { videoTitle: options.videoTitle.trim().slice(0, 140) } : {}),
     ...(options.pinned ? { pinned: true } : {})
+  };
+}
+
+export function deriveBranchThreadTitle(parentTitle: string): string {
+  const base = String(parentTitle || DEFAULT_THREAD_TITLE).trim();
+  const cleanBase = base.replace(/^Branch:\s*/i, '').trim();
+  const prefix = 'Branch: ';
+  const maxBaseLen = MAX_THREAD_TITLE_CHARS - prefix.length;
+  const truncatedBase = cleanBase.slice(0, maxBaseLen).trim();
+  return `${prefix}${truncatedBase}`;
+}
+
+export function branchChatThreadFromMessage(
+  parentThread: ChatThread,
+  targetMessageId: string,
+  options: { now?: number; customTitle?: string } = {}
+): { newThread: ChatThread; branchedCount: number } | null {
+  if (!parentThread || !Array.isArray(parentThread.messages) || !targetMessageId) {
+    return null;
+  }
+  const targetIdx = parentThread.messages.findIndex((m) => m.id === targetMessageId);
+  if (targetIdx === -1) return null;
+
+  const messagesToCopy = parentThread.messages.slice(0, targetIdx + 1);
+  if (messagesToCopy.length === 0) return null;
+
+  const now = options.now ?? Date.now();
+  const clonedMessages: ChatMessage[] = messagesToCopy.map((msg, i) => ({
+    id: `msg_br_${now.toString(36)}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+    role: msg.role,
+    content: msg.content,
+    timestamp: msg.timestamp,
+    ...(msg.error ? { error: true } : {}),
+    ...(msg.model ? { model: msg.model } : {}),
+    ...(msg.roleId ? { roleId: msg.roleId } : {}),
+    ...(msg.fallbackFrom ? { fallbackFrom: msg.fallbackFrom } : {}),
+    ...(msg.retryPrompt ? { retryPrompt: msg.retryPrompt } : {}),
+    ...(Array.isArray(msg.versions)
+      ? {
+          versions: msg.versions.map((v) => ({ ...v })),
+          activeVersionIndex: msg.activeVersionIndex ?? msg.versions.length - 1
+        }
+      : {})
+  }));
+
+  const title =
+    options.customTitle && options.customTitle.trim()
+      ? options.customTitle.trim().slice(0, MAX_THREAD_TITLE_CHARS)
+      : deriveBranchThreadTitle(parentThread.title);
+
+  const newThread = createChatThread({
+    title,
+    roleId: parentThread.roleId,
+    messages: clonedMessages,
+    videoTitle: parentThread.videoTitle,
+    pinned: false,
+    now
+  });
+
+  return {
+    newThread,
+    branchedCount: clonedMessages.length
   };
 }
 
@@ -771,6 +835,7 @@ export function resolveChatDrawerShortcutAction(input: {
 
   if (key === 'n' || code === 'KeyN') return 'new_thread';
   if (key === 'f' || code === 'KeyF') return 'focus_search';
+  if (key === 'm' || code === 'KeyM') return 'toggle_msg_search';
   if (key === 'r' || code === 'KeyR') return 'rename_thread';
   if (key === 'p' || code === 'KeyP') return 'toggle_pin';
   return 'none';
@@ -965,5 +1030,25 @@ export {
   type ChatUsageMetricsInput
 } from './chat-models-and-usage';
 
+export {
+  splitTextBySearchQuery,
+  buildHighlightedMarkdownBlocks,
+  findThreadMessageMatches,
+  stepThreadSearchMatchIndex,
+  resolveThreadSearchSummary,
+  type SearchTextSegment,
+  type HighlightedInlineToken,
+  type HighlightedMarkdownBlock,
+  type ThreadMessageMatch,
+  type ThreadMessageMatchBucket,
+  type ThreadMessageSearchResult
+} from './chat-message-search';
 
-
+export {
+  prepareChatMessageForSpeech,
+  isMessageTtsActive,
+  resolveMessageTtsAriaLabel,
+  resolveMessageTtsButtonTitle,
+  createSpeechUtterance,
+  type ChatMessageTtsState
+} from './chat-message-tts';

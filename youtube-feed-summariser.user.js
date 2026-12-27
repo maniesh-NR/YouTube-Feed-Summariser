@@ -3364,6 +3364,59 @@
     };
   }
 
+  function findFollowUpThreadMatches(turns, rawQuery = '') {
+    const query = String(rawQuery || '').trim();
+    if (!query || !Array.isArray(turns) || turns.length === 0) {
+      return { query, totalMatches: 0, matches: [] };
+    }
+    const qLower = query.toLowerCase();
+    const qLen = qLower.length;
+    const matches = [];
+
+    const scanField = (text, turnIndex, field) => {
+      const lower = String(text || '').toLowerCase();
+      let cursor = 0;
+      while (cursor < lower.length) {
+        const idx = lower.indexOf(qLower, cursor);
+        if (idx === -1) break;
+        matches.push({ turnIndex, field, globalIndex: matches.length });
+        cursor = idx + qLen;
+      }
+    };
+
+    for (let i = 0; i < turns.length; i++) {
+      const raw = turns[i];
+      if (!raw) continue;
+      const norm = normalizeFollowUpTurn(raw);
+      const active = norm.versions[norm.activeVersionIndex];
+      scanField(active?.question || norm.q || '', i, 'question');
+      scanField(active?.answer || norm.a || '', i, 'answer');
+    }
+
+    return { query, totalMatches: matches.length, matches };
+  }
+
+  function stepFollowUpMatchIndex(currentIndex, totalMatches, delta) {
+    if (!Number.isFinite(totalMatches) || totalMatches <= 0) return -1;
+    const total = Math.floor(totalMatches);
+    const step = Number.isFinite(delta) ? Math.trunc(delta) : 0;
+    const base =
+      Number.isFinite(currentIndex) && currentIndex >= 0 && currentIndex < total
+        ? Math.floor(currentIndex)
+        : step < 0
+        ? 0
+        : -1;
+    return (((base + step) % total) + total) % total;
+  }
+
+  function resolveFollowUpSearchSummary(activeIndex, totalMatches, rawQuery = '') {
+    const query = String(rawQuery || '').trim();
+    if (!query) return '';
+    if (!Number.isFinite(totalMatches) || totalMatches <= 0) return 'No matches';
+    const total = Math.floor(totalMatches);
+    const clamped = Math.max(0, Math.min(total - 1, Math.floor(activeIndex)));
+    return `${clamped + 1} of ${total}`;
+  }
 
   // --- FEAT-07: Interactive Multi-Host Podcast Studio (NotebookLM-Style) ---
   const DEFAULT_PODCAST_HOST_POOL = [
@@ -16466,6 +16519,8 @@ Return JSON with exact placement instructions:
       this.editingTurnIdx = -1;
       this.regeneratingTurnIdx = -1;
       this.lastFollowUpError = null;
+      this.speakingTurnIdx = -1;
+      this.turnUtterance = null;
       this.images = {};
       this.fact = null;
       this.factStatus = 'idle'; // 'idle' | 'loading' | 'done' | 'error'
@@ -19502,6 +19557,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     stopTts(options = {}) {
+      if (typeof this.stopTurnSpeech === 'function' && this.speakingTurnIdx !== -1) {
+        this.stopTurnSpeech();
+      }
       this._ttsSessionId = (this._ttsSessionId || 0) + 1;
       if (this._ttsAbortCtrl) {
         try {
@@ -22050,7 +22108,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         mainRating?.rating || '',
         mainRating?.note || '',
         this.transcriptFilterOnly ? 1 : 0,
-        this.transcriptSearchQuery || ''
+        this.transcriptSearchQuery || '',
+        this.threadSearchQuery || '',
+        this.speakingTurnIdx ?? -1
       ]);
     }
 
@@ -22099,6 +22159,19 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             selStart: prevSearchEl.selectionStart,
             selEnd: prevSearchEl.selectionEnd,
             selDir: prevSearchEl.selectionDirection
+          }
+        : null;
+
+      const prevThreadSearchEl = this.bodyEl.querySelector('.yt-thread-search-input');
+      if (prevThreadSearchEl && typeof prevThreadSearchEl.value === 'string') {
+        this.threadSearchQuery = prevThreadSearchEl.value;
+      }
+      const prevThreadSearchState = prevThreadSearchEl
+        ? {
+            wasFocused: deepActive === prevThreadSearchEl,
+            selStart: prevThreadSearchEl.selectionStart,
+            selEnd: prevThreadSearchEl.selectionEnd,
+            selDir: prevThreadSearchEl.selectionDirection
           }
         : null;
 
@@ -22613,14 +22686,98 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           }
         }
 
-        // Follow-up conversation bubbles (with Question Editing, Regeneration, < 1 / N > Answer History, Single Delete & Clear All)
+        // Follow-up conversation bubbles (with Question Editing, Regeneration, < 1 / N > Answer History, In-Thread Search, Single Delete & Clear All)
         if (this.turns && this.turns.length > 0) {
           const thread = h('div', { className: 'yt-thread-wrap' });
           const threadHeader = h('div', { className: 'yt-thread-header' });
           threadHeader.appendChild(
             h('span', { className: 'yt-thread-header-title' }, `Follow-up Conversation (${this.turns.length})`)
           );
-          threadHeader.appendChild(
+
+          const threadActions = h('div', { className: 'yt-thread-header-actions' });
+          const threadSearchBar = h('div', { className: 'yt-thread-search-bar' });
+          const threadSearchInput = h('input', {
+            type: 'text',
+            className: 'yt-thread-search-input',
+            'aria-label': 'Search follow-up conversation',
+            placeholder: 'Find in Q&A…',
+            value: this.threadSearchQuery || '',
+            oninput: (e) => {
+              this.threadSearchQuery = e.target.value;
+              this.threadMatchIdx = 0;
+              this.applyFollowUpThreadHighlights(thread);
+            },
+            onkeydown: (e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                this.jumpThreadMatch(e.shiftKey ? -1 : 1);
+              } else if (e.key === 'Escape' && (this.threadSearchQuery || '').trim()) {
+                e.preventDefault();
+                e.stopPropagation();
+                this.threadSearchQuery = '';
+                this.threadMatchIdx = 0;
+                threadSearchInput.value = '';
+                this.applyFollowUpThreadHighlights(thread);
+              }
+            }
+          });
+          const threadCountBadge = h('span', { className: 'yt-thread-search-count' }, '');
+          const threadPrevBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-transcript-nav-btn yt-thread-search-prev-btn',
+              title: 'Previous match (Shift+Enter)',
+              'aria-label': 'Previous follow-up match',
+              disabled: true,
+              onclick: () => this.jumpThreadMatch(-1)
+            },
+            '▲'
+          );
+          const threadNextBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-transcript-nav-btn yt-thread-search-next-btn',
+              title: 'Next match (Enter)',
+              'aria-label': 'Next follow-up match',
+              disabled: true,
+              onclick: () => this.jumpThreadMatch(1)
+            },
+            '▼'
+          );
+          const threadClearBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-transcript-clear-btn yt-thread-search-clear-btn',
+              title: 'Clear follow-up search',
+              'aria-label': 'Clear follow-up search',
+              style: this.threadSearchQuery ? 'display:flex;' : 'display:none;',
+              onclick: () => {
+                this.threadSearchQuery = '';
+                this.threadMatchIdx = 0;
+                threadSearchInput.value = '';
+                this.applyFollowUpThreadHighlights(thread);
+                threadSearchInput.focus();
+              }
+            },
+            iconClose(12)
+          );
+          this.threadSearchCountEl = threadCountBadge;
+          this.threadSearchPrevBtn = threadPrevBtn;
+          this.threadSearchNextBtn = threadNextBtn;
+          this.threadSearchClearBtn = threadClearBtn;
+
+          threadSearchBar.appendChild(iconSearch(12));
+          threadSearchBar.appendChild(threadSearchInput);
+          threadSearchBar.appendChild(threadClearBtn);
+          threadSearchBar.appendChild(threadCountBadge);
+          threadSearchBar.appendChild(threadPrevBtn);
+          threadSearchBar.appendChild(threadNextBtn);
+          threadActions.appendChild(threadSearchBar);
+
+          threadActions.appendChild(
             h(
               'button',
               {
@@ -22633,6 +22790,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               'Clear Chat History'
             )
           );
+          threadHeader.appendChild(threadActions);
           thread.appendChild(threadHeader);
 
           this.turns.forEach((rawTurn, idx) => {
@@ -22834,6 +22992,20 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                 h('span', {}, regenBtnLabel)
               )
             );
+            const isPlayingThisTurn = this.speakingTurnIdx === idx;
+            const ttsAnsBtn = h(
+              'button',
+              {
+                type: 'button',
+                className: `yt-turn-regen-btn yt-turn-tts-btn ${isPlayingThisTurn ? 'active' : ''}`,
+                title: isPlayingThisTurn ? 'Stop reading answer aloud' : 'Read answer aloud (TTS)',
+                'aria-label': isPlayingThisTurn ? 'Stop reading answer aloud' : 'Read answer aloud (TTS)',
+                onclick: () => this.toggleTurnSpeech(idx, activeVer.answer || '')
+              },
+              isPlayingThisTurn ? iconStop(12) : iconSpeaker(12),
+              h('span', {}, isPlayingThisTurn ? 'Stop' : 'Read')
+            );
+            ansFooter.appendChild(ttsAnsBtn);
 
             ansBubble.appendChild(ansFooter);
             ansBubble.appendChild(
@@ -22847,6 +23019,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             thread.appendChild(userBubble);
             thread.appendChild(ansBubble);
           });
+          this.applyFollowUpThreadHighlights(thread);
           this.bodyEl.appendChild(thread);
         }
 
@@ -22895,6 +23068,18 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               newSearchEl.focus();
               if (typeof prevSearchState.selStart === 'number' && typeof prevSearchState.selEnd === 'number' && typeof newSearchEl.setSelectionRange === 'function') {
                 newSearchEl.setSelectionRange(prevSearchState.selStart, prevSearchState.selEnd, prevSearchState.selDir || 'none');
+              }
+            } catch (_) {}
+          }
+        }
+
+        if (prevThreadSearchState) {
+          const newThreadSearchEl = this.bodyEl.querySelector('.yt-thread-search-input');
+          if (newThreadSearchEl && prevThreadSearchState.wasFocused) {
+            try {
+              newThreadSearchEl.focus();
+              if (typeof prevThreadSearchState.selStart === 'number' && typeof prevThreadSearchState.selEnd === 'number' && typeof newThreadSearchEl.setSelectionRange === 'function') {
+                newThreadSearchEl.setSelectionRange(prevThreadSearchState.selStart, prevThreadSearchState.selEnd, prevThreadSearchState.selDir || 'none');
               }
             } catch (_) {}
           }
@@ -23357,6 +23542,173 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
       if (this.transcriptCountEl) {
         this.transcriptCountEl.textContent = `${this.transcriptMatchIdx + 1} of ${this.transcriptMarks.length}`;
+      }
+    }
+
+    applyFollowUpThreadHighlights(threadEl) {
+      this.threadMarks = [];
+      const rootEl = threadEl || this.bodyEl?.querySelector('.yt-thread-wrap');
+      if (!rootEl) return;
+
+      for (const oldMark of Array.from(rootEl.querySelectorAll('mark.yt-thread-highlight'))) {
+        const parent = oldMark.parentNode;
+        if (!parent) continue;
+        parent.replaceChild(document.createTextNode(oldMark.textContent || ''), oldMark);
+        if (typeof parent.normalize === 'function') parent.normalize();
+      }
+
+      const query = String(this.threadSearchQuery || '').trim();
+      if (this.threadSearchClearBtn) {
+        this.threadSearchClearBtn.style.display = query ? 'flex' : 'none';
+      }
+
+      if (query) {
+        const qLower = query.toLowerCase();
+        const qLen = qLower.length;
+        const targets = rootEl.querySelectorAll('.yt-turn-user-text, .yt-ans-bubble .yt-markdown-body');
+        for (const targetRoot of targets) {
+          const walker = document.createTreeWalker(targetRoot, NodeFilter.SHOW_TEXT, null);
+          const textNodes = [];
+          let curNode;
+          while ((curNode = walker.nextNode())) {
+            if (curNode.nodeValue && curNode.nodeValue.toLowerCase().includes(qLower)) {
+              textNodes.push(curNode);
+            }
+          }
+          for (const tNode of textNodes) {
+            const val = tNode.nodeValue || '';
+            const lower = val.toLowerCase();
+            let pos = 0;
+            let idx = lower.indexOf(qLower, pos);
+            if (idx === -1) continue;
+            const frag = document.createDocumentFragment();
+            while (idx !== -1) {
+              if (idx > pos) {
+                frag.appendChild(document.createTextNode(val.slice(pos, idx)));
+              }
+              const mark = h('mark', { className: 'yt-thread-highlight' }, val.slice(idx, idx + qLen));
+              frag.appendChild(mark);
+              this.threadMarks.push(mark);
+              pos = idx + qLen;
+              idx = lower.indexOf(qLower, pos);
+            }
+            if (pos < val.length) {
+              frag.appendChild(document.createTextNode(val.slice(pos)));
+            }
+            tNode.parentNode?.replaceChild(frag, tNode);
+          }
+        }
+      }
+
+      const total = this.threadMarks.length;
+      if (total > 0) {
+        this.threadMatchIdx =
+          typeof this.threadMatchIdx === 'number' && this.threadMatchIdx >= 0 && this.threadMatchIdx < total
+            ? this.threadMatchIdx
+            : 0;
+        this.threadMarks[this.threadMatchIdx]?.classList.add('active');
+      } else {
+        this.threadMatchIdx = -1;
+      }
+
+      if (this.threadSearchCountEl) {
+        this.threadSearchCountEl.textContent = resolveFollowUpSearchSummary(this.threadMatchIdx, total, query);
+      }
+      if (this.threadSearchPrevBtn) this.threadSearchPrevBtn.disabled = total === 0;
+      if (this.threadSearchNextBtn) this.threadSearchNextBtn.disabled = total === 0;
+    }
+
+    jumpThreadMatch(delta) {
+      const total = Array.isArray(this.threadMarks) ? this.threadMarks.length : 0;
+      if (total <= 0) return;
+      if (this.threadMatchIdx >= 0 && this.threadMarks[this.threadMatchIdx]) {
+        this.threadMarks[this.threadMatchIdx].classList.remove('active');
+      }
+      this.threadMatchIdx = stepFollowUpMatchIndex(this.threadMatchIdx, total, delta);
+      const target = this.threadMarks[this.threadMatchIdx];
+      if (target) {
+        target.classList.add('active');
+        if (typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+      if (this.threadSearchCountEl) {
+        this.threadSearchCountEl.textContent = resolveFollowUpSearchSummary(
+          this.threadMatchIdx,
+          total,
+          this.threadSearchQuery || ''
+        );
+      }
+    }
+
+    toggleTurnSpeech(turnIdx, text) {
+      if (this.speakingTurnIdx === turnIdx) {
+        this.stopTurnSpeech();
+        return;
+      }
+      this.stopTurnSpeech();
+      if (!text || typeof window === 'undefined' || !window.speechSynthesis) return;
+
+      const cleaned = cleanTextForSpeech(text, { skipSilence: false });
+      if (!cleaned) return;
+
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+
+      const utt = new SpeechSynthesisUtterance(cleaned);
+      utt.rate = this.ttsRate || 1.0;
+      utt.pitch = this.ttsPitch || 1.0;
+      utt.volume = this.ttsVolume || 1.0;
+
+      const rawVoices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const ranked = rankBrowserSpeechVoices(rawVoices);
+      if (ranked[0]) {
+        try {
+          utt.voice = ranked[0];
+        } catch (_) {}
+      }
+
+      utt.onstart = () => {
+        this.speakingTurnIdx = turnIdx;
+        this.renderBody();
+      };
+      utt.onend = () => {
+        if (this.speakingTurnIdx === turnIdx) {
+          this.speakingTurnIdx = -1;
+          this.turnUtterance = null;
+          this.renderBody();
+        }
+      };
+      utt.onerror = () => {
+        if (this.speakingTurnIdx === turnIdx) {
+          this.speakingTurnIdx = -1;
+          this.turnUtterance = null;
+          this.renderBody();
+        }
+      };
+
+      this.speakingTurnIdx = turnIdx;
+      this.turnUtterance = utt;
+      try {
+        window.speechSynthesis.speak(utt);
+      } catch (_) {
+        this.speakingTurnIdx = -1;
+        this.turnUtterance = null;
+      }
+      this.renderBody();
+    }
+
+    stopTurnSpeech() {
+      if (this.speakingTurnIdx !== -1) {
+        this.speakingTurnIdx = -1;
+        this.turnUtterance = null;
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch (_) {}
+        }
+        this.renderBody();
       }
     }
 
@@ -34869,6 +35221,13 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: var(--yt-accent-tint, rgba(62, 166, 255, 0.2));
     border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.45));
   }
+  .yt-turn-regen-btn.active,
+  .yt-turn-tts-btn.active {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.25));
+    border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.6));
+    color: var(--yt-spec-call-to-action, #3ea6ff);
+    font-weight: 600;
+  }
   .yt-followup-busy {
     font-size: 12px;
     color: var(--yt-spec-call-to-action, #3ea6ff);
@@ -34969,12 +35328,61 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     margin: 12px 0 6px;
-    padding-bottom: 4px;
+    padding-bottom: 6px;
     border-bottom: 1px solid rgba(255,255,255,0.08);
     font-size: 12px;
     font-weight: 600;
+  }
+  .yt-thread-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
+  .yt-thread-search-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .yt-thread-search-input {
+    width: 118px;
+    min-width: 80px;
+    background: transparent;
+    border: none;
+    color: #f1f1f1;
+    font-size: 11.5px;
+    font-weight: 400;
+    outline: none;
+  }
+  .yt-thread-search-input::placeholder {
+    color: #8e9299;
+  }
+  .yt-thread-search-count {
+    font-size: 10.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    color: #a1a1aa;
+    white-space: nowrap;
+  }
+  .yt-thread-highlight {
+    background: #fde047;
+    color: #111827;
+    padding: 0 2px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+  .yt-thread-highlight.active {
+    background: #fb923c;
+    color: #09090b;
+    outline: 2px solid #ffffff;
   }
   .yt-turn-delete-btn {
     background: rgba(239, 68, 68, 0.14);
@@ -36421,11 +36829,21 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-tts-speed-btn,
   :host(.yt-ui-light) .yt-win-title-switch-btn,
   :host(.yt-ui-light) .yt-win-title-regen-btn,
+  :host(.yt-ui-light) .yt-transcript-nav-btn,
+  :host(.yt-ui-light) .yt-thread-search-prev-btn,
+  :host(.yt-ui-light) .yt-thread-search-next-btn,
   :host(.yt-ui-light) .yt-turn-ver-pager,
-  :host(.yt-ui-light) .yt-turn-regen-btn {
+  :host(.yt-ui-light) .yt-turn-regen-btn,
+  :host(.yt-ui-light) .yt-turn-tts-btn {
     background: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
     border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-turn-regen-btn.active,
+  :host(.yt-ui-light) .yt-turn-tts-btn.active {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
   }
   :host(.yt-ui-light) .yt-turn-model-pill,
   :host(.yt-ui-light) .yt-podcast-gen-badge {
@@ -36437,6 +36855,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-composer-textarea,
   :host(.yt-ui-light) .yt-transcript-input-wrap,
   :host(.yt-ui-light) .yt-transcript-search-input,
+  :host(.yt-ui-light) .yt-thread-search-bar,
+  :host(.yt-ui-light) .yt-thread-search-input,
   :host(.yt-ui-light) .yt-history-search-bar,
   :host(.yt-ui-light) .yt-history-search-input,
   :host(.yt-ui-light) .yt-podcast-qa-input,
@@ -36445,6 +36865,12 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
     border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-thread-search-count {
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  :host(.yt-ui-light) .yt-thread-highlight.active {
+    outline: 2px solid var(--md-sys-color-on-surface);
   }
   :host(.yt-ui-light) .yt-export-popover,
   :host(.yt-ui-light) .yt-win-overflow-menu {
@@ -37511,6 +37937,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     resolveFollowUpModelBudgetTokens,
     estimateFollowUpPromptTokens,
     computeFollowUpUsageMetrics,
+    findFollowUpThreadMatches,
+    stepFollowUpMatchIndex,
+    resolveFollowUpSearchSummary,
     normalizeAltTitleMode,
     getAltTitleMode,
     setAltTitleMode,
