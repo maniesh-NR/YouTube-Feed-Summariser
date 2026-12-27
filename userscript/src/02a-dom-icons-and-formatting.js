@@ -450,6 +450,45 @@
     );
   }
 
+  function iconBranch(size = 12) {
+    return hSvg(
+      'svg',
+      {
+        viewBox: '0 0 24 24',
+        width: size,
+        height: size,
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '2',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      },
+      hSvg('line', { x1: '6', y1: '3', x2: '6', y2: '15' }),
+      hSvg('circle', { cx: '18', cy: '6', r: '3' }),
+      hSvg('circle', { cx: '6', cy: '18', r: '3' }),
+      hSvg('path', { d: 'M18 9a9 9 0 0 1-9 9' })
+    );
+  }
+
+  function iconStar(size = 12, filled = false) {
+    return hSvg(
+      'svg',
+      {
+        viewBox: '0 0 24 24',
+        width: size,
+        height: size,
+        fill: filled ? 'currentColor' : 'none',
+        stroke: 'currentColor',
+        'stroke-width': '2',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      },
+      hSvg('polygon', {
+        points: '12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'
+      })
+    );
+  }
+
   const SUPERSCRIPT_CHAR_MAP = {
     '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
     '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',

@@ -651,15 +651,23 @@ test('119. H-01 Userscript VM parity, DOM link/fallback sinks, in-shadow image l
   assert.ok(aiCards[1].querySelector('.yt-ai-image-fallback'), 'Broken image triggers error fallback notice');
 
   // 3. Wikimedia async fallback (unsafe thumb -> schematic SVG) & valid thumb with unsafe fileUrl -> safe search URL
-  await new Promise((r) => setTimeout(r, 30));
-  const commonsCard = rendered.querySelector('.yt-commons-card');
-  assert.ok(commonsCard?.querySelector('.yt-commons-fallback'), 'Unsafe Commons thumbUrl falls back to schematic SVG');
+  const waitForSelector = async (root: any, sel: string, timeoutMs = 500) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const found = root?.querySelector(sel);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    return root?.querySelector(sel) || null;
+  };
+  const commonsCard = await waitForSelector(rendered, '.yt-commons-card');
+  const commonsFallback = await waitForSelector(commonsCard, '.yt-commons-fallback');
+  assert.ok(commonsFallback, 'Unsafe Commons thumbUrl falls back to schematic SVG');
 
   commonsMode.kind = 'unsafe_file';
   const rendered2 = u.renderMarkdownToDom('[[IMG clean tokamak | Safe Thumb]]', { videoId: 'VID_SAFE_2', opts: { img: true } }, () => {});
-  await new Promise((r) => setTimeout(r, 30));
-  const commonsCard2 = rendered2.querySelector('.yt-commons-card');
-  const commonsImg2 = commonsCard2?.querySelector('img.yt-commons-img');
+  const commonsCard2 = await waitForSelector(rendered2, '.yt-commons-card');
+  const commonsImg2 = await waitForSelector(commonsCard2, 'img.yt-commons-img');
   assert.ok(commonsImg2, 'Valid Commons thumb mounts image even if fileUrl was malicious');
   assert.equal(commonsImg2.src, 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a2/Safe.png');
   const commonsLink2 = commonsCard2?.querySelector('a.yt-ext-link');

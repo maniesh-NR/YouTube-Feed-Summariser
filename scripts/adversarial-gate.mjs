@@ -350,7 +350,8 @@ export function resolveUnitTestFiles(rootDir = DEFAULT_ROOT) {
     'src/utils/clipboard.test.ts',
     'src/utils/userscript-helpers.test.ts',
     'src/utils/harness-verification.test.ts',
-    'src/utils/integration-contracts.test.ts'
+    'src/utils/tests/integration-contracts-transport.test.ts',
+    'src/utils/tests/integration-contracts-concurrency-and-storage.test.ts'
   ];
   const existing = candidates.filter((rel) => fs.existsSync(path.join(rootDir, rel)));
   return existing.length > 0 ? existing : ['src/utils/clipboard.test.ts', 'src/utils/userscript-helpers.test.ts'];

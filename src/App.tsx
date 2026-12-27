@@ -1477,9 +1477,14 @@ export default function App() {
         selectedModel={chatDrawer.selectedModel()}
         onSelectModel={chatDrawer.setSelectedModel}
         promptTemplates={chatDrawer.allPromptTemplates()}
+        customRoles={chatDrawer.customRoles()}
+        customPromptTemplates={chatDrawer.customPromptTemplates()}
         onCreatePromptTemplate={chatDrawer.createPromptTemplate}
         onDeletePromptTemplate={chatDrawer.deletePromptTemplate}
         onBranchThreadFromMessage={chatDrawer.branchThreadFromMessage}
+        onToggleStarMessage={chatDrawer.toggleStarMessage}
+        onImportBookmarks={chatDrawer.importBookmarks}
+        onImportBackup={chatDrawer.importChatBackup}
       />
     </div>
   );

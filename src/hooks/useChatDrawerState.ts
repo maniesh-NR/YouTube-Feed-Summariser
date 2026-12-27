@@ -26,6 +26,7 @@ import {
   renameChatThread,
   resolveActiveChatRole,
   sortChatThreads,
+  toggleChatMessageStar,
   togglePinChatThread,
   AI_CHAT_PROMPT_TEMPLATES_STORAGE_KEY,
   addCustomPromptTemplate,
@@ -33,6 +34,11 @@ import {
   normalizePromptTemplates,
   removeCustomPromptTemplate,
   normalizeChatModelId,
+  applyChatBackupRestore,
+  mergeImportedBookmarksIntoThreads,
+  type ChatBookmarksExportItem,
+  type ChatBackupPayload,
+  type ChatBackupRestoreMode,
   type ChatModelId,
   type ChatMessage,
   type ChatPromptTemplate,
@@ -232,6 +238,21 @@ export function useChatDrawerState() {
     );
   };
 
+  const toggleStarMessage = (msgId: string, targetThreadId?: string) => {
+    const tid = targetThreadId || activeThread().id;
+    setThreads((prev) =>
+      prev.map((thread) => {
+        if (thread.id !== tid) return thread;
+        const res = toggleChatMessageStar(thread.messages, msgId);
+        if (!res.found) return thread;
+        return {
+          ...thread,
+          messages: res.messages
+        };
+      })
+    );
+  };
+
   const deleteThread = (threadId: string) => {
     const res = deleteChatThread(threads(), threadId, activeRoleId());
     if (res.removed) {
@@ -314,6 +335,35 @@ export function useChatDrawerState() {
     );
   };
 
+  const importChatBackup = (backup: ChatBackupPayload, mode: ChatBackupRestoreMode) => {
+    const result = applyChatBackupRestore({
+      existingThreads: threads(),
+      existingRoles: customRoles(),
+      existingTemplates: customPromptTemplates(),
+      backup,
+      mode,
+      activeThreadId: activeThreadId(),
+      fallbackRoleId: activeRoleId()
+    });
+    setThreads(result.threads);
+    setCustomRoles(result.customRoles);
+    setCustomPromptTemplates(result.customPromptTemplates);
+    if (result.nextActiveThreadId) {
+      setActiveThreadId(result.nextActiveThreadId);
+    }
+    return result;
+  };
+
+  const importBookmarks = (items: ChatBookmarksExportItem[]) => {
+    const result = mergeImportedBookmarksIntoThreads(threads(), items, {
+      fallbackRoleId: activeRoleId(),
+      maxThreads: MAX_CHAT_THREADS,
+      maxMessages: MAX_CHAT_MESSAGES
+    });
+    setThreads(result.threads);
+    return result;
+  };
+
   return {
     chatDrawerOpen,
     setChatDrawerOpen,
@@ -326,6 +376,7 @@ export function useChatDrawerState() {
     selectThread,
     renameThread,
     togglePinThread,
+    toggleStarMessage,
     deleteMessage,
     deleteThread,
     cleanupEmptyThreads,
@@ -351,6 +402,8 @@ export function useChatDrawerState() {
     allPromptTemplates,
     createPromptTemplate,
     deletePromptTemplate,
-    clearHistory
+    clearHistory,
+    importChatBackup,
+    importBookmarks
   };
 }

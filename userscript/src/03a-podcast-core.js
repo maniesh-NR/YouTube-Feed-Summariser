@@ -692,7 +692,8 @@
       a: active.answer,
       model: active.model,
       versions,
-      activeVersionIndex
+      activeVersionIndex,
+      ...(raw?.starred === true ? { starred: true } : {})
     };
   }
 
@@ -721,7 +722,8 @@
       a: cleanVer.answer,
       model: cleanVer.model,
       versions: nextVersions,
-      activeVersionIndex: nextIdx
+      activeVersionIndex: nextIdx,
+      ...(norm.starred ? { starred: true } : {})
     };
   }
 
@@ -735,7 +737,8 @@
       a: active.answer,
       model: active.model,
       versions: norm.versions,
-      activeVersionIndex: nextIdx
+      activeVersionIndex: nextIdx,
+      ...(norm.starred ? { starred: true } : {})
     };
   }
 

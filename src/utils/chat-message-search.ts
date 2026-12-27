@@ -4,7 +4,7 @@ import {
   type InlineMarkdownToken,
   type TableColumnAlignment
 } from './chat-markdown';
-import type { ChatMessage } from './chat-drawer';
+import type { ChatMessage, ChatThread } from './chat-drawer';
 
 export interface SearchTextSegment {
   text: string;
@@ -51,6 +51,32 @@ export interface ThreadMessageSearchResult {
   totalMatches: number;
   matches: ThreadMessageMatch[];
   perMessageCounts: Record<string, ThreadMessageMatchBucket>;
+}
+
+export interface CrossThreadMessageHit {
+  threadId: string;
+  threadTitle: string;
+  msgId: string;
+  msgIndex: number;
+  role: 'user' | 'model';
+  matchCount: number;
+  snippet: string;
+  snippetSegments: SearchTextSegment[];
+  timestamp: number;
+}
+
+export interface CrossThreadSearchGroup {
+  threadId: string;
+  threadTitle: string;
+  totalMatches: number;
+  hits: CrossThreadMessageHit[];
+}
+
+export interface CrossThreadSearchResult {
+  query: string;
+  totalMatches: number;
+  totalMessages: number;
+  groups: CrossThreadSearchGroup[];
 }
 
 /**
@@ -279,3 +305,138 @@ export function resolveThreadSearchSummary(
   const clamped = Math.max(0, Math.min(total - 1, Math.floor(activeIndex)));
   return `${clamped + 1} of ${total}`;
 }
+
+/**
+ * Strips light Markdown syntax while preserving identifiers (e.g. inline_code) and returns
+ * a compact single-line excerpt centered around the first case-insensitive match.
+ */
+export function buildSearchSnippet(
+  rawText: string,
+  rawQuery: string,
+  radius = 48
+): { snippet: string; segments: SearchTextSegment[] } {
+  const cleaned = String(rawText ?? '')
+    .replace(/```[\s\S]*?```/g, (block) => {
+      const inner = block.replace(/^```[^\n]*\n?/, '').replace(/```$/, '');
+      return ` ${inner.trim()} `;
+    })
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/^\s*>\s+/gm, '')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/(\*\*|__|~~)/g, '')
+    .replace(/(^|\s)[*_]+(?=\S)/g, '$1')
+    .replace(/(?<=\S)[*_]+(?=\s|$)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const query = String(rawQuery || '').trim();
+  const safeRadius = Number.isFinite(radius) && radius >= 12 ? Math.floor(radius) : 48;
+  if (!cleaned) return { snippet: '', segments: [] };
+  if (!query) {
+    const snippet = cleaned.length > safeRadius * 2 ? `${cleaned.slice(0, safeRadius * 2 - 1).trimEnd()}…` : cleaned;
+    return { snippet, segments: splitTextBySearchQuery(snippet, '') };
+  }
+
+  const lowerCleaned = cleaned.toLowerCase();
+  const lowerQuery = query.toLowerCase();
+  const hitIdx = lowerCleaned.indexOf(lowerQuery);
+  if (hitIdx === -1) {
+    const snippet = cleaned.length > safeRadius * 2 ? `${cleaned.slice(0, safeRadius * 2 - 1).trimEnd()}…` : cleaned;
+    return { snippet, segments: splitTextBySearchQuery(snippet, query) };
+  }
+
+  const start = Math.max(0, hitIdx - safeRadius);
+  const end = Math.min(cleaned.length, hitIdx + lowerQuery.length + safeRadius);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < cleaned.length ? '…' : '';
+  const snippet = `${prefix}${cleaned.slice(start, end).trim()}${suffix}`;
+  return {
+    snippet,
+    segments: splitTextBySearchQuery(snippet, query)
+  };
+}
+
+/**
+ * Searches messages across all conversation threads using a fast substring pre-filter
+ * before exact Markdown-aligned match counting. Groups hits by thread with the active
+ * thread prioritized first.
+ */
+export function findCrossThreadMessageMatches(
+  threads: ChatThread[],
+  rawQuery: string,
+  options: { activeThreadId?: string } = {}
+): CrossThreadSearchResult {
+  const query = String(rawQuery || '').trim();
+  if (!query || !Array.isArray(threads) || threads.length === 0) {
+    return { query, totalMatches: 0, totalMessages: 0, groups: [] };
+  }
+
+  const lowerQuery = query.toLowerCase();
+  const activeId = options.activeThreadId || '';
+  const rawGroups: Array<{ group: CrossThreadSearchGroup; isActive: boolean; updatedAt: number }> = [];
+  let totalMatches = 0;
+  let totalMessages = 0;
+
+  for (const thread of threads) {
+    if (!thread || !Array.isArray(thread.messages) || thread.messages.length === 0) continue;
+    const hits: CrossThreadMessageHit[] = [];
+    let threadMatchTotal = 0;
+
+    for (let msgIndex = 0; msgIndex < thread.messages.length; msgIndex += 1) {
+      const msg = thread.messages[msgIndex];
+      if (!msg || typeof msg.content !== 'string' || !msg.content) continue;
+      if (!msg.content.toLowerCase().includes(lowerQuery)) continue;
+
+      const { totalMatches: count } = buildHighlightedMarkdownBlocks(msg.content, query);
+      if (count <= 0) continue;
+
+      const { snippet, segments } = buildSearchSnippet(msg.content, query, 46);
+      hits.push({
+        threadId: thread.id,
+        threadTitle: thread.title,
+        msgId: msg.id,
+        msgIndex,
+        role: msg.role,
+        matchCount: count,
+        snippet,
+        snippetSegments: segments,
+        timestamp: msg.timestamp
+      });
+      threadMatchTotal += count;
+    }
+
+    if (hits.length > 0) {
+      totalMatches += threadMatchTotal;
+      totalMessages += hits.length;
+      rawGroups.push({
+        isActive: thread.id === activeId,
+        updatedAt: typeof thread.updatedAt === 'number' ? thread.updatedAt : 0,
+        group: {
+          threadId: thread.id,
+          threadTitle: thread.title,
+          totalMatches: threadMatchTotal,
+          hits
+        }
+      });
+    }
+  }
+
+  rawGroups.sort((a, b) => {
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    if (b.group.totalMatches !== a.group.totalMatches) {
+      return b.group.totalMatches - a.group.totalMatches;
+    }
+    return b.updatedAt - a.updatedAt;
+  });
+
+  return {
+    query,
+    totalMatches,
+    totalMessages,
+    groups: rawGroups.map((entry) => entry.group)
+  };
+}
+

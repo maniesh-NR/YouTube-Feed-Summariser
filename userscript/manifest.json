@@ -96,8 +96,12 @@
       "lineCount": 1033
     },
     {
-      "path": "userscript/src/07d-window-body-and-transcript.js",
-      "lineCount": 1355
+      "path": "userscript/src/07d1-window-body-render.js",
+      "lineCount": 1143
+    },
+    {
+      "path": "userscript/src/07d2-window-ratings-transcript-and-speech.js",
+      "lineCount": 573
     },
     {
       "path": "userscript/src/07e-window-podcast-studio.js",
@@ -124,16 +128,28 @@
       "lineCount": 1498
     },
     {
-      "path": "userscript/src/09b-feed-cards-and-observers.js",
-      "lineCount": 1782
+      "path": "userscript/src/09b1-feed-cards-and-titles.js",
+      "lineCount": 840
     },
     {
-      "path": "userscript/src/10a-styles-tokens-and-podcast.js",
-      "lineCount": 1826
+      "path": "userscript/src/09b2-feed-observers-and-css.js",
+      "lineCount": 942
     },
     {
-      "path": "userscript/src/10b-styles-controls-and-history.js",
-      "lineCount": 1462
+      "path": "userscript/src/10a1-styles-tokens-and-shell.js",
+      "lineCount": 740
+    },
+    {
+      "path": "userscript/src/10a2-styles-podcast-and-transcript.js",
+      "lineCount": 1087
+    },
+    {
+      "path": "userscript/src/10b1-styles-controls-and-thread.js",
+      "lineCount": 815
+    },
+    {
+      "path": "userscript/src/10b2-styles-composer-and-history.js",
+      "lineCount": 898
     },
     {
       "path": "userscript/src/10c-styles-readability-themes-and-shadow.js",

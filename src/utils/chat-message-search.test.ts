@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildHighlightedMarkdownBlocks,
+  buildSearchSnippet,
+  findCrossThreadMessageMatches,
   findThreadMessageMatches,
   resolveChatDrawerShortcutAction,
   resolveThreadSearchSummary,
   splitTextBySearchQuery,
   stepThreadSearchMatchIndex,
-  type ChatMessage
+  type ChatMessage,
+  type ChatThread
 } from './chat-drawer.ts';
 
 test('splitTextBySearchQuery splits repeated case-insensitive substring matches cleanly', () => {
@@ -113,3 +116,67 @@ test('Alt+Shift+M resolves toggle_msg_search when drawer is open', () => {
     'none'
   );
 });
+
+test('buildSearchSnippet strips markdown wrappers while keeping inline_code and centers around hit', () => {
+  const longText = `${'intro padding text '.repeat(6)}**Important ` +
+    '`inline_code` discovery** about caching efficiency.' +
+    `${' trailing context words'.repeat(6)}`;
+  const res = buildSearchSnippet(longText, 'inline_code', 30);
+  assert.ok(res.snippet.startsWith('…'));
+  assert.ok(res.snippet.endsWith('…'));
+  assert.ok(res.snippet.includes('inline_code'));
+  assert.ok(!res.snippet.includes('**'));
+  assert.ok(res.segments.some((s) => s.isMatch && s.text === 'inline_code'));
+});
+
+test('findCrossThreadMessageMatches groups across threads, skips URL-only hits, and prioritizes active thread', () => {
+  const threads: ChatThread[] = [
+    {
+      id: 't_other',
+      title: 'Battery Architecture',
+      roleId: 'preset_research',
+      createdAt: 100,
+      updatedAt: 500,
+      messages: [
+        { id: 'o1', role: 'user', content: 'Explain caching strategies for audio.', timestamp: 110 },
+        { id: 'o2', role: 'model', content: 'Local caching speeds up caching replay significantly.', timestamp: 120 }
+      ]
+    },
+    {
+      id: 't_active',
+      title: 'Current Chat',
+      roleId: 'preset_research',
+      createdAt: 200,
+      updatedAt: 400,
+      messages: [
+        { id: 'a1', role: 'model', content: 'One caching note here.', timestamp: 210 }
+      ]
+    },
+    {
+      id: 't_url_only',
+      title: 'Links Only',
+      roleId: 'preset_research',
+      createdAt: 300,
+      updatedAt: 600,
+      messages: [
+        { id: 'u1', role: 'model', content: 'Read [the docs](https://example.com/caching-guide).', timestamp: 310 }
+      ]
+    }
+  ];
+
+  const empty = findCrossThreadMessageMatches(threads, '  ');
+  assert.equal(empty.totalMatches, 0);
+  assert.equal(empty.groups.length, 0);
+
+  const res = findCrossThreadMessageMatches(threads, 'caching', { activeThreadId: 't_active' });
+  assert.equal(res.totalMatches, 4);
+  assert.equal(res.totalMessages, 3);
+  assert.deepEqual(
+    res.groups.map((g) => g.threadId),
+    ['t_active', 't_other']
+  );
+  assert.equal(res.groups[0].totalMatches, 1);
+  assert.equal(res.groups[1].totalMatches, 3);
+  assert.equal(res.groups[1].hits.length, 2);
+});
+

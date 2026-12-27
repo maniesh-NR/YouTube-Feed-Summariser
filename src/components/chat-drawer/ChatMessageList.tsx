@@ -1,5 +1,5 @@
 import { For, Show, createSignal, onCleanup, type Component } from 'solid-js';
-import { AlertCircle, Bot, Check, ChevronLeft, ChevronRight, Copy, GitBranch, Pencil, RotateCw, Trash2, User, Volume2, VolumeX } from 'lucide-solid';
+import { AlertCircle, Bot, Check, ChevronLeft, ChevronRight, Copy, GitBranch, Pencil, RotateCw, Star, Trash2, User, Volume2, VolumeX } from 'lucide-solid';
 import { copyTextWithFallback } from '../../utils/clipboard';
 import {
   formatChatMessageIsoTimestamp,
@@ -40,6 +40,8 @@ interface ChatMessageListProps {
   ttsStatus?: 'idle' | 'playing' | 'paused';
   onToggleMessageTts?: (msgId: string, content: string, role: 'user' | 'model') => void;
   onBranchThreadFromMessage?: (msgId: string) => void;
+  onToggleStarMessage?: (msgId: string) => void;
+  highlightedMsgId?: string | null;
 }
 
 const CopyMessageButton: Component<{ content: string; alignEnd?: boolean }> = (props) => {
@@ -208,8 +210,13 @@ export const ChatMessageList: Component<ChatMessageListProps> = (props) => {
                   >
                     <div
                       data-regenerating={isUpdatingThis() ? 'true' : undefined}
-                      class={`rounded-2xl px-3 py-2 leading-relaxed transition-opacity ${
-                        isUpdatingThis() ? 'opacity-70 ring-1 ring-[var(--md-sys-color-primary)]/50 ' : ''
+                      data-highlighted={props.highlightedMsgId === msg.id ? 'true' : undefined}
+                      class={`rounded-2xl px-3 py-2 leading-relaxed transition-all ${
+                        props.highlightedMsgId === msg.id
+                          ? 'ring-2 ring-amber-500 ring-offset-1 ring-offset-[var(--md-sys-color-surface-container-lowest)] '
+                          : isUpdatingThis()
+                          ? 'opacity-70 ring-1 ring-[var(--md-sys-color-primary)]/50 '
+                          : ''
                       }${
                         msg.role === 'user'
                           ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] rounded-tr-none'
@@ -241,17 +248,35 @@ export const ChatMessageList: Component<ChatMessageListProps> = (props) => {
                     when={msg.role === 'model'}
                     fallback={
                       <Show when={!isEditingThis()}>
-                        <div class="flex items-center justify-between gap-2 px-1 text-[10px]">
+                        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1 text-[10px]">
                           <Show when={formatChatMessageTimestamp(msg.timestamp)}>
                             <time
                               data-testid="chat-msg-timestamp"
                               title={formatChatMessageIsoTimestamp(msg.timestamp)}
-                              class="text-[10px] font-mono tabular-nums text-[var(--md-sys-color-on-surface-variant)]/80"
+                              class="text-[10px] font-mono tabular-nums whitespace-nowrap shrink-0 text-[var(--md-sys-color-on-surface-variant)]/80"
                             >
                               {formatChatMessageTimestamp(msg.timestamp)}
                             </time>
                           </Show>
-                          <div class="flex items-center justify-end gap-2 ml-auto">
+                          <div class="flex items-center justify-end gap-2 ml-auto shrink-0">
+                            <Show when={props.onToggleStarMessage}>
+                              <button
+                                type="button"
+                                data-testid="chat-msg-star-btn"
+                                data-starred={msg.starred ? 'true' : 'false'}
+                                onClick={() => props.onToggleStarMessage?.(msg.id)}
+                                title={msg.starred ? 'Remove bookmark' : 'Bookmark message'}
+                                aria-label={msg.starred ? 'Remove bookmark' : 'Bookmark message'}
+                                aria-pressed={Boolean(msg.starred)}
+                                class={`inline-flex items-center gap-1 font-medium cursor-pointer shrink-0 transition-colors ${
+                                  msg.starred
+                                    ? 'text-amber-500'
+                                    : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-amber-500'
+                                }`}
+                              >
+                                <Star class={`w-2.5 h-2.5 ${msg.starred ? 'fill-amber-500' : ''}`} />
+                              </button>
+                            </Show>
                             <button
                               type="button"
                               data-testid="chat-msg-branch-btn"
@@ -339,6 +364,24 @@ export const ChatMessageList: Component<ChatMessageListProps> = (props) => {
                         </Show>
                       </span>
                       <div class="flex items-center gap-2 ml-auto shrink-0">
+                        <Show when={props.onToggleStarMessage}>
+                          <button
+                            type="button"
+                            data-testid="chat-msg-star-btn"
+                            data-starred={msg.starred ? 'true' : 'false'}
+                            onClick={() => props.onToggleStarMessage?.(msg.id)}
+                            title={msg.starred ? 'Remove bookmark' : 'Bookmark message'}
+                            aria-label={msg.starred ? 'Remove bookmark' : 'Bookmark message'}
+                            aria-pressed={Boolean(msg.starred)}
+                            class={`inline-flex items-center gap-1 font-medium cursor-pointer shrink-0 transition-colors ${
+                              msg.starred
+                                ? 'text-amber-500'
+                                : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-amber-500'
+                            }`}
+                          >
+                            <Star class={`w-2.5 h-2.5 ${msg.starred ? 'fill-amber-500' : ''}`} />
+                          </button>
+                        </Show>
                         <button
                           type="button"
                           data-testid="chat-msg-branch-btn"

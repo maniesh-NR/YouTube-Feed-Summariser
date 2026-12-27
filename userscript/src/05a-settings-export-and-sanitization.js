@@ -442,3 +442,93 @@
 
     return result;
   }
+
+  // --- FOLLOW-UP CHAT BACKUP & RESTORE HELPERS ---
+  const FOLLOWUP_BACKUP_FORMAT = 'yt-feed-summariser-chats';
+  const FOLLOWUP_BACKUP_VERSION = 1;
+
+  function buildFollowUpHistoryBackupPayload(entriesByVideoId, options) {
+    const cleanInput = stripUnsafeObjectKeys(entriesByVideoId || {}) || {};
+    const threads = {};
+    let threadCount = 0;
+    let turnCount = 0;
+    const keys = Object.keys(cleanInput);
+    for (let i = 0; i < keys.length && threadCount < 100; i++) {
+      const videoId = String(keys[i] || '').trim();
+      if (!videoId || videoId.length > 64 || FORBIDDEN_OBJECT_KEYS.has(videoId)) continue;
+      const rawTurns = cleanInput[videoId];
+      if (!Array.isArray(rawTurns) || rawTurns.length === 0) continue;
+      const normalized = typeof normalizeFollowUpTurnsList === 'function'
+        ? normalizeFollowUpTurnsList(rawTurns)
+        : rawTurns.filter((t) => t && typeof t === 'object' && !Array.isArray(t));
+      if (normalized.length === 0) continue;
+      threads[videoId] = normalized;
+      threadCount++;
+      turnCount += normalized.length;
+    }
+    return {
+      format: FOLLOWUP_BACKUP_FORMAT,
+      version: FOLLOWUP_BACKUP_VERSION,
+      appVersion: (options && options.appVersion) || '2.13.0',
+      exportedAt: (options && options.exportedAt) || new Date().toISOString(),
+      threadCount,
+      turnCount,
+      threads
+    };
+  }
+
+  function parseFollowUpHistoryBackupJson(rawInput) {
+    let parsed = rawInput;
+    if (typeof rawInput === 'string') {
+      const trimmed = rawInput.trim();
+      if (!trimmed) {
+        return { ok: false, error: 'Chat backup JSON is empty.' };
+      }
+      if (trimmed.length > 5242880) {
+        return { ok: false, error: 'Chat backup file exceeds the 5 MB size limit.' };
+      }
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch (_) {
+        return { ok: false, error: 'Invalid JSON syntax in chat backup file.' };
+      }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'Chat backup must be a JSON object.' };
+    }
+    const cleanRoot = stripUnsafeObjectKeys(parsed);
+    if (typeof cleanRoot.format === 'string' && cleanRoot.format !== FOLLOWUP_BACKUP_FORMAT) {
+      return {
+        ok: false,
+        error: `Unrecognized chat backup format "${cleanRoot.format}". Expected "${FOLLOWUP_BACKUP_FORMAT}".`
+      };
+    }
+    const rawVersion = typeof cleanRoot.version === 'number' ? cleanRoot.version : 1;
+    if (!Number.isInteger(rawVersion) || rawVersion < 1 || rawVersion > FOLLOWUP_BACKUP_VERSION) {
+      return {
+        ok: false,
+        error: `Unsupported chat backup version (${rawVersion}).`
+      };
+    }
+    const candidateThreads =
+      cleanRoot.threads && typeof cleanRoot.threads === 'object' && !Array.isArray(cleanRoot.threads)
+        ? cleanRoot.threads
+        : null;
+    if (!candidateThreads) {
+      return { ok: false, error: 'Chat backup JSON is missing a valid "threads" map.' };
+    }
+    const normalizedPayload = buildFollowUpHistoryBackupPayload(candidateThreads, {
+      exportedAt: typeof cleanRoot.exportedAt === 'string' ? cleanRoot.exportedAt : undefined
+    });
+    if (normalizedPayload.threadCount === 0) {
+      return { ok: false, error: 'No valid follow-up conversations found in backup JSON.' };
+    }
+    return {
+      ok: true,
+      formatVersion: rawVersion,
+      threadCount: normalizedPayload.threadCount,
+      turnCount: normalizedPayload.turnCount,
+      threads: normalizedPayload.threads
+    };
+  }
+

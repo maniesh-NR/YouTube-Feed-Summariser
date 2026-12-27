@@ -510,6 +510,37 @@
     }
   }
 
+  function downloadStarredTurnsMarkdown(win) {
+    const content = formatStarredFollowUpTurnsMarkdown(win.turns, win.title || win.videoId || '');
+    const safeTitle = (win.title || win.videoId || 'video')
+      .replace(/[/\\?%*:|"<>]/g, '-')
+      .slice(0, 50)
+      .trim();
+    const filename = `${safeTitle}-starred-turns.md`;
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    let a = null;
+    try {
+      a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+    } finally {
+      setTimeout(() => {
+        try {
+          if (a && a.parentNode) a.parentNode.removeChild(a);
+        } catch (_) {}
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_) {}
+      }, 500);
+    }
+    if (win && typeof win.showTtsFeedback === 'function') {
+      win.showTtsFeedback(`Exported ${filename}`);
+    }
+  }
+
   async function copyMarkdownBundle(win) {
     const content = formatAsExportMarkdown(win);
     const copied = await copyTextSafely(content);

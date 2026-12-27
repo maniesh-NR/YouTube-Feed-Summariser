@@ -25,6 +25,7 @@ export interface ChatMessage {
   retryPrompt?: string;
   versions?: ChatMessageVersion[];
   activeVersionIndex?: number;
+  starred?: boolean;
 }
 
 export interface ChatThread {
@@ -164,7 +165,8 @@ export function normalizeChatHistory(raw: unknown): ChatMessage[] {
         : {}),
       ...(typeof obj.retryPrompt === 'string' && obj.retryPrompt.trim()
         ? { retryPrompt: obj.retryPrompt.trim().slice(0, MAX_CHAT_MESSAGE_CHARS) }
-        : {})
+        : {}),
+      ...(obj.starred === true ? { starred: true } : {})
     };
     if (role === 'model' && Array.isArray(obj.versions) && obj.versions.length > 0) {
       const normalizedVersions: ChatMessageVersion[] = [];
@@ -289,6 +291,7 @@ export function branchChatThreadFromMessage(
     ...(msg.roleId ? { roleId: msg.roleId } : {}),
     ...(msg.fallbackFrom ? { fallbackFrom: msg.fallbackFrom } : {}),
     ...(msg.retryPrompt ? { retryPrompt: msg.retryPrompt } : {}),
+    ...(msg.starred ? { starred: true } : {}),
     ...(Array.isArray(msg.versions)
       ? {
           versions: msg.versions.map((v) => ({ ...v })),
@@ -1036,12 +1039,17 @@ export {
   findThreadMessageMatches,
   stepThreadSearchMatchIndex,
   resolveThreadSearchSummary,
+  buildSearchSnippet,
+  findCrossThreadMessageMatches,
   type SearchTextSegment,
   type HighlightedInlineToken,
   type HighlightedMarkdownBlock,
   type ThreadMessageMatch,
   type ThreadMessageMatchBucket,
-  type ThreadMessageSearchResult
+  type ThreadMessageSearchResult,
+  type CrossThreadMessageHit,
+  type CrossThreadSearchGroup,
+  type CrossThreadSearchResult
 } from './chat-message-search';
 
 export {
@@ -1052,3 +1060,44 @@ export {
   createSpeechUtterance,
   type ChatMessageTtsState
 } from './chat-message-tts';
+
+export {
+  CHAT_BACKUP_APP_ID,
+  CHAT_BACKUP_EXPORT_TYPE,
+  CHAT_BACKUP_SCHEMA_VERSION,
+  CHAT_BACKUP_APP_VERSION,
+  sanitizeBackupJsonFilename,
+  buildChatBackupPayload,
+  serializeChatBackupJson,
+  parseAndValidateChatBackupJson,
+  applyChatBackupRestore,
+  formatBackupRestoreSummary,
+  type ChatBackupRestoreMode,
+  type ChatBackupPayload,
+  type ChatBackupParseResult,
+  type ChatBackupRestoreResult
+} from './chat-backup';
+
+export {
+  BOOKMARKS_EXPORT_APP_VERSION,
+  BOOKMARKS_EXPORT_SCHEMA_VERSION,
+  formatBookmarkedMessageExcerpt,
+  toggleChatMessageStar,
+  collectBookmarkedMessages,
+  countBookmarkedMessages,
+  sanitizeBookmarksExportFilename,
+  formatBookmarksExportMarkdown,
+  buildBookmarksExportPayload,
+  serializeBookmarksExportJson,
+  parseAndValidateBookmarksExportJson,
+  mergeImportedBookmarksIntoThreads,
+  formatBookmarksImportSummary,
+  type ChatBookmarkEntry,
+  type CollectBookmarksOptions,
+  type ChatBookmarksExportOptions,
+  type ChatBookmarksExportItem,
+  type ChatBookmarksExportPayload,
+  type ChatBookmarksImportParseResult,
+  type ChatBookmarksMergeResult
+} from './chat-bookmarks';
+

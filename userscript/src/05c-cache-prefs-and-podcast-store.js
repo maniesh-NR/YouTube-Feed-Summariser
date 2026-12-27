@@ -24,6 +24,7 @@
       safeGmSet('pod_meta', podMeta, { retryWithEviction: false });
     }
     safeGmDelete('chat:' + videoId);
+    safeGmDelete('chat_branches:' + videoId);
     const chatIdx = getChatIndex();
     if (videoId in chatIdx) {
       delete chatIdx[videoId];
@@ -81,6 +82,77 @@
       safeGmDelete('chat:' + oldId);
     }
     safeGmSet('chat_index', ev.kept, { retryWithEviction: false });
+    return normalized;
+  }
+
+  function exportAllFollowUpChatHistoryBackup() {
+    const index = getChatIndex();
+    const entries = {};
+    const ids = Object.keys(index);
+    for (let i = 0; i < ids.length; i++) {
+      const vid = ids[i];
+      const turns = readFollowUpChatHistory(vid);
+      if (turns.length > 0) {
+        entries[vid] = turns;
+      }
+    }
+    return buildFollowUpHistoryBackupPayload(entries);
+  }
+
+  function importFollowUpChatHistoryBackup(rawInput, mode) {
+    const parsed = parseFollowUpHistoryBackupJson(rawInput);
+    if (!parsed.ok) return parsed;
+    const useReplace = mode === 'replace';
+    if (useReplace) {
+      const existingIdx = getChatIndex();
+      for (const oldVid of Object.keys(existingIdx)) {
+        safeGmDelete('chat:' + oldVid);
+      }
+      safeGmSet('chat_index', {}, { retryWithEviction: false });
+    }
+    let importedVideos = 0;
+    let totalTurns = 0;
+    const incomingIds = Object.keys(parsed.threads);
+    for (let i = 0; i < incomingIds.length; i++) {
+      const vid = incomingIds[i];
+      const incomingTurns = parsed.threads[vid];
+      if (!Array.isArray(incomingTurns) || incomingTurns.length === 0) continue;
+      if (useReplace) {
+        saveFollowUpChatHistory(vid, incomingTurns);
+        importedVideos++;
+        totalTurns += incomingTurns.length;
+      } else {
+        const existingTurns = readFollowUpChatHistory(vid);
+        if (existingTurns.length === 0 || incomingTurns.length >= existingTurns.length) {
+          saveFollowUpChatHistory(vid, incomingTurns);
+          importedVideos++;
+          totalTurns += incomingTurns.length;
+        }
+      }
+    }
+    return {
+      ok: true,
+      mode: useReplace ? 'replace' : 'merge',
+      importedVideos,
+      totalTurns,
+      threadCount: parsed.threadCount
+    };
+  }
+
+  function readFollowUpBranches(videoId) {
+    if (!videoId) return [];
+    const raw = safeGmGet('chat_branches:' + videoId, []);
+    return normalizeFollowUpBranchesList(raw);
+  }
+
+  function saveFollowUpBranches(videoId, branches) {
+    if (!videoId) return [];
+    const normalized = normalizeFollowUpBranchesList(branches);
+    if (normalized.length === 0) {
+      safeGmDelete('chat_branches:' + videoId);
+      return [];
+    }
+    safeGmSet('chat_branches:' + videoId, normalized, { excludeVideoId: videoId });
     return normalized;
   }
 

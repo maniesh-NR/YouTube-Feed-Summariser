@@ -1,6 +1,6 @@
 # Modular Userscript Source (`userscript/src/`)
 
-This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime into 35 cohesive domain modules ordered by `userscript/manifest.json`:
+This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime into 39 cohesive domain modules ordered by `userscript/manifest.json`:
 
 | Module | Domain |
 |---|---|
@@ -27,16 +27,20 @@ This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime 
 | `07b2-window-tts-playback-engine.js` | Transcript cue highlighting, Web Speech progress timer, neural/browser TTS playback engine, waveform animation & TTS UI sync |
 | `07c1-window-composer-and-options.js` | Advanced panel, options controls, follow-up composer layout, usage meters & incremental UI sync |
 | `07c2-window-followup-engine.js` | Follow-up query dispatch, Gemini live WS sessions, voice mic input, turn manipulation & translation |
-| `07d-window-body-and-transcript.js` | Body render signature, `renderBody`, response rating bar, transcript search/highlight & match jumping |
+| `07d1-window-body-render.js` | Body render signature & `renderBody` summary/transcript/follow-up layout |
+| `07d2-window-ratings-transcript-and-speech.js` | Response rating bar, transcript search/highlight, follow-up highlights & per-turn speech |
 | `07e-window-podcast-studio.js` | Multi-host Podcast Studio generation, playback, audio prefetch, voice input & UI |
 | `07f-window-readability-and-exports.js` | Mode/cache sync, Readability view, YouTube theme observer, export menu & `renderAll` |
 | `08a1-settings-dialog-general.js` | Settings Control Center dialog shell, category filter, Appearance, Video Summaries & Alt Titles sections |
 | `08a2-settings-dialog-media-and-keys.js` | Settings dialog Podcast, Transcription/TTS, History/Dock, API Keys, Custom Models & Import/Export sections |
 | `08b-dialogs-menus-and-chrome.js` | Fullscreen dock sync, History dialog, Quick Menu, lightbox, confirm dialog, topbar & 3-dot menu integration |
 | `09a-alt-titles-and-thumbnails.js` | Alt-title generation, DeArrow DOM/SVG detection & syncing, paired AI thumbnail frames |
-| `09b-feed-cards-and-observers.js` | Channel rules UI, feed card processing, visibility observer, mutation observers & feed CSS |
-| `10a-styles-tokens-and-podcast.js` | Shadow DOM stylesheet tokens, shell, FEAT-07 Podcast Studio & transcript highlight CSS |
-| `10b-styles-controls-and-history.js` | Buttons, options, advanced panel, composer & History dock/dialog CSS |
+| `09b1-feed-cards-and-titles.js` | Channel rules UI, feed card processing, AI/DeArrow title switching & card refresh |
+| `09b2-feed-observers-and-css.js` | Feed visibility/mutation observers, idle scheduling & injected feed CSS |
+| `10a1-styles-tokens-and-shell.js` | Shadow DOM stylesheet tokens, window shell, ratings & theme-sepia base CSS |
+| `10a2-styles-podcast-and-transcript.js` | FEAT-07 Podcast Studio & transcript highlight CSS |
+| `10b1-styles-controls-and-thread.js` | Buttons, options, advanced panel & follow-up thread CSS |
+| `10b2-styles-composer-and-history.js` | Composer, context badges & History dock/dialog CSS |
 | `10c-styles-readability-themes-and-shadow.js` | Readability themes, export popover, Material You light overrides & `ensureHostAndShadow()` |
 | `11-events-sync-and-init.js` | Keyboard/global events, cross-tab `GM_addValueChangeListener` sync, startup reconciliation & bootstrap |
 

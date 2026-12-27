@@ -1937,6 +1937,45 @@
     );
   }
 
+  function iconBranch(size = 12) {
+    return hSvg(
+      'svg',
+      {
+        viewBox: '0 0 24 24',
+        width: size,
+        height: size,
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '2',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      },
+      hSvg('line', { x1: '6', y1: '3', x2: '6', y2: '15' }),
+      hSvg('circle', { cx: '18', cy: '6', r: '3' }),
+      hSvg('circle', { cx: '6', cy: '18', r: '3' }),
+      hSvg('path', { d: 'M18 9a9 9 0 0 1-9 9' })
+    );
+  }
+
+  function iconStar(size = 12, filled = false) {
+    return hSvg(
+      'svg',
+      {
+        viewBox: '0 0 24 24',
+        width: size,
+        height: size,
+        fill: filled ? 'currentColor' : 'none',
+        stroke: 'currentColor',
+        'stroke-width': '2',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      },
+      hSvg('polygon', {
+        points: '12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'
+      })
+    );
+  }
+
   const SUPERSCRIPT_CHAR_MAP = {
     '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
     '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
@@ -2856,6 +2895,37 @@
           URL.revokeObjectURL(url);
         } catch (_) {}
       }, 500);
+    }
+  }
+
+  function downloadStarredTurnsMarkdown(win) {
+    const content = formatStarredFollowUpTurnsMarkdown(win.turns, win.title || win.videoId || '');
+    const safeTitle = (win.title || win.videoId || 'video')
+      .replace(/[/\\?%*:|"<>]/g, '-')
+      .slice(0, 50)
+      .trim();
+    const filename = `${safeTitle}-starred-turns.md`;
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    let a = null;
+    try {
+      a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+    } finally {
+      setTimeout(() => {
+        try {
+          if (a && a.parentNode) a.parentNode.removeChild(a);
+        } catch (_) {}
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_) {}
+      }, 500);
+    }
+    if (win && typeof win.showTtsFeedback === 'function') {
+      win.showTtsFeedback(`Exported ${filename}`);
     }
   }
 
@@ -4112,7 +4182,8 @@
       a: active.answer,
       model: active.model,
       versions,
-      activeVersionIndex
+      activeVersionIndex,
+      ...(raw?.starred === true ? { starred: true } : {})
     };
   }
 
@@ -4141,7 +4212,8 @@
       a: cleanVer.answer,
       model: cleanVer.model,
       versions: nextVersions,
-      activeVersionIndex: nextIdx
+      activeVersionIndex: nextIdx,
+      ...(norm.starred ? { starred: true } : {})
     };
   }
 
@@ -4155,7 +4227,8 @@
       a: active.answer,
       model: active.model,
       versions: norm.versions,
-      activeVersionIndex: nextIdx
+      activeVersionIndex: nextIdx,
+      ...(norm.starred ? { starred: true } : {})
     };
   }
 
@@ -5344,6 +5417,289 @@
 
   function clearFollowUpTurns() {
     return [];
+  }
+
+  const MAX_FOLLOWUP_BRANCHES = 10;
+
+  function cloneNormalizedFollowUpTurns(turns) {
+    return turns.map((t) => ({
+      q: t.q,
+      a: t.a,
+      model: t.model,
+      activeVersionIndex: t.activeVersionIndex,
+      versions: t.versions.map((v) => Object.assign({}, v)),
+      ...(t.starred ? { starred: true } : {})
+    }));
+  }
+
+  function branchFollowUpTurnsAtIndex(turns, idx) {
+    const normList = normalizeFollowUpTurnsList(turns);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= normList.length) {
+      return null;
+    }
+    return cloneNormalizedFollowUpTurns(normList.slice(0, idx + 1));
+  }
+
+  function buildFollowUpBranchLabel(turns, idx) {
+    const normList = normalizeFollowUpTurnsList(turns);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= normList.length) {
+      return 'Branch';
+    }
+    const q = String(normList[idx].q || '').replace(/\s+/g, ' ').trim();
+    if (!q) return `Branch · Turn ${idx + 1}`;
+    const clipped = q.length > 32 ? `${q.slice(0, 31).trimEnd()}…` : q;
+    return `Branch · T${idx + 1}: ${clipped}`;
+  }
+
+  function normalizeFollowUpBranchesList(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const turns = normalizeFollowUpTurnsList(item.turns);
+      if (turns.length === 0) continue;
+      const rawId = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `br_${i + 1}`;
+      if (seen.has(rawId)) continue;
+      seen.add(rawId);
+      const label =
+        typeof item.label === 'string' && item.label.trim()
+          ? item.label.trim().slice(0, 64)
+          : `Branch (${turns.length})`;
+      const createdAt =
+        typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : 0;
+      out.push({ id: rawId, label, createdAt, turns: cloneNormalizedFollowUpTurns(turns) });
+    }
+    return out.slice(-MAX_FOLLOWUP_BRANCHES);
+  }
+
+  function createFollowUpBranchSnapshot(existingBranches, turns, idx, options) {
+    const sliced = branchFollowUpTurnsAtIndex(turns, idx);
+    if (!sliced) return null;
+    const createdAt =
+      options && typeof options.createdAt === 'number' && Number.isFinite(options.createdAt)
+        ? options.createdAt
+        : Date.now();
+    const id =
+      options && typeof options.id === 'string' && options.id.trim()
+        ? options.id.trim().slice(0, 64)
+        : `br_${createdAt}_${idx + 1}`;
+    const label =
+      options && typeof options.label === 'string' && options.label.trim()
+        ? options.label.trim().slice(0, 64)
+        : buildFollowUpBranchLabel(turns, idx);
+    const branch = { id, label, createdAt, turns: sliced };
+    const prev = normalizeFollowUpBranchesList(existingBranches).filter((b) => b.id !== id);
+    const branches = [...prev, branch].slice(-MAX_FOLLOWUP_BRANCHES);
+    return { branch, branches };
+  }
+
+  function toggleFollowUpTurnStarAtIndex(turns, idx) {
+    const normList = normalizeFollowUpTurnsList(turns);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= normList.length) {
+      return { turns: cloneNormalizedFollowUpTurns(normList), starred: false, found: false };
+    }
+    const nextTurns = cloneNormalizedFollowUpTurns(normList);
+    const nextStarred = !nextTurns[idx].starred;
+    if (nextStarred) {
+      nextTurns[idx].starred = true;
+    } else {
+      delete nextTurns[idx].starred;
+    }
+    return { turns: nextTurns, starred: nextStarred, found: true };
+  }
+
+  function getStarredFollowUpTurns(turns) {
+    const normList = normalizeFollowUpTurnsList(turns);
+    const out = [];
+    for (let i = 0; i < normList.length; i++) {
+      if (normList[i].starred === true) {
+        out.push({ index: i, turn: normList[i] });
+      }
+    }
+    return out;
+  }
+
+  function searchFollowUpBranches(branches, rawQuery) {
+    const query = String(rawQuery || '').trim();
+    if (!query) return { query, totalMatches: 0, hits: [] };
+    const qLower = query.toLowerCase();
+    const list = normalizeFollowUpBranchesList(branches);
+    const hits = [];
+
+    for (let bIdx = 0; bIdx < list.length; bIdx++) {
+      const branch = list[bIdx];
+      for (let tIdx = 0; tIdx < branch.turns.length; tIdx++) {
+        const turn = branch.turns[tIdx];
+        const fields = [
+          { key: 'q', text: String(turn.q || '') },
+          { key: 'a', text: String(turn.a || '') }
+        ];
+        for (const f of fields) {
+          const clean = f.text.replace(/\s+/g, ' ').trim();
+          const at = clean.toLowerCase().indexOf(qLower);
+          if (at === -1) continue;
+          const start = Math.max(0, at - 32);
+          const end = Math.min(clean.length, at + qLower.length + 40);
+          const snippet = `${start > 0 ? '…' : ''}${clean.slice(start, end).trim()}${end < clean.length ? '…' : ''}`;
+          hits.push({
+            branchId: branch.id,
+            branchLabel: branch.label,
+            turnIndex: tIdx,
+            field: f.key,
+            snippet
+          });
+        }
+      }
+    }
+
+    return { query, totalMatches: hits.length, hits };
+  }
+
+  function formatStarredFollowUpTurnsMarkdown(turns, videoTitle = '', exportedAtIso = '') {
+    const starred = getStarredFollowUpTurns(turns);
+    const title = String(videoTitle || '').trim() || 'YouTube Video';
+    let iso = '';
+    if (typeof exportedAtIso === 'string' && exportedAtIso.trim()) {
+      const parsed = Date.parse(exportedAtIso);
+      iso = Number.isFinite(parsed) ? new Date(parsed).toISOString() : '';
+    }
+    if (!iso) iso = new Date().toISOString();
+    const safeTitle = title.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ');
+    const lines = [
+      '---',
+      'export_type: yt_summariser_starred_turns',
+      'version: "2.13.0"',
+      `video_title: "${safeTitle}"`,
+      `starred_count: ${starred.length}`,
+      `exported_at: "${iso}"`,
+      '---',
+      '',
+      `# Starred Follow-Up Turns — ${title}`,
+      '',
+      `- **Starred turns**: ${starred.length}`,
+      `- **Exported**: ${iso.replace('T', ' ').slice(0, 19)} UTC`
+    ];
+    if (starred.length === 0) {
+      lines.push('', '_No starred follow-up turns._', '');
+      return lines.join('\n');
+    }
+    for (let i = 0; i < starred.length; i++) {
+      const entry = starred[i];
+      lines.push(
+        '',
+        '---',
+        '',
+        `## ${i + 1}. Turn #${entry.index + 1}`,
+        '',
+        `**Question**: ${String(entry.turn.q || '').trim()}`,
+        '',
+        `**Model**: \`${entry.turn.model || 'Gemini'}\``,
+        '',
+        String(entry.turn.a || '').trim()
+      );
+    }
+    lines.push('');
+    return lines.join('\n');
+  }
+
+  function buildStarredFollowUpTurnsJson(turns, videoTitle = '', exportedAtIso = '') {
+    const starred = getStarredFollowUpTurns(turns);
+    const title = String(videoTitle || '').trim() || 'YouTube Video';
+    let iso = '';
+    if (typeof exportedAtIso === 'string' && exportedAtIso.trim()) {
+      const parsed = Date.parse(exportedAtIso);
+      iso = Number.isFinite(parsed) ? new Date(parsed).toISOString() : '';
+    }
+    if (!iso) iso = new Date().toISOString();
+    return {
+      export_type: 'yt_summariser_starred_turns',
+      schema_version: 1,
+      app_version: '2.13.0',
+      video_title: title,
+      exported_at: iso,
+      starred_count: starred.length,
+      turns: starred.map((entry) => ({
+        index: entry.index,
+        question: String(entry.turn.q || ''),
+        answer: String(entry.turn.a || ''),
+        model: String(entry.turn.model || 'Gemini')
+      }))
+    };
+  }
+
+  function mergeStarredFollowUpTurnsFromJson(existingTurns, rawJson) {
+    const baseTurns = cloneNormalizedFollowUpTurns(normalizeFollowUpTurnsList(existingTurns));
+    const text = typeof rawJson === 'string' ? rawJson.trim() : '';
+    if (!text) {
+      return {
+        ok: false,
+        turns: baseTurns,
+        starredExistingCount: 0,
+        restoredCount: 0,
+        alreadyStarredCount: 0,
+        error: 'Empty starred turns JSON.'
+      };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (_) {
+      return {
+        ok: false,
+        turns: baseTurns,
+        starredExistingCount: 0,
+        restoredCount: 0,
+        alreadyStarredCount: 0,
+        error: 'Invalid JSON syntax.'
+      };
+    }
+    if (!parsed || typeof parsed !== 'object' || parsed.export_type !== 'yt_summariser_starred_turns' || !Array.isArray(parsed.turns)) {
+      return {
+        ok: false,
+        turns: baseTurns,
+        starredExistingCount: 0,
+        restoredCount: 0,
+        alreadyStarredCount: 0,
+        error: 'Unrecognized starred turns JSON schema.'
+      };
+    }
+
+    let starredExistingCount = 0;
+    let restoredCount = 0;
+    let alreadyStarredCount = 0;
+
+    for (let i = 0; i < parsed.turns.length; i++) {
+      const raw = parsed.turns[i];
+      if (!raw || typeof raw !== 'object') continue;
+      const q = String(raw.question ?? raw.q ?? '').trim();
+      const a = String(raw.answer ?? raw.a ?? '');
+      const model = String(raw.model || 'Gemini').trim() || 'Gemini';
+      if (!q && !a) continue;
+
+      const existing = baseTurns.find((t) => String(t.q || '').trim() === q);
+      if (existing) {
+        if (existing.starred === true) {
+          alreadyStarredCount++;
+        } else {
+          existing.starred = true;
+          starredExistingCount++;
+        }
+        continue;
+      }
+
+      baseTurns.push(normalizeFollowUpTurn({ q, a, model, starred: true }));
+      restoredCount++;
+    }
+
+    return {
+      ok: true,
+      turns: baseTurns,
+      starredExistingCount,
+      restoredCount,
+      alreadyStarredCount
+    };
   }
 
   function buildTranslatePrompt(text, targetLanguage, mode = 'summary') {
@@ -8905,6 +9261,96 @@ ${clipped}
     return result;
   }
 
+  // --- FOLLOW-UP CHAT BACKUP & RESTORE HELPERS ---
+  const FOLLOWUP_BACKUP_FORMAT = 'yt-feed-summariser-chats';
+  const FOLLOWUP_BACKUP_VERSION = 1;
+
+  function buildFollowUpHistoryBackupPayload(entriesByVideoId, options) {
+    const cleanInput = stripUnsafeObjectKeys(entriesByVideoId || {}) || {};
+    const threads = {};
+    let threadCount = 0;
+    let turnCount = 0;
+    const keys = Object.keys(cleanInput);
+    for (let i = 0; i < keys.length && threadCount < 100; i++) {
+      const videoId = String(keys[i] || '').trim();
+      if (!videoId || videoId.length > 64 || FORBIDDEN_OBJECT_KEYS.has(videoId)) continue;
+      const rawTurns = cleanInput[videoId];
+      if (!Array.isArray(rawTurns) || rawTurns.length === 0) continue;
+      const normalized = typeof normalizeFollowUpTurnsList === 'function'
+        ? normalizeFollowUpTurnsList(rawTurns)
+        : rawTurns.filter((t) => t && typeof t === 'object' && !Array.isArray(t));
+      if (normalized.length === 0) continue;
+      threads[videoId] = normalized;
+      threadCount++;
+      turnCount += normalized.length;
+    }
+    return {
+      format: FOLLOWUP_BACKUP_FORMAT,
+      version: FOLLOWUP_BACKUP_VERSION,
+      appVersion: (options && options.appVersion) || '2.13.0',
+      exportedAt: (options && options.exportedAt) || new Date().toISOString(),
+      threadCount,
+      turnCount,
+      threads
+    };
+  }
+
+  function parseFollowUpHistoryBackupJson(rawInput) {
+    let parsed = rawInput;
+    if (typeof rawInput === 'string') {
+      const trimmed = rawInput.trim();
+      if (!trimmed) {
+        return { ok: false, error: 'Chat backup JSON is empty.' };
+      }
+      if (trimmed.length > 5242880) {
+        return { ok: false, error: 'Chat backup file exceeds the 5 MB size limit.' };
+      }
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch (_) {
+        return { ok: false, error: 'Invalid JSON syntax in chat backup file.' };
+      }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'Chat backup must be a JSON object.' };
+    }
+    const cleanRoot = stripUnsafeObjectKeys(parsed);
+    if (typeof cleanRoot.format === 'string' && cleanRoot.format !== FOLLOWUP_BACKUP_FORMAT) {
+      return {
+        ok: false,
+        error: `Unrecognized chat backup format "${cleanRoot.format}". Expected "${FOLLOWUP_BACKUP_FORMAT}".`
+      };
+    }
+    const rawVersion = typeof cleanRoot.version === 'number' ? cleanRoot.version : 1;
+    if (!Number.isInteger(rawVersion) || rawVersion < 1 || rawVersion > FOLLOWUP_BACKUP_VERSION) {
+      return {
+        ok: false,
+        error: `Unsupported chat backup version (${rawVersion}).`
+      };
+    }
+    const candidateThreads =
+      cleanRoot.threads && typeof cleanRoot.threads === 'object' && !Array.isArray(cleanRoot.threads)
+        ? cleanRoot.threads
+        : null;
+    if (!candidateThreads) {
+      return { ok: false, error: 'Chat backup JSON is missing a valid "threads" map.' };
+    }
+    const normalizedPayload = buildFollowUpHistoryBackupPayload(candidateThreads, {
+      exportedAt: typeof cleanRoot.exportedAt === 'string' ? cleanRoot.exportedAt : undefined
+    });
+    if (normalizedPayload.threadCount === 0) {
+      return { ok: false, error: 'No valid follow-up conversations found in backup JSON.' };
+    }
+    return {
+      ok: true,
+      formatVersion: rawVersion,
+      threadCount: normalizedPayload.threadCount,
+      turnCount: normalizedPayload.turnCount,
+      threads: normalizedPayload.threads
+    };
+  }
+
+
   function decodeBasicEntities(input) {
     return String(input || '')
       .replace(/&amp;/g, '&')
@@ -10104,6 +10550,7 @@ ${clipped}
       safeGmSet('pod_meta', podMeta, { retryWithEviction: false });
     }
     safeGmDelete('chat:' + videoId);
+    safeGmDelete('chat_branches:' + videoId);
     const chatIdx = getChatIndex();
     if (videoId in chatIdx) {
       delete chatIdx[videoId];
@@ -10161,6 +10608,77 @@ ${clipped}
       safeGmDelete('chat:' + oldId);
     }
     safeGmSet('chat_index', ev.kept, { retryWithEviction: false });
+    return normalized;
+  }
+
+  function exportAllFollowUpChatHistoryBackup() {
+    const index = getChatIndex();
+    const entries = {};
+    const ids = Object.keys(index);
+    for (let i = 0; i < ids.length; i++) {
+      const vid = ids[i];
+      const turns = readFollowUpChatHistory(vid);
+      if (turns.length > 0) {
+        entries[vid] = turns;
+      }
+    }
+    return buildFollowUpHistoryBackupPayload(entries);
+  }
+
+  function importFollowUpChatHistoryBackup(rawInput, mode) {
+    const parsed = parseFollowUpHistoryBackupJson(rawInput);
+    if (!parsed.ok) return parsed;
+    const useReplace = mode === 'replace';
+    if (useReplace) {
+      const existingIdx = getChatIndex();
+      for (const oldVid of Object.keys(existingIdx)) {
+        safeGmDelete('chat:' + oldVid);
+      }
+      safeGmSet('chat_index', {}, { retryWithEviction: false });
+    }
+    let importedVideos = 0;
+    let totalTurns = 0;
+    const incomingIds = Object.keys(parsed.threads);
+    for (let i = 0; i < incomingIds.length; i++) {
+      const vid = incomingIds[i];
+      const incomingTurns = parsed.threads[vid];
+      if (!Array.isArray(incomingTurns) || incomingTurns.length === 0) continue;
+      if (useReplace) {
+        saveFollowUpChatHistory(vid, incomingTurns);
+        importedVideos++;
+        totalTurns += incomingTurns.length;
+      } else {
+        const existingTurns = readFollowUpChatHistory(vid);
+        if (existingTurns.length === 0 || incomingTurns.length >= existingTurns.length) {
+          saveFollowUpChatHistory(vid, incomingTurns);
+          importedVideos++;
+          totalTurns += incomingTurns.length;
+        }
+      }
+    }
+    return {
+      ok: true,
+      mode: useReplace ? 'replace' : 'merge',
+      importedVideos,
+      totalTurns,
+      threadCount: parsed.threadCount
+    };
+  }
+
+  function readFollowUpBranches(videoId) {
+    if (!videoId) return [];
+    const raw = safeGmGet('chat_branches:' + videoId, []);
+    return normalizeFollowUpBranchesList(raw);
+  }
+
+  function saveFollowUpBranches(videoId, branches) {
+    if (!videoId) return [];
+    const normalized = normalizeFollowUpBranchesList(branches);
+    if (normalized.length === 0) {
+      safeGmDelete('chat_branches:' + videoId);
+      return [];
+    }
+    safeGmSet('chat_branches:' + videoId, normalized, { excludeVideoId: videoId });
     return normalized;
   }
 
@@ -21978,6 +22496,135 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.renderBody();
     }
 
+    ensureFollowUpBranchesLoaded() {
+      if (!Array.isArray(this.followUpBranches)) {
+        this.followUpBranches = readFollowUpBranches(this.videoId);
+      }
+      return this.followUpBranches;
+    }
+
+    branchFollowUpFromTurn(turnIdx) {
+      if (this.busy || !Array.isArray(this.turns) || turnIdx < 0 || turnIdx >= this.turns.length) return null;
+      let branches = this.ensureFollowUpBranchesLoaded().slice();
+      const currentTurns = normalizeFollowUpTurnsList(this.turns);
+      // Preserve current active thread snapshot so users can switch back effortlessly
+      if (currentTurns.length > 0 && branches.length === 0) {
+        const mainSnap = createFollowUpBranchSnapshot(branches, currentTurns, currentTurns.length - 1, {
+          id: 'br_main',
+          label: `Main (${currentTurns.length}t)`
+        });
+        if (mainSnap) branches = mainSnap.branches;
+      } else if (this.activeFollowUpBranchId) {
+        branches = branches.map((b) =>
+          b.id === this.activeFollowUpBranchId
+            ? Object.assign({}, b, { turns: cloneNormalizedFollowUpTurns(currentTurns) })
+            : b
+        );
+      }
+      const created = createFollowUpBranchSnapshot(branches, currentTurns, turnIdx);
+      if (!created) return null;
+      this.followUpBranches = saveFollowUpBranches(this.videoId, created.branches);
+      this.activeFollowUpBranchId = created.branch.id;
+      this.turns = cloneNormalizedFollowUpTurns(created.branch.turns);
+      this.editingTurnIdx = -1;
+      saveFollowUpChatHistory(this.videoId, this.turns);
+      writeCache(this.videoId, this.mode, this.source, {
+        videoId: this.videoId,
+        title: this.title,
+        gen: this.opts.gen,
+        text: this.text,
+        sources: this.sources,
+        notes: this.notes,
+        model: this.modelId,
+        usedOpts: this.opts,
+        turns: this.turns,
+        images: this.images,
+        fact: this.fact
+      }, this.getSummaryPersona());
+      this.commit(true);
+      this.renderBody();
+      if (typeof showGlobalToast === 'function') {
+        showGlobalToast(`Branched from turn ${turnIdx + 1}.`);
+      }
+      return created.branch;
+    }
+
+    switchFollowUpBranch(branchId) {
+      if (this.busy || !branchId) return false;
+      let branches = this.ensureFollowUpBranchesLoaded().slice();
+      const target = branches.find((b) => b.id === branchId);
+      if (!target) return false;
+      const currentTurns = normalizeFollowUpTurnsList(this.turns);
+      if (this.activeFollowUpBranchId && currentTurns.length > 0) {
+        branches = branches.map((b) =>
+          b.id === this.activeFollowUpBranchId
+            ? Object.assign({}, b, { turns: cloneNormalizedFollowUpTurns(currentTurns) })
+            : b
+        );
+      }
+      this.followUpBranches = saveFollowUpBranches(this.videoId, branches);
+      const nextTarget = this.followUpBranches.find((b) => b.id === branchId) || target;
+      this.activeFollowUpBranchId = nextTarget.id;
+      this.turns = cloneNormalizedFollowUpTurns(nextTarget.turns);
+      this.editingTurnIdx = -1;
+      saveFollowUpChatHistory(this.videoId, this.turns);
+      writeCache(this.videoId, this.mode, this.source, {
+        videoId: this.videoId,
+        title: this.title,
+        gen: this.opts.gen,
+        text: this.text,
+        sources: this.sources,
+        notes: this.notes,
+        model: this.modelId,
+        usedOpts: this.opts,
+        turns: this.turns,
+        images: this.images,
+        fact: this.fact
+      }, this.getSummaryPersona());
+      this.commit(true);
+      this.renderBody();
+      return true;
+    }
+
+    deleteFollowUpBranch(branchId) {
+      if (!branchId) return false;
+      const prev = this.ensureFollowUpBranchesLoaded();
+      const next = prev.filter((b) => b.id !== branchId);
+      if (next.length === prev.length) return false;
+      this.followUpBranches = saveFollowUpBranches(this.videoId, next);
+      if (this.activeFollowUpBranchId === branchId) {
+        this.activeFollowUpBranchId = null;
+      }
+      this.renderBody();
+      return true;
+    }
+
+    toggleFollowUpTurnStar(turnIdx) {
+      if (!Array.isArray(this.turns) || turnIdx < 0 || turnIdx >= this.turns.length) return false;
+      const res = toggleFollowUpTurnStarAtIndex(this.turns, turnIdx);
+      if (!res.found) return false;
+      this.turns = res.turns;
+      const hasAnyStarred = this.turns.some((t) => Boolean(t && t.starred));
+      if (!hasAnyStarred) this.showStarredTurnsOnly = false;
+      saveFollowUpChatHistory(this.videoId, this.turns);
+      writeCache(this.videoId, this.mode, this.source, {
+        videoId: this.videoId,
+        title: this.title,
+        gen: this.opts.gen,
+        text: this.text,
+        sources: this.sources,
+        notes: this.notes,
+        model: this.modelId,
+        usedOpts: this.opts,
+        turns: this.turns,
+        images: this.images,
+        fact: this.fact
+      }, this.getSummaryPersona());
+      this.commit(true);
+      this.renderBody();
+      return res.starred;
+    }
+
     async translateCurrentContent(targetLang = null) {
       if (this.closed || !this.text || (this.mode !== 'summary' && this.mode !== 'transcript')) return;
       const lang = String(targetLang || this.translateTargetLang || getTranslateTargetLang() || 'Spanish').trim() || 'Spanish';
@@ -22777,6 +23424,41 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           threadSearchBar.appendChild(threadNextBtn);
           threadActions.appendChild(threadSearchBar);
 
+          const starredCount = getStarredFollowUpTurns(this.turns).length;
+          if (starredCount > 0) {
+            threadActions.appendChild(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `yt-sec-btn yt-thread-star-filter-btn ${this.showStarredTurnsOnly ? 'active' : ''}`,
+                  title: this.showStarredTurnsOnly ? 'Show all follow-up turns' : 'Show only starred follow-up turns',
+                  'aria-pressed': this.showStarredTurnsOnly ? 'true' : 'false',
+                  onclick: () => {
+                    this.showStarredTurnsOnly = !this.showStarredTurnsOnly;
+                    this.renderBody();
+                  }
+                },
+                iconStar(11, Boolean(this.showStarredTurnsOnly)),
+                h('span', {}, `Starred (${starredCount})`)
+              )
+            );
+            threadActions.appendChild(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'yt-sec-btn yt-thread-star-export-btn',
+                  title: 'Export starred follow-up turns as Markdown',
+                  'aria-label': 'Export starred follow-up turns as Markdown',
+                  onclick: () => downloadStarredTurnsMarkdown(this)
+                },
+                iconExport(11),
+                h('span', {}, 'Export ★')
+              )
+            );
+          }
+
           threadActions.appendChild(
             h(
               'button',
@@ -22793,8 +23475,54 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           threadHeader.appendChild(threadActions);
           thread.appendChild(threadHeader);
 
+          const savedBranches = this.ensureFollowUpBranchesLoaded ? this.ensureFollowUpBranchesLoaded() : [];
+          if (savedBranches.length > 0) {
+            const branchBar = h('div', {
+              className: 'yt-branch-bar',
+              role: 'navigation',
+              'aria-label': 'Saved follow-up branches'
+            });
+            savedBranches.forEach((br) => {
+              const isActive = this.activeFollowUpBranchId === br.id;
+              const chip = h('div', { className: `yt-branch-chip ${isActive ? 'active' : ''}` });
+              const switchBtn = h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'yt-branch-switch-btn',
+                  disabled: this.busy,
+                  title: `${br.label} (${br.turns.length} turn${br.turns.length === 1 ? '' : 's'})`,
+                  'aria-pressed': isActive ? 'true' : 'false',
+                  onclick: () => this.switchFollowUpBranch(br.id)
+                },
+                iconBranch(11),
+                h('span', {}, br.label)
+              );
+              const delBtn = h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'yt-branch-del-btn',
+                  title: `Remove branch "${br.label}"`,
+                  'aria-label': `Remove branch ${br.label}`,
+                  onclick: (e) => {
+                    e.stopPropagation();
+                    this.deleteFollowUpBranch(br.id);
+                  }
+                },
+                iconClose(10)
+              );
+              chip.appendChild(switchBtn);
+              chip.appendChild(delBtn);
+              branchBar.appendChild(chip);
+            });
+            thread.appendChild(branchBar);
+          }
+
+          const starredOnlyActive = Boolean(this.showStarredTurnsOnly) && starredCount > 0;
           this.turns.forEach((rawTurn, idx) => {
             const normTurn = normalizeFollowUpTurn(rawTurn);
+            if (starredOnlyActive && !normTurn.starred) return;
             const activeVer = normTurn.versions[normTurn.activeVersionIndex];
             const isEditing = this.editingTurnIdx === idx;
 
@@ -23006,6 +23734,39 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               h('span', {}, isPlayingThisTurn ? 'Stop' : 'Read')
             );
             ansFooter.appendChild(ttsAnsBtn);
+
+            const branchBtn = h(
+              'button',
+              {
+                type: 'button',
+                className: 'yt-turn-regen-btn yt-turn-branch-btn',
+                title: 'Branch conversation from this turn (preserves original thread)',
+                'aria-label': `Branch conversation from turn ${idx + 1}`,
+                disabled: this.busy,
+                onclick: () => this.branchFollowUpFromTurn(idx)
+              },
+              iconBranch(12),
+              h('span', {}, 'Branch')
+            );
+            ansFooter.appendChild(branchBtn);
+
+            const isTurnStarred = Boolean(normTurn.starred);
+            const starBtn = h(
+              'button',
+              {
+                type: 'button',
+                className: `yt-turn-regen-btn yt-turn-star-btn ${isTurnStarred ? 'active' : ''}`,
+                title: isTurnStarred ? 'Remove bookmark from this turn' : 'Bookmark this follow-up turn',
+                'aria-label': isTurnStarred
+                  ? `Unstar follow-up turn ${idx + 1}`
+                  : `Star follow-up turn ${idx + 1}`,
+                'aria-pressed': isTurnStarred ? 'true' : 'false',
+                onclick: () => this.toggleFollowUpTurnStar(idx)
+              },
+              iconStar(12, isTurnStarred),
+              h('span', {}, isTurnStarred ? 'Starred' : 'Star')
+            );
+            ansFooter.appendChild(starBtn);
 
             ansBubble.appendChild(ansFooter);
             ansBubble.appendChild(
@@ -27967,7 +28728,81 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     transferBtnsRow.appendChild(importFileBtn);
     transferBtnsRow.appendChild(pasteToggleBtn);
 
+    const chatBackupRow = h('div', {
+      style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding-top:6px;border-top:1px solid rgba(128,128,128,0.22);margin-top:4px;'
+    });
+    const exportChatsBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-export-chats-btn',
+        'data-setting': 'export-chats-btn',
+        onclick: () => {
+          const payload = exportAllFollowUpChatHistoryBackup();
+          const jsonText = JSON.stringify(payload, null, 2);
+          const dateStamp = new Date().toISOString().slice(0, 10);
+          const filename = `youtube-feed-summariser-chats-${dateStamp}.json`;
+          try {
+            const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const dl = h('a', { href: url, download: filename, style: 'display:none;' });
+            document.body.appendChild(dl);
+            dl.click();
+            dl.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            setTransferStatus(
+              'success',
+              `Exported ${payload.threadCount} follow-up chat(s) (${payload.turnCount} turn(s)) to ${filename}.`
+            );
+          } catch (_) {
+            setTransferStatus('error', 'Failed to export follow-up chats.');
+          }
+        }
+      },
+      'Export Chats (.json)'
+    );
+    const importChatsInput = h('input', {
+      type: 'file',
+      accept: '.json,application/json',
+      className: 'yt-import-chats-file',
+      'data-setting': 'import-chats-file',
+      style: 'display:none;',
+      onchange: async (e) => {
+        const file = e.target && e.target.files ? e.target.files[0] : null;
+        e.target.value = '';
+        if (!file) return;
+        try {
+          const txt = await file.text();
+          const res = importFollowUpChatHistoryBackup(txt, 'merge');
+          if (res.ok) {
+            setTransferStatus(
+              'success',
+              `Merged ${res.importedVideos} follow-up chat(s) (${res.totalTurns} turn(s)).`
+            );
+          } else {
+            setTransferStatus('error', res.error || 'Could not import chat backup JSON.');
+          }
+        } catch (_) {
+          setTransferStatus('error', 'Could not read selected chat backup file.');
+        }
+      }
+    });
+    const importChatsBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-import-chats-btn',
+        'data-setting': 'import-chats-btn',
+        onclick: () => importChatsInput.click()
+      },
+      'Import Chats (.json)'
+    );
+    chatBackupRow.appendChild(exportChatsBtn);
+    chatBackupRow.appendChild(importChatsInput);
+    chatBackupRow.appendChild(importChatsBtn);
+
     transferCard.appendChild(transferBtnsRow);
+    transferCard.appendChild(chatBackupRow);
     transferCard.appendChild(pasteWrap);
     transferCard.appendChild(transferStatusEl);
     keysSec.appendChild(transferCard);
@@ -35228,6 +36063,72 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     color: var(--yt-spec-call-to-action, #3ea6ff);
     font-weight: 600;
   }
+  .yt-branch-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 0 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 8px;
+  }
+  .yt-branch-chip {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+    max-width: 240px;
+  }
+  .yt-branch-chip.active {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.22));
+    border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.55));
+  }
+  .yt-branch-switch-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: transparent;
+    border: none;
+    color: inherit;
+    font-size: 11px;
+    padding: 2px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .yt-branch-del-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-left: 1px solid rgba(255, 255, 255, 0.1);
+    color: inherit;
+    opacity: 0.65;
+    padding: 2px 5px;
+    cursor: pointer;
+  }
+  .yt-branch-del-btn:hover {
+    opacity: 1;
+  }
+  .yt-thread-star-filter-btn,
+  .yt-thread-star-export-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    padding: 3px 8px;
+    white-space: nowrap;
+  }
+  .yt-thread-star-filter-btn.active,
+  .yt-turn-star-btn.active {
+    background: rgba(245, 158, 11, 0.18);
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #fbbf24;
+    font-weight: 600;
+  }
   .yt-followup-busy {
     font-size: 12px;
     color: var(--yt-spec-call-to-action, #3ea6ff);
@@ -36834,16 +37735,34 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-thread-search-next-btn,
   :host(.yt-ui-light) .yt-turn-ver-pager,
   :host(.yt-ui-light) .yt-turn-regen-btn,
-  :host(.yt-ui-light) .yt-turn-tts-btn {
+  :host(.yt-ui-light) .yt-turn-tts-btn,
+  :host(.yt-ui-light) .yt-turn-branch-btn,
+  :host(.yt-ui-light) .yt-turn-star-btn,
+  :host(.yt-ui-light) .yt-thread-star-filter-btn,
+  :host(.yt-ui-light) .yt-thread-star-export-btn,
+  :host(.yt-ui-light) .yt-branch-chip {
     background: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
     border-color: var(--md-sys-color-outline-variant);
   }
   :host(.yt-ui-light) .yt-turn-regen-btn.active,
-  :host(.yt-ui-light) .yt-turn-tts-btn.active {
+  :host(.yt-ui-light) .yt-turn-tts-btn.active,
+  :host(.yt-ui-light) .yt-branch-chip.active {
     background: var(--md-sys-color-primary-container);
     color: var(--md-sys-color-on-primary-container);
     border-color: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-turn-star-btn.active,
+  :host(.yt-ui-light) .yt-thread-star-filter-btn.active {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(217, 119, 6, 0.6);
+    color: #b45309;
+  }
+  :host(.yt-ui-light) .yt-branch-bar {
+    border-bottom-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-branch-del-btn {
+    border-left-color: var(--md-sys-color-outline-variant);
   }
   :host(.yt-ui-light) .yt-turn-model-pill,
   :host(.yt-ui-light) .yt-podcast-gen-badge {
@@ -38071,6 +38990,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     normalizeCustomVoiceProfiles,
     deleteFollowUpTurnAtIndex,
     clearFollowUpTurns,
+    MAX_FOLLOWUP_BRANCHES,
+    branchFollowUpTurnsAtIndex,
+    buildFollowUpBranchLabel,
+    normalizeFollowUpBranchesList,
+    createFollowUpBranchSnapshot,
+    toggleFollowUpTurnStarAtIndex,
+    getStarredFollowUpTurns,
+    searchFollowUpBranches,
+    formatStarredFollowUpTurnsMarkdown,
+    buildStarredFollowUpTurnsJson,
+    mergeStarredFollowUpTurnsFromJson,
+    readFollowUpBranches,
+    saveFollowUpBranches,
     buildTranslatePrompt,
     buildTranslatedTranscriptPrompt,
     buildLiveTranslateSetupPayload,
@@ -38113,6 +39045,12 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     buildUserscriptSettingsSnapshot,
     exportUserscriptSettings,
     importUserscriptSettings,
+    FOLLOWUP_BACKUP_FORMAT,
+    FOLLOWUP_BACKUP_VERSION,
+    buildFollowUpHistoryBackupPayload,
+    parseFollowUpHistoryBackupJson,
+    exportAllFollowUpChatHistoryBackup,
+    importFollowUpChatHistoryBackup,
     DEARROW_COMPARISON_CHOICES,
     normalizeTitleForComparison,
     isDeArrowTitleSameAsOriginal,
