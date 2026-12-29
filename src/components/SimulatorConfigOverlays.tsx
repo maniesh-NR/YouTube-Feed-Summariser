@@ -1,4 +1,4 @@
-import type { Accessor, Component, Setter } from 'solid-js';
+import { Show, Suspense, createEffect, createSignal, lazy, type Accessor, type Component, type Setter } from 'solid-js';
 import {
   buildDefaultPodcastHosts,
   clampPitch,
@@ -30,7 +30,11 @@ import {
   type WindowBounds
 } from '../utils/userscript-helpers';
 import { QuickMenuWindow } from './QuickMenuWindow';
-import { SettingsModal, type StoredApiKeyEntry, type SummaryDefaultOpts } from './SettingsModal';
+import type { StoredApiKeyEntry, SummaryDefaultOpts } from './SettingsModal';
+
+const LazySettingsModal = lazy(() =>
+  import('./SettingsModal').then((mod) => ({ default: mod.SettingsModal }))
+);
 
 export interface SimulatorConfigOverlaysProps {
   quickMenuOpen: Accessor<boolean>;
@@ -164,6 +168,11 @@ export interface SimulatorConfigOverlaysProps {
 }
 
 export const SimulatorConfigOverlays: Component<SimulatorConfigOverlaysProps> = (props) => {
+  const [settingsEverOpened, setSettingsEverOpened] = createSignal(false);
+  createEffect(() => {
+    if (props.settingsOpen()) setSettingsEverOpened(true);
+  });
+
   return (
     <>
       <QuickMenuWindow
@@ -190,9 +199,11 @@ export const SimulatorConfigOverlays: Component<SimulatorConfigOverlaysProps> = 
         }}
       />
 
-      <SettingsModal
-        open={props.settingsOpen()}
-        onClose={() => props.setSettingsOpen(false)}
+      <Show when={settingsEverOpened() || props.settingsOpen()}>
+        <Suspense fallback={null}>
+          <LazySettingsModal
+            open={props.settingsOpen()}
+            onClose={() => props.setSettingsOpen(false)}
         bounds={clampWindowBounds(props.settingsBounds(), props.viewportSize(), 360, 340)}
         zIndex={props.settingsZIndex()}
         onFocus={props.bumpSettingsZIndex}
@@ -359,9 +370,11 @@ export const SimulatorConfigOverlays: Component<SimulatorConfigOverlaysProps> = 
           props.setCustomVoiceProfiles((prev) => prev.filter((vp) => vp.id !== id));
           if (props.defaultTtsVoice() === id) props.setDefaultTtsVoice('ai:Kore');
         }}
-        onBuildExportPayload={props.handleBuildSettingsExportPayload}
-        onImportSettingsJson={props.handleImportSettingsJson}
-      />
+            onBuildExportPayload={props.handleBuildSettingsExportPayload}
+            onImportSettingsJson={props.handleImportSettingsJson}
+          />
+        </Suspense>
+      </Show>
     </>
   );
 };

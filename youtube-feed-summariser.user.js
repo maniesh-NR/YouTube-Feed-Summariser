@@ -1841,6 +1841,16 @@
     );
   }
 
+  function iconImport(size = 16) {
+    return hSvg(
+      'svg',
+      { viewBox: '0 0 24 24', width: size, height: size, fill: 'currentColor' },
+      hSvg('path', {
+        d: 'M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z'
+      })
+    );
+  }
+
   function iconFileText(size = 16) {
     return hSvg(
       'svg',
@@ -2635,6 +2645,123 @@
     return [];
   }
 
+  function resolveActiveChapterIndex(chapters, currentSec) {
+    if (!Array.isArray(chapters) || chapters.length === 0) return -1;
+    if (currentSec === null || currentSec === undefined) return -1;
+    const numSec = Number(currentSec);
+    if (!Number.isFinite(numSec) || numSec < 0) return -1;
+    const sec = Math.floor(numSec);
+    if (sec < chapters[0].startSec) return -1;
+
+    let activeIdx = -1;
+    for (let i = 0; i < chapters.length; i++) {
+      const ch = chapters[i];
+      if (sec >= ch.startSec) {
+        activeIdx = i;
+        if (ch.endSec !== null && ch.endSec !== undefined && sec < ch.endSec) {
+          return i;
+        }
+      } else {
+        break;
+      }
+    }
+    return activeIdx;
+  }
+
+  function stepChapterIndex(chapters, currentIdx, delta) {
+    if (!Array.isArray(chapters) || chapters.length === 0) return -1;
+    const total = chapters.length;
+    const step = Number.isFinite(Number(delta)) ? Math.trunc(Number(delta)) : 0;
+    const hasValidCurrent =
+      currentIdx !== null &&
+      currentIdx !== undefined &&
+      Number.isFinite(Number(currentIdx)) &&
+      Math.trunc(Number(currentIdx)) >= 0 &&
+      Math.trunc(Number(currentIdx)) < total;
+
+    if (step === 0) {
+      return hasValidCurrent ? Math.trunc(Number(currentIdx)) : 0;
+    }
+    if (!hasValidCurrent) {
+      return step > 0 ? 0 : total - 1;
+    }
+    const base = Math.trunc(Number(currentIdx));
+    return (((base + step) % total) + total) % total;
+  }
+
+  function computeChapterScrubberSegments(chapters, totalDurationSec = 0, currentSec = null) {
+    if (!Array.isArray(chapters) || chapters.length === 0) {
+      return {
+        totalDurationSec: 0,
+        activeIndex: -1,
+        progressPct: 0,
+        segments: []
+      };
+    }
+
+    const lastCh = chapters[chapters.length - 1];
+    const fallbackEnd =
+      lastCh.endSec !== null &&
+      lastCh.endSec !== undefined &&
+      Number.isFinite(lastCh.endSec) &&
+      lastCh.endSec > lastCh.startSec
+        ? lastCh.endSec
+        : lastCh.startSec + 60;
+    const effectiveTotal = Math.max(
+      1,
+      Math.floor(Math.max(Number(totalDurationSec) || 0, fallbackEnd))
+    );
+
+    const activeIndex = resolveActiveChapterIndex(chapters, currentSec);
+    const numCur = currentSec !== null && currentSec !== undefined ? Number(currentSec) : NaN;
+    const progressPct =
+      Number.isFinite(numCur) && numCur >= 0
+        ? Math.round((Math.min(effectiveTotal, Math.max(0, numCur)) / effectiveTotal) * 1000) / 10
+        : 0;
+
+    const segments = chapters.map((ch, idx) => {
+      const nextStart = idx + 1 < chapters.length ? chapters[idx + 1].startSec : effectiveTotal;
+      const segStart = Math.max(0, Math.min(effectiveTotal, Math.floor(ch.startSec)));
+      const rawEnd =
+        ch.endSec !== null && ch.endSec !== undefined && Number.isFinite(ch.endSec)
+          ? Math.min(effectiveTotal, Math.floor(ch.endSec))
+          : nextStart;
+      const segEnd = Math.max(segStart + 1, Math.min(effectiveTotal, rawEnd));
+      const durationSec = Math.max(0, segEnd - segStart);
+      const tsStr = ch.tsStr || `[${formatSecondsToTimestamp(segStart)}]`;
+      const cleanTs = tsStr.replace(/[\[\]]/g, '');
+      return {
+        index: idx,
+        title: ch.title,
+        tsStr,
+        cleanTs,
+        startSec: segStart,
+        endSec: segEnd,
+        durationSec,
+        durationLabel: formatSecondsToTimestamp(durationSec),
+        startPct: Math.round((segStart / effectiveTotal) * 1000) / 10,
+        widthPct: Math.round(((segEnd - segStart) / effectiveTotal) * 1000) / 10,
+        isActive: activeIndex === idx,
+        isPast: activeIndex > idx
+      };
+    });
+
+    return {
+      totalDurationSec: effectiveTotal,
+      activeIndex,
+      progressPct,
+      segments
+    };
+  }
+
+  function normalizeChapterJumpLabel(raw) {
+    return String(raw || '')
+      .toLowerCase()
+      .replace(/\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]/g, ' ')
+      .replace(/[^a-z0-9\u00c0-\u024f]+/g, ' ')
+      .trim();
+  }
+
   // --- FEAT-06: Offline Obsidian / Markdown Bundle Export ---
   function linkifyTimestampsForObsidian(text, videoId) {
     if (!text) return '';
@@ -2927,6 +3054,40 @@
     if (win && typeof win.showTtsFeedback === 'function') {
       win.showTtsFeedback(`Exported ${filename}`);
     }
+  }
+
+  function downloadStarredTurnsJson(win) {
+    const payload = buildStarredFollowUpTurnsJson(win.turns, win.title || win.videoId || '');
+    const content = JSON.stringify(payload, null, 2);
+    const safeTitle =
+      (win.title || win.videoId || 'video')
+        .replace(/[/\\?%*:|"<>]/g, '-')
+        .slice(0, 50)
+        .trim() || 'video';
+    const filename = `${safeTitle}-starred-turns.json`;
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    let a = null;
+    try {
+      a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+    } finally {
+      setTimeout(() => {
+        try {
+          if (a && a.parentNode) a.parentNode.removeChild(a);
+        } catch (_) {}
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_) {}
+      }, 500);
+    }
+    if (win && typeof win.showTtsFeedback === 'function') {
+      win.showTtsFeedback(`Exported ${filename}`);
+    }
+    return payload;
   }
 
   async function copyMarkdownBundle(win) {
@@ -4362,6 +4523,395 @@
     };
   }
 
+  function computeMultiSpeakerWaveformAmplitudes(options = {}) {
+    const speakers = Array.isArray(options.speakers) ? options.speakers : [];
+    const isPlaying = Boolean(options.isPlaying);
+    const rate = options.playbackRate !== undefined ? Math.max(0.5, Math.min(2.5, options.playbackRate)) : 1.0;
+    const barCount = Math.max(4, Math.min(32, options.barCount || 14));
+    const t = (options.timestamp !== undefined ? options.timestamp : Date.now()) / 1000;
+    const pulse = Math.max(0, Math.min(1, options.boundaryPulse || 0));
+
+    return speakers.map((spk, spkIdx) => {
+      const isSpeaking = spk.isSpeaking && isPlaying;
+      const pitch = spk.pitch !== undefined ? clampPitch(spk.pitch) : 1.0;
+      const amplitudes = [];
+
+      if (!isPlaying) {
+        return {
+          speakerId: spk.speakerId,
+          name: spk.name,
+          voiceName: spk.voiceName,
+          color: spk.color,
+          isSpeaking: false,
+          activeRatio: 0,
+          amplitudes: new Array(barCount).fill(0.08)
+        };
+      }
+
+      if (isSpeaking) {
+        const baseFreq = 3.4 * rate * pitch;
+        const formantCenter = 0.38 * Math.sqrt(pitch);
+        const formantWidth = 0.26;
+
+        for (let i = 0; i < barCount; i++) {
+          const norm = i / (barCount - 1);
+          const dist = Math.abs(norm - formantCenter);
+          const formantWeight = Math.exp(-Math.pow(dist / formantWidth, 2));
+
+          const h1 = Math.sin(t * baseFreq * 2.2 + i * 0.75 + spkIdx * 1.3) * 0.45 + 0.55;
+          const h2 = Math.cos(t * baseFreq * 4.1 - i * 1.1) * 0.3 + 0.35;
+          const h3 = Math.sin(t * baseFreq * 1.3 + i * 0.45) * 0.2 + 0.25;
+          const attack = pulse * (0.25 + 0.75 * Math.sin(i * 0.6));
+
+          let amp = (formantWeight * 0.55 + 0.25) * (h1 * 0.45 + h2 * 0.35 + h3 * 0.2) + attack;
+          amp = Math.max(0.12, Math.min(1.0, Math.round(amp * 100) / 100));
+          amplitudes.push(amp);
+        }
+
+        return {
+          speakerId: spk.speakerId,
+          name: spk.name,
+          voiceName: spk.voiceName,
+          color: spk.color,
+          isSpeaking: true,
+          activeRatio: 1.0,
+          amplitudes
+        };
+      }
+
+      // Co-host listening track
+      const ambientFreq = 1.4 * rate;
+      for (let i = 0; i < barCount; i++) {
+        const ripple = Math.sin(t * ambientFreq + i * 0.4 + spkIdx * 0.9) * 0.06 + 0.12;
+        const amp = Math.max(0.08, Math.min(0.24, Math.round(ripple * 100) / 100));
+        amplitudes.push(amp);
+      }
+
+      return {
+        speakerId: spk.speakerId,
+        name: spk.name,
+        voiceName: spk.voiceName,
+        color: spk.color,
+        isSpeaking: false,
+        activeRatio: 0.18,
+        amplitudes
+      };
+    });
+  }
+
+  const PODCAST_WAVEFORM_PRESETS = {
+    bars: { id: 'bars', label: 'Studio Bars', description: 'Classic vertical frequency spectrum', barCount: 16 },
+    symmetric: { id: 'symmetric', label: 'Mirrored Pulse', description: 'Dual-sided soundwave expanding from center', barCount: 18 },
+    smooth: { id: 'smooth', label: 'Continuous Curve', description: 'Smoothed audio waveform curve with gradient fill', barCount: 22 },
+    minimal: { id: 'minimal', label: 'Clean Dots', description: 'Low-profile circular energy nodes', barCount: 12 }
+  };
+  const PODCAST_WAVEFORM_PRESET_LIST = Object.values(PODCAST_WAVEFORM_PRESETS);
+
+  const PODCAST_HOST_ROLE_PRESETS = [
+    'Lead Moderator',
+    'Deep-Dive Analyst',
+    'Critical Skeptic',
+    'Applied Strategist',
+    'Systems Synthesizer',
+    'Counterpoint Producer',
+    'Investigative Host',
+    'Technical Specialist'
+  ];
+
+  const PODCAST_VOICE_PITCH_PRESETS = [
+    { label: 'Deep (0.88x)', pitch: 0.88 },
+    { label: 'Balanced (1.00x)', pitch: 1.00 },
+    { label: 'Crisp (1.08x)', pitch: 1.08 },
+    { label: 'High (1.18x)', pitch: 1.18 }
+  ];
+
+  function normalizePodcastWaveformPreset(preset) {
+    const norm = String(preset || '').trim().toLowerCase();
+    if (norm === 'symmetric' || norm === 'mirrored') return 'symmetric';
+    if (norm === 'smooth' || norm === 'curve') return 'smooth';
+    if (norm === 'minimal' || norm === 'dots') return 'minimal';
+    return 'bars';
+  }
+
+  function renderMultiSpeakerWaveformPresetCanvas(options = {}) {
+    const ctx = options.ctx;
+    if (!ctx) return;
+    const w = options.width || 120;
+    const h = options.height || 26;
+    const isPlaying = Boolean(options.isPlaying);
+    const isSpeaking = Boolean(options.isSpeaking);
+    const preset = normalizePodcastWaveformPreset(options.preset);
+    const amps = Array.isArray(options.amplitudes) && options.amplitudes.length > 0 ? options.amplitudes : [0.08];
+    const numBars = amps.length;
+    const baseColor = options.baseColor || '#38bdf8';
+    const idleColor = options.idleColor || 'rgba(148, 163, 184, 0.22)';
+
+    ctx.clearRect(0, 0, w, h);
+
+    if (!isPlaying) {
+      ctx.fillStyle = idleColor;
+      const gap = 2;
+      const barW = Math.max(2, (w - gap * (numBars - 1)) / numBars);
+      for (let i = 0; i < numBars; i++) {
+        const x = i * (barW + gap);
+        const barH = 3;
+        const y = (h - barH) / 2;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(x, y, barW, barH, 1.5);
+        } else {
+          ctx.rect(x, y, barW, barH);
+        }
+        ctx.fill();
+      }
+      return;
+    }
+
+    const grad = ctx.createLinearGradient(0, h, 0, 0);
+    if (isSpeaking) {
+      grad.addColorStop(0, `${baseColor}99`);
+      grad.addColorStop(1, baseColor);
+    } else {
+      grad.addColorStop(0, `${baseColor}22`);
+      grad.addColorStop(1, `${baseColor}66`);
+    }
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = baseColor;
+
+    if (preset === 'bars') {
+      const gap = 2;
+      const barW = Math.max(2, (w - gap * (numBars - 1)) / numBars);
+      for (let i = 0; i < numBars; i++) {
+        const a = amps[i];
+        const barH = Math.max(2, a * (h - 2));
+        const x = i * (barW + gap);
+        const y = h - barH;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(x, y, barW, barH, 1.5);
+        } else {
+          ctx.rect(x, y, barW, barH);
+        }
+        ctx.fill();
+      }
+    } else if (preset === 'symmetric') {
+      const gap = 2;
+      const barW = Math.max(2, (w - gap * (numBars - 1)) / numBars);
+      for (let i = 0; i < numBars; i++) {
+        const a = amps[i];
+        const barH = Math.max(3, a * (h - 4));
+        const x = i * (barW + gap);
+        const y = (h - barH) / 2;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(x, y, barW, barH, 1.5);
+        } else {
+          ctx.rect(x, y, barW, barH);
+        }
+        ctx.fill();
+      }
+    } else if (preset === 'smooth') {
+      ctx.beginPath();
+      const step = w / Math.max(1, numBars - 1);
+      ctx.moveTo(0, h / 2);
+      for (let i = 0; i < numBars; i++) {
+        const x = i * step;
+        const deviation = (amps[i] - 0.1) * (h / 2 - 2);
+        const y = h / 2 - Math.max(1, deviation);
+        ctx.lineTo(x, y);
+      }
+      for (let i = numBars - 1; i >= 0; i--) {
+        const x = i * step;
+        const deviation = (amps[i] - 0.1) * (h / 2 - 2);
+        const y = h / 2 + Math.max(1, deviation);
+        ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < numBars; i++) {
+        const x = i * step;
+        const deviation = (amps[i] - 0.1) * (h / 2 - 2);
+        const y = h / 2 - Math.max(1, deviation);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    } else if (preset === 'minimal') {
+      const totalSlot = w / numBars;
+      for (let i = 0; i < numBars; i++) {
+        const a = amps[i];
+        const cx = i * totalSlot + totalSlot / 2;
+        const cy = h / 2;
+        const r = Math.max(1.8, Math.min(totalSlot / 2 - 1, a * (h / 2.6)));
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function nearestPodcastVoicePitchPreset(rawPitch) {
+    const num = Number(rawPitch);
+    const target = Number.isFinite(num) ? num : 1.0;
+    return PODCAST_VOICE_PITCH_PRESETS.reduce((best, cur) =>
+      Math.abs(cur.pitch - target) < Math.abs(best.pitch - target) ? cur : best
+    );
+  }
+
+  function formatPodcastTurnTsForHelper(sec) {
+    const total = Math.max(0, Math.floor(sec));
+    const hrs = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    const rem = total % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+    }
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+
+  function filterPodcastEpisodeTurns(turns, options = {}) {
+    const list = Array.isArray(turns) ? turns : [];
+    const q = String(options.query || '').trim().toLowerCase();
+    const speakerRaw = String(options.speaker || 'all').trim();
+    const speakerLower = speakerRaw.toLowerCase();
+    const onlyUserQa = Boolean(options.onlyUserQa);
+    const hasSpeakerFilter = speakerLower !== '' && speakerLower !== 'all';
+    const hasActiveFilter = Boolean(q) || hasSpeakerFilter || onlyUserQa;
+
+    if (!hasActiveFilter) {
+      return {
+        matches: list.map((turn, index) => ({ turn, index })),
+        totalCount: list.length,
+        matchCount: list.length,
+        hasActiveFilter: false
+      };
+    }
+
+    const matches = [];
+    for (let i = 0; i < list.length; i++) {
+      const turn = list[i];
+      if (!turn) continue;
+      if (onlyUserQa && !turn.isUser && !turn.isResponse) continue;
+      if (hasSpeakerFilter) {
+        if (speakerLower === '__user__') {
+          if (!turn.isUser && !turn.isResponse) continue;
+        } else if (String(turn.speaker || '').toLowerCase() !== speakerLower) {
+          continue;
+        }
+      }
+      if (q) {
+        const tsLabel =
+          typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec)
+            ? formatPodcastTurnTsForHelper(turn.timestampSec)
+            : '';
+        const haystack = `${turn.speaker || ''} ${turn.role || ''} ${turn.text || ''} ${tsLabel}`.toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+      matches.push({ turn, index: i });
+    }
+
+    return {
+      matches,
+      totalCount: list.length,
+      matchCount: matches.length,
+      hasActiveFilter: true
+    };
+  }
+
+  function buildPodcastExportFilename(title, ext = 'md') {
+    const clean = String(title || 'podcast-episode')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    const safeExt = ext === 'json' ? 'json' : 'md';
+    return `podcast-${clean || 'episode'}.${safeExt}`;
+  }
+
+  function formatPodcastEpisodeMarkdown(episode, meta = {}) {
+    const title = String(episode?.title || meta.videoTitle || 'Podcast Episode').trim();
+    const safeTitleYaml = title.replace(/"/g, '\\"');
+    const videoId = String(meta.videoId || '').trim();
+    const hosts = Array.isArray(episode?.hosts) ? episode.hosts : [];
+    const turns = Array.isArray(episode?.turns) ? episode.turns : [];
+    const exportedAt = meta.exportedAt || new Date().toISOString();
+
+    const lines = [
+      '---',
+      `title: "${safeTitleYaml}"`,
+      'format: podcast-script',
+      ...(videoId ? [`video_id: "${videoId.replace(/"/g, '')}"`] : []),
+      ...(meta.channel ? [`channel: "${String(meta.channel).replace(/"/g, '\\"')}"`] : []),
+      `host_count: ${hosts.length || episode?.hostCount || 2}`,
+      `turns: ${turns.length}`,
+      `complete: ${episode?.isComplete !== false ? 'true' : 'false'}`,
+      `exported_at: "${exportedAt}"`,
+      '---',
+      '',
+      `# ${title}`,
+      ''
+    ];
+
+    if (videoId) {
+      lines.push(`**Source Video:** https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`);
+    }
+    if (meta.channel) {
+      lines.push(`**Channel:** ${meta.channel}`);
+    }
+    lines.push('');
+
+    if (hosts.length > 0) {
+      lines.push('## Hosts', '');
+      for (const host of hosts) {
+        const pitchVal = typeof host.pitch === 'number' && Number.isFinite(host.pitch) ? host.pitch.toFixed(2) : '1.00';
+        lines.push(`- **${host.name}** — ${host.role} (Voice: \`${host.voiceName}\`, Pitch: \`${pitchVal}x\`)`);
+      }
+      lines.push('');
+    }
+
+    lines.push('## Script', '');
+    for (let i = 0; i < turns.length; i++) {
+      const t = turns[i];
+      const tsPart =
+        typeof t.timestampSec === 'number' && Number.isFinite(t.timestampSec)
+          ? videoId
+            ? ` ([${formatPodcastTurnTsForHelper(t.timestampSec)}](https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&t=${Math.floor(t.timestampSec)}s))`
+            : ` [${formatPodcastTurnTsForHelper(t.timestampSec)}]`
+          : '';
+      const roleLabel = t.isVoiceInput ? 'Voice Interruption' : t.role || 'Host';
+      const prefix = t.isUser ? '> ' : '';
+      lines.push(`${prefix}**${i + 1}. ${t.speaker}** _(${roleLabel})_${tsPart}`);
+      lines.push(`${prefix}${String(t.text || '').trim()}`);
+      lines.push('');
+    }
+
+    return lines.join('\n').trimEnd() + '\n';
+  }
+
+  function formatPodcastEpisodeJson(episode, meta = {}) {
+    const payload = {
+      format: 'yt-feed-summariser-podcast',
+      version: '2.13.0',
+      exportedAt: meta.exportedAt || new Date().toISOString(),
+      videoId: meta.videoId || '',
+      videoTitle: meta.videoTitle || episode?.title || '',
+      channel: meta.channel || '',
+      episode: {
+        title: episode?.title || '',
+        hostCount: episode?.hostCount || (episode?.hosts?.length ?? 2),
+        hosts: Array.isArray(episode?.hosts) ? episode.hosts : [],
+        turns: Array.isArray(episode?.turns) ? episode.turns : [],
+        isComplete: episode?.isComplete !== false,
+        generatedParts: episode?.generatedParts ?? 1,
+        totalParts: episode?.totalParts ?? 1
+      }
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+
 
   // --- STORAGE & PERSISTENCE HELPERS ---
   function getStoredKeys() {
@@ -4727,87 +5277,6 @@
     }
   }
 
-  function buildFollowUpModelCandidates(options) {
-    const opts = options || {};
-    const isTextEligible = (m) => {
-      const lower = String(m || '').trim().toLowerCase();
-      if (!lower) return false;
-      return !/(?:transcribe|translate|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm|decision-)/.test(lower);
-    };
-
-    const ladder = Array.isArray(opts.fallbackLadder) ? opts.fallbackLadder : [];
-    const selected = String(opts.selectedModel || '').trim();
-    const isAskSelected = selected.toLowerCase().includes('ask');
-
-    const ordered = [];
-    const pushUnique = (model) => {
-      const clean = String(model || '').trim();
-      if (clean && !ordered.includes(clean)) {
-        ordered.push(clean);
-      }
-    };
-
-    if (selected && (isAskSelected || isTextEligible(selected))) {
-      pushUnique(selected);
-    }
-
-    let startIdx = 0;
-    if (selected && !isAskSelected) {
-      const idx = ladder.indexOf(selected);
-      startIdx = idx !== -1 ? idx + 1 : 0;
-    }
-
-    for (let i = startIdx; i < ladder.length; i++) {
-      const candidate = String(ladder[i] || '').trim();
-      if (candidate && isTextEligible(candidate)) {
-        pushUnique(candidate);
-      }
-    }
-
-    if (ordered.length <= 1 && ladder.length > 0) {
-      for (let i = 0; i < ladder.length; i++) {
-        const candidate = String(ladder[i] || '').trim();
-        if (candidate && isTextEligible(candidate)) {
-          pushUnique(candidate);
-        }
-      }
-    }
-
-    const avail = Array.isArray(opts.availableModels)
-      ? opts.availableModels.map((m) => String(m || '').trim()).filter(Boolean)
-      : [];
-    if (avail.length === 0) {
-      return ordered;
-    }
-
-    const availSet = new Set(avail);
-    const filtered = [];
-    for (const candidate of ordered) {
-      if (candidate.toLowerCase().includes('ask')) {
-        filtered.push(candidate);
-        continue;
-      }
-      if (availSet.has(candidate)) {
-        if (!filtered.includes(candidate)) filtered.push(candidate);
-      } else if (availSet.has(candidate + '-preview')) {
-        if (!filtered.includes(candidate + '-preview')) filtered.push(candidate + '-preview');
-      } else if (candidate === selected && !filtered.includes(candidate)) {
-        filtered.push(candidate);
-      }
-    }
-    if (filtered.length <= 1 && ladder.length > 0) {
-      for (const candidate of ladder) {
-        if (!candidate || !isTextEligible(candidate)) continue;
-        if (availSet.has(candidate) && !filtered.includes(candidate)) {
-          filtered.push(candidate);
-        } else if (availSet.has(candidate + '-preview') && !filtered.includes(candidate + '-preview')) {
-          filtered.push(candidate + '-preview');
-        }
-      }
-    }
-    return filtered.length > 0 ? filtered : ordered;
-  }
-
   const PASTEL_ACCENT_PRESETS = [
     { id: 'powder-blue', name: 'Powder Blue', hex: '#93C5FD' },
     { id: 'periwinkle', name: 'Periwinkle', hex: '#A5B4FC' },
@@ -5053,6 +5522,87 @@
       '--yt-accent-border': palette.borderSoft,
       '--yt-accent-border-strong': palette.borderStrong
     };
+  }
+
+  function buildFollowUpModelCandidates(options) {
+    const opts = options || {};
+    const isTextEligible = (m) => {
+      const lower = String(m || '').trim().toLowerCase();
+      if (!lower) return false;
+      return !/(?:transcribe|translate|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm|decision-)/.test(lower);
+    };
+
+    const ladder = Array.isArray(opts.fallbackLadder) ? opts.fallbackLadder : [];
+    const selected = String(opts.selectedModel || '').trim();
+    const isAskSelected = selected.toLowerCase().includes('ask');
+
+    const ordered = [];
+    const pushUnique = (model) => {
+      const clean = String(model || '').trim();
+      if (clean && !ordered.includes(clean)) {
+        ordered.push(clean);
+      }
+    };
+
+    if (selected && (isAskSelected || isTextEligible(selected))) {
+      pushUnique(selected);
+    }
+
+    let startIdx = 0;
+    if (selected && !isAskSelected) {
+      const idx = ladder.indexOf(selected);
+      startIdx = idx !== -1 ? idx + 1 : 0;
+    }
+
+    for (let i = startIdx; i < ladder.length; i++) {
+      const candidate = String(ladder[i] || '').trim();
+      if (candidate && isTextEligible(candidate)) {
+        pushUnique(candidate);
+      }
+    }
+
+    if (ordered.length <= 1 && ladder.length > 0) {
+      for (let i = 0; i < ladder.length; i++) {
+        const candidate = String(ladder[i] || '').trim();
+        if (candidate && isTextEligible(candidate)) {
+          pushUnique(candidate);
+        }
+      }
+    }
+
+    const avail = Array.isArray(opts.availableModels)
+      ? opts.availableModels.map((m) => String(m || '').trim()).filter(Boolean)
+      : [];
+    if (avail.length === 0) {
+      return ordered;
+    }
+
+    const availSet = new Set(avail);
+    const filtered = [];
+    for (const candidate of ordered) {
+      if (candidate.toLowerCase().includes('ask')) {
+        filtered.push(candidate);
+        continue;
+      }
+      if (availSet.has(candidate)) {
+        if (!filtered.includes(candidate)) filtered.push(candidate);
+      } else if (availSet.has(candidate + '-preview')) {
+        if (!filtered.includes(candidate + '-preview')) filtered.push(candidate + '-preview');
+      } else if (candidate === selected && !filtered.includes(candidate)) {
+        filtered.push(candidate);
+      }
+    }
+    if (filtered.length <= 1 && ladder.length > 0) {
+      for (const candidate of ladder) {
+        if (!candidate || !isTextEligible(candidate)) continue;
+        if (availSet.has(candidate) && !filtered.includes(candidate)) {
+          filtered.push(candidate);
+        } else if (availSet.has(candidate + '-preview') && !filtered.includes(candidate + '-preview')) {
+          filtered.push(candidate + '-preview');
+        }
+      }
+    }
+    return filtered.length > 0 ? filtered : ordered;
   }
 
   const FREE_TEXT_MODELS = [
@@ -5700,6 +6250,26 @@
       restoredCount,
       alreadyStarredCount
     };
+  }
+
+  function formatStarredFollowUpImportSummary(result) {
+    if (!result || typeof result !== 'object' || !result.ok) {
+      return result && typeof result.error === 'string' && result.error.trim()
+        ? result.error.trim()
+        : 'Could not import starred turns JSON.';
+    }
+    const added = Math.max(0, Number(result.restoredCount || 0) || 0);
+    const promoted = Math.max(0, Number(result.starredExistingCount || 0) || 0);
+    const already = Math.max(0, Number(result.alreadyStarredCount || 0) || 0);
+    const parts = [];
+    if (added > 0) parts.push(`${added} restored`);
+    if (promoted > 0) parts.push(`${promoted} starred`);
+    if (parts.length === 0) {
+      return already > 0
+        ? `All ${already} starred turn${already === 1 ? '' : 's'} already bookmarked`
+        : 'No starred turns found in JSON';
+    }
+    return `Imported ★ turns: ${parts.join(', ')}${already > 0 ? ` (${already} already starred)` : ''}`;
   }
 
   function buildTranslatePrompt(text, targetLanguage, mode = 'summary') {
@@ -8816,6 +9386,584 @@ ${clipped}
     };
   }
 
+  // --- CROSS-VIDEO HISTORY SEARCH & TAG FILTER HELPERS ---
+  const HISTORY_FILTER_TAGS = [
+    { id: 'starred', label: '★ Starred', shortLabel: 'Starred' },
+    { id: 'has_qa', label: 'Has Q&A', shortLabel: 'Q&A' },
+    { id: 'fact_checked', label: 'Fact-Checked', shortLabel: 'Fact-Checked' },
+    { id: 'has_visuals', label: 'Visuals', shortLabel: 'Visuals' }
+  ];
+
+  const HISTORY_VALID_TAG_IDS = ['starred', 'has_qa', 'fact_checked', 'has_visuals'];
+  const HISTORY_VISUAL_MARKER_RE = /\[\[(?:FRAME|IMG|GEN|IMAGE)\s+/i;
+
+  function normalizeHistoryModeValue(rawMode) {
+    const clean = String(rawMode || '').trim().toLowerCase();
+    if (clean === 'transcript') return 'transcript';
+    if (clean === 'podcast') return 'podcast';
+    return 'summary';
+  }
+
+  function normalizeHistoryFilterTags(rawTags) {
+    if (!Array.isArray(rawTags)) return [];
+    const out = [];
+    for (const raw of rawTags) {
+      const clean = String(raw || '').trim().toLowerCase();
+      if (HISTORY_VALID_TAG_IDS.includes(clean) && !out.includes(clean)) {
+        out.push(clean);
+      }
+    }
+    return out;
+  }
+
+  function collectNormalizedHistoryTurns(item) {
+    const rawTurns = Array.isArray(item?.turns) ? item.turns : [];
+    const out = [];
+    for (const raw of rawTurns) {
+      if (!raw || typeof raw !== 'object') continue;
+      const norm = normalizeFollowUpTurn(raw);
+      const active = norm.versions[norm.activeVersionIndex];
+      const q = String(active?.question || norm.q || '').trim();
+      const a = String(active?.answer || norm.a || '').trim();
+      const versionPieces = [];
+      if (q) versionPieces.push(q);
+      if (a) versionPieces.push(a);
+      for (const v of norm.versions) {
+        if (v?.question && v.question !== q) versionPieces.push(v.question);
+        if (v?.answer && v.answer !== a) versionPieces.push(v.answer);
+      }
+      const starred = norm.starred === true || raw.starred === true;
+      if (q || a || versionPieces.length > 0 || starred) {
+        out.push({
+          q,
+          a,
+          allVersionsText: versionPieces.join('\n'),
+          starred
+        });
+      }
+    }
+    return out;
+  }
+
+  function extractHistoryItemTags(item) {
+    if (!item || typeof item !== 'object') return [];
+    const tagSet = new Set();
+
+    if (Array.isArray(item.tags)) {
+      for (const t of normalizeHistoryFilterTags(item.tags)) {
+        tagSet.add(t);
+      }
+    }
+
+    const turns = collectNormalizedHistoryTurns(item);
+    if (turns.length > 0 || item.hasQa === true) {
+      tagSet.add('has_qa');
+    }
+    if (turns.some((t) => t.starred) || item.hasStarred === true) {
+      tagSet.add('starred');
+    }
+
+    const fact = item.fact && typeof item.fact === 'object' ? item.fact : null;
+    const fc = item.factCheck && typeof item.factCheck === 'object' ? item.factCheck : null;
+    if (
+      item.hasFactCheck === true ||
+      Boolean(fact?.text && String(fact.text).trim()) ||
+      Boolean(fc?.summary && String(fc.summary).trim()) ||
+      (Array.isArray(fc?.claims) && fc.claims.length > 0)
+    ) {
+      tagSet.add('fact_checked');
+    }
+
+    const bodyText = String(item.text ?? item.summary ?? '');
+    const hasImagesMap = Boolean(
+      item.images && typeof item.images === 'object' && Object.keys(item.images).length > 0
+    );
+    if (item.hasVisuals === true || hasImagesMap || HISTORY_VISUAL_MARKER_RE.test(bodyText)) {
+      tagSet.add('has_visuals');
+    }
+
+    return HISTORY_VALID_TAG_IDS.filter((id) => tagSet.has(id));
+  }
+
+  function computeHistoryFacetCounts(items) {
+    const list = Array.isArray(items) ? items : [];
+    const counts = {
+      total: list.length,
+      modes: {
+        all: list.length,
+        summary: 0,
+        transcript: 0,
+        podcast: 0
+      },
+      tags: {
+        starred: 0,
+        has_qa: 0,
+        fact_checked: 0,
+        has_visuals: 0
+      },
+      personas: {}
+    };
+
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const mode = normalizeHistoryModeValue(item.mode);
+      counts.modes[mode] = (counts.modes[mode] || 0) + 1;
+
+      const personaKey = item.persona ? normalizeSummaryPersona(item.persona) : '';
+      if (personaKey) {
+        counts.personas[personaKey] = (counts.personas[personaKey] || 0) + 1;
+      }
+
+      const tags = extractHistoryItemTags(item);
+      for (const tag of tags) {
+        counts.tags[tag] = (counts.tags[tag] || 0) + 1;
+      }
+    }
+
+    return counts;
+  }
+
+  function buildClippedHistoryMatchSnippet(rawText, token, prefix = '') {
+    const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    const idx = token ? clean.toLowerCase().indexOf(token) : 0;
+    if (idx <= 24) {
+      const clipped = clean.length > 96 ? `${clean.slice(0, 95).trimEnd()}…` : clean;
+      return `${prefix}${clipped}`;
+    }
+    const start = Math.max(0, idx - 24);
+    const end = Math.min(clean.length, start + 94);
+    return `${prefix}${start > 0 ? '…' : ''}${clean.slice(start, end).trim()}${end < clean.length ? '…' : ''}`;
+  }
+
+  function hasActiveHistoryFilters(options) {
+    if (!options || typeof options !== 'object') return false;
+    if (String(options.query || '').trim().length > 0) return true;
+    const mode = String(options.mode || 'all').trim().toLowerCase();
+    if (mode && mode !== 'all') return true;
+    const persona = String(options.persona || 'all').trim().toLowerCase();
+    if (persona && persona !== 'all') return true;
+    if (normalizeHistoryFilterTags(options.tags).length > 0) return true;
+    return false;
+  }
+
+  function filterHistoryItems(items, options) {
+    const list = Array.isArray(items) ? items : [];
+    const rawQuery = String(options?.query || '').trim().toLowerCase();
+    const tokens = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
+    const modeFilter = String(options?.mode || 'all').trim().toLowerCase();
+    const personaRaw = String(options?.persona || 'all').trim().toLowerCase();
+    const personaFilter = personaRaw && personaRaw !== 'all' ? normalizeSummaryPersona(personaRaw) : 'all';
+    const requiredTags = normalizeHistoryFilterTags(options?.tags);
+
+    const out = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+
+      const itemMode = normalizeHistoryModeValue(item.mode);
+      if (modeFilter && modeFilter !== 'all' && itemMode !== modeFilter) {
+        continue;
+      }
+
+      const itemPersona = item.persona ? normalizeSummaryPersona(item.persona) : '';
+      if (personaFilter !== 'all' && itemPersona !== personaFilter) {
+        continue;
+      }
+
+      const tags = extractHistoryItemTags(item);
+      if (requiredTags.length > 0 && !requiredTags.every((t) => tags.includes(t))) {
+        continue;
+      }
+
+      if (tokens.length === 0) {
+        out.push({
+          item,
+          tags,
+          matchedIn: [],
+          qaSnippet: '',
+          matchScore: 0,
+          _origIdx: i
+        });
+        continue;
+      }
+
+      const titleLower = String(item.title || '').toLowerCase();
+      const channelLower = String(item.channel || '').toLowerCase();
+      const contentLower = [item.text, item.summary, item.transcript]
+        .filter((v) => typeof v === 'string' && v.trim())
+        .join('\n')
+        .toLowerCase();
+      const notesText = Array.isArray(item.notes)
+        ? item.notes
+            .map((n) => (typeof n === 'string' ? n : String(n?.text || '')))
+            .filter(Boolean)
+            .join('\n')
+        : '';
+      const metaLower = [item.model, item.persona, item.mode, notesText]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+
+      const turns = collectNormalizedHistoryTurns(item);
+      const qaLower = turns.map((t) => t.allVersionsText).join('\n').toLowerCase();
+      const tagTextLower = tags
+        .map((id) => HISTORY_FILTER_TAGS.find((d) => d.id === id)?.label || id)
+        .join(' ')
+        .toLowerCase();
+
+      let allTokensMatch = true;
+      const matchedSources = new Set();
+      let matchScore = 0;
+
+      for (const token of tokens) {
+        let tokenMatched = false;
+        if (titleLower.includes(token)) {
+          tokenMatched = true;
+          matchedSources.add('title');
+          matchScore += 60;
+        }
+        if (qaLower.includes(token)) {
+          tokenMatched = true;
+          matchedSources.add('qa');
+          matchScore += 42;
+        }
+        if (channelLower.includes(token)) {
+          tokenMatched = true;
+          matchedSources.add('channel');
+          matchScore += 30;
+        }
+        if (contentLower.includes(token)) {
+          tokenMatched = true;
+          matchedSources.add('content');
+          matchScore += 22;
+        }
+        if (metaLower.includes(token) || tagTextLower.includes(token)) {
+          tokenMatched = true;
+          matchedSources.add('model');
+          matchScore += 14;
+        }
+        if (!tokenMatched) {
+          allTokensMatch = false;
+          break;
+        }
+      }
+
+      if (!allTokensMatch) {
+        continue;
+      }
+
+      if (rawQuery.includes(' ')) {
+        if (titleLower.includes(rawQuery)) matchScore += 35;
+        else if (qaLower.includes(rawQuery)) matchScore += 25;
+        else if (contentLower.includes(rawQuery)) matchScore += 15;
+      }
+
+      let qaSnippet = '';
+      if (matchedSources.has('qa') && turns.length > 0) {
+        const sortedTurns = turns.slice().sort((a, b) => Number(b.starred) - Number(a.starred));
+        for (const turn of sortedTurns) {
+          const qHit = tokens.find((tk) => turn.q.toLowerCase().includes(tk));
+          if (qHit) {
+            qaSnippet = buildClippedHistoryMatchSnippet(turn.q, qHit, turn.starred ? '★ Q: ' : 'Q: ');
+            break;
+          }
+          const aHit = tokens.find((tk) => turn.allVersionsText.toLowerCase().includes(tk));
+          if (aHit) {
+            qaSnippet = buildClippedHistoryMatchSnippet(
+              turn.a || turn.allVersionsText,
+              aHit,
+              turn.starred ? '★ A: ' : 'A: '
+            );
+            break;
+          }
+        }
+      }
+
+      out.push({
+        item,
+        tags,
+        matchedIn: Array.from(matchedSources),
+        qaSnippet,
+        matchScore,
+        _origIdx: i
+      });
+    }
+
+    if (tokens.length > 0) {
+      out.sort((a, b) => b.matchScore - a.matchScore || a._origIdx - b._origIdx);
+    }
+
+    return out.map(({ _origIdx, ...rest }) => rest);
+  }
+
+  // --- COMMAND PALETTE & KEYBOARD SHORTCUTS OVERLAY HELPERS ---
+  const COMMAND_PALETTE_CATEGORY_LABELS = Object.freeze({
+    navigation: 'Navigation',
+    window: 'Active Window',
+    playback: 'Audio & Playback',
+    export: 'Export & Copy',
+    settings: 'Settings & Help'
+  });
+
+  const DEFAULT_KEYBOARD_SHORTCUTS = Object.freeze([
+    Object.freeze({ id: 'open-palette', keys: ['Ctrl / ⌘', 'K'], action: 'Open Command Palette', scope: 'Global', platform: 'all' }),
+    Object.freeze({ id: 'open-shortcuts', keys: ['?'], action: 'Show Keyboard Shortcuts', scope: 'Global', platform: 'all' }),
+    Object.freeze({ id: 'toggle-chat', keys: ['Alt', 'Shift', 'C'], action: 'Toggle AI Chat Drawer', scope: 'Global', platform: 'simulator' }),
+    Object.freeze({ id: 'escape-dismiss', keys: ['Esc'], action: 'Close top dialog, popover, search, or minimize window', scope: 'Overlays & Dialogs', platform: 'all' }),
+    Object.freeze({ id: 'composer-send', keys: ['Enter'], action: 'Send follow-up question from composer', scope: 'Overlays & Dialogs', platform: 'all' }),
+    Object.freeze({ id: 'tts-toggle', keys: ['Space'], action: 'Play / Pause summary TTS or podcast episode', scope: 'Window & TTS', platform: 'all' }),
+    Object.freeze({ id: 'tts-step', keys: ['←', '→'], action: 'Rewind / Skip sentence or previous / next podcast turn', scope: 'Window & TTS', platform: 'all' }),
+    Object.freeze({ id: 'tts-volume', keys: ['↑', '↓'], action: 'Increase / Decrease TTS volume by 10%', scope: 'Window & TTS', platform: 'all' }),
+    Object.freeze({ id: 'tts-mute', keys: ['M'], action: 'Mute / Unmute TTS audio', scope: 'Window & TTS', platform: 'all' }),
+    Object.freeze({ id: 'tts-speed', keys: ['S'], action: 'Cycle TTS playback speed', scope: 'Window & TTS', platform: 'all' }),
+    Object.freeze({ id: 'tts-pitch', keys: ['P', 'Shift+P'], action: 'Adjust TTS voice pitch up / down', scope: 'Window & TTS', platform: 'all' }),
+    Object.freeze({ id: 'podcast-turn-play', keys: ['Enter', 'Space'], action: 'Play focused podcast dialogue turn', scope: 'Podcast Studio', platform: 'all' }),
+    Object.freeze({ id: 'podcast-search-esc', keys: ['Esc'], action: 'Clear podcast dialogue search filter', scope: 'Podcast Studio', platform: 'all' })
+  ]);
+
+  const DEFAULT_COMMAND_PALETTE_ITEMS = Object.freeze([
+    Object.freeze({ id: 'open-history', title: 'Open History & Saved Summaries', description: 'Browse, search, and filter cached summaries', category: 'navigation', keywords: ['archive', 'recent', 'past', 'filter', 'tags'], platform: 'all' }),
+    Object.freeze({ id: 'open-settings', title: 'Open Settings', description: 'Configure API keys, models, voices, and themes', category: 'settings', keywords: ['preferences', 'keys', 'theme', 'voice', 'options'], platform: 'all' }),
+    Object.freeze({ id: 'open-quick-menu', title: 'Open Quick Menu', description: 'Toggle the quick launcher for summaries and controls', category: 'navigation', keywords: ['menu', 'launcher', 'toolbar'], platform: 'all' }),
+    Object.freeze({ id: 'open-shortcuts', title: 'Keyboard Shortcuts', description: 'View all global, audio, and podcast shortcuts', category: 'settings', shortcut: '?', keywords: ['help', 'hotkeys', 'keys', 'cheatsheet'], platform: 'all' }),
+    Object.freeze({ id: 'toggle-theme', title: 'Toggle Light / Dark Theme', description: 'Switch between light and dark surface appearance', category: 'settings', keywords: ['appearance', 'mode', 'night', 'day', 'color'], platform: 'all' }),
+    Object.freeze({ id: 'toggle-readability', title: 'Toggle Readability Mode', description: 'Focus view with typography controls for the active summary', category: 'window', keywords: ['reader', 'focus', 'font', 'distraction'], platform: 'all' }),
+    Object.freeze({ id: 'toggle-playback', title: 'Play / Pause Audio', description: 'Control summary TTS or podcast playback in the active window', category: 'playback', shortcut: 'Space', keywords: ['tts', 'listen', 'speak', 'podcast', 'stop'], platform: 'all' }),
+    Object.freeze({ id: 'switch-summary', title: 'Switch to Summary View', description: 'Show the structured video summary in the active window', category: 'window', keywords: ['mode', 'brief', 'takeaways'], platform: 'all' }),
+    Object.freeze({ id: 'switch-transcript', title: 'Switch to Transcript View', description: 'Show the searchable timestamped transcript', category: 'window', keywords: ['mode', 'captions', 'subtitles', 'search'], platform: 'all' }),
+    Object.freeze({ id: 'switch-podcast', title: 'Switch to Podcast Studio', description: 'Open the interactive multi-host audio overview', category: 'window', keywords: ['mode', 'hosts', 'waveform', 'dialogue'], platform: 'all' }),
+    Object.freeze({ id: 'export-markdown', title: 'Export Active Summary (.md)', description: 'Download Obsidian-ready Markdown for the active window', category: 'export', keywords: ['download', 'obsidian', 'notes', 'script'], platform: 'all' }),
+    Object.freeze({ id: 'export-json', title: 'Export Active Summary (.json)', description: 'Download structured JSON data for the active window', category: 'export', keywords: ['download', 'backup', 'data'], platform: 'all' }),
+    Object.freeze({ id: 'toggle-chat', title: 'Toggle AI Chat Drawer', description: 'Open or close the side-panel chat assistant', category: 'navigation', shortcut: 'Alt+Shift+C', keywords: ['drawer', 'chat', 'ask'], platform: 'simulator' }),
+    Object.freeze({ id: 'copy-userscript', title: 'Copy Userscript Source', description: 'Copy the latest bundled .user.js to your clipboard', category: 'export', keywords: ['install', 'tampermonkey', 'violentmonkey'], platform: 'simulator' }),
+    Object.freeze({ id: 'tab-simulator', title: 'Go to Simulator Tab', description: 'Inspect the interactive YouTube feed simulator', category: 'navigation', keywords: ['feed', 'home', 'cards'], platform: 'simulator' }),
+    Object.freeze({ id: 'tab-code', title: 'Go to Userscript Source Tab', description: 'Browse the bundled userscript code', category: 'navigation', keywords: ['source', 'script', 'code'], platform: 'simulator' }),
+    Object.freeze({ id: 'tab-tests', title: 'Go to Tests Tab', description: 'Review unit and acceptance test suites', category: 'navigation', keywords: ['qa', 'suite', 'checks'], platform: 'simulator' }),
+    Object.freeze({ id: 'tab-docs', title: 'Go to Architecture Tab', description: 'Read system architecture and feature documentation', category: 'navigation', keywords: ['docs', 'overview', 'design'], platform: 'simulator' })
+  ]);
+
+  function filterCommandPaletteItems(items, rawQuery, options = {}) {
+    const list = Array.isArray(items) ? items : [];
+    const platform = options.platform || 'all';
+    const category = options.category || 'all';
+    const q = String(rawQuery || '').trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+
+    const eligible = list.filter((item) => {
+      if (!item || !item.id || !item.title) return false;
+      if (platform !== 'all' && item.platform && item.platform !== 'all' && item.platform !== platform) {
+        return false;
+      }
+      if (category !== 'all' && item.category !== category) {
+        return false;
+      }
+      return true;
+    });
+
+    if (tokens.length === 0) {
+      return eligible.slice();
+    }
+
+    const scored = [];
+    for (let i = 0; i < eligible.length; i++) {
+      const item = eligible[i];
+      const titleLower = item.title.toLowerCase();
+      const descLower = String(item.description || '').toLowerCase();
+      const catLower = String(item.category || '').toLowerCase();
+      const shortcutLower = String(item.shortcut || '').toLowerCase();
+      const keywordsLower = Array.isArray(item.keywords) ? item.keywords.join(' ').toLowerCase() : '';
+      const haystack = `${titleLower} ${descLower} ${catLower} ${shortcutLower} ${keywordsLower}`;
+
+      let matchesAll = true;
+      let score = 0;
+      for (const token of tokens) {
+        if (!haystack.includes(token)) {
+          matchesAll = false;
+          break;
+        }
+        if (titleLower.startsWith(token)) score += 10;
+        else if (titleLower.includes(token)) score += 6;
+        else if (keywordsLower.includes(token)) score += 4;
+        else if (shortcutLower.includes(token)) score += 3;
+        else score += 1;
+      }
+      if (matchesAll) {
+        scored.push({ item, score, index: i });
+      }
+    }
+
+    scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index));
+    return scored.map((s) => s.item);
+  }
+
+  function resolveCommandPaletteShortcut(ev) {
+    if (!ev || ev.isComposing) return 'none';
+    const key = String(ev.key || '');
+    const code = String(ev.code || '');
+    const lowerKey = key.toLowerCase();
+
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && (lowerKey === 'k' || code === 'KeyK')) {
+      return 'toggle_palette';
+    }
+
+    if (
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.altKey &&
+      !ev.isEditable &&
+      !ev.hasBlockingOverlay &&
+      (key === '?' || (code === 'Slash' && ev.shiftKey))
+    ) {
+      return 'open_shortcuts';
+    }
+
+    return 'none';
+  }
+
+  function groupKeyboardShortcutsByScope(shortcuts, platform = 'all') {
+    const list = Array.isArray(shortcuts) ? shortcuts : [];
+    const order = ['Global', 'Window & TTS', 'Podcast Studio', 'Overlays & Dialogs'];
+    const map = new Map();
+    for (const sc of order) {
+      map.set(sc, []);
+    }
+    for (const entry of list) {
+      if (!entry) continue;
+      if (platform !== 'all' && entry.platform && entry.platform !== 'all' && entry.platform !== platform) {
+        continue;
+      }
+      const bucket = map.get(entry.scope);
+      if (bucket) {
+        bucket.push(entry);
+      }
+    }
+    return order
+      .map((scope) => ({ scope, items: map.get(scope) || [] }))
+      .filter((group) => group.items.length > 0);
+  }
+
+  const COMMAND_PALETTE_MAX_RECENT = 5;
+  const COMMAND_PALETTE_MAX_PINNED = 12;
+
+  function dedupeCommandIds(raw, max, validSet) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const entry of raw) {
+      if (typeof entry !== 'string') continue;
+      const id = entry.trim();
+      if (!id || seen.has(id)) continue;
+      if (validSet && !validSet.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
+  function normalizeCommandPalettePrefs(raw, validIds) {
+    const obj = raw && typeof raw === 'object' ? raw : {};
+    const validSet = Array.isArray(validIds) && validIds.length > 0 ? new Set(validIds) : null;
+    return {
+      pinnedIds: dedupeCommandIds(obj.pinnedIds, COMMAND_PALETTE_MAX_PINNED, validSet),
+      recentIds: dedupeCommandIds(obj.recentIds, COMMAND_PALETTE_MAX_RECENT, validSet)
+    };
+  }
+
+  function recordRecentCommandAction(prefs, commandId, maxRecent = COMMAND_PALETTE_MAX_RECENT) {
+    const current = normalizeCommandPalettePrefs(prefs);
+    const id = String(commandId || '').trim();
+    if (!id) return current;
+    const limit = Math.max(1, Math.floor(maxRecent || COMMAND_PALETTE_MAX_RECENT));
+    return {
+      pinnedIds: current.pinnedIds,
+      recentIds: [id, ...current.recentIds.filter((x) => x !== id)].slice(0, limit)
+    };
+  }
+
+  function togglePinnedCommandAction(prefs, commandId, maxPinned = COMMAND_PALETTE_MAX_PINNED) {
+    const current = normalizeCommandPalettePrefs(prefs);
+    const id = String(commandId || '').trim();
+    if (!id) return current;
+    if (current.pinnedIds.includes(id)) {
+      return {
+        pinnedIds: current.pinnedIds.filter((x) => x !== id),
+        recentIds: current.recentIds
+      };
+    }
+    const limit = Math.max(1, Math.floor(maxPinned || COMMAND_PALETTE_MAX_PINNED));
+    return {
+      pinnedIds: [id, ...current.pinnedIds].slice(0, limit),
+      recentIds: current.recentIds
+    };
+  }
+
+  function buildCommandPaletteSections(items, rawQuery, prefs, options = {}) {
+    const filtered = filterCommandPaletteItems(items, rawQuery, options);
+    const normalized = normalizeCommandPalettePrefs(prefs);
+    const q = String(rawQuery || '').trim();
+
+    if (q.length > 0) {
+      const pinnedSet = new Set(normalized.pinnedIds);
+      const boosted = filtered
+        .map((item, index) => ({ item, pinnedRank: pinnedSet.has(item.id) ? 0 : 1, index }))
+        .sort((a, b) => (a.pinnedRank !== b.pinnedRank ? a.pinnedRank - b.pinnedRank : a.index - b.index))
+        .map((entry) => entry.item);
+      return {
+        sections: boosted.length > 0 ? [{ id: 'results', label: 'Matching Actions', items: boosted }] : [],
+        flatItems: boosted
+      };
+    }
+
+    const byId = new Map();
+    for (const item of filtered) {
+      byId.set(item.id, item);
+    }
+
+    const pinnedItems = [];
+    const used = new Set();
+    for (const id of normalized.pinnedIds) {
+      const match = byId.get(id);
+      if (match && !used.has(id)) {
+        pinnedItems.push(match);
+        used.add(id);
+      }
+    }
+
+    const recentItems = [];
+    for (const id of normalized.recentIds) {
+      const match = byId.get(id);
+      if (match && !used.has(id)) {
+        recentItems.push(match);
+        used.add(id);
+      }
+    }
+
+    const restItems = filtered.filter((item) => !used.has(item.id));
+    const sections = [];
+    if (pinnedItems.length > 0) {
+      sections.push({ id: 'pinned', label: 'Pinned Favorites', items: pinnedItems });
+    }
+    if (recentItems.length > 0) {
+      sections.push({ id: 'recent', label: 'Recent Actions', items: recentItems });
+    }
+    if (restItems.length > 0) {
+      sections.push({
+        id: 'all',
+        label: pinnedItems.length > 0 || recentItems.length > 0 ? 'All Actions' : 'Available Actions',
+        items: restItems
+      });
+    }
+
+    return {
+      sections,
+      flatItems: sections.flatMap((section) => section.items)
+    };
+  }
+
+
   // --- SETTINGS EXPORT & IMPORT HELPERS ---
 
   const SETTINGS_EXPORT_FORMAT = 'yt-feed-summariser-settings';
@@ -11039,6 +12187,16 @@ ${clipped}
     );
     safeGmSet('podcast_default_hosts', normalized, { retryWithEviction: false });
     return normalized;
+  }
+
+  function getPodcastWaveformPreset() {
+    return normalizePodcastWaveformPreset(GM_getValue('podcast_waveform_preset', 'bars'));
+  }
+
+  function setPodcastWaveformPreset(preset) {
+    const safe = normalizePodcastWaveformPreset(preset);
+    safeGmSet('podcast_waveform_preset', safe, { retryWithEviction: false });
+    return safe;
   }
 
   function normalizeVoiceInputEngine(val) {
@@ -14835,6 +15993,7 @@ ${clipped}
               'a',
               {
                 className: 'yt-ts-link',
+                'data-seek-sec': String(sec),
                 href: validTsVid ? `/watch?v=${encodeURIComponent(validTsVid)}&t=${sec}s` : '#yt-seek',
                 title: `Jump to ${tsText}`,
                 onclick: (e) => {
@@ -14886,6 +16045,7 @@ ${clipped}
             'a',
             {
               className: 'yt-ts-link',
+              'data-seek-sec': String(sec),
               href: validTsVid ? `/watch?v=${encodeURIComponent(validTsVid)}&t=${sec}s` : '#yt-seek',
               title: `Jump to ${tsText}`,
               onclick: (e) => {
@@ -15330,7 +16490,12 @@ ${clipped}
           continue;
         }
         const hTag = level <= 2 ? 'h3' : 'h4';
-        container.appendChild(h(hTag, { className: `yt-md-${hTag}` }, parseInline(hText)));
+        const hTsMatch = /\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]/.exec(hText);
+        const hProps = { className: `yt-md-${hTag}` };
+        if (hTsMatch) {
+          hProps['data-chapter-sec'] = String(parseTimestampToSeconds(hTsMatch[1]));
+        }
+        container.appendChild(h(hTag, hProps, parseInline(hText)));
         continue;
       }
 
@@ -17812,6 +18977,14 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     cleanupWindowInteractions() {
+      if (this._sectionJumpHighlightTimer) {
+        clearTimeout(this._sectionJumpHighlightTimer);
+        this._sectionJumpHighlightTimer = null;
+      }
+      if (this._lastSectionJumpEl) {
+        try { this._lastSectionJumpEl.classList.remove('yt-section-jump-target'); } catch (_) {}
+        this._lastSectionJumpEl = null;
+      }
       if (this._resizeObserver) {
         try { this._resizeObserver.disconnect(); } catch (_) {}
         this._resizeObserver = null;
@@ -18058,18 +19231,123 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       if (this.bodyEl) {
         const chBtns = Array.from(this.bodyEl.querySelectorAll('.yt-chapter-btn'));
-        let activeChBtn = null;
-        for (const btn of chBtns) {
-          const chSec = Number(btn.getAttribute('data-chapter-sec') || '0');
-          if (chSec <= clampedSec) activeChBtn = btn;
+        const chSegs = Array.from(this.bodyEl.querySelectorAll('.yt-chapter-scrubber-seg'));
+        let activeIdx = -1;
+        const chapterList = Array.isArray(this._renderedChapters) ? this._renderedChapters : [];
+        if (chapterList.length > 0) {
+          activeIdx = resolveActiveChapterIndex(chapterList, clampedSec);
+        } else {
+          chBtns.forEach((btn, idx) => {
+            const chSec = Number(btn.getAttribute('data-chapter-sec') || '0');
+            if (chSec <= clampedSec) activeIdx = idx;
+          });
         }
-        chBtns.forEach((btn) => {
-          btn.classList.toggle('active', btn === activeChBtn);
+        chBtns.forEach((btn, idx) => {
+          const isAct = idx === activeIdx;
+          btn.classList.toggle('active', isAct);
+          if (isAct) btn.setAttribute('aria-current', 'location');
+          else btn.removeAttribute('aria-current');
         });
+        chSegs.forEach((seg, idx) => {
+          const isAct = idx === activeIdx;
+          const isPast = activeIdx > idx;
+          seg.classList.toggle('active', isAct);
+          seg.classList.toggle('past', isPast);
+          seg.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+        });
+        const readoutEl = this.bodyEl.querySelector('.yt-chapter-active-readout');
+        if (readoutEl) {
+          const activeCh = activeIdx >= 0 ? chapterList[activeIdx] : null;
+          if (activeCh) {
+            const cleanTs = String(activeCh.tsStr || '').replace(/[\[\]]/g, '') || formatSecondsToTimestamp(activeCh.startSec);
+            readoutEl.textContent = ` · ${cleanTs} ${activeCh.title}`;
+          } else {
+            readoutEl.textContent = '';
+          }
+        }
       }
 
       this.showTtsFeedback(`⏱ Jumped to ${tsLabel}`);
       announceLive(`Jumped to ${tsLabel}`);
+    }
+
+    jumpToChapter(chapter) {
+      if (!chapter) return;
+      const startSec = Math.max(0, Math.floor(Number(chapter.startSec) || 0));
+      this.seekPlayer(startSec);
+      if (!this.bodyEl || !this.bodyEl.isConnected) return;
+
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
+      let target = null;
+      if (this.mode === 'transcript') {
+        if (Array.isArray(this.transcriptCues) && this.transcriptCues.length > 0) {
+          const cueIdx = findTranscriptCueIndexForSeconds(this.transcriptCues, startSec);
+          if (cueIdx >= 0 && this.transcriptCues[cueIdx]?.lineEl) {
+            target = this.transcriptCues[cueIdx].lineEl;
+          }
+        }
+        if (!target) {
+          target = this.bodyEl.querySelector(`.yt-transcript-line[data-start-sec="${startSec}"]`);
+        }
+      } else {
+        target =
+          this.bodyEl.querySelector(`.yt-markdown-body [data-chapter-sec="${startSec}"]`) ||
+          this.bodyEl.querySelector(`.yt-markdown-body .yt-ts-link[data-seek-sec="${startSec}"]`);
+
+        if (!target) {
+          const allLinks = Array.from(this.bodyEl.querySelectorAll('.yt-markdown-body .yt-ts-link[data-seek-sec]'));
+          let bestDiff = Infinity;
+          for (const link of allLinks) {
+            const s = Number(link.getAttribute('data-seek-sec'));
+            if (!Number.isFinite(s)) continue;
+            const diff = Math.abs(s - startSec);
+            if (diff <= 5 && diff < bestDiff) {
+              bestDiff = diff;
+              target = link;
+            }
+          }
+        }
+
+        if (!target) {
+          const wantLabel = normalizeChapterJumpLabel(chapter.title || '');
+          if (wantLabel) {
+            const headings = Array.from(
+              this.bodyEl.querySelectorAll('.yt-markdown-body h3, .yt-markdown-body h4, .yt-markdown-body p')
+            );
+            target =
+              headings.find((el) => normalizeChapterJumpLabel(el.textContent || '').includes(wantLabel)) || null;
+          }
+        }
+      }
+
+      if (target && typeof target.scrollIntoView === 'function') {
+        if (this._sectionJumpHighlightTimer) {
+          clearTimeout(this._sectionJumpHighlightTimer);
+          this._sectionJumpHighlightTimer = null;
+        }
+        if (this._lastSectionJumpEl) {
+          this._lastSectionJumpEl.classList.remove('yt-section-jump-target');
+          this._lastSectionJumpEl = null;
+        }
+        try {
+          target.scrollIntoView({
+            behavior: reducedMotion ? 'auto' : 'smooth',
+            block: 'center'
+          });
+        } catch (_) {
+          target.scrollIntoView();
+        }
+        target.classList.add('yt-section-jump-target');
+        this._lastSectionJumpEl = target;
+        this._sectionJumpHighlightTimer = setTimeout(() => {
+          target.classList.remove('yt-section-jump-target');
+          if (this._lastSectionJumpEl === target) this._lastSectionJumpEl = null;
+          this._sectionJumpHighlightTimer = null;
+        }, 1400);
+      }
     }
 
     stopPlayer() {
@@ -22625,6 +23903,44 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       return res.starred;
     }
 
+    importStarredFollowUpTurnsJson(rawJson) {
+      const res = mergeStarredFollowUpTurnsFromJson(this.turns || [], rawJson);
+      const summary = formatStarredFollowUpImportSummary(res);
+      if (!res.ok) {
+        if (typeof this.showTtsFeedback === 'function') {
+          this.showTtsFeedback(summary);
+        }
+        return res;
+      }
+      this.turns = res.turns;
+      saveFollowUpChatHistory(this.videoId, this.turns);
+      writeCache(
+        this.videoId,
+        this.mode,
+        this.source,
+        {
+          videoId: this.videoId,
+          title: this.title,
+          gen: this.opts.gen,
+          text: this.text,
+          sources: this.sources,
+          notes: this.notes,
+          model: this.modelId,
+          usedOpts: this.opts,
+          turns: this.turns,
+          images: this.images,
+          fact: this.fact
+        },
+        this.getSummaryPersona()
+      );
+      this.commit(true);
+      this.renderBody({ forceBodyRebuild: true });
+      if (typeof this.showTtsFeedback === 'function') {
+        this.showTtsFeedback(summary);
+      }
+      return res;
+    }
+
     async translateCurrentContent(targetLang = null) {
       if (this.closed || !this.text || (this.mode !== 'summary' && this.mode !== 'transcript')) return;
       const lang = String(targetLang || this.translateTargetLang || getTranslateTargetLang() || 'Spanish').trim() || 'Spanish';
@@ -22709,7 +24025,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             .map((rawTurn) => {
               const norm = normalizeFollowUpTurn(rawTurn);
               const ver = norm.versions[norm.activeVersionIndex];
-              return `${norm.id || ''}:${norm.activeVersionIndex}:${norm.versions.length}:${norm.question || ''}:${ver?.answer || ''}:${ver?.status || ''}:${ver?.error || ''}:${ver?.model || ''}:${ver?.imageUri || ''}`;
+              return `${norm.id || ''}:${norm.starred ? 1 : 0}:${norm.activeVersionIndex}:${norm.versions.length}:${norm.question || ''}:${ver?.answer || ''}:${ver?.status || ''}:${ver?.error || ''}:${ver?.model || ''}:${ver?.imageUri || ''}`;
             })
             .join('|')
         : '';
@@ -22750,6 +24066,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         txSig,
         factSig,
         turnsSig,
+        this.showStarredTurnsOnly ? 1 : 0,
+        this.ensureFollowUpBranchesLoaded ? this.ensureFollowUpBranchesLoaded().length : 0,
+        this.activeFollowUpBranchId || '',
         podSig,
         imgKeys,
         mainRating?.rating || '',
@@ -23066,30 +24385,144 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           return;
         }
 
-        // FEAT-04: Clickable Chapter Navigation Bar (when >= 2 chapters or long video chunks)
+        // FEAT-04: Interactive Chapter Scrubber & Section Jump (when >= 2 chapters)
         const chapters = extractSummaryChapters(this.text || '', this.chapters || []);
+        this._renderedChapters = chapters;
         if (this.text && chapters.length >= 2) {
-          const chapterBar = h('div', { className: 'yt-chapter-bar' });
-          const metaText = chapters.length > 0 && (this.chapters?.length >= 2 || (this.notes || []).some((n) => n.includes('>45 min')))
-            ? `Chapters (${chapters.length}) · Chapter-Aware`
-            : `Chapters (${chapters.length})`;
-          chapterBar.appendChild(h('div', { className: 'yt-chapter-meta' }, metaText));
-          const listEl = h('div', { className: 'yt-chapter-list' });
-          chapters.forEach((ch) => {
-            const isActive = this.lastSeekSeconds !== null && this.lastSeekSeconds >= ch.startSec &&
-              (ch.endSec === null || this.lastSeekSeconds < ch.endSec);
-            const cleanTs = ch.tsStr.replace(/[\[\]]/g, '');
+          const curPlaybackSec =
+            this.lastSeekSeconds !== null && this.lastSeekSeconds !== undefined
+              ? this.lastSeekSeconds
+              : this.ttsState !== 'idle' && this.currentSpeakingCue
+              ? this.currentSpeakingCue.startSec
+              : null;
+          const scrubber = computeChapterScrubberSegments(
+            chapters,
+            this.totalDurationSec || 0,
+            curPlaybackSec
+          );
+          const activeSeg = scrubber.activeIndex >= 0 ? scrubber.segments[scrubber.activeIndex] : null;
+          const isChunked =
+            this.chapters?.length >= 2 || (this.notes || []).some((n) => n.includes('>45 min'));
+
+          const chapterBar = h('section', {
+            className: 'yt-chapter-bar',
+            'aria-label': 'Chapter scrubber and section jump'
+          });
+
+          const headerRow = h('div', { className: 'yt-chapter-header-row' });
+          const metaLeft = h('div', { className: 'yt-chapter-meta-left' });
+          metaLeft.appendChild(h('span', { className: 'yt-chapter-meta' }, `Chapters (${chapters.length})`));
+          metaLeft.appendChild(
+            h(
+              'span',
+              { className: 'yt-chapter-active-readout' },
+              activeSeg ? ` · ${activeSeg.cleanTs} ${activeSeg.title}` : ''
+            )
+          );
+          if (isChunked) {
+            metaLeft.appendChild(h('span', { className: 'yt-chapter-chunk-tag' }, ' · Chapter-Aware'));
+          }
+
+          const navGroup = h('div', { className: 'yt-chapter-nav-group' });
+          const stepChapter = (delta) => {
+            const curSec =
+              this.lastSeekSeconds !== null && this.lastSeekSeconds !== undefined
+                ? this.lastSeekSeconds
+                : null;
+            const curIdx = resolveActiveChapterIndex(chapters, curSec);
+            const nextIdx = stepChapterIndex(chapters, curIdx, delta);
+            if (nextIdx >= 0 && chapters[nextIdx]) {
+              this.jumpToChapter(chapters[nextIdx]);
+            }
+          };
+          const prevBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-chapter-prev-btn',
+              'data-chapter-prev': 'true',
+              'aria-label': 'Jump to previous chapter',
+              title: 'Jump to previous chapter',
+              onclick: () => stepChapter(-1)
+            },
+            '‹ Prev'
+          );
+          const nextBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-chapter-next-btn',
+              'data-chapter-next': 'true',
+              'aria-label': 'Jump to next chapter',
+              title: 'Jump to next chapter',
+              onclick: () => stepChapter(1)
+            },
+            'Next ›'
+          );
+          navGroup.appendChild(prevBtn);
+          navGroup.appendChild(nextBtn);
+          headerRow.appendChild(metaLeft);
+          headerRow.appendChild(navGroup);
+          chapterBar.appendChild(headerRow);
+
+          const trackEl = h('div', {
+            className: 'yt-chapter-scrubber',
+            role: 'group',
+            'aria-label': 'Interactive chapter timeline'
+          });
+          scrubber.segments.forEach((seg) => {
+            const ch = chapters[seg.index];
+            const segBtn = h('button', {
+              type: 'button',
+              className: `yt-chapter-scrubber-seg${seg.isActive ? ' active' : seg.isPast ? ' past' : ''}`,
+              'data-chapter-idx': String(seg.index),
+              'data-chapter-sec': String(seg.startSec),
+              'aria-pressed': seg.isActive ? 'true' : 'false',
+              'aria-label': `Jump to chapter ${seg.index + 1}: ${seg.title} (${seg.cleanTs}, ${seg.durationLabel})`,
+              title: `${seg.cleanTs} · ${seg.title} (${seg.durationLabel})`,
+              style: `flex-grow:${Math.max(1, seg.durationSec)};flex-basis:0%;`,
+              onclick: () => this.jumpToChapter(ch)
+            });
+            trackEl.appendChild(segBtn);
+          });
+          chapterBar.appendChild(trackEl);
+
+          const listEl = h('div', {
+            className: 'yt-chapter-list',
+            role: 'group',
+            'aria-label': 'Chapter section jump buttons'
+          });
+          scrubber.segments.forEach((seg) => {
+            const ch = chapters[seg.index];
             const btn = h(
               'button',
               {
                 type: 'button',
-                className: `yt-chapter-btn${isActive ? ' active' : ''}`,
+                className: `yt-chapter-btn${seg.isActive ? ' active' : ''}`,
+                'data-chapter-idx': String(seg.index),
                 'data-chapter-sec': String(ch.startSec),
                 'data-chapter-ts': ch.tsStr,
-                title: `Jump player to ${cleanTs}: ${ch.title}`,
-                onclick: () => this.seekPlayer(ch.startSec)
+                ...(seg.isActive ? { 'aria-current': 'location' } : {}),
+                title: `Seek & jump to ${seg.cleanTs}: ${ch.title}`,
+                onclick: () => this.jumpToChapter(ch),
+                onkeydown: (e) => {
+                  let targetIdx = null;
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    targetIdx = stepChapterIndex(chapters, seg.index, 1);
+                  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    targetIdx = stepChapterIndex(chapters, seg.index, -1);
+                  } else if (e.key === 'Home') {
+                    targetIdx = 0;
+                  } else if (e.key === 'End') {
+                    targetIdx = chapters.length - 1;
+                  }
+                  if (targetIdx !== null && targetIdx >= 0) {
+                    e.preventDefault();
+                    listEl.querySelector(`button[data-chapter-idx="${targetIdx}"]`)?.focus();
+                  }
+                }
               },
-              h('span', { className: 'yt-chapter-ts' }, cleanTs),
+              h('span', { className: 'yt-chapter-ts' }, seg.cleanTs),
               h('span', { className: 'yt-chapter-title' }, ch.title)
             );
             listEl.appendChild(btn);
@@ -23449,15 +24882,65 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                 {
                   type: 'button',
                   className: 'yt-sec-btn yt-thread-star-export-btn',
-                  title: 'Export starred follow-up turns as Markdown',
+                  title: 'Export starred follow-up turns as Markdown (.md)',
                   'aria-label': 'Export starred follow-up turns as Markdown',
                   onclick: () => downloadStarredTurnsMarkdown(this)
                 },
                 iconExport(11),
-                h('span', {}, 'Export ★')
+                h('span', {}, 'Export ★ .md')
+              )
+            );
+            threadActions.appendChild(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'yt-sec-btn yt-thread-star-export-json-btn',
+                  title: 'Export starred follow-up turns as portable JSON (.json)',
+                  'aria-label': 'Export starred follow-up turns as JSON',
+                  onclick: () => downloadStarredTurnsJson(this)
+                },
+                iconExport(11),
+                h('span', {}, 'Export ★ .json')
               )
             );
           }
+
+          const starImportFileInput = h('input', {
+            type: 'file',
+            accept: 'application/json,.json',
+            className: 'yt-thread-star-import-file',
+            'aria-label': 'Import starred follow-up turns JSON file',
+            style: 'display:none;',
+            onchange: async (e) => {
+              const file = e.target && e.target.files ? e.target.files[0] : null;
+              e.target.value = '';
+              if (!file) return;
+              try {
+                const rawJson = await file.text();
+                this.importStarredFollowUpTurnsJson(rawJson);
+              } catch (_) {
+                if (typeof this.showTtsFeedback === 'function') {
+                  this.showTtsFeedback('Could not read selected starred turns JSON file.');
+                }
+              }
+            }
+          });
+          threadActions.appendChild(starImportFileInput);
+          threadActions.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'yt-sec-btn yt-thread-star-import-btn',
+                title: 'Import and merge starred follow-up turns from JSON (.json)',
+                'aria-label': 'Import starred follow-up turns from JSON',
+                onclick: () => starImportFileInput.click()
+              },
+              iconImport(11),
+              h('span', {}, 'Import ★')
+            )
+          );
 
           threadActions.appendChild(
             h(
@@ -23782,6 +25265,45 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           });
           this.applyFollowUpThreadHighlights(thread);
           this.bodyEl.appendChild(thread);
+        } else if (this.status === 'done' && this.mode !== 'podcast') {
+          const emptyImportFileInput = h('input', {
+            type: 'file',
+            accept: 'application/json,.json',
+            className: 'yt-thread-star-import-file',
+            'aria-label': 'Import starred follow-up turns JSON file',
+            style: 'display:none;',
+            onchange: async (e) => {
+              const file = e.target && e.target.files ? e.target.files[0] : null;
+              e.target.value = '';
+              if (!file) return;
+              try {
+                const rawJson = await file.text();
+                this.importStarredFollowUpTurnsJson(rawJson);
+              } catch (_) {
+                if (typeof this.showTtsFeedback === 'function') {
+                  this.showTtsFeedback('Could not read selected starred turns JSON file.');
+                }
+              }
+            }
+          });
+          const emptyImportRow = h(
+            'div',
+            { className: 'yt-thread-empty-import-row' },
+            emptyImportFileInput,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'yt-sec-btn yt-thread-star-import-btn',
+                title: 'Import and restore starred follow-up turns from JSON (.json)',
+                'aria-label': 'Import starred follow-up turns from JSON',
+                onclick: () => emptyImportFileInput.click()
+              },
+              iconImport(11),
+              h('span', {}, 'Import ★ .json')
+            )
+          );
+          this.bodyEl.appendChild(emptyImportRow);
         }
 
         // Scroll to bottom if busy with follow-up
@@ -24514,6 +26036,14 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           const clean = String(value || '').trim().slice(0, 32);
           return clean ? Object.assign({}, hItem, { name: clean }) : hItem;
         }
+        if (field === 'pitch') {
+          const p = typeof value === 'number' ? value : parseFloat(value);
+          return Number.isFinite(p) ? Object.assign({}, hItem, { pitch: Math.max(0.6, Math.min(1.4, Math.round(p * 100) / 100)) }) : hItem;
+        }
+        if (field === 'role') {
+          const cleanRole = String(value || '').trim().slice(0, 48);
+          return cleanRole ? Object.assign({}, hItem, { role: cleanRole }) : hItem;
+        }
         return hItem;
       });
       this.podcastHosts = buildDefaultPodcastHosts(this.podcastHostCount, updated);
@@ -24932,20 +26462,36 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     buildPodcastTurnCard(turn, idx, curIdx) {
       const hostMeta = this.podcastHosts.find((hItem) => hItem.name === turn.speaker);
       const accent = turn.isUser ? 'var(--md-sys-color-primary, #3ea6ff)' : hostMeta?.color || '#38bdf8';
-      const turnCard = h(
-        'div',
-        {
-          className: `yt-podcast-turn ${idx === curIdx ? 'active' : ''} ${turn.isUser ? 'yt-podcast-turn-user' : ''} ${turn.isResponse ? 'yt-podcast-turn-reply' : ''}`,
-          'data-turn-idx': String(idx),
-          'data-speaker': turn.speaker,
-          onclick: () => {
-            if (!turn.isUser) {
-              this.podcastActiveTurnIdx = idx;
-              this.playPodcastFromTurn(idx);
-            }
+      const isInteractive = !turn.isUser;
+      const isActive = idx === curIdx;
+      const tsSuffix =
+        typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec)
+          ? ` at ${formatSecondsToTimestamp(turn.timestampSec)}`
+          : '';
+      const turnAttrs = {
+        className: `yt-podcast-turn ${isActive ? 'active' : ''} ${turn.isUser ? 'yt-podcast-turn-user' : ''} ${turn.isResponse ? 'yt-podcast-turn-reply' : ''}`,
+        'data-turn-idx': String(idx),
+        'data-speaker': turn.speaker,
+        'aria-current': isActive ? 'true' : null
+      };
+      if (isInteractive) {
+        turnAttrs.role = 'button';
+        turnAttrs.tabindex = '0';
+        turnAttrs['aria-label'] = `Play turn ${idx + 1} by ${turn.speaker}${tsSuffix}`;
+        turnAttrs.onclick = () => {
+          this.podcastActiveTurnIdx = idx;
+          this.playPodcastFromTurn(idx);
+        };
+        turnAttrs.onkeydown = (e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            this.podcastActiveTurnIdx = idx;
+            this.playPodcastFromTurn(idx);
           }
-        }
-      );
+        };
+      }
+      const turnCard = h('div', turnAttrs);
       const turnHead = h(
         'div',
         { className: 'yt-podcast-turn-head' },
@@ -24964,6 +26510,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             {
               type: 'button',
               className: 'yt-ts-link yt-podcast-ts-jump',
+              'aria-label': `Jump video to ${tsLabel}`,
               onclick: (e) => {
                 e.stopPropagation();
                 this.seekPlayer(turn.timestampSec);
@@ -24979,14 +26526,145 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       return turnCard;
     }
 
+    buildPodcastTurnFilterEmptyEl() {
+      const resetBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-sec-btn yt-podcast-export-btn',
+          onclick: () => {
+            this.podcastTurnSearchQuery = '';
+            this.podcastSpeakerFilter = 'all';
+            const inputEl = this.bodyEl?.querySelector('.yt-podcast-search-input');
+            if (inputEl) inputEl.value = '';
+            const selectEl = this.bodyEl?.querySelector('.yt-podcast-speaker-filter');
+            if (selectEl) selectEl.value = 'all';
+            this.refreshPodcastDialogueList();
+            if (inputEl && typeof inputEl.focus === 'function') {
+              try { inputEl.focus(); } catch (_) {}
+            }
+          }
+        },
+        'Reset filters'
+      );
+      return h(
+        'div',
+        { className: 'yt-podcast-search-empty', role: 'status' },
+        h('div', {}, 'No dialogue turns match your current search or speaker filter.'),
+        resetBtn
+      );
+    }
+
+    getFilteredPodcastTurnsState() {
+      const turns = Array.isArray(this.podcastEpisode?.turns) ? this.podcastEpisode.turns : [];
+      const query = this.podcastTurnSearchQuery || '';
+      const speaker = this.podcastSpeakerFilter || 'all';
+      return filterPodcastEpisodeTurns(turns, { query, speaker });
+    }
+
+    syncPodcastSearchMeta(filterState) {
+      if (!this.bodyEl) return;
+      const countEl = this.bodyEl.querySelector('.yt-podcast-search-count');
+      if (countEl) {
+        countEl.textContent = filterState.hasActiveFilter
+          ? `${filterState.matchCount} of ${filterState.totalCount}`
+          : `${filterState.totalCount} turn${filterState.totalCount === 1 ? '' : 's'}`;
+      }
+      const clearBtn = this.bodyEl.querySelector('.yt-podcast-search-clear');
+      if (clearBtn) {
+        clearBtn.style.display = this.podcastTurnSearchQuery ? 'inline-flex' : 'none';
+      }
+    }
+
+    refreshPodcastDialogueList() {
+      if (!this.bodyEl || this.mode !== 'podcast' || !this.podcastEpisode) return;
+      const listEl = this.bodyEl.querySelector('.yt-podcast-dialogue-list');
+      if (!listEl) return;
+      const filterState = this.getFilteredPodcastTurnsState();
+      this.syncPodcastSearchMeta(filterState);
+      clearEl(listEl);
+      if (filterState.matches.length === 0) {
+        listEl.appendChild(this.buildPodcastTurnFilterEmptyEl());
+        return;
+      }
+      const curIdx = this.podcastActiveTurnIdx || 0;
+      filterState.matches.forEach(({ turn, index }) => {
+        listEl.appendChild(this.buildPodcastTurnCard(turn, index, curIdx));
+      });
+    }
+
     appendPodcastTurnDom(fromIdx) {
       if (!this.bodyEl || this.mode !== 'podcast' || !this.podcastEpisode) return;
       const listEl = this.bodyEl.querySelector('.yt-podcast-dialogue-list');
       if (!listEl) return;
-      const turns = this.podcastEpisode.turns || [];
+      const filterState = this.getFilteredPodcastTurnsState();
+      this.syncPodcastSearchMeta(filterState);
+      const startIdx = Math.max(0, fromIdx);
+      const newMatches = filterState.matches.filter((m) => m.index >= startIdx);
+      if (newMatches.length === 0) return;
+      const emptyEl = listEl.querySelector('.yt-podcast-search-empty');
+      if (emptyEl && typeof emptyEl.remove === 'function') emptyEl.remove();
       const curIdx = this.podcastActiveTurnIdx || 0;
-      for (let i = Math.max(0, fromIdx); i < turns.length; i++) {
-        listEl.appendChild(this.buildPodcastTurnCard(turns[i], i, curIdx));
+      newMatches.forEach(({ turn, index }) => {
+        listEl.appendChild(this.buildPodcastTurnCard(turn, index, curIdx));
+      });
+    }
+
+    async exportPodcastScript(format = 'md') {
+      if (!this.podcastEpisode || !Array.isArray(this.podcastEpisode.turns) || this.podcastEpisode.turns.length === 0) {
+        this.showTtsFeedback('Generate a podcast episode first to export');
+        return;
+      }
+      const meta = {
+        videoId: this.videoId || '',
+        videoTitle: this.title || this.podcastEpisode.title || 'Podcast Episode',
+        channel: this.channel || ''
+      };
+      const isJson = format === 'json';
+      const payload = isJson
+        ? formatPodcastEpisodeJson(this.podcastEpisode, meta)
+        : formatPodcastEpisodeMarkdown(this.podcastEpisode, meta);
+      const filename = buildPodcastExportFilename(meta.videoTitle, isJson ? 'json' : 'md');
+
+      if (format === 'copy') {
+        let copied = false;
+        if (typeof GM_setClipboard === 'function') {
+          try {
+            GM_setClipboard(payload, 'text');
+            copied = true;
+          } catch (_) {}
+        }
+        if (!copied && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(payload);
+            copied = true;
+          } catch (_) {}
+        }
+        const msg = copied ? 'Podcast script copied (Markdown)' : 'Copy unavailable — try Download .md';
+        this.showTtsFeedback(msg);
+        announceLive(msg);
+        return;
+      }
+
+      try {
+        const mime = isJson ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
+        const blob = new Blob([payload], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => {
+          try { URL.revokeObjectURL(url); } catch (_) {}
+        }, 1500);
+        const msg = `Exported ${filename}`;
+        this.showTtsFeedback(msg);
+        announceLive(msg);
+      } catch (_) {
+        this.showTtsFeedback('Could not download podcast script');
       }
     }
 
@@ -25221,13 +26899,21 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             utt = new SpeechSynthesisUtterance(speechText);
             utt.rate = this.podcastRate || 1.0;
             utt.volume = this.ttsVolume ?? 1.0;
-            utt.pitch = clampPitch(turn.pitch || 1.0);
+            const hostObj = (this.podcastHosts || []).find((hItem) => hItem.name === turn.speaker);
+            utt.pitch = clampPitch(turn.pitch ?? hostObj?.pitch ?? 1.0);
             const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
             if (voices.length > 0) {
-              const hostIdx = Math.max(0, this.podcastHosts.findIndex((h) => h.name === turn.speaker));
-              const enVoices = voices.filter((v) => v.lang?.startsWith('en'));
-              const pool = enVoices.length > 0 ? enVoices : voices;
-              utt.voice = pool[hostIdx % pool.length];
+              const matchedVoice = hostObj?.voiceName
+                ? voices.find((v) => v.name.toLowerCase().includes(hostObj.voiceName.toLowerCase()))
+                : null;
+              if (matchedVoice) {
+                utt.voice = matchedVoice;
+              } else {
+                const hostIdx = Math.max(0, this.podcastHosts.findIndex((h) => h.name === turn.speaker));
+                const enVoices = voices.filter((v) => v.lang?.startsWith('en'));
+                const pool = enVoices.length > 0 ? enVoices : voices;
+                utt.voice = pool[hostIdx % pool.length];
+              }
             }
             this.podcastUtterance = utt;
             utt.onend = finishTurn;
@@ -25290,8 +26976,59 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         const idx = parseInt(card.getAttribute('data-turn-idx') || '-1', 10);
         const isActive = idx === (this.podcastActiveTurnIdx || 0);
         card.classList.toggle('active', isActive);
+        if (isActive) {
+          card.setAttribute('aria-current', 'true');
+        } else {
+          card.removeAttribute('aria-current');
+        }
         if (isActive && this.podcastStatus === 'playing') {
           try { card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+        }
+      });
+
+      const curSpeaker = curTurn?.speaker;
+      const waveformPreset = typeof getPodcastWaveformPreset === 'function' ? getPodcastWaveformPreset() : 'bars';
+      const presetMeta = (typeof PODCAST_WAVEFORM_PRESETS === 'object' && PODCAST_WAVEFORM_PRESETS?.[waveformPreset]) || { barCount: 16 };
+      const isPlaying = this.podcastStatus === 'playing';
+      const hostsList = Array.isArray(this.podcastHosts) && this.podcastHosts.length > 0 ? this.podcastHosts : [];
+      const speakerTracks = hostsList.map((host, chIdx) => ({
+        speakerId: host.id || `host_${chIdx}`,
+        name: host.name,
+        voiceName: host.voiceName,
+        color: host.color || '#38bdf8',
+        pitch: host.pitch || 1.0,
+        isSpeaking: isPlaying && host.name === curSpeaker
+      }));
+      const waveResults = typeof computeMultiSpeakerWaveformAmplitudes === 'function'
+        ? computeMultiSpeakerWaveformAmplitudes({
+            speakers: speakerTracks,
+            isPlaying,
+            playbackRate: this.podcastRate || 1.0,
+            timestamp: Date.now(),
+            barCount: presetMeta.barCount || 16
+          })
+        : [];
+      const channels = Array.from(this.bodyEl.querySelectorAll('.yt-podcast-speaker-channel'));
+      channels.forEach((ch, chIdx) => {
+        const cv = ch.querySelector('.yt-speaker-waveform-canvas');
+        const spkName = cv?.getAttribute('data-speaker') || '';
+        const isSpeaking = isPlaying && spkName === curSpeaker;
+        ch.classList.toggle('yt-channel-speaking', isSpeaking);
+        const ctx = cv && typeof cv.getContext === 'function' ? cv.getContext('2d') : null;
+        if (ctx && typeof renderMultiSpeakerWaveformPresetCanvas === 'function') {
+          const host = hostsList[chIdx] || { color: '#38bdf8' };
+          const res = waveResults[chIdx] || { amplitudes: new Array(presetMeta.barCount || 16).fill(0.08) };
+          renderMultiSpeakerWaveformPresetCanvas({
+            ctx,
+            width: cv.width || 260,
+            height: cv.height || 24,
+            preset: waveformPreset,
+            amplitudes: res.amplitudes,
+            isSpeaking,
+            isPlaying,
+            baseColor: host.color || '#38bdf8',
+            idleColor: 'rgba(148, 163, 184, 0.22)'
+          });
         }
       });
     }
@@ -25570,6 +27307,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
     }
 
+
     buildPodcastStudioView() {
       const wrap = h('div', { className: 'yt-podcast-studio' });
       const resolvedSummary = this.getResolvedSummaryForPodcast();
@@ -25683,17 +27421,82 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               'aria-label': `Host ${idx + 1} name`,
               onchange: (e) => this.updatePodcastHostField(idx, 'name', e.target.value)
             }),
-            h('div', { className: 'yt-podcast-host-role' }, host.role)
+            h(
+              'select',
+              {
+                className: 'yt-select yt-podcast-host-role-select',
+                'aria-label': `${host.name} role`,
+                title: 'Host role persona',
+                onchange: (e) => this.updatePodcastHostField(idx, 'role', e.target.value)
+              },
+              ...(Array.isArray(PODCAST_HOST_ROLE_PRESETS) ? PODCAST_HOST_ROLE_PRESETS : ['Host', 'Analyst', 'Guest']).map((r) =>
+                h('option', { value: r, selected: host.role === r }, r)
+              )
+            )
           ),
           h(
-            'select',
-            {
-              className: 'yt-select yt-podcast-host-voice-select',
-              'aria-label': `${host.name} voice`,
-              onchange: (e) => this.updatePodcastHostField(idx, 'voiceName', e.target.value)
-            },
-            ...CONFIG.aiVoices.map((v) =>
-              h('option', { value: v.voiceName, selected: host.voiceName === v.voiceName }, v.voiceName)
+            'div',
+            { className: 'yt-podcast-host-voice-controls' },
+            h(
+              'select',
+              {
+                className: 'yt-select yt-podcast-host-voice-select',
+                'aria-label': `${host.name} voice`,
+                title: 'Voice persona',
+                onchange: (e) => this.updatePodcastHostField(idx, 'voiceName', e.target.value)
+              },
+              ...CONFIG.aiVoices.map((v) =>
+                h('option', { value: v.voiceName, selected: host.voiceName === v.voiceName }, v.voiceName)
+              )
+            ),
+            h(
+              'select',
+              {
+                className: 'yt-select yt-podcast-host-pitch-select',
+                'aria-label': `${host.name} voice pitch`,
+                title: 'Voice pitch',
+                onchange: (e) => this.updatePodcastHostField(idx, 'pitch', parseFloat(e.target.value))
+              },
+              ...(() => {
+                const pitchPresets = Array.isArray(PODCAST_VOICE_PITCH_PRESETS) ? PODCAST_VOICE_PITCH_PRESETS : [
+                  { pitch: 0.88, label: 'Deep (0.88x)' },
+                  { pitch: 1.0, label: 'Balanced (1.00x)' },
+                  { pitch: 1.08, label: 'Crisp (1.08x)' },
+                  { pitch: 1.18, label: 'High (1.18x)' }
+                ];
+                const nearest = typeof nearestPodcastVoicePitchPreset === 'function'
+                  ? nearestPodcastVoicePitchPreset(host.pitch)
+                  : pitchPresets.reduce((best, cur) =>
+                      Math.abs(cur.pitch - (host.pitch || 1.0)) < Math.abs(best.pitch - (host.pitch || 1.0)) ? cur : best
+                    );
+                return pitchPresets.map((p) =>
+                  h('option', { value: String(p.pitch), selected: p.pitch === nearest.pitch }, p.label)
+                );
+              })()
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'yt-sec-btn yt-podcast-host-preview-btn',
+                title: `Preview ${host.name}'s voice`,
+                'aria-label': `Preview ${host.name}'s voice`,
+                onclick: () => {
+                  if (typeof window !== 'undefined' && window.speechSynthesis) {
+                    try {
+                      window.speechSynthesis.cancel();
+                      const utt = new SpeechSynthesisUtterance(`Hi, I'm ${host.name}. Let's discuss this video.`);
+                      utt.pitch = host.pitch || 1.0;
+                      utt.rate = 1.0;
+                      const allVoices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+                      const voice = allVoices.find((v) => v.name.toLowerCase().includes(host.voiceName.toLowerCase()));
+                      if (voice) utt.voice = voice;
+                      window.speechSynthesis.speak(utt);
+                    } catch (_) {}
+                  }
+                }
+              },
+              iconSpeaker(14)
             )
           )
         );
@@ -25744,7 +27547,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         h('div', { className: 'yt-podcast-ep-title' }, ep.title || `Podcast: ${this.title}`),
         h(
           'div',
-          { className: 'yt-podcast-now-playing' },
+          { className: 'yt-podcast-now-playing', 'aria-live': 'polite' },
           `Turn ${curIdx + 1} of ${ep.turns.length} · ${curTurn.speaker} (${curTurn.role})${partSuffix}`
         ),
         h(
@@ -25817,13 +27620,161 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         )
       );
 
+      const exportBar = h(
+        'div',
+        { className: 'yt-podcast-export-bar', role: 'group', 'aria-label': 'Export podcast script' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-podcast-export-btn',
+            title: 'Copy full podcast script as Markdown',
+            'aria-label': 'Copy podcast script as Markdown',
+            onclick: () => this.exportPodcastScript('copy')
+          },
+          'Copy'
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-podcast-export-btn',
+            title: 'Download podcast script as Markdown (.md)',
+            'aria-label': 'Download podcast script as Markdown',
+            onclick: () => this.exportPodcastScript('md')
+          },
+          '.md'
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-sec-btn yt-podcast-export-btn',
+            title: 'Download podcast episode as JSON (.json)',
+            'aria-label': 'Download podcast episode as JSON',
+            onclick: () => this.exportPodcastScript('json')
+          },
+          '.json'
+        )
+      );
+
       controlsRow.appendChild(prevBtn);
       controlsRow.appendChild(playBtn);
       controlsRow.appendChild(nextBtn);
       controlsRow.appendChild(stopBtn);
       controlsRow.appendChild(speedSel);
+      controlsRow.appendChild(exportBar);
       playerCard.appendChild(playerInfo);
       playerCard.appendChild(controlsRow);
+
+      // Multi-speaker Waveform Visualizer Studio with Presets
+      const waveformPreset = typeof getPodcastWaveformPreset === 'function'
+        ? getPodcastWaveformPreset()
+        : 'bars';
+
+      const waveformWrap = h('div', { className: 'yt-podcast-waveform-studio', 'data-testid': 'podcast-waveform-studio' });
+      const waveformHeader = h('div', { className: 'yt-podcast-waveform-header' });
+      const waveformTitle = h('span', { className: 'yt-podcast-waveform-title' }, 'Multi-Speaker Audio Visualizer');
+      const presetButtonsWrap = h('div', { className: 'yt-podcast-waveform-presets', 'data-testid': 'podcast-waveform-presets' });
+
+      (Array.isArray(PODCAST_WAVEFORM_PRESET_LIST)
+        ? PODCAST_WAVEFORM_PRESET_LIST
+        : Object.values(PODCAST_WAVEFORM_PRESETS || {})
+      ).forEach((preset) => {
+        const isPresetActive = preset.id === waveformPreset;
+        const btn = h(
+          'button',
+          {
+            type: 'button',
+            className: `yt-podcast-preset-btn ${isPresetActive ? 'active' : ''}`,
+            'data-preset': preset.id,
+            'aria-pressed': isPresetActive ? 'true' : 'false',
+            title: `${preset.label}: ${preset.description}`,
+            onclick: () => {
+              if (typeof setPodcastWaveformPreset === 'function') {
+                setPodcastWaveformPreset(preset.id);
+              }
+              this.renderBody();
+            }
+          },
+          preset.label
+        );
+        presetButtonsWrap.appendChild(btn);
+      });
+      waveformHeader.appendChild(waveformTitle);
+      waveformHeader.appendChild(presetButtonsWrap);
+      waveformWrap.appendChild(waveformHeader);
+
+      const canvasGrid = h('div', { className: 'yt-podcast-waveform-channels' });
+      const hostsToRender = Array.isArray(this.podcastHosts) && this.podcastHosts.length > 0
+        ? this.podcastHosts
+        : buildDefaultPodcastHosts(this.podcastHostCount);
+
+      const canvasList = [];
+      hostsToRender.forEach((host, hostIdx) => {
+        const isSpeaking = this.podcastStatus === 'playing' && curTurn && curTurn.speaker === host.name;
+        const channelRow = h(
+          'div',
+          {
+            className: `yt-podcast-speaker-channel ${isSpeaking ? 'yt-channel-speaking' : ''}`,
+            style: `border-left: 3px solid ${host.color};`
+          },
+          h('span', { className: 'yt-podcast-channel-name', style: `color:${host.color};` }, host.name),
+          h('span', { className: 'yt-podcast-channel-role' }, host.role)
+        );
+        const cv = h('canvas', {
+          className: 'yt-speaker-waveform-canvas',
+          width: '260',
+          height: '24',
+          'data-speaker': host.name
+        });
+        channelRow.appendChild(cv);
+        canvasGrid.appendChild(channelRow);
+        canvasList.push({ canvas: cv, host, isSpeaking, hostIdx });
+      });
+      waveformWrap.appendChild(canvasGrid);
+      playerCard.appendChild(waveformWrap);
+
+      // Render initial canvas frames
+      requestAnimationFrame(() => {
+        const isPlaying = this.podcastStatus === 'playing';
+        const presetMeta = (typeof PODCAST_WAVEFORM_PRESETS === 'object' && PODCAST_WAVEFORM_PRESETS?.[waveformPreset]) || { barCount: 16 };
+        const speakerTracks = canvasList.map(({ host, isSpeaking, hostIdx }) => ({
+          speakerId: host.id || `host_${hostIdx}`,
+          name: host.name,
+          voiceName: host.voiceName,
+          color: host.color || '#38bdf8',
+          pitch: host.pitch || 1.0,
+          isSpeaking
+        }));
+        const waveResults = typeof computeMultiSpeakerWaveformAmplitudes === 'function'
+          ? computeMultiSpeakerWaveformAmplitudes({
+              speakers: speakerTracks,
+              isPlaying,
+              playbackRate: this.podcastRate || 1.0,
+              timestamp: Date.now(),
+              barCount: presetMeta.barCount || 16
+            })
+          : [];
+        canvasList.forEach(({ canvas, host, isSpeaking, hostIdx }) => {
+          const ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+          if (ctx && typeof renderMultiSpeakerWaveformPresetCanvas === 'function') {
+            const res = waveResults[hostIdx] || { amplitudes: new Array(presetMeta.barCount || 16).fill(0.08) };
+            renderMultiSpeakerWaveformPresetCanvas({
+              ctx,
+              width: canvas.width || 260,
+              height: canvas.height || 24,
+              preset: waveformPreset,
+              amplitudes: res.amplitudes,
+              isSpeaking,
+              isPlaying,
+              baseColor: host.color || '#38bdf8',
+              idleColor: 'rgba(148, 163, 184, 0.22)'
+            });
+          }
+        });
+      });
+
       wrap.appendChild(playerCard);
 
       // 3. NotebookLM-Style "Join / Ask Hosts" Interactive Bar (Text + Voice)
@@ -25833,6 +27784,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         className: 'yt-podcast-qa-input',
         value: this.podcastQaDraft || '',
         placeholder: 'Ask or interrupt the hosts (type or use mic)…',
+        'aria-label': 'Ask or interrupt the podcast hosts',
         disabled: this.podcastInteracting,
         oninput: (e) => {
           this.podcastQaDraft = e.target.value;
@@ -25878,11 +27830,102 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       qaBar.appendChild(askBtn);
       wrap.appendChild(qaBar);
 
-      // 4. Dialogue Script & Interactive Q&A Feed
-      const dialogueList = h('div', { className: 'yt-podcast-dialogue-list' });
-      ep.turns.forEach((turn, idx) => {
-        dialogueList.appendChild(this.buildPodcastTurnCard(turn, idx, curIdx));
+      // 4. Dialogue Script Search, Speaker Filter & Interactive Q&A Feed
+      const initialFilterState = this.getFilteredPodcastTurnsState();
+      const speakerNames = [];
+      ep.turns.forEach((t) => {
+        if (t && !t.isUser && t.speaker && !speakerNames.includes(t.speaker)) {
+          speakerNames.push(t.speaker);
+        }
       });
+      const hasUserQa = ep.turns.some((t) => t && (t.isUser || t.isResponse));
+
+      const searchInput = h('input', {
+        type: 'text',
+        className: 'yt-podcast-search-input',
+        value: this.podcastTurnSearchQuery || '',
+        placeholder: 'Search dialogue turns, speakers, or timestamps…',
+        'aria-label': 'Search podcast dialogue turns',
+        oninput: (e) => {
+          this.podcastTurnSearchQuery = e.target.value;
+          this.refreshPodcastDialogueList();
+        },
+        onkeydown: (e) => {
+          if (e.key === 'Escape' && this.podcastTurnSearchQuery) {
+            e.preventDefault();
+            this.podcastTurnSearchQuery = '';
+            searchInput.value = '';
+            this.refreshPodcastDialogueList();
+          }
+        }
+      });
+
+      const clearSearchBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-podcast-search-clear',
+          title: 'Clear search',
+          'aria-label': 'Clear dialogue search',
+          style: this.podcastTurnSearchQuery ? 'display:inline-flex;' : 'display:none;',
+          onclick: () => {
+            this.podcastTurnSearchQuery = '';
+            searchInput.value = '';
+            this.refreshPodcastDialogueList();
+            if (typeof searchInput.focus === 'function') {
+              try { searchInput.focus(); } catch (_) {}
+            }
+          }
+        },
+        '×'
+      );
+
+      const activeSpeaker = this.podcastSpeakerFilter || 'all';
+      const speakerSelect = h(
+        'select',
+        {
+          className: 'yt-select yt-podcast-speaker-filter',
+          'aria-label': 'Filter dialogue by speaker',
+          onchange: (e) => {
+            this.podcastSpeakerFilter = e.target.value;
+            this.refreshPodcastDialogueList();
+          }
+        },
+        h('option', { value: 'all', selected: activeSpeaker === 'all' }, 'All speakers'),
+        ...speakerNames.map((name) =>
+          h('option', { value: name, selected: activeSpeaker === name }, name)
+        ),
+        ...(hasUserQa
+          ? [h('option', { value: '__user__', selected: activeSpeaker === '__user__' }, 'Listener Q&A')]
+          : [])
+      );
+
+      const searchCount = h(
+        'span',
+        { className: 'yt-podcast-search-count', 'aria-live': 'polite' },
+        initialFilterState.hasActiveFilter
+          ? `${initialFilterState.matchCount} of ${initialFilterState.totalCount}`
+          : `${initialFilterState.totalCount} turn${initialFilterState.totalCount === 1 ? '' : 's'}`
+      );
+
+      const searchBar = h(
+        'div',
+        { className: 'yt-podcast-search-bar', role: 'search', 'aria-label': 'Search podcast dialogue' },
+        searchInput,
+        clearSearchBtn,
+        speakerSelect,
+        searchCount
+      );
+      wrap.appendChild(searchBar);
+
+      const dialogueList = h('div', { className: 'yt-podcast-dialogue-list' });
+      if (initialFilterState.matches.length === 0) {
+        dialogueList.appendChild(this.buildPodcastTurnFilterEmptyEl());
+      } else {
+        initialFilterState.matches.forEach(({ turn, index }) => {
+          dialogueList.appendChild(this.buildPodcastTurnCard(turn, index, curIdx));
+        });
+      }
       wrap.appendChild(dialogueList);
 
       return wrap;
@@ -29094,23 +31137,127 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     box.appendChild(header);
 
     // Search / Filter bar
+    const filterState = {
+      query: '',
+      mode: 'all',
+      persona: 'all',
+      tags: []
+    };
+
     const searchBar = h('div', { className: 'yt-history-search-bar' });
     const searchInput = h('input', {
       type: 'text',
       className: 'yt-history-search-input',
-      placeholder: 'Search previous summaries by title or content…',
+      placeholder: 'Search summaries, titles, transcripts, or Q&A…',
       'aria-label': 'Search saved summary history',
       onkeydown: (e) => {
         if (e.key === 'Escape' && searchInput.value) {
           e.preventDefault();
           e.stopPropagation();
           searchInput.value = '';
-          renderList('');
+          filterState.query = '';
+          renderList();
         }
       }
     });
     searchBar.appendChild(searchInput);
     box.appendChild(searchBar);
+
+    const filterBar = h('div', { className: 'yt-history-filter-bar' });
+    const modeRow = h('div', { className: 'yt-history-mode-row', role: 'group', 'aria-label': 'Filter history by mode' });
+    const modeBtns = new Map();
+    const HISTORY_MODE_TABS = [
+      { id: 'all', label: 'All' },
+      { id: 'summary', label: 'Summary' },
+      { id: 'transcript', label: 'Transcript' }
+    ];
+    for (const m of HISTORY_MODE_TABS) {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          className: `yt-history-mode-btn${m.id === 'all' ? ' active' : ''}`,
+          'data-history-mode': m.id,
+          'aria-pressed': m.id === 'all' ? 'true' : 'false',
+          onclick: () => {
+            filterState.mode = m.id;
+            renderList();
+          }
+        },
+        m.label
+      );
+      modeBtns.set(m.id, btn);
+      modeRow.appendChild(btn);
+    }
+
+    const tagRow = h('div', { className: 'yt-history-tag-row', role: 'group', 'aria-label': 'Filter history by tags and persona' });
+    const tagBtns = new Map();
+    for (const tagDef of HISTORY_FILTER_TAGS) {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-history-tag-btn',
+          'data-history-tag': tagDef.id,
+          'aria-pressed': 'false',
+          onclick: () => {
+            if (filterState.tags.includes(tagDef.id)) {
+              filterState.tags = filterState.tags.filter((id) => id !== tagDef.id);
+            } else {
+              filterState.tags = [...filterState.tags, tagDef.id];
+            }
+            renderList();
+          }
+        },
+        tagDef.label
+      );
+      tagBtns.set(tagDef.id, btn);
+      tagRow.appendChild(btn);
+    }
+
+    const personaOptions = new Map();
+    const personaSelect = h(
+      'select',
+      {
+        className: 'yt-select yt-history-persona-select',
+        'aria-label': 'Filter history by persona',
+        onchange: (e) => {
+          filterState.persona = e.target.value || 'all';
+          renderList();
+        }
+      },
+      h('option', { value: 'all' }, 'All Personas'),
+      ...Object.values(SUMMARY_PERSONA_PRESETS).map((preset) => {
+        const opt = h('option', { value: preset.id }, preset.shortLabel);
+        personaOptions.set(preset.id, opt);
+        return opt;
+      })
+    );
+    tagRow.appendChild(personaSelect);
+
+    const resetFiltersBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-history-reset-filters-btn',
+        style: 'display:none',
+        onclick: () => {
+          searchInput.value = '';
+          filterState.query = '';
+          filterState.mode = 'all';
+          filterState.persona = 'all';
+          filterState.tags = [];
+          personaSelect.value = 'all';
+          renderList();
+        }
+      },
+      'Reset'
+    );
+    tagRow.appendChild(resetFiltersBtn);
+
+    filterBar.appendChild(modeRow);
+    filterBar.appendChild(tagRow);
+    box.appendChild(filterBar);
 
     // List container
     const listContainer = h('div', { className: 'yt-history-list' });
@@ -29171,33 +31318,69 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     footer.appendChild(doneBtn);
     box.appendChild(footer);
 
-    function renderList(query = '') {
+    function renderList(explicitQuery) {
+      if (typeof explicitQuery === 'string') {
+        filterState.query = explicitQuery;
+      } else {
+        filterState.query = searchInput.value || '';
+      }
+
       clearEl(listContainer);
       const allItems = getAllCachedSummaries();
-      const q = query.toLowerCase().trim();
-      const filtered = q
-        ? allItems.filter(
-            (it) => it.title.toLowerCase().includes(q) || (it.text || '').toLowerCase().includes(q)
-          )
-        : allItems;
+      const counts = computeHistoryFacetCounts(allItems);
+      const filteredEntries = filterHistoryItems(allItems, filterState);
+      const activeFilters = hasActiveHistoryFilters(filterState);
 
-      subtitle.textContent = q
-        ? `${filtered.length} of ${allItems.length} saved summar${allItems.length === 1 ? 'y' : 'ies'} match`
+      for (const m of HISTORY_MODE_TABS) {
+        const btn = modeBtns.get(m.id);
+        if (!btn) continue;
+        const cnt = m.id === 'all' ? counts.total : counts.modes[m.id] || 0;
+        btn.textContent = `${m.label} (${cnt})`;
+        const isOn = filterState.mode === m.id;
+        btn.classList.toggle('active', isOn);
+        btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+      }
+
+      for (const tagDef of HISTORY_FILTER_TAGS) {
+        const btn = tagBtns.get(tagDef.id);
+        if (!btn) continue;
+        const cnt = counts.tags[tagDef.id] || 0;
+        btn.textContent = cnt > 0 ? `${tagDef.label} (${cnt})` : tagDef.label;
+        const isOn = filterState.tags.includes(tagDef.id);
+        btn.classList.toggle('active', isOn);
+        btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+      }
+
+      for (const [presetId, opt] of personaOptions.entries()) {
+        const preset = SUMMARY_PERSONA_PRESETS[presetId];
+        const baseLabel = preset ? preset.shortLabel : presetId;
+        const pCount = counts.personas[presetId] || 0;
+        opt.textContent = pCount > 0 ? `${baseLabel} (${pCount})` : baseLabel;
+      }
+
+      resetFiltersBtn.style.display = activeFilters ? '' : 'none';
+
+      subtitle.textContent = activeFilters
+        ? `${filteredEntries.length} of ${allItems.length} saved summar${allItems.length === 1 ? 'y' : 'ies'} match`
         : `${allItems.length} previous summar${allItems.length === 1 ? 'y' : 'ies'} saved`;
 
-      if (filtered.length === 0) {
+      if (filteredEntries.length === 0) {
+        const rawQ = String(filterState.query || '').trim();
         const empty = h(
           'div',
           { className: 'yt-history-empty' },
-          q
-            ? `No previous summaries match "${query}".`
+          activeFilters
+            ? rawQ
+              ? `No previous summaries match "${filterState.query}".`
+              : 'No previous summaries match the active filters.'
             : 'No previous summaries yet. Videos you summarize will be saved here so you can access them even after closing the window.'
         );
         listContainer.appendChild(empty);
         return;
       }
 
-      for (const item of filtered) {
+      for (const entry of filteredEntries) {
+        const item = entry.item;
         const card = h('div', { className: 'yt-history-card' });
 
         // Left: Thumbnail preview
@@ -29251,6 +31434,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         if (item.model) {
           metaRow.appendChild(h('span', { className: 'yt-history-badge model' }, item.model));
         }
+        if (item.persona && SUMMARY_PERSONA_PRESETS[item.persona]) {
+          metaRow.appendChild(
+            h('span', { className: 'yt-history-badge persona' }, SUMMARY_PERSONA_PRESETS[item.persona].shortLabel)
+          );
+        }
         const tsValid = typeof item.ts === 'number' && Number.isFinite(item.ts) && item.ts > 0;
         const tsDate = tsValid ? new Date(item.ts) : null;
         metaRow.appendChild(
@@ -29270,6 +31458,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               : ''
           )
         );
+        for (const tagId of entry.tags) {
+          const tagDef = HISTORY_FILTER_TAGS.find((t) => t.id === tagId);
+          metaRow.appendChild(
+            h(
+              'span',
+              { className: 'yt-history-trait-badge', 'data-history-card-tag': tagId },
+              tagDef ? tagDef.shortLabel : tagId
+            )
+          );
+        }
 
         const snippetText = (item.text || '')
           .replace(/[#*`_\[\]]/g, '')
@@ -29281,6 +31479,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         infoCol.appendChild(itemTitle);
         infoCol.appendChild(metaRow);
         infoCol.appendChild(snippetEl);
+        if (entry.qaSnippet) {
+          infoCol.appendChild(
+            h('div', { className: 'yt-history-qa-match' }, `Matched in Q&A: ${entry.qaSnippet}`)
+          );
+        }
 
         // Right: Actions
         const actionsCol = h('div', { className: 'yt-history-actions' });
@@ -30211,6 +32414,612 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     } else {
       parent.insertBefore(item, targetSibling.nextSibling);
     }
+  }
+
+  // --- COMMAND PALETTE & KEYBOARD SHORTCUTS OVERLAY (Trusted-Types-Safe DOM) ---
+  const COMMAND_PALETTE_PREFS_STORAGE_KEY = 'yt_command_palette_prefs';
+
+  function loadUserscriptCommandPalettePrefs() {
+    const validIds = DEFAULT_COMMAND_PALETTE_ITEMS.map((i) => i.id);
+    try {
+      const raw = typeof safeGmGet === 'function' ? safeGmGet(COMMAND_PALETTE_PREFS_STORAGE_KEY, null) : null;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return normalizeCommandPalettePrefs(parsed, validIds);
+    } catch (_) {
+      return { pinnedIds: [], recentIds: [] };
+    }
+  }
+
+  function saveUserscriptCommandPalettePrefs(nextPrefs) {
+    const validIds = DEFAULT_COMMAND_PALETTE_ITEMS.map((i) => i.id);
+    const normalized = normalizeCommandPalettePrefs(nextPrefs, validIds);
+    try {
+      if (typeof safeGmSet === 'function') {
+        safeGmSet(COMMAND_PALETTE_PREFS_STORAGE_KEY, normalized);
+      }
+    } catch (_) {}
+    return normalized;
+  }
+
+  function executeUserscriptCommandPaletteAction(commandId) {
+    const win = maximizedWindow || null;
+    switch (commandId) {
+      case 'open-history':
+        if (typeof openHistoryDialog === 'function') openHistoryDialog();
+        return;
+      case 'open-settings':
+        if (typeof openSettingsDialog === 'function') openSettingsDialog();
+        return;
+      case 'open-quick-menu':
+        if (typeof openQuickMenuWindow === 'function') openQuickMenuWindow();
+        return;
+      case 'open-shortcuts':
+        openKeyboardShortcutsDialog();
+        return;
+      case 'toggle-theme': {
+        const cur = typeof getAppThemeMode === 'function' ? getAppThemeMode() : 'dark';
+        const isLight = cur === 'light' || (cur === 'system' && typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)')?.matches);
+        const nextMode = isLight ? 'dark' : 'light';
+        if (typeof setAppThemeMode === 'function') setAppThemeMode(nextMode);
+        if (typeof announceLive === 'function') announceLive(`Theme switched to ${nextMode}`);
+        return;
+      }
+      case 'toggle-readability':
+        if (!win) {
+          if (typeof announceLive === 'function') announceLive('Open a summary window first');
+          return;
+        }
+        win.toggleReadability();
+        return;
+      case 'toggle-playback':
+        if (!win) {
+          if (typeof announceLive === 'function') announceLive('Open a summary or podcast window first');
+          return;
+        }
+        if (win.mode === 'podcast' && typeof win.togglePodcastPlayback === 'function') {
+          win.togglePodcastPlayback();
+        } else if (typeof win.toggleTts === 'function') {
+          win.toggleTts();
+        }
+        return;
+      case 'switch-summary':
+        if (!win) {
+          if (typeof announceLive === 'function') announceLive('Open a summary window first');
+          return;
+        }
+        if (win.mode !== 'summary') {
+          if (typeof win.stopPodcastPlayback === 'function') win.stopPodcastPlayback();
+          win.mode = 'summary';
+          win.onModeOrSourceChanged();
+        }
+        return;
+      case 'switch-transcript':
+        if (!win) {
+          if (typeof announceLive === 'function') announceLive('Open a summary window first');
+          return;
+        }
+        if (win.mode !== 'transcript') {
+          if (typeof win.stopPodcastPlayback === 'function') win.stopPodcastPlayback();
+          win.mode = 'transcript';
+          win.onModeOrSourceChanged();
+        }
+        return;
+      case 'switch-podcast':
+        if (!win) {
+          if (typeof announceLive === 'function') announceLive('Open a summary window first');
+          return;
+        }
+        if (typeof win.switchToPodcastMode === 'function') win.switchToPodcastMode();
+        return;
+      case 'export-markdown':
+        if (!win || typeof win.exportAsMarkdown !== 'function') {
+          if (typeof announceLive === 'function') announceLive('Open a summary window first');
+          return;
+        }
+        win.exportAsMarkdown();
+        return;
+      case 'export-json':
+        if (!win || typeof win.exportAsJson !== 'function') {
+          if (typeof announceLive === 'function') announceLive('Open a summary window first');
+          return;
+        }
+        win.exportAsJson();
+        return;
+      default:
+        return;
+    }
+  }
+
+  function closeCommandPaletteDialog() {
+    const existing = modalsContainer?.querySelector('.yt-cmd-palette-scrim');
+    if (existing) {
+      if (typeof existing._ytaisClose === 'function') {
+        existing._ytaisClose();
+      } else {
+        existing.remove();
+        if (typeof pruneDisconnectedOverlays === 'function') pruneDisconnectedOverlays();
+      }
+    }
+  }
+
+  function closeKeyboardShortcutsDialog() {
+    const existing = modalsContainer?.querySelector('.yt-shortcuts-scrim');
+    if (existing) {
+      if (typeof existing._ytaisClose === 'function') {
+        existing._ytaisClose();
+      } else {
+        existing.remove();
+        if (typeof pruneDisconnectedOverlays === 'function') pruneDisconnectedOverlays();
+      }
+    }
+  }
+
+  function toggleCommandPaletteDialog() {
+    if (modalsContainer?.querySelector('.yt-cmd-palette-scrim')) {
+      closeCommandPaletteDialog();
+      return;
+    }
+    openCommandPaletteDialog();
+  }
+
+  function openCommandPaletteDialog() {
+    if (!ensureHostAndShadow() || !modalsContainer) return;
+    closeKeyboardShortcutsDialog();
+    closeCommandPaletteDialog();
+
+    const prevFocus = typeof getDeepActiveElement === 'function' ? getDeepActiveElement() : null;
+    let query = '';
+    let activeIndex = 0;
+    let prefs = loadUserscriptCommandPalettePrefs();
+    let filtered = [];
+    let overlayReg = null;
+
+    const scrim = h('div', {
+      className: 'yt-cmd-palette-scrim',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'Command Palette',
+      style: `z-index:${computeTieredOverlayZIndex('settings_modal', 15, 'userscript')};`
+    });
+
+    const close = (opts = {}) => {
+      const hadOverlayReg = Boolean(overlayReg && typeof overlayReg.unregister === 'function');
+      if (hadOverlayReg) {
+        overlayReg.unregister({ skipRestoreFocus: Boolean(opts.skipRestoreFocus) });
+      }
+      overlayReg = null;
+      scrim.remove();
+      if (!hadOverlayReg && !opts.skipRestoreFocus && prevFocus && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus({ preventScroll: true }); } catch (_) {}
+      }
+    };
+    scrim._ytaisClose = close;
+
+    scrim.addEventListener('click', (e) => {
+      if (e.target === scrim) close();
+    });
+
+    const dialog = h('div', { className: 'yt-cmd-palette-dialog', tabindex: -1 });
+    const searchRow = h('div', { className: 'yt-cmd-palette-search-row' });
+    const searchInput = h('input', {
+      type: 'text',
+      className: 'yt-cmd-palette-input',
+      placeholder: 'Type a command or search actions…',
+      'aria-label': 'Search commands',
+      'aria-controls': 'yt-us-cmd-listbox'
+    });
+    const countEl = h('span', { className: 'yt-cmd-palette-count', 'aria-live': 'polite' });
+    const clearBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-cmd-palette-icon-btn',
+        'aria-label': 'Clear command search',
+        style: 'display:none;',
+        onclick: () => {
+          query = '';
+          searchInput.value = '';
+          activeIndex = 0;
+          renderList();
+          searchInput.focus();
+        }
+      },
+      '×'
+    );
+    const closeBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-cmd-palette-icon-btn',
+        'aria-label': 'Close command palette',
+        onclick: close
+      },
+      '×'
+    );
+
+    searchRow.appendChild(searchInput);
+    searchRow.appendChild(clearBtn);
+    searchRow.appendChild(countEl);
+    searchRow.appendChild(closeBtn);
+
+    const listEl = h('div', {
+      id: 'yt-us-cmd-listbox',
+      className: 'yt-cmd-palette-list',
+      role: 'listbox',
+      'aria-label': 'Available commands'
+    });
+
+    const runItem = (item) => {
+      if (!item) return;
+      prefs = saveUserscriptCommandPalettePrefs(recordRecentCommandAction(prefs, item.id));
+      close({ skipRestoreFocus: true });
+      executeUserscriptCommandPaletteAction(item.id);
+    };
+
+    const syncSelection = () => {
+      const buttons = Array.from(listEl.querySelectorAll('.yt-cmd-palette-item'));
+      buttons.forEach((btn, idx) => {
+        const isSel = idx === activeIndex;
+        btn.classList.toggle('active', isSel);
+        btn.setAttribute('aria-selected', isSel ? 'true' : 'false');
+        const rowEl = btn.closest('.yt-cmd-palette-row');
+        if (rowEl) rowEl.classList.toggle('active', isSel);
+        if (isSel) {
+          searchInput.setAttribute('aria-activedescendant', btn.id);
+          try { btn.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+        }
+      });
+      if (buttons.length === 0) {
+        searchInput.removeAttribute('aria-activedescendant');
+      }
+    };
+
+    const renderList = () => {
+      const sectioned = buildCommandPaletteSections(
+        DEFAULT_COMMAND_PALETTE_ITEMS,
+        query,
+        prefs,
+        { platform: 'userscript' }
+      );
+      filtered = sectioned.flatItems;
+      const pinnedSet = new Set(prefs.pinnedIds);
+      if (filtered.length === 0) activeIndex = -1;
+      else if (activeIndex < 0 || activeIndex >= filtered.length) activeIndex = 0;
+
+      clearBtn.style.display = query ? 'inline-flex' : 'none';
+      countEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'action' : 'actions'}`;
+      clearEl(listEl);
+
+      if (filtered.length === 0) {
+        const emptyBox = h(
+          'div',
+          { className: 'yt-cmd-palette-empty', role: 'status' },
+          h('div', {}, `No commands match "${query}".`),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-sec-btn',
+              onclick: () => {
+                query = '';
+                searchInput.value = '';
+                activeIndex = 0;
+                renderList();
+                searchInput.focus();
+              }
+            },
+            'Clear search'
+          )
+        );
+        listEl.appendChild(emptyBox);
+        syncSelection();
+        return;
+      }
+
+      let cursor = 0;
+      sectioned.sections.forEach((section) => {
+        const secEl = h('div', { className: 'yt-cmd-palette-section', 'data-palette-section': section.id });
+        const secHeader = h(
+          'div',
+          { className: 'yt-cmd-palette-section-hdr' },
+          h('span', { className: 'yt-cmd-palette-section-label' }, section.label),
+          section.id === 'recent'
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'yt-cmd-palette-clear-btn',
+                  onclick: () => {
+                    prefs = saveUserscriptCommandPalettePrefs({ pinnedIds: prefs.pinnedIds, recentIds: [] });
+                    renderList();
+                    searchInput.focus();
+                  }
+                },
+                'Clear recent'
+              )
+            : null
+        );
+        secEl.appendChild(secHeader);
+
+        section.items.forEach((item) => {
+          const itemIdx = cursor++;
+          const isSel = itemIdx === activeIndex;
+          const isPinned = pinnedSet.has(item.id);
+          const left = h(
+            'div',
+            { className: 'yt-cmd-palette-item-main' },
+            h(
+              'div',
+              { className: 'yt-cmd-palette-item-top' },
+              h('span', { className: 'yt-cmd-palette-item-title' }, item.title),
+              h('span', { className: 'yt-cmd-palette-item-cat' }, COMMAND_PALETTE_CATEGORY_LABELS[item.category] || item.category)
+            ),
+            h('div', { className: 'yt-cmd-palette-item-desc' }, item.description)
+          );
+          const btn = h(
+            'button',
+            {
+              id: `yt-us-cmd-opt-${item.id}`,
+              type: 'button',
+              role: 'option',
+              'aria-selected': isSel ? 'true' : 'false',
+              'data-command-id': item.id,
+              className: `yt-cmd-palette-item ${isSel ? 'active' : ''}`,
+              onclick: () => runItem(item)
+            },
+            left,
+            item.shortcut ? h('kbd', { className: 'yt-kbd' }, item.shortcut) : null
+          );
+          const pinBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: `yt-cmd-palette-pin-btn ${isPinned ? 'pinned' : ''}`,
+              'data-pin-command-id': item.id,
+              'aria-label': isPinned ? `Unpin ${item.title}` : `Pin ${item.title} to favorites`,
+              'aria-pressed': isPinned ? 'true' : 'false',
+              title: isPinned ? 'Remove from pinned favorites' : 'Pin to favorites',
+              onclick: (e) => {
+                e.stopPropagation();
+                prefs = saveUserscriptCommandPalettePrefs(togglePinnedCommandAction(prefs, item.id));
+                renderList();
+              }
+            },
+            isPinned ? '★' : '☆'
+          );
+          const row = h(
+            'div',
+            {
+              className: `yt-cmd-palette-row ${isSel ? 'active' : ''}`,
+              onmouseenter: () => {
+                activeIndex = itemIdx;
+                syncSelection();
+              }
+            },
+            btn,
+            pinBtn
+          );
+          secEl.appendChild(row);
+        });
+        listEl.appendChild(secEl);
+      });
+      syncSelection();
+    };
+
+    searchInput.addEventListener('input', (e) => {
+      query = e.target.value;
+      activeIndex = 0;
+      renderList();
+    });
+
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (filtered.length > 0) {
+          activeIndex = (activeIndex + 1) % filtered.length;
+          syncSelection();
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (filtered.length > 0) {
+          activeIndex = (activeIndex - 1 + filtered.length) % filtered.length;
+          syncSelection();
+        }
+      } else if (e.key === 'Home' && filtered.length > 0) {
+        e.preventDefault();
+        activeIndex = 0;
+        syncSelection();
+      } else if (e.key === 'End' && filtered.length > 0) {
+        e.preventDefault();
+        activeIndex = filtered.length - 1;
+        syncSelection();
+      } else if (e.key === 'Enter' && activeIndex >= 0 && activeIndex < filtered.length) {
+        e.preventDefault();
+        runItem(filtered[activeIndex]);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
+    });
+
+    const footer = h(
+      'div',
+      { className: 'yt-cmd-palette-footer' },
+      h('span', {}, '↑/↓ navigate · Enter run · Esc close'),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-cmd-palette-link-btn',
+          onclick: () => {
+            close({ skipRestoreFocus: true });
+            openKeyboardShortcutsDialog();
+          }
+        },
+        'All Shortcuts (?)'
+      )
+    );
+
+    dialog.appendChild(searchRow);
+    dialog.appendChild(listEl);
+    dialog.appendChild(footer);
+    scrim.appendChild(dialog);
+    modalsContainer.appendChild(scrim);
+    renderList();
+
+    if (typeof registerOverlayDialog === 'function') {
+      overlayReg = registerOverlayDialog({
+        id: 'command_palette',
+        tier: 'settings_modal',
+        scrimEl: scrim,
+        boxEl: dialog,
+        openerEl: prevFocus,
+        trapFocus: true,
+        closeFn: close
+      });
+      scrim.setAttribute('aria-modal', 'true');
+    }
+
+    setTimeout(() => {
+      try { searchInput.focus(); } catch (_) {}
+    }, 0);
+  }
+
+  function openKeyboardShortcutsDialog() {
+    if (!ensureHostAndShadow() || !modalsContainer) return;
+    closeCommandPaletteDialog();
+    closeKeyboardShortcutsDialog();
+
+    const prevFocus = typeof getDeepActiveElement === 'function' ? getDeepActiveElement() : null;
+    let overlayReg = null;
+
+    const scrim = h('div', {
+      className: 'yt-shortcuts-scrim',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': 'Keyboard Shortcuts',
+      style: `z-index:${computeTieredOverlayZIndex('settings_modal', 16, 'userscript')};`
+    });
+
+    const close = (opts = {}) => {
+      const hadOverlayReg = Boolean(overlayReg && typeof overlayReg.unregister === 'function');
+      if (hadOverlayReg) {
+        overlayReg.unregister({ skipRestoreFocus: Boolean(opts.skipRestoreFocus) });
+      }
+      overlayReg = null;
+      scrim.remove();
+      if (!hadOverlayReg && !opts.skipRestoreFocus && prevFocus && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus({ preventScroll: true }); } catch (_) {}
+      }
+    };
+    scrim._ytaisClose = close;
+
+    scrim.addEventListener('click', (e) => {
+      if (e.target === scrim) close();
+    });
+
+    const dialog = h('div', { className: 'yt-shortcuts-dialog', tabindex: -1 });
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
+    });
+
+    const closeBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-cmd-palette-icon-btn',
+        'aria-label': 'Close keyboard shortcuts',
+        onclick: close
+      },
+      '×'
+    );
+
+    const header = h(
+      'div',
+      { className: 'yt-shortcuts-header' },
+      h(
+        'div',
+        {},
+        h('h2', { className: 'yt-shortcuts-title' }, 'Keyboard Shortcuts'),
+        h('p', { className: 'yt-shortcuts-subtitle' }, 'Single-key playback bindings work when a summary window is open outside text inputs.')
+      ),
+      closeBtn
+    );
+
+    const body = h('div', { className: 'yt-shortcuts-grid' });
+    const groups = groupKeyboardShortcutsByScope(DEFAULT_KEYBOARD_SHORTCUTS, 'userscript');
+    groups.forEach((group) => {
+      const list = h('ul', { className: 'yt-shortcuts-list' });
+      group.items.forEach((entry) => {
+        const keyWrap = h(
+          'span',
+          { className: 'yt-shortcuts-keys' },
+          ...entry.keys.map((k) => h('kbd', { className: 'yt-kbd' }, k))
+        );
+        list.appendChild(
+          h(
+            'li',
+            { className: 'yt-shortcuts-row' },
+            h('span', { className: 'yt-shortcuts-action' }, entry.action),
+            keyWrap
+          )
+        );
+      });
+      body.appendChild(
+        h(
+          'section',
+          { className: 'yt-shortcuts-section', 'aria-label': group.scope },
+          h('h3', { className: 'yt-shortcuts-scope' }, group.scope),
+          list
+        )
+      );
+    });
+
+    const footer = h(
+      'div',
+      { className: 'yt-cmd-palette-footer' },
+      h('span', {}, 'Press Esc to dismiss'),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-cmd-palette-link-btn',
+          onclick: () => {
+            close({ skipRestoreFocus: true });
+            openCommandPaletteDialog();
+          }
+        },
+        'Open Command Palette (Ctrl/⌘+K)'
+      )
+    );
+
+    dialog.appendChild(header);
+    dialog.appendChild(body);
+    dialog.appendChild(footer);
+    scrim.appendChild(dialog);
+    modalsContainer.appendChild(scrim);
+
+    if (typeof registerOverlayDialog === 'function') {
+      overlayReg = registerOverlayDialog({
+        id: 'keyboard_shortcuts',
+        tier: 'settings_modal',
+        scrimEl: scrim,
+        boxEl: dialog,
+        openerEl: prevFocus,
+        trapFocus: true,
+        closeFn: close
+      });
+      scrim.setAttribute('aria-modal', 'true');
+    }
+
+    setTimeout(() => {
+      try { closeBtn.focus(); } catch (_) {}
+    }, 0);
   }
 
   // --- ALTERNATIVE TITLES FOR FEED THUMBNAILS (§16) ---
@@ -34343,10 +37152,164 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .yt-podcast-host-role-select {
+    font-size: 10px;
+    padding: 1px 4px;
+    max-width: 105px;
+    color: #94a3b8;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+  }
+  .yt-podcast-host-voice-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
   .yt-podcast-host-voice-select {
     font-size: 10.5px;
     padding: 2px 4px;
     max-width: 78px;
+  }
+  .yt-podcast-host-pitch-select {
+    font-size: 10px;
+    padding: 2px 4px;
+    max-width: 86px;
+    color: #cbd5e1;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+  }
+  .yt-podcast-host-preview-btn {
+    padding: 3px 6px;
+    font-size: 11px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    color: #cbd5e1;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  .yt-podcast-host-preview-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+  }
+  /* Multi-Speaker Waveform Studio & Presets */
+  .yt-podcast-waveform-studio {
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .yt-podcast-waveform-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .yt-podcast-waveform-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #94a3b8;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .yt-podcast-waveform-presets {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: rgba(0, 0, 0, 0.32);
+    padding: 2px 3px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .yt-podcast-preset-btn {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .yt-podcast-preset-btn:hover {
+    color: #f1f5f9;
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .yt-podcast-preset-btn.active,
+  .yt-podcast-preset-btn[aria-pressed="true"] {
+    background: var(--md-sys-color-primary, #38bdf8);
+    color: #0f172a;
+    font-weight: 700;
+  }
+  .yt-podcast-preset-btn {
+    white-space: nowrap;
+    text-align: center;
+  }
+  .yt-win-compact .yt-podcast-waveform-presets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    box-sizing: border-box;
+  }
+  @media (max-width: 520px) {
+    .yt-podcast-waveform-presets {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%;
+      box-sizing: border-box;
+    }
+    .yt-podcast-preset-btn {
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+  }
+  .yt-podcast-waveform-channels {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .yt-podcast-speaker-channel {
+    display: grid;
+    grid-template-columns: 80px 1fr;
+    align-items: center;
+    gap: 8px;
+    background: rgba(0, 0, 0, 0.22);
+    border-radius: 6px;
+    padding: 4px 8px;
+    transition: background 0.15s ease;
+  }
+  .yt-podcast-speaker-channel.yt-channel-speaking {
+    background: rgba(56, 189, 248, 0.12);
+  }
+  .yt-podcast-channel-name {
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .yt-podcast-channel-role {
+    display: none;
+  }
+  .yt-speaker-waveform-canvas {
+    width: 100%;
+    max-width: 320px;
+    height: 24px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.35);
   }
   .yt-podcast-player-card {
     background: var(--yt-accent-tint, rgba(14, 165, 233, 0.08));
@@ -34368,6 +37331,103 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+  }
+  .yt-podcast-export-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .yt-podcast-export-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e2e8f0;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .yt-podcast-export-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: var(--yt-accent-border, rgba(56, 189, 248, 0.5));
+  }
+  .yt-podcast-search-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .yt-podcast-search-input {
+    flex: 1 1 180px;
+    min-width: 0;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 7px;
+    padding: 5px 10px;
+    color: #f1f5f9;
+    font-size: 12px;
+    outline: none;
+  }
+  .yt-podcast-search-input:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary, #3ea6ff);
+    outline-offset: 1px;
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-podcast-search-clear {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #cbd5e1;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .yt-podcast-search-clear:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+  .yt-podcast-speaker-filter {
+    font-size: 11px;
+    padding: 4px 7px;
+    max-width: 145px;
+  }
+  .yt-podcast-search-count {
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    color: #94a3b8;
+    white-space: nowrap;
+  }
+  .yt-podcast-search-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 12px;
+    text-align: center;
+    font-size: 12.5px;
+    color: #94a3b8;
+    border: 1px dashed rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+  }
+  .yt-podcast-turn:focus-visible,
+  .yt-podcast-export-btn:focus-visible,
+  .yt-podcast-preset-btn:focus-visible,
+  .yt-podcast-search-clear:focus-visible,
+  .yt-podcast-host-preview-btn:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary, #3ea6ff);
+    outline-offset: 2px;
   }
   .yt-podcast-qa-bar {
     flex-direction: row;
@@ -35201,18 +38261,109 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-chapter-bar {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 8px 10px;
-    margin-bottom: 10px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 8px;
+    gap: 8px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
+    border-radius: 12px;
+  }
+  .yt-chapter-header-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .yt-chapter-meta-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
   }
   .yt-chapter-meta {
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 600;
-    color: #93c5fd;
-    letter-spacing: 0.2px;
+    color: var(--md-sys-color-on-surface, #e2e2e9);
+    font-variant-numeric: tabular-nums;
+  }
+  .yt-chapter-active-readout {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--md-sys-color-primary, #a3c9ff);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 240px;
+  }
+  .yt-chapter-chunk-tag {
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant, #c3c6cf);
+  }
+  .yt-chapter-nav-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .yt-chapter-prev-btn,
+  .yt-chapter-next-btn {
+    padding: 3px 8px;
+    min-height: 26px;
+    border-radius: 8px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
+    background: var(--md-sys-color-surface-container-low, rgba(24, 24, 27, 0.9));
+    color: var(--md-sys-color-on-surface, #e4e4e7);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .yt-chapter-prev-btn:hover,
+  .yt-chapter-next-btn:hover {
+    border-color: var(--md-sys-color-primary, #a3c9ff);
+    background: var(--md-sys-color-surface-container-high, rgba(62, 166, 255, 0.12));
+  }
+  .yt-chapter-prev-btn:focus-visible,
+  .yt-chapter-next-btn:focus-visible,
+  .yt-chapter-scrubber-seg:focus-visible,
+  .yt-chapter-btn:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary, #a3c9ff);
+    outline-offset: 2px;
+  }
+  .yt-chapter-scrubber {
+    display: flex;
+    align-items: stretch;
+    gap: 3px;
+    width: 100%;
+    height: 24px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--md-sys-color-surface-container-low, rgba(16, 18, 24, 0.8));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
+    box-sizing: border-box;
+  }
+  .yt-chapter-scrubber-seg {
+    min-width: 14px;
+    height: 100%;
+    border: none;
+    border-radius: 5px;
+    background: var(--md-sys-color-surface-container-highest, rgba(255, 255, 255, 0.16));
+    cursor: pointer;
+    padding: 0;
+    transition: background 0.15s, transform 0.12s;
+  }
+  .yt-chapter-scrubber-seg:hover {
+    background: var(--yt-accent-tint, rgba(163, 201, 255, 0.45));
+  }
+  .yt-chapter-scrubber-seg.past {
+    background: rgba(163, 201, 255, 0.5);
+  }
+  .yt-chapter-scrubber-seg.active {
+    background: var(--md-sys-color-primary, #a3c9ff);
+    box-shadow: 0 0 0 1px var(--md-sys-color-primary, #a3c9ff);
   }
   .yt-chapter-list {
     display: flex;
@@ -35223,11 +38374,12 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(24, 24, 27, 0.9);
-    color: #e4e4e7;
+    padding: 4px 9px;
+    min-height: 28px;
+    border-radius: 9px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+    background: var(--md-sys-color-surface-container-low, rgba(24, 24, 27, 0.9));
+    color: var(--md-sys-color-on-surface, #e4e4e7);
     font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
@@ -35237,24 +38389,48 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   }
   .yt-chapter-btn:hover {
     border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.55));
-    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.12));
-    color: #fff;
+    background: var(--md-sys-color-surface-container-high, rgba(62, 166, 255, 0.12));
   }
   .yt-chapter-btn.active {
-    border-color: var(--md-sys-color-primary, #3ea6ff);
-    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.2));
-    color: var(--md-sys-color-primary, #7dd3fc);
+    border-color: var(--md-sys-color-primary, #a3c9ff);
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.22));
+    color: var(--md-sys-color-on-primary-container, #d3e4ff);
+    font-weight: 600;
   }
   .yt-chapter-ts {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
     font-size: 11px;
-    color: var(--md-sys-color-primary, #3ea6ff);
+    color: var(--md-sys-color-primary, #a3c9ff);
     font-weight: 600;
+  }
+  .yt-chapter-btn.active .yt-chapter-ts {
+    color: var(--md-sys-color-on-primary-container, #d3e4ff);
   }
   .yt-chapter-title {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .yt-section-jump-target {
+    outline: 2px solid var(--md-sys-color-primary, #a3c9ff);
+    outline-offset: 2px;
+    border-radius: 6px;
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.18));
+    transition: outline-color 0.25s ease, background 0.25s ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .yt-section-jump-target,
+    .yt-chapter-scrubber-seg,
+    .yt-chapter-btn,
+    .yt-speaking-indicator,
+    .yt-podcast-turn,
+    .yt-podcast-export-btn,
+    .yt-podcast-preset-btn,
+    .yt-podcast-speaker-channel,
+    .yt-podcast-host-preview-btn {
+      transition: none !important;
+      animation: none !important;
+    }
   }
   .yt-transcript-line {
     padding: 4px 6px;
@@ -36114,13 +39290,23 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     opacity: 1;
   }
   .yt-thread-star-filter-btn,
-  .yt-thread-star-export-btn {
+  .yt-thread-star-export-btn,
+  .yt-thread-star-export-json-btn,
+  .yt-thread-star-import-btn {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     font-size: 11px;
     padding: 3px 8px;
     white-space: nowrap;
+  }
+  .yt-thread-empty-import-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
   .yt-thread-star-filter-btn.active,
   .yt-turn-star-btn.active {
@@ -36903,6 +40089,56 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     padding: 8px 6px;
     font-size: 13px;
   }
+  .yt-history-filter-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 16px 8px 16px;
+  }
+  .yt-history-mode-row,
+  .yt-history-tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .yt-history-mode-btn,
+  .yt-history-tag-btn {
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+    border-radius: 8px;
+    color: var(--md-sys-color-on-surface-variant, #b8bcc8);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 4px 8px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .yt-history-mode-btn:hover,
+  .yt-history-tag-btn:hover {
+    color: var(--md-sys-color-on-surface, #fff);
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-history-mode-btn.active {
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.2));
+    color: var(--md-sys-color-on-primary-container, #dbeafe);
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-history-tag-btn.active {
+    background: var(--md-sys-color-secondary-container, rgba(168, 85, 247, 0.2));
+    color: var(--md-sys-color-on-secondary-container, #f3e8ff);
+    border-color: var(--md-sys-color-primary, #a855f7);
+  }
+  .yt-history-persona-select {
+    font-size: 11px !important;
+    padding: 4px 8px !important;
+    border-radius: 8px !important;
+  }
+  .yt-history-reset-filters-btn {
+    font-size: 11px !important;
+    padding: 4px 8px !important;
+    color: var(--md-sys-color-primary, #3ea6ff) !important;
+  }
   .yt-history-list {
     display: flex;
     flex-direction: column;
@@ -36963,6 +40199,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-history-item-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
     font-size: 11px;
     color: #888;
@@ -36983,6 +40220,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: rgba(168, 85, 247, 0.18);
     color: #c084fc;
   }
+  .yt-history-badge.persona {
+    background: rgba(148, 163, 184, 0.18);
+    color: #cbd5e1;
+  }
+  .yt-history-trait-badge {
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+  }
   .yt-history-date {
     color: #888;
   }
@@ -36993,6 +40243,17 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     overflow: hidden;
     text-overflow: ellipsis;
     line-height: 1.3;
+  }
+  .yt-history-qa-match {
+    font-size: 11px;
+    color: var(--md-sys-color-primary, #70baff);
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.12));
+    border: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.3));
+    border-radius: 6px;
+    padding: 2px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .yt-history-actions {
     display: flex;
@@ -37726,6 +40987,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-sec-btn,
   :host(.yt-ui-light) .yt-action-pill,
   :host(.yt-ui-light) .yt-chapter-btn,
+  :host(.yt-ui-light) .yt-chapter-prev-btn,
+  :host(.yt-ui-light) .yt-chapter-next-btn,
   :host(.yt-ui-light) .yt-composer-mic-btn,
   :host(.yt-ui-light) .yt-tts-speed-btn,
   :host(.yt-ui-light) .yt-win-title-switch-btn,
@@ -37740,11 +41003,30 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-turn-star-btn,
   :host(.yt-ui-light) .yt-thread-star-filter-btn,
   :host(.yt-ui-light) .yt-thread-star-export-btn,
+  :host(.yt-ui-light) .yt-thread-star-export-json-btn,
+  :host(.yt-ui-light) .yt-thread-star-import-btn,
   :host(.yt-ui-light) .yt-branch-chip {
     background: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
     border-color: var(--md-sys-color-outline-variant);
   }
+  :host(.yt-ui-light) .yt-chapter-scrubber {
+    background: var(--md-sys-color-surface);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-chapter-scrubber-seg {
+    background: var(--md-sys-color-surface-container-highest);
+  }
+  :host(.yt-ui-light) .yt-chapter-scrubber-seg.past {
+    background: rgba(45, 98, 140, 0.45);
+  }
+  :host(.yt-ui-light) .yt-chapter-scrubber-seg.active {
+    background: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-thread-empty-import-row {
+    border-top-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-chapter-btn.active,
   :host(.yt-ui-light) .yt-turn-regen-btn.active,
   :host(.yt-ui-light) .yt-turn-tts-btn.active,
   :host(.yt-ui-light) .yt-branch-chip.active {
@@ -37778,12 +41060,40 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-thread-search-input,
   :host(.yt-ui-light) .yt-history-search-bar,
   :host(.yt-ui-light) .yt-history-search-input,
+  :host(.yt-ui-light) .yt-history-persona-select,
   :host(.yt-ui-light) .yt-podcast-qa-input,
   :host(.yt-ui-light) .yt-podcast-host-card,
   :host(.yt-ui-light) .yt-podcast-host-name-input {
     background: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface);
     border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-history-mode-btn,
+  :host(.yt-ui-light) .yt-history-tag-btn {
+    background: var(--md-sys-color-surface);
+    color: var(--md-sys-color-on-surface-variant);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-history-mode-btn.active {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-history-tag-btn.active {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    border-color: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-history-trait-badge,
+  :host(.yt-ui-light) .yt-history-badge.persona {
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-history-qa-match {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
   }
   :host(.yt-ui-light) .yt-thread-search-count {
     color: var(--md-sys-color-on-surface-variant);
@@ -37868,6 +41178,375 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: var(--md-sys-color-surface-container-low);
     border-color: var(--md-sys-color-outline-variant);
   }
+  /* Command Palette & Keyboard Shortcuts Overlay */
+  .yt-cmd-palette-scrim,
+  .yt-shortcuts-scrim {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.58);
+    backdrop-filter: blur(4px);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 10vh 14px 16px;
+    box-sizing: border-box;
+    pointer-events: auto;
+  }
+  .yt-shortcuts-scrim {
+    align-items: center;
+    padding: 16px;
+  }
+  .yt-cmd-palette-dialog,
+  .yt-shortcuts-dialog {
+    width: min(560px, 100%);
+    max-height: 78vh;
+    background: #181a1f;
+    color: #f1f5f9;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .yt-shortcuts-dialog {
+    width: min(680px, 100%);
+    max-height: 82vh;
+  }
+  .yt-cmd-palette-search-row,
+  .yt-shortcuts-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .yt-cmd-palette-input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    color: inherit;
+    font-size: 13.5px;
+    outline: none;
+  }
+  .yt-cmd-palette-count {
+    font-size: 10.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #94a3b8;
+    white-space: nowrap;
+  }
+  .yt-cmd-palette-icon-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #cbd5e1;
+    font-size: 18px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .yt-cmd-palette-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .yt-cmd-palette-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .yt-cmd-palette-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .yt-cmd-palette-section:last-child {
+    margin-bottom: 0;
+  }
+  .yt-cmd-palette-section-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 10px 2px;
+  }
+  .yt-cmd-palette-section-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--md-sys-color-primary, #7dd3fc);
+  }
+  .yt-cmd-palette-clear-btn {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }
+  .yt-cmd-palette-clear-btn:hover {
+    color: #f8fafc;
+    text-decoration: underline;
+  }
+  .yt-cmd-palette-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  .yt-cmd-palette-row.active,
+  .yt-cmd-palette-row:hover {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.38);
+  }
+  .yt-cmd-palette-item {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+  .yt-cmd-palette-pin-btn {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    margin-right: 4px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 14px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+  .yt-cmd-palette-pin-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #f8fafc;
+  }
+  .yt-cmd-palette-pin-btn.pinned {
+    color: #fbbf24;
+  }
+  .yt-cmd-palette-pin-btn.pinned:hover {
+    background: rgba(251, 191, 36, 0.16);
+    color: #fcd34d;
+  }
+  .yt-cmd-palette-item-main {
+    min-width: 0;
+    flex: 1;
+  }
+  .yt-cmd-palette-item-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .yt-cmd-palette-item-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .yt-cmd-palette-item-cat {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #94a3b8;
+    flex-shrink: 0;
+  }
+  .yt-cmd-palette-item-desc {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .yt-cmd-palette-empty {
+    padding: 28px 16px;
+    text-align: center;
+    font-size: 12px;
+    color: #94a3b8;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .yt-cmd-palette-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 14px;
+    font-size: 11px;
+    color: #94a3b8;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(0, 0, 0, 0.24);
+  }
+  .yt-cmd-palette-link-btn {
+    background: transparent;
+    border: none;
+    color: var(--md-sys-color-primary, #7dd3fc);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }
+  .yt-cmd-palette-link-btn:hover {
+    text-decoration: underline;
+  }
+  .yt-kbd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    white-space: nowrap;
+  }
+  .yt-shortcuts-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .yt-shortcuts-subtitle {
+    margin: 2px 0 0;
+    font-size: 11px;
+    color: #94a3b8;
+  }
+  .yt-shortcuts-grid {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  @media (max-width: 560px) {
+    .yt-shortcuts-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .yt-shortcuts-section {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .yt-shortcuts-scope {
+    margin: 0 0 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--md-sys-color-primary, #7dd3fc);
+  }
+  .yt-shortcuts-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .yt-shortcuts-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11.5px;
+  }
+  .yt-shortcuts-keys {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .yt-cmd-palette-item:focus-visible,
+  .yt-cmd-palette-pin-btn:focus-visible,
+  .yt-cmd-palette-clear-btn:focus-visible,
+  .yt-cmd-palette-icon-btn:focus-visible,
+  .yt-cmd-palette-link-btn:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary, #3ea6ff);
+    outline-offset: 2px;
+  }
+  :host(.yt-ui-light) .yt-cmd-palette-dialog,
+  :host(.yt-ui-light) .yt-shortcuts-dialog {
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-cmd-palette-search-row,
+  :host(.yt-ui-light) .yt-shortcuts-header,
+  :host(.yt-ui-light) .yt-cmd-palette-footer {
+    border-color: var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+  }
+  :host(.yt-ui-light) .yt-cmd-palette-clear-btn {
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  :host(.yt-ui-light) .yt-cmd-palette-clear-btn:hover,
+  :host(.yt-ui-light) .yt-cmd-palette-pin-btn:hover {
+    color: var(--md-sys-color-on-surface);
+    background: var(--md-sys-color-surface-container-highest);
+  }
+  :host(.yt-ui-light) .yt-cmd-palette-pin-btn.pinned {
+    color: #b45309;
+  }
+  :host(.yt-ui-light) .yt-cmd-palette-row.active,
+  :host(.yt-ui-light) .yt-cmd-palette-row:hover {
+    background: var(--md-sys-color-secondary-container);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-shortcuts-section {
+    background: var(--md-sys-color-surface-container-low);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-kbd {
+    background: var(--md-sys-color-surface-container-highest);
+    border-color: var(--md-sys-color-outline-variant);
+    color: var(--md-sys-color-on-surface);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .yt-cmd-palette-row,
+    .yt-cmd-palette-pin-btn,
+    .yt-cmd-palette-item {
+      transition: none !important;
+    }
+  }
   `;
 
   function ensureHostAndShadow() {
@@ -37922,6 +41601,43 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
         const hasActiveModal = Boolean(
           openOverlays.length > 0 || confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog || maximizedWindow
         );
+
+        // Global Command Palette (Ctrl/Cmd+K) and Keyboard Shortcuts (?) triggers
+        if (typeof resolveCommandPaletteShortcut === 'function') {
+          const deepTarget = (typeof getDeepActiveElement === 'function' ? getDeepActiveElement() : null) || e.target;
+          const tTag = String(deepTarget?.tagName || '').toUpperCase();
+          const isTargetEditable = Boolean(
+            tTag === 'INPUT' || tTag === 'TEXTAREA' || tTag === 'SELECT' || deepTarget?.isContentEditable
+          );
+          const hasBlockingOverlay = Boolean(
+            confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog ||
+            modalsContainer?.querySelector('.yt-cmd-palette-scrim') ||
+            modalsContainer?.querySelector('.yt-shortcuts-scrim')
+          );
+          const cmdAction = resolveCommandPaletteShortcut({
+            key: e.key,
+            code: e.code,
+            ctrlKey: Boolean(e.ctrlKey),
+            metaKey: Boolean(e.metaKey),
+            altKey: Boolean(e.altKey),
+            shiftKey: Boolean(e.shiftKey),
+            isComposing: Boolean(e.isComposing),
+            isEditable: isTargetEditable,
+            hasBlockingOverlay
+          });
+          if (cmdAction === 'toggle_palette' && typeof toggleCommandPaletteDialog === 'function') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            toggleCommandPaletteDialog();
+            return;
+          }
+          if (cmdAction === 'open_shortcuts' && typeof openKeyboardShortcutsDialog === 'function') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            openKeyboardShortcutsDialog();
+            return;
+          }
+        }
 
         if (inHost || hasActiveModal) {
           if (inHost && e.key !== 'Escape') {
@@ -39001,6 +42717,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     formatStarredFollowUpTurnsMarkdown,
     buildStarredFollowUpTurnsJson,
     mergeStarredFollowUpTurnsFromJson,
+    formatStarredFollowUpImportSummary,
     readFollowUpBranches,
     saveFollowUpBranches,
     buildTranslatePrompt,
@@ -39115,6 +42832,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     resetRecycledFeedCardState,
     exportAsPdf,
     copyMarkdownBundle,
+    downloadStarredTurnsMarkdown,
+    downloadStarredTurnsJson,
     activeWindows,
     isAbortError,
     createAbortError,
@@ -39207,6 +42926,45 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       saveGlobalOpts,
       setLastModel,
       setChannelTitleRule,
+      HISTORY_FILTER_TAGS,
+      normalizeHistoryModeValue,
+      normalizeHistoryFilterTags,
+      extractHistoryItemTags,
+      computeHistoryFacetCounts,
+      hasActiveHistoryFilters,
+      filterHistoryItems,
+      resolveActiveChapterIndex,
+      stepChapterIndex,
+      computeChapterScrubberSegments,
+      normalizeChapterJumpLabel,
+      normalizePodcastWaveformPreset,
+      getPodcastWaveformPreset,
+      setPodcastWaveformPreset,
+      computeMultiSpeakerWaveformAmplitudes,
+      renderMultiSpeakerWaveformPresetCanvas,
+      PODCAST_WAVEFORM_PRESETS,
+      PODCAST_WAVEFORM_PRESET_LIST,
+      PODCAST_HOST_ROLE_PRESETS,
+      PODCAST_VOICE_PITCH_PRESETS,
+      nearestPodcastVoicePitchPreset,
+      filterPodcastEpisodeTurns,
+      buildPodcastExportFilename,
+      formatPodcastEpisodeMarkdown,
+      formatPodcastEpisodeJson,
+      COMMAND_PALETTE_CATEGORY_LABELS,
+      COMMAND_PALETTE_MAX_RECENT,
+      COMMAND_PALETTE_MAX_PINNED,
+      DEFAULT_KEYBOARD_SHORTCUTS,
+      DEFAULT_COMMAND_PALETTE_ITEMS,
+      filterCommandPaletteItems,
+      resolveCommandPaletteShortcut,
+      groupKeyboardShortcutsByScope,
+      normalizeCommandPalettePrefs,
+      recordRecentCommandAction,
+      togglePinnedCommandAction,
+      buildCommandPaletteSections,
+      openCommandPaletteDialog,
+      openKeyboardShortcutsDialog,
       hasGenuineHarnessBinding: () => hasGenuineHarnessBinding,
       appliedTestConfig: Object.freeze({
         appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),

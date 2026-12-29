@@ -349,7 +349,8 @@ export function resolveUnitTestFiles(rootDir = DEFAULT_ROOT) {
   const candidates = [
     'src/utils/clipboard.test.ts',
     'src/utils/userscript-helpers.test.ts',
-    'src/utils/harness-verification.test.ts',
+    'src/utils/tests/harness-gate-and-e2e.test.ts',
+    'src/utils/tests/harness-release-integrity.test.ts',
     'src/utils/tests/integration-contracts-transport.test.ts',
     'src/utils/tests/integration-contracts-concurrency-and-storage.test.ts'
   ];

@@ -766,6 +766,56 @@
     padding: 8px 6px;
     font-size: 13px;
   }
+  .yt-history-filter-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 16px 8px 16px;
+  }
+  .yt-history-mode-row,
+  .yt-history-tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .yt-history-mode-btn,
+  .yt-history-tag-btn {
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+    border-radius: 8px;
+    color: var(--md-sys-color-on-surface-variant, #b8bcc8);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 4px 8px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .yt-history-mode-btn:hover,
+  .yt-history-tag-btn:hover {
+    color: var(--md-sys-color-on-surface, #fff);
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-history-mode-btn.active {
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.2));
+    color: var(--md-sys-color-on-primary-container, #dbeafe);
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-history-tag-btn.active {
+    background: var(--md-sys-color-secondary-container, rgba(168, 85, 247, 0.2));
+    color: var(--md-sys-color-on-secondary-container, #f3e8ff);
+    border-color: var(--md-sys-color-primary, #a855f7);
+  }
+  .yt-history-persona-select {
+    font-size: 11px !important;
+    padding: 4px 8px !important;
+    border-radius: 8px !important;
+  }
+  .yt-history-reset-filters-btn {
+    font-size: 11px !important;
+    padding: 4px 8px !important;
+    color: var(--md-sys-color-primary, #3ea6ff) !important;
+  }
   .yt-history-list {
     display: flex;
     flex-direction: column;
@@ -826,6 +876,7 @@
   .yt-history-item-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
     font-size: 11px;
     color: #888;
@@ -846,6 +897,19 @@
     background: rgba(168, 85, 247, 0.18);
     color: #c084fc;
   }
+  .yt-history-badge.persona {
+    background: rgba(148, 163, 184, 0.18);
+    color: #cbd5e1;
+  }
+  .yt-history-trait-badge {
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #e2e8f0;
+  }
   .yt-history-date {
     color: #888;
   }
@@ -856,6 +920,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     line-height: 1.3;
+  }
+  .yt-history-qa-match {
+    font-size: 11px;
+    color: var(--md-sys-color-primary, #70baff);
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.12));
+    border: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.3));
+    border-radius: 6px;
+    padding: 2px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .yt-history-actions {
     display: flex;

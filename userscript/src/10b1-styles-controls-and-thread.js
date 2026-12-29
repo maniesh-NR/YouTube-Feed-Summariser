@@ -793,13 +793,23 @@
     opacity: 1;
   }
   .yt-thread-star-filter-btn,
-  .yt-thread-star-export-btn {
+  .yt-thread-star-export-btn,
+  .yt-thread-star-export-json-btn,
+  .yt-thread-star-import-btn {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     font-size: 11px;
     padding: 3px 8px;
     white-space: nowrap;
+  }
+  .yt-thread-empty-import-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
   .yt-thread-star-filter-btn.active,
   .yt-turn-star-btn.active {

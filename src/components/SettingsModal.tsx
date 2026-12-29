@@ -1,13 +1,13 @@
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, type Component } from 'solid-js';
+import { Show, createMemo, createSignal, type Component } from 'solid-js';
 import {
   X,
   SlidersHorizontal,
   GripVertical
 } from 'lucide-solid';
 import { copyTextWithFallback } from '../utils/clipboard';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   computeTieredOverlayZIndex,
-  resolveFocusTrapStep,
   resolveOverlayAriaAttrs,
   rankBrowserSpeechVoices,
   normalizeAccentColorHex,
@@ -208,92 +208,19 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const importFileInputRef = ({ current: null } as { current: HTMLInputElement | null });
   const transferCardRef = ({ current: null } as { current: HTMLDivElement | null });
   const modalBoxRef = ({ current: null } as { current: HTMLDivElement | null });
-  const openerElRef = ({ current: null } as { current: HTMLElement | null });
-  const wasOpenRef = ({ current: false });
 
-  createEffect(on(() => [props.open], () => {
-    if (props.open && !wasOpenRef.current) {
-      wasOpenRef.current = true;
-      openerElRef.current =
-        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      const raf = requestAnimationFrame(() => {
-        const box = modalBoxRef.current;
-        if (!box) return;
-        const firstFocusable = box.querySelector(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        ) as HTMLElement | null;
-        try {
-          (firstFocusable || box).focus();
-        } catch {}
-      });
-      onCleanup(() => cancelAnimationFrame(raf));
-    }
-    if (!props.open && wasOpenRef.current) {
-      wasOpenRef.current = false;
-      const opener = openerElRef.current;
-      openerElRef.current = null;
-      requestAnimationFrame(() => {
-        if (document.querySelector('[data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim')) {
-          return;
-        }
-        if (opener && opener.isConnected && typeof opener.focus === 'function') {
-          try {
-            opener.focus();
-            return;
-          } catch {}
-        }
-        const fallback = document.querySelector(
-          '.yt-window-focused, .yt-floating-window, .yt-history-dialog-box, [data-ytais-launcher="true"]'
-        ) as HTMLElement | null;
-        if (fallback && fallback.isConnected && typeof fallback.focus === 'function') {
-          try {
-            fallback.focus();
-          } catch {}
-        }
-      });
-    }
-  }));
-
-  createEffect(on(() => [props.open], () => {
-    if (!props.open) return;
-    const onSettingsKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
-      if (document.querySelector('[data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim')) {
-        return;
-      }
-      const box = modalBoxRef.current;
-      if (!box) return;
-      const focusables = Array.from(
-        box.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        )
-      ).filter((el) => el.isConnected && (el.offsetParent !== null || el.getClientRects().length > 0));
-      if (focusables.length === 0) {
-        e.preventDefault();
-        box.focus();
-        return;
-      }
-      const activeIdx = focusables.indexOf(document.activeElement as HTMLElement);
-      const step = resolveFocusTrapStep({
-        totalFocusable: focusables.length,
-        activeIndex: activeIdx,
-        shiftKey: e.shiftKey
-      });
-      if (step.shouldTrap) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (step.targetIndex >= 0) {
-          focusables[step.targetIndex]?.focus();
-        } else {
-          box.focus();
-        }
-      }
-    };
-    document.addEventListener('keydown', onSettingsKeyDown, true);
-    { onCleanup(() => document.removeEventListener('keydown', onSettingsKeyDown, true)); return; }
-  }));
+  useFocusTrap({
+    isOpen: () => props.open,
+    getContainer: () => modalBoxRef.current,
+    shouldYield: () =>
+      Boolean(document.querySelector('[data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim')),
+    skipRestoreOnClose: () =>
+      Boolean(document.querySelector('[data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim')),
+    restoreFallback: () =>
+      document.querySelector(
+        '.yt-window-focused, .yt-floating-window, .yt-history-dialog-box, [data-ytais-launcher="true"]'
+      ) as HTMLElement | null
+  });
 
   const rankedBrowserVoices = createMemo(
     () => rankBrowserSpeechVoices(props.browserVoices)

@@ -39,6 +39,14 @@
           const clean = String(value || '').trim().slice(0, 32);
           return clean ? Object.assign({}, hItem, { name: clean }) : hItem;
         }
+        if (field === 'pitch') {
+          const p = typeof value === 'number' ? value : parseFloat(value);
+          return Number.isFinite(p) ? Object.assign({}, hItem, { pitch: Math.max(0.6, Math.min(1.4, Math.round(p * 100) / 100)) }) : hItem;
+        }
+        if (field === 'role') {
+          const cleanRole = String(value || '').trim().slice(0, 48);
+          return cleanRole ? Object.assign({}, hItem, { role: cleanRole }) : hItem;
+        }
         return hItem;
       });
       this.podcastHosts = buildDefaultPodcastHosts(this.podcastHostCount, updated);
@@ -457,20 +465,36 @@
     buildPodcastTurnCard(turn, idx, curIdx) {
       const hostMeta = this.podcastHosts.find((hItem) => hItem.name === turn.speaker);
       const accent = turn.isUser ? 'var(--md-sys-color-primary, #3ea6ff)' : hostMeta?.color || '#38bdf8';
-      const turnCard = h(
-        'div',
-        {
-          className: `yt-podcast-turn ${idx === curIdx ? 'active' : ''} ${turn.isUser ? 'yt-podcast-turn-user' : ''} ${turn.isResponse ? 'yt-podcast-turn-reply' : ''}`,
-          'data-turn-idx': String(idx),
-          'data-speaker': turn.speaker,
-          onclick: () => {
-            if (!turn.isUser) {
-              this.podcastActiveTurnIdx = idx;
-              this.playPodcastFromTurn(idx);
-            }
+      const isInteractive = !turn.isUser;
+      const isActive = idx === curIdx;
+      const tsSuffix =
+        typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec)
+          ? ` at ${formatSecondsToTimestamp(turn.timestampSec)}`
+          : '';
+      const turnAttrs = {
+        className: `yt-podcast-turn ${isActive ? 'active' : ''} ${turn.isUser ? 'yt-podcast-turn-user' : ''} ${turn.isResponse ? 'yt-podcast-turn-reply' : ''}`,
+        'data-turn-idx': String(idx),
+        'data-speaker': turn.speaker,
+        'aria-current': isActive ? 'true' : null
+      };
+      if (isInteractive) {
+        turnAttrs.role = 'button';
+        turnAttrs.tabindex = '0';
+        turnAttrs['aria-label'] = `Play turn ${idx + 1} by ${turn.speaker}${tsSuffix}`;
+        turnAttrs.onclick = () => {
+          this.podcastActiveTurnIdx = idx;
+          this.playPodcastFromTurn(idx);
+        };
+        turnAttrs.onkeydown = (e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            this.podcastActiveTurnIdx = idx;
+            this.playPodcastFromTurn(idx);
           }
-        }
-      );
+        };
+      }
+      const turnCard = h('div', turnAttrs);
       const turnHead = h(
         'div',
         { className: 'yt-podcast-turn-head' },
@@ -489,6 +513,7 @@
             {
               type: 'button',
               className: 'yt-ts-link yt-podcast-ts-jump',
+              'aria-label': `Jump video to ${tsLabel}`,
               onclick: (e) => {
                 e.stopPropagation();
                 this.seekPlayer(turn.timestampSec);
@@ -504,14 +529,145 @@
       return turnCard;
     }
 
+    buildPodcastTurnFilterEmptyEl() {
+      const resetBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-sec-btn yt-podcast-export-btn',
+          onclick: () => {
+            this.podcastTurnSearchQuery = '';
+            this.podcastSpeakerFilter = 'all';
+            const inputEl = this.bodyEl?.querySelector('.yt-podcast-search-input');
+            if (inputEl) inputEl.value = '';
+            const selectEl = this.bodyEl?.querySelector('.yt-podcast-speaker-filter');
+            if (selectEl) selectEl.value = 'all';
+            this.refreshPodcastDialogueList();
+            if (inputEl && typeof inputEl.focus === 'function') {
+              try { inputEl.focus(); } catch (_) {}
+            }
+          }
+        },
+        'Reset filters'
+      );
+      return h(
+        'div',
+        { className: 'yt-podcast-search-empty', role: 'status' },
+        h('div', {}, 'No dialogue turns match your current search or speaker filter.'),
+        resetBtn
+      );
+    }
+
+    getFilteredPodcastTurnsState() {
+      const turns = Array.isArray(this.podcastEpisode?.turns) ? this.podcastEpisode.turns : [];
+      const query = this.podcastTurnSearchQuery || '';
+      const speaker = this.podcastSpeakerFilter || 'all';
+      return filterPodcastEpisodeTurns(turns, { query, speaker });
+    }
+
+    syncPodcastSearchMeta(filterState) {
+      if (!this.bodyEl) return;
+      const countEl = this.bodyEl.querySelector('.yt-podcast-search-count');
+      if (countEl) {
+        countEl.textContent = filterState.hasActiveFilter
+          ? `${filterState.matchCount} of ${filterState.totalCount}`
+          : `${filterState.totalCount} turn${filterState.totalCount === 1 ? '' : 's'}`;
+      }
+      const clearBtn = this.bodyEl.querySelector('.yt-podcast-search-clear');
+      if (clearBtn) {
+        clearBtn.style.display = this.podcastTurnSearchQuery ? 'inline-flex' : 'none';
+      }
+    }
+
+    refreshPodcastDialogueList() {
+      if (!this.bodyEl || this.mode !== 'podcast' || !this.podcastEpisode) return;
+      const listEl = this.bodyEl.querySelector('.yt-podcast-dialogue-list');
+      if (!listEl) return;
+      const filterState = this.getFilteredPodcastTurnsState();
+      this.syncPodcastSearchMeta(filterState);
+      clearEl(listEl);
+      if (filterState.matches.length === 0) {
+        listEl.appendChild(this.buildPodcastTurnFilterEmptyEl());
+        return;
+      }
+      const curIdx = this.podcastActiveTurnIdx || 0;
+      filterState.matches.forEach(({ turn, index }) => {
+        listEl.appendChild(this.buildPodcastTurnCard(turn, index, curIdx));
+      });
+    }
+
     appendPodcastTurnDom(fromIdx) {
       if (!this.bodyEl || this.mode !== 'podcast' || !this.podcastEpisode) return;
       const listEl = this.bodyEl.querySelector('.yt-podcast-dialogue-list');
       if (!listEl) return;
-      const turns = this.podcastEpisode.turns || [];
+      const filterState = this.getFilteredPodcastTurnsState();
+      this.syncPodcastSearchMeta(filterState);
+      const startIdx = Math.max(0, fromIdx);
+      const newMatches = filterState.matches.filter((m) => m.index >= startIdx);
+      if (newMatches.length === 0) return;
+      const emptyEl = listEl.querySelector('.yt-podcast-search-empty');
+      if (emptyEl && typeof emptyEl.remove === 'function') emptyEl.remove();
       const curIdx = this.podcastActiveTurnIdx || 0;
-      for (let i = Math.max(0, fromIdx); i < turns.length; i++) {
-        listEl.appendChild(this.buildPodcastTurnCard(turns[i], i, curIdx));
+      newMatches.forEach(({ turn, index }) => {
+        listEl.appendChild(this.buildPodcastTurnCard(turn, index, curIdx));
+      });
+    }
+
+    async exportPodcastScript(format = 'md') {
+      if (!this.podcastEpisode || !Array.isArray(this.podcastEpisode.turns) || this.podcastEpisode.turns.length === 0) {
+        this.showTtsFeedback('Generate a podcast episode first to export');
+        return;
+      }
+      const meta = {
+        videoId: this.videoId || '',
+        videoTitle: this.title || this.podcastEpisode.title || 'Podcast Episode',
+        channel: this.channel || ''
+      };
+      const isJson = format === 'json';
+      const payload = isJson
+        ? formatPodcastEpisodeJson(this.podcastEpisode, meta)
+        : formatPodcastEpisodeMarkdown(this.podcastEpisode, meta);
+      const filename = buildPodcastExportFilename(meta.videoTitle, isJson ? 'json' : 'md');
+
+      if (format === 'copy') {
+        let copied = false;
+        if (typeof GM_setClipboard === 'function') {
+          try {
+            GM_setClipboard(payload, 'text');
+            copied = true;
+          } catch (_) {}
+        }
+        if (!copied && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(payload);
+            copied = true;
+          } catch (_) {}
+        }
+        const msg = copied ? 'Podcast script copied (Markdown)' : 'Copy unavailable — try Download .md';
+        this.showTtsFeedback(msg);
+        announceLive(msg);
+        return;
+      }
+
+      try {
+        const mime = isJson ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
+        const blob = new Blob([payload], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => {
+          try { URL.revokeObjectURL(url); } catch (_) {}
+        }, 1500);
+        const msg = `Exported ${filename}`;
+        this.showTtsFeedback(msg);
+        announceLive(msg);
+      } catch (_) {
+        this.showTtsFeedback('Could not download podcast script');
       }
     }
 
@@ -746,13 +902,21 @@
             utt = new SpeechSynthesisUtterance(speechText);
             utt.rate = this.podcastRate || 1.0;
             utt.volume = this.ttsVolume ?? 1.0;
-            utt.pitch = clampPitch(turn.pitch || 1.0);
+            const hostObj = (this.podcastHosts || []).find((hItem) => hItem.name === turn.speaker);
+            utt.pitch = clampPitch(turn.pitch ?? hostObj?.pitch ?? 1.0);
             const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
             if (voices.length > 0) {
-              const hostIdx = Math.max(0, this.podcastHosts.findIndex((h) => h.name === turn.speaker));
-              const enVoices = voices.filter((v) => v.lang?.startsWith('en'));
-              const pool = enVoices.length > 0 ? enVoices : voices;
-              utt.voice = pool[hostIdx % pool.length];
+              const matchedVoice = hostObj?.voiceName
+                ? voices.find((v) => v.name.toLowerCase().includes(hostObj.voiceName.toLowerCase()))
+                : null;
+              if (matchedVoice) {
+                utt.voice = matchedVoice;
+              } else {
+                const hostIdx = Math.max(0, this.podcastHosts.findIndex((h) => h.name === turn.speaker));
+                const enVoices = voices.filter((v) => v.lang?.startsWith('en'));
+                const pool = enVoices.length > 0 ? enVoices : voices;
+                utt.voice = pool[hostIdx % pool.length];
+              }
             }
             this.podcastUtterance = utt;
             utt.onend = finishTurn;
@@ -815,8 +979,59 @@
         const idx = parseInt(card.getAttribute('data-turn-idx') || '-1', 10);
         const isActive = idx === (this.podcastActiveTurnIdx || 0);
         card.classList.toggle('active', isActive);
+        if (isActive) {
+          card.setAttribute('aria-current', 'true');
+        } else {
+          card.removeAttribute('aria-current');
+        }
         if (isActive && this.podcastStatus === 'playing') {
           try { card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+        }
+      });
+
+      const curSpeaker = curTurn?.speaker;
+      const waveformPreset = typeof getPodcastWaveformPreset === 'function' ? getPodcastWaveformPreset() : 'bars';
+      const presetMeta = (typeof PODCAST_WAVEFORM_PRESETS === 'object' && PODCAST_WAVEFORM_PRESETS?.[waveformPreset]) || { barCount: 16 };
+      const isPlaying = this.podcastStatus === 'playing';
+      const hostsList = Array.isArray(this.podcastHosts) && this.podcastHosts.length > 0 ? this.podcastHosts : [];
+      const speakerTracks = hostsList.map((host, chIdx) => ({
+        speakerId: host.id || `host_${chIdx}`,
+        name: host.name,
+        voiceName: host.voiceName,
+        color: host.color || '#38bdf8',
+        pitch: host.pitch || 1.0,
+        isSpeaking: isPlaying && host.name === curSpeaker
+      }));
+      const waveResults = typeof computeMultiSpeakerWaveformAmplitudes === 'function'
+        ? computeMultiSpeakerWaveformAmplitudes({
+            speakers: speakerTracks,
+            isPlaying,
+            playbackRate: this.podcastRate || 1.0,
+            timestamp: Date.now(),
+            barCount: presetMeta.barCount || 16
+          })
+        : [];
+      const channels = Array.from(this.bodyEl.querySelectorAll('.yt-podcast-speaker-channel'));
+      channels.forEach((ch, chIdx) => {
+        const cv = ch.querySelector('.yt-speaker-waveform-canvas');
+        const spkName = cv?.getAttribute('data-speaker') || '';
+        const isSpeaking = isPlaying && spkName === curSpeaker;
+        ch.classList.toggle('yt-channel-speaking', isSpeaking);
+        const ctx = cv && typeof cv.getContext === 'function' ? cv.getContext('2d') : null;
+        if (ctx && typeof renderMultiSpeakerWaveformPresetCanvas === 'function') {
+          const host = hostsList[chIdx] || { color: '#38bdf8' };
+          const res = waveResults[chIdx] || { amplitudes: new Array(presetMeta.barCount || 16).fill(0.08) };
+          renderMultiSpeakerWaveformPresetCanvas({
+            ctx,
+            width: cv.width || 260,
+            height: cv.height || 24,
+            preset: waveformPreset,
+            amplitudes: res.amplitudes,
+            isSpeaking,
+            isPlaying,
+            baseColor: host.color || '#38bdf8',
+            idleColor: 'rgba(148, 163, 184, 0.22)'
+          });
         }
       });
     }
@@ -1093,323 +1308,5 @@
           this.podcastInteracting = false;
         }
       }
-    }
-
-    buildPodcastStudioView() {
-      const wrap = h('div', { className: 'yt-podcast-studio' });
-      const resolvedSummary = this.getResolvedSummaryForPodcast();
-
-      // 1. Setup & Host Configuration Card
-      const setupCard = h('div', { className: 'yt-podcast-setup-card' });
-      const setupTop = h('div', { className: 'yt-podcast-setup-top' });
-      const heading = h(
-        'div',
-        { className: 'yt-podcast-heading' },
-        h('div', { className: 'yt-podcast-title' }, 'Audio Overview · Interactive Podcast'),
-        h(
-          'div',
-          { className: 'yt-podcast-subtitle' },
-          resolvedSummary
-            ? `Grounded in summary (${this.podcastHostCount} AI hosts · Ask via text or voice)`
-            : 'Generate a video summary first, or click below to summarize & create your podcast.'
-        )
-      );
-
-      const hostControls = h('div', { className: 'yt-podcast-host-controls' });
-      hostControls.appendChild(h('label', { className: 'yt-podcast-host-label', for: `yt-pod-hosts-${this.videoId}` }, 'Hosts:'));
-
-      const minusBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-sec-btn yt-podcast-count-btn yt-podcast-count-minus',
-          title: 'Decrease number of hosts',
-          disabled: this.podcastHostCount <= 2 || this.podcastGenerating,
-          onclick: () => this.setPodcastHostCount(this.podcastHostCount - 1)
-        },
-        '−'
-      );
-
-      const countSel = h(
-        'select',
-        {
-          id: `yt-pod-hosts-${this.videoId}`,
-          className: 'yt-select yt-podcast-host-count-select',
-          'aria-label': 'Number of podcast hosts',
-          disabled: this.podcastGenerating,
-          onchange: (e) => this.setPodcastHostCount(e.target.value)
-        },
-        ...[2, 3, 4, 5, 6].map((n) =>
-          h('option', { value: String(n), selected: this.podcastHostCount === n }, `${n} Hosts`)
-        )
-      );
-
-      const plusBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-sec-btn yt-podcast-count-btn yt-podcast-count-plus',
-          title: 'Increase number of hosts',
-          disabled: this.podcastHostCount >= (CONFIG.podcastMaxHosts || 6) || this.podcastGenerating,
-          onclick: () => this.setPodcastHostCount(this.podcastHostCount + 1)
-        },
-        '+'
-      );
-
-      const genBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-primary-btn yt-podcast-generate-btn',
-          disabled: this.podcastGenerating,
-          onclick: () => this.generatePodcastFromSummary()
-        },
-        this.podcastGenerating
-          ? 'Generating Podcast…'
-          : !resolvedSummary
-          ? 'Summarize & Generate Podcast'
-          : this.podcastEpisode
-          ? 'Regenerate Podcast'
-          : 'Generate Podcast'
-      );
-
-      hostControls.appendChild(minusBtn);
-      hostControls.appendChild(countSel);
-      hostControls.appendChild(plusBtn);
-      hostControls.appendChild(genBtn);
-      setupTop.appendChild(heading);
-      setupTop.appendChild(hostControls);
-      setupCard.appendChild(setupTop);
-
-      // Host Roster Grid
-      const rosterGrid = h('div', { className: 'yt-podcast-hosts-grid' });
-      this.podcastHosts.forEach((host, idx) => {
-        const chip = h(
-          'div',
-          {
-            className: 'yt-podcast-host-card',
-            'data-host-name': host.name
-          },
-          h(
-            'span',
-            {
-              className: 'yt-podcast-host-avatar',
-              style: `background:${host.color}22;color:${host.color};border-color:${host.color}55;`
-            },
-            host.name.slice(0, 1).toUpperCase()
-          ),
-          h(
-            'div',
-            { className: 'yt-podcast-host-meta' },
-            h('input', {
-              type: 'text',
-              className: 'yt-podcast-host-name-input',
-              value: host.name,
-              'aria-label': `Host ${idx + 1} name`,
-              onchange: (e) => this.updatePodcastHostField(idx, 'name', e.target.value)
-            }),
-            h('div', { className: 'yt-podcast-host-role' }, host.role)
-          ),
-          h(
-            'select',
-            {
-              className: 'yt-select yt-podcast-host-voice-select',
-              'aria-label': `${host.name} voice`,
-              onchange: (e) => this.updatePodcastHostField(idx, 'voiceName', e.target.value)
-            },
-            ...CONFIG.aiVoices.map((v) =>
-              h('option', { value: v.voiceName, selected: host.voiceName === v.voiceName }, v.voiceName)
-            )
-          )
-        );
-        rosterGrid.appendChild(chip);
-      });
-      setupCard.appendChild(rosterGrid);
-      wrap.appendChild(setupCard);
-
-      if (this.podcastGenerating) {
-        const loadingCard = h(
-          'div',
-          { className: 'yt-loading-view' },
-          h('div', { className: 'yt-big-spinner' }),
-          h('div', { className: 'yt-loading-text' }, `Composing ${this.podcastHostCount}-host podcast script…`)
-        );
-        wrap.appendChild(loadingCard);
-        return wrap;
-      }
-
-      if (!this.podcastEpisode || !Array.isArray(this.podcastEpisode.turns) || this.podcastEpisode.turns.length === 0) {
-        const emptyCard = h(
-          'div',
-          { className: 'yt-podcast-empty' },
-          resolvedSummary
-            ? `Choose 2 to 6 hosts above and click "Generate Podcast" to turn this video's summary into an interactive roundtable.`
-            : `No summary cached for this video yet. Click "Summarize & Generate Podcast" to summarize the video and start the show.`
-        );
-        wrap.appendChild(emptyCard);
-        return wrap;
-      }
-
-      // 2. Player Controls Card
-      const ep = this.podcastEpisode;
-      const curIdx = Math.max(0, Math.min(ep.turns.length - 1, this.podcastActiveTurnIdx || 0));
-      const curTurn = ep.turns[curIdx];
-      const playerCard = h('div', { className: 'yt-podcast-player-card' });
-
-      const partSuffix =
-        ep.totalParts > 1 && !ep.isComplete
-          ? ` · Part ${ep.generatedParts || 1}/${ep.totalParts} (generating next part…)`
-          : ep.totalParts > 1
-            ? ` · Full summary (${ep.totalParts} parts)`
-            : '';
-
-      const playerInfo = h(
-        'div',
-        { className: 'yt-podcast-player-info' },
-        h('div', { className: 'yt-podcast-ep-title' }, ep.title || `Podcast: ${this.title}`),
-        h(
-          'div',
-          { className: 'yt-podcast-now-playing' },
-          `Turn ${curIdx + 1} of ${ep.turns.length} · ${curTurn.speaker} (${curTurn.role})${partSuffix}`
-        ),
-        h(
-          'div',
-          {
-            className: 'yt-podcast-gen-badge',
-            style: ep.totalParts > 1 && !ep.isComplete ? 'display:inline-flex;' : 'display:none;'
-          },
-          ep.totalParts > 1 && !ep.isComplete
-            ? `Live: Part ${ep.generatedParts || 1} of ${ep.totalParts} ready`
-            : ''
-        )
-      );
-
-      const controlsRow = h('div', { className: 'yt-podcast-player-controls' });
-      const prevBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-tts-btn yt-podcast-prev-btn',
-          title: 'Previous speaker turn',
-          onclick: () => this.stepPodcastTurn(-1)
-        },
-        iconRewind(14),
-        h('span', {}, 'Prev')
-      );
-      const playBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: `yt-tts-btn yt-podcast-play-btn ${this.podcastStatus === 'playing' ? 'active' : ''}`,
-          onclick: () => this.togglePodcastPlayback()
-        },
-        this.podcastStatus === 'playing' ? iconPause(14) : iconPlay(14),
-        h('span', {}, this.podcastStatus === 'playing' ? 'Pause' : this.podcastStatus === 'paused' ? 'Resume' : 'Play Episode')
-      );
-      const nextBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-tts-btn yt-podcast-next-btn',
-          title: 'Next speaker turn',
-          onclick: () => this.stepPodcastTurn(1)
-        },
-        iconSkip(14),
-        h('span', {}, 'Next')
-      );
-      const stopBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-tts-btn yt-podcast-stop-btn',
-          title: 'Stop podcast playback',
-          onclick: () => this.stopPodcastPlayback()
-        },
-        iconStop(14)
-      );
-      const speedSel = h(
-        'select',
-        {
-          className: 'yt-select yt-podcast-speed-select',
-          'aria-label': 'Podcast playback speed',
-          onchange: (e) => {
-            this.podcastRate = parseFloat(e.target.value) || 1.0;
-            if (this.podcastAudioEl) this.podcastAudioEl.playbackRate = this.podcastRate;
-          }
-        },
-        ...[0.75, 1.0, 1.25, 1.5, 2.0].map((r) =>
-          h('option', { value: String(r), selected: Math.abs((this.podcastRate || 1) - r) < 0.05 }, `${r}x`)
-        )
-      );
-
-      controlsRow.appendChild(prevBtn);
-      controlsRow.appendChild(playBtn);
-      controlsRow.appendChild(nextBtn);
-      controlsRow.appendChild(stopBtn);
-      controlsRow.appendChild(speedSel);
-      playerCard.appendChild(playerInfo);
-      playerCard.appendChild(controlsRow);
-      wrap.appendChild(playerCard);
-
-      // 3. NotebookLM-Style "Join / Ask Hosts" Interactive Bar (Text + Voice)
-      const qaBar = h('div', { className: 'yt-podcast-qa-bar' });
-      const qaInput = h('input', {
-        type: 'text',
-        className: 'yt-podcast-qa-input',
-        value: this.podcastQaDraft || '',
-        placeholder: 'Ask or interrupt the hosts (type or use mic)…',
-        disabled: this.podcastInteracting,
-        oninput: (e) => {
-          this.podcastQaDraft = e.target.value;
-        },
-        onkeydown: (e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            this.submitPodcastInteraction(qaInput.value, { isVoice: false });
-          }
-        }
-      });
-      const podVoiceCap = resolveVoiceInputCapability({
-        engine: getVoiceInputEngine(),
-        hasSpeechRecognition: Boolean(getSpeechRecognitionConstructor())
-      });
-      const micBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: `yt-composer-mic-btn yt-podcast-mic-btn ${this._podcastListening ? 'yt-mic-recording' : ''} ${!podVoiceCap.available ? 'yt-mic-unavailable' : ''}`,
-          title: this._podcastListening ? 'Listening to your question… Click to stop' : podVoiceCap.buttonTitle,
-          'aria-label': 'Voice question to podcast hosts',
-          'aria-disabled': !podVoiceCap.available ? 'true' : 'false',
-          'data-voice-available': podVoiceCap.available ? 'true' : 'false',
-          'data-voice-reason': podVoiceCap.reason,
-          disabled: this.podcastInteracting,
-          onclick: () => this.togglePodcastVoiceInput(micBtn, qaInput)
-        },
-        iconMic(14)
-      );
-      const askBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-primary-btn yt-podcast-ask-btn',
-          disabled: this.podcastInteracting,
-          onclick: () => this.submitPodcastInteraction(qaInput.value, { isVoice: false })
-        },
-        this.podcastInteracting ? 'Hosts replying…' : 'Ask Hosts'
-      );
-      qaBar.appendChild(qaInput);
-      qaBar.appendChild(micBtn);
-      qaBar.appendChild(askBtn);
-      wrap.appendChild(qaBar);
-
-      // 4. Dialogue Script & Interactive Q&A Feed
-      const dialogueList = h('div', { className: 'yt-podcast-dialogue-list' });
-      ep.turns.forEach((turn, idx) => {
-        dialogueList.appendChild(this.buildPodcastTurnCard(turn, idx, curIdx));
-      });
-      wrap.appendChild(dialogueList);
-
-      return wrap;
     }
 

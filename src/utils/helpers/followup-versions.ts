@@ -478,3 +478,25 @@ export function mergeStarredFollowUpTurnsFromJson(
   };
 }
 
+export function formatStarredFollowUpImportSummary(
+  result: Partial<StarredFollowUpMergeResult> | null | undefined
+): string {
+  if (!result || typeof result !== 'object' || !result.ok) {
+    return result && typeof result.error === 'string' && result.error.trim()
+      ? result.error.trim()
+      : 'Could not import starred turns JSON.';
+  }
+  const added = Math.max(0, Number(result.restoredCount || 0) || 0);
+  const promoted = Math.max(0, Number(result.starredExistingCount || 0) || 0);
+  const already = Math.max(0, Number(result.alreadyStarredCount || 0) || 0);
+  const parts: string[] = [];
+  if (added > 0) parts.push(`${added} restored`);
+  if (promoted > 0) parts.push(`${promoted} starred`);
+  if (parts.length === 0) {
+    return already > 0
+      ? `All ${already} starred turn${already === 1 ? '' : 's'} already bookmarked`
+      : 'No starred turns found in JSON';
+  }
+  return `Imported ★ turns: ${parts.join(', ')}${already > 0 ? ` (${already} already starred)` : ''}`;
+}
+

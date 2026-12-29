@@ -1,6 +1,6 @@
 # Modular Userscript Source (`userscript/src/`)
 
-This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime into 39 cohesive domain modules ordered by `userscript/manifest.json`:
+This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime into 40+ cohesive domain modules ordered by `userscript/manifest.json`:
 
 | Module | Domain |
 |---|---|
@@ -9,9 +9,11 @@ This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime 
 | `02a-dom-icons-and-formatting.js` | Trusted-Types DOM builders, SVG icons, math formatting, editorial blocks & chapter chunking |
 | `02b-chapters-exports-and-speech.js` | Text/JSON/Markdown/PDF exports, speech prep, transcript cues & follow-up search |
 | `03a-podcast-core.js` | Multi-host Podcast Studio core, prompt builders, deterministic episode fallback & follow-up version helpers |
-| `03b-persistence-themes-and-models.js` | Storage/persistence helpers, theme/formatting prefs, Material You accent math & Gemini error classification |
+| `03b1-persistence-and-themes.js` | Storage/persistence helpers, TTS & theme/formatting prefs, waveform math & Material You accent math |
+| `03b2-models-tts-and-followup.js` | Model catalogs, Gemini error classification, WAV/TTS builders, follow-up turns/branches & Decisions helpers |
 | `04a-frames-themes-personas-watch.js` | Heatmap/frame selection, app theme/accent tokens, alt-title modes, summary personas & watch-page title syncing |
 | `04b-caches-ratings-and-window-bounds.js` | Alt-title/draft caches, history visibility/scope/ratings, floating window bounds & drag/resize interactions |
+| `04c-history-search-and-tags.js` | Cross-video history multi-token search, Q&A hit snippets, facet counts & tag filtering |
 | `05a-settings-export-and-sanitization.js` | Settings export/import schema validation, API key normalization & prototype-safe sanitization |
 | `05b-transcript-parsing-and-alt-titles.js` | Caption track parsing, sponsor stripping, alt-title generation, watch metadata & visual markers |
 | `05c-cache-prefs-and-podcast-store.js` | Chat cache index, model/translate/TTS/podcast preferences & episode persistence |
@@ -29,7 +31,8 @@ This directory splits the 37,600-line `youtube-feed-summariser.user.js` runtime 
 | `07c2-window-followup-engine.js` | Follow-up query dispatch, Gemini live WS sessions, voice mic input, turn manipulation & translation |
 | `07d1-window-body-render.js` | Body render signature & `renderBody` summary/transcript/follow-up layout |
 | `07d2-window-ratings-transcript-and-speech.js` | Response rating bar, transcript search/highlight, follow-up highlights & per-turn speech |
-| `07e-window-podcast-studio.js` | Multi-host Podcast Studio generation, playback, audio prefetch, voice input & UI |
+| `07e1-window-podcast-engine.js` | Multi-host Podcast Studio generation, playback, audio prefetch, voice input & cancellation |
+| `07e2-window-podcast-ui.js` | Multi-host Podcast Studio UI, host roster customization, waveform visualizer & turn cards |
 | `07f-window-readability-and-exports.js` | Mode/cache sync, Readability view, YouTube theme observer, export menu & `renderAll` |
 | `08a1-settings-dialog-general.js` | Settings Control Center dialog shell, category filter, Appearance, Video Summaries & Alt Titles sections |
 | `08a2-settings-dialog-media-and-keys.js` | Settings dialog Podcast, Transcription/TTS, History/Dock, API Keys, Custom Models & Import/Export sections |

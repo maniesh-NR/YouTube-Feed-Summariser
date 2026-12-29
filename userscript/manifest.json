@@ -24,8 +24,12 @@
       "lineCount": 872
     },
     {
-      "path": "userscript/src/03b-persistence-themes-and-models.js",
-      "lineCount": 1277
+      "path": "userscript/src/03b1-persistence-and-themes.js",
+      "lineCount": 610
+    },
+    {
+      "path": "userscript/src/03b2-models-tts-and-followup.js",
+      "lineCount": 968
     },
     {
       "path": "userscript/src/04a-frames-themes-personas-watch.js",
@@ -34,6 +38,14 @@
     {
       "path": "userscript/src/04b-caches-ratings-and-window-bounds.js",
       "lineCount": 1349
+    },
+    {
+      "path": "userscript/src/04c-history-search-and-tags.js",
+      "lineCount": 311
+    },
+    {
+      "path": "userscript/src/04d-command-palette-and-shortcuts.js",
+      "lineCount": 146
     },
     {
       "path": "userscript/src/05a-settings-export-and-sanitization.js",
@@ -104,8 +116,12 @@
       "lineCount": 573
     },
     {
-      "path": "userscript/src/07e-window-podcast-studio.js",
-      "lineCount": 1416
+      "path": "userscript/src/07e1-window-podcast-engine.js",
+      "lineCount": 1097
+    },
+    {
+      "path": "userscript/src/07e2-window-podcast-ui.js",
+      "lineCount": 318
     },
     {
       "path": "userscript/src/07f-window-readability-and-exports.js",
@@ -122,6 +138,10 @@
     {
       "path": "userscript/src/08b-dialogs-menus-and-chrome.js",
       "lineCount": 1363
+    },
+    {
+      "path": "userscript/src/08c-command-palette-and-shortcuts.js",
+      "lineCount": 374
     },
     {
       "path": "userscript/src/09a-alt-titles-and-thumbnails.js",

@@ -5,7 +5,7 @@
             .map((rawTurn) => {
               const norm = normalizeFollowUpTurn(rawTurn);
               const ver = norm.versions[norm.activeVersionIndex];
-              return `${norm.id || ''}:${norm.activeVersionIndex}:${norm.versions.length}:${norm.question || ''}:${ver?.answer || ''}:${ver?.status || ''}:${ver?.error || ''}:${ver?.model || ''}:${ver?.imageUri || ''}`;
+              return `${norm.id || ''}:${norm.starred ? 1 : 0}:${norm.activeVersionIndex}:${norm.versions.length}:${norm.question || ''}:${ver?.answer || ''}:${ver?.status || ''}:${ver?.error || ''}:${ver?.model || ''}:${ver?.imageUri || ''}`;
             })
             .join('|')
         : '';
@@ -46,6 +46,9 @@
         txSig,
         factSig,
         turnsSig,
+        this.showStarredTurnsOnly ? 1 : 0,
+        this.ensureFollowUpBranchesLoaded ? this.ensureFollowUpBranchesLoaded().length : 0,
+        this.activeFollowUpBranchId || '',
         podSig,
         imgKeys,
         mainRating?.rating || '',
@@ -362,30 +365,144 @@
           return;
         }
 
-        // FEAT-04: Clickable Chapter Navigation Bar (when >= 2 chapters or long video chunks)
+        // FEAT-04: Interactive Chapter Scrubber & Section Jump (when >= 2 chapters)
         const chapters = extractSummaryChapters(this.text || '', this.chapters || []);
+        this._renderedChapters = chapters;
         if (this.text && chapters.length >= 2) {
-          const chapterBar = h('div', { className: 'yt-chapter-bar' });
-          const metaText = chapters.length > 0 && (this.chapters?.length >= 2 || (this.notes || []).some((n) => n.includes('>45 min')))
-            ? `Chapters (${chapters.length}) · Chapter-Aware`
-            : `Chapters (${chapters.length})`;
-          chapterBar.appendChild(h('div', { className: 'yt-chapter-meta' }, metaText));
-          const listEl = h('div', { className: 'yt-chapter-list' });
-          chapters.forEach((ch) => {
-            const isActive = this.lastSeekSeconds !== null && this.lastSeekSeconds >= ch.startSec &&
-              (ch.endSec === null || this.lastSeekSeconds < ch.endSec);
-            const cleanTs = ch.tsStr.replace(/[\[\]]/g, '');
+          const curPlaybackSec =
+            this.lastSeekSeconds !== null && this.lastSeekSeconds !== undefined
+              ? this.lastSeekSeconds
+              : this.ttsState !== 'idle' && this.currentSpeakingCue
+              ? this.currentSpeakingCue.startSec
+              : null;
+          const scrubber = computeChapterScrubberSegments(
+            chapters,
+            this.totalDurationSec || 0,
+            curPlaybackSec
+          );
+          const activeSeg = scrubber.activeIndex >= 0 ? scrubber.segments[scrubber.activeIndex] : null;
+          const isChunked =
+            this.chapters?.length >= 2 || (this.notes || []).some((n) => n.includes('>45 min'));
+
+          const chapterBar = h('section', {
+            className: 'yt-chapter-bar',
+            'aria-label': 'Chapter scrubber and section jump'
+          });
+
+          const headerRow = h('div', { className: 'yt-chapter-header-row' });
+          const metaLeft = h('div', { className: 'yt-chapter-meta-left' });
+          metaLeft.appendChild(h('span', { className: 'yt-chapter-meta' }, `Chapters (${chapters.length})`));
+          metaLeft.appendChild(
+            h(
+              'span',
+              { className: 'yt-chapter-active-readout' },
+              activeSeg ? ` · ${activeSeg.cleanTs} ${activeSeg.title}` : ''
+            )
+          );
+          if (isChunked) {
+            metaLeft.appendChild(h('span', { className: 'yt-chapter-chunk-tag' }, ' · Chapter-Aware'));
+          }
+
+          const navGroup = h('div', { className: 'yt-chapter-nav-group' });
+          const stepChapter = (delta) => {
+            const curSec =
+              this.lastSeekSeconds !== null && this.lastSeekSeconds !== undefined
+                ? this.lastSeekSeconds
+                : null;
+            const curIdx = resolveActiveChapterIndex(chapters, curSec);
+            const nextIdx = stepChapterIndex(chapters, curIdx, delta);
+            if (nextIdx >= 0 && chapters[nextIdx]) {
+              this.jumpToChapter(chapters[nextIdx]);
+            }
+          };
+          const prevBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-chapter-prev-btn',
+              'data-chapter-prev': 'true',
+              'aria-label': 'Jump to previous chapter',
+              title: 'Jump to previous chapter',
+              onclick: () => stepChapter(-1)
+            },
+            '‹ Prev'
+          );
+          const nextBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-chapter-next-btn',
+              'data-chapter-next': 'true',
+              'aria-label': 'Jump to next chapter',
+              title: 'Jump to next chapter',
+              onclick: () => stepChapter(1)
+            },
+            'Next ›'
+          );
+          navGroup.appendChild(prevBtn);
+          navGroup.appendChild(nextBtn);
+          headerRow.appendChild(metaLeft);
+          headerRow.appendChild(navGroup);
+          chapterBar.appendChild(headerRow);
+
+          const trackEl = h('div', {
+            className: 'yt-chapter-scrubber',
+            role: 'group',
+            'aria-label': 'Interactive chapter timeline'
+          });
+          scrubber.segments.forEach((seg) => {
+            const ch = chapters[seg.index];
+            const segBtn = h('button', {
+              type: 'button',
+              className: `yt-chapter-scrubber-seg${seg.isActive ? ' active' : seg.isPast ? ' past' : ''}`,
+              'data-chapter-idx': String(seg.index),
+              'data-chapter-sec': String(seg.startSec),
+              'aria-pressed': seg.isActive ? 'true' : 'false',
+              'aria-label': `Jump to chapter ${seg.index + 1}: ${seg.title} (${seg.cleanTs}, ${seg.durationLabel})`,
+              title: `${seg.cleanTs} · ${seg.title} (${seg.durationLabel})`,
+              style: `flex-grow:${Math.max(1, seg.durationSec)};flex-basis:0%;`,
+              onclick: () => this.jumpToChapter(ch)
+            });
+            trackEl.appendChild(segBtn);
+          });
+          chapterBar.appendChild(trackEl);
+
+          const listEl = h('div', {
+            className: 'yt-chapter-list',
+            role: 'group',
+            'aria-label': 'Chapter section jump buttons'
+          });
+          scrubber.segments.forEach((seg) => {
+            const ch = chapters[seg.index];
             const btn = h(
               'button',
               {
                 type: 'button',
-                className: `yt-chapter-btn${isActive ? ' active' : ''}`,
+                className: `yt-chapter-btn${seg.isActive ? ' active' : ''}`,
+                'data-chapter-idx': String(seg.index),
                 'data-chapter-sec': String(ch.startSec),
                 'data-chapter-ts': ch.tsStr,
-                title: `Jump player to ${cleanTs}: ${ch.title}`,
-                onclick: () => this.seekPlayer(ch.startSec)
+                ...(seg.isActive ? { 'aria-current': 'location' } : {}),
+                title: `Seek & jump to ${seg.cleanTs}: ${ch.title}`,
+                onclick: () => this.jumpToChapter(ch),
+                onkeydown: (e) => {
+                  let targetIdx = null;
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    targetIdx = stepChapterIndex(chapters, seg.index, 1);
+                  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    targetIdx = stepChapterIndex(chapters, seg.index, -1);
+                  } else if (e.key === 'Home') {
+                    targetIdx = 0;
+                  } else if (e.key === 'End') {
+                    targetIdx = chapters.length - 1;
+                  }
+                  if (targetIdx !== null && targetIdx >= 0) {
+                    e.preventDefault();
+                    listEl.querySelector(`button[data-chapter-idx="${targetIdx}"]`)?.focus();
+                  }
+                }
               },
-              h('span', { className: 'yt-chapter-ts' }, cleanTs),
+              h('span', { className: 'yt-chapter-ts' }, seg.cleanTs),
               h('span', { className: 'yt-chapter-title' }, ch.title)
             );
             listEl.appendChild(btn);
@@ -745,15 +862,65 @@
                 {
                   type: 'button',
                   className: 'yt-sec-btn yt-thread-star-export-btn',
-                  title: 'Export starred follow-up turns as Markdown',
+                  title: 'Export starred follow-up turns as Markdown (.md)',
                   'aria-label': 'Export starred follow-up turns as Markdown',
                   onclick: () => downloadStarredTurnsMarkdown(this)
                 },
                 iconExport(11),
-                h('span', {}, 'Export ★')
+                h('span', {}, 'Export ★ .md')
+              )
+            );
+            threadActions.appendChild(
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'yt-sec-btn yt-thread-star-export-json-btn',
+                  title: 'Export starred follow-up turns as portable JSON (.json)',
+                  'aria-label': 'Export starred follow-up turns as JSON',
+                  onclick: () => downloadStarredTurnsJson(this)
+                },
+                iconExport(11),
+                h('span', {}, 'Export ★ .json')
               )
             );
           }
+
+          const starImportFileInput = h('input', {
+            type: 'file',
+            accept: 'application/json,.json',
+            className: 'yt-thread-star-import-file',
+            'aria-label': 'Import starred follow-up turns JSON file',
+            style: 'display:none;',
+            onchange: async (e) => {
+              const file = e.target && e.target.files ? e.target.files[0] : null;
+              e.target.value = '';
+              if (!file) return;
+              try {
+                const rawJson = await file.text();
+                this.importStarredFollowUpTurnsJson(rawJson);
+              } catch (_) {
+                if (typeof this.showTtsFeedback === 'function') {
+                  this.showTtsFeedback('Could not read selected starred turns JSON file.');
+                }
+              }
+            }
+          });
+          threadActions.appendChild(starImportFileInput);
+          threadActions.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'yt-sec-btn yt-thread-star-import-btn',
+                title: 'Import and merge starred follow-up turns from JSON (.json)',
+                'aria-label': 'Import starred follow-up turns from JSON',
+                onclick: () => starImportFileInput.click()
+              },
+              iconImport(11),
+              h('span', {}, 'Import ★')
+            )
+          );
 
           threadActions.appendChild(
             h(
@@ -1078,6 +1245,45 @@
           });
           this.applyFollowUpThreadHighlights(thread);
           this.bodyEl.appendChild(thread);
+        } else if (this.status === 'done' && this.mode !== 'podcast') {
+          const emptyImportFileInput = h('input', {
+            type: 'file',
+            accept: 'application/json,.json',
+            className: 'yt-thread-star-import-file',
+            'aria-label': 'Import starred follow-up turns JSON file',
+            style: 'display:none;',
+            onchange: async (e) => {
+              const file = e.target && e.target.files ? e.target.files[0] : null;
+              e.target.value = '';
+              if (!file) return;
+              try {
+                const rawJson = await file.text();
+                this.importStarredFollowUpTurnsJson(rawJson);
+              } catch (_) {
+                if (typeof this.showTtsFeedback === 'function') {
+                  this.showTtsFeedback('Could not read selected starred turns JSON file.');
+                }
+              }
+            }
+          });
+          const emptyImportRow = h(
+            'div',
+            { className: 'yt-thread-empty-import-row' },
+            emptyImportFileInput,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'yt-sec-btn yt-thread-star-import-btn',
+                title: 'Import and restore starred follow-up turns from JSON (.json)',
+                'aria-label': 'Import starred follow-up turns from JSON',
+                onclick: () => emptyImportFileInput.click()
+              },
+              iconImport(11),
+              h('span', {}, 'Import ★ .json')
+            )
+          );
+          this.bodyEl.appendChild(emptyImportRow);
         }
 
         // Scroll to bottom if busy with follow-up

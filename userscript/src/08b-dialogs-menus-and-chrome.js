@@ -242,23 +242,127 @@
     box.appendChild(header);
 
     // Search / Filter bar
+    const filterState = {
+      query: '',
+      mode: 'all',
+      persona: 'all',
+      tags: []
+    };
+
     const searchBar = h('div', { className: 'yt-history-search-bar' });
     const searchInput = h('input', {
       type: 'text',
       className: 'yt-history-search-input',
-      placeholder: 'Search previous summaries by title or content…',
+      placeholder: 'Search summaries, titles, transcripts, or Q&A…',
       'aria-label': 'Search saved summary history',
       onkeydown: (e) => {
         if (e.key === 'Escape' && searchInput.value) {
           e.preventDefault();
           e.stopPropagation();
           searchInput.value = '';
-          renderList('');
+          filterState.query = '';
+          renderList();
         }
       }
     });
     searchBar.appendChild(searchInput);
     box.appendChild(searchBar);
+
+    const filterBar = h('div', { className: 'yt-history-filter-bar' });
+    const modeRow = h('div', { className: 'yt-history-mode-row', role: 'group', 'aria-label': 'Filter history by mode' });
+    const modeBtns = new Map();
+    const HISTORY_MODE_TABS = [
+      { id: 'all', label: 'All' },
+      { id: 'summary', label: 'Summary' },
+      { id: 'transcript', label: 'Transcript' }
+    ];
+    for (const m of HISTORY_MODE_TABS) {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          className: `yt-history-mode-btn${m.id === 'all' ? ' active' : ''}`,
+          'data-history-mode': m.id,
+          'aria-pressed': m.id === 'all' ? 'true' : 'false',
+          onclick: () => {
+            filterState.mode = m.id;
+            renderList();
+          }
+        },
+        m.label
+      );
+      modeBtns.set(m.id, btn);
+      modeRow.appendChild(btn);
+    }
+
+    const tagRow = h('div', { className: 'yt-history-tag-row', role: 'group', 'aria-label': 'Filter history by tags and persona' });
+    const tagBtns = new Map();
+    for (const tagDef of HISTORY_FILTER_TAGS) {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-history-tag-btn',
+          'data-history-tag': tagDef.id,
+          'aria-pressed': 'false',
+          onclick: () => {
+            if (filterState.tags.includes(tagDef.id)) {
+              filterState.tags = filterState.tags.filter((id) => id !== tagDef.id);
+            } else {
+              filterState.tags = [...filterState.tags, tagDef.id];
+            }
+            renderList();
+          }
+        },
+        tagDef.label
+      );
+      tagBtns.set(tagDef.id, btn);
+      tagRow.appendChild(btn);
+    }
+
+    const personaOptions = new Map();
+    const personaSelect = h(
+      'select',
+      {
+        className: 'yt-select yt-history-persona-select',
+        'aria-label': 'Filter history by persona',
+        onchange: (e) => {
+          filterState.persona = e.target.value || 'all';
+          renderList();
+        }
+      },
+      h('option', { value: 'all' }, 'All Personas'),
+      ...Object.values(SUMMARY_PERSONA_PRESETS).map((preset) => {
+        const opt = h('option', { value: preset.id }, preset.shortLabel);
+        personaOptions.set(preset.id, opt);
+        return opt;
+      })
+    );
+    tagRow.appendChild(personaSelect);
+
+    const resetFiltersBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-history-reset-filters-btn',
+        style: 'display:none',
+        onclick: () => {
+          searchInput.value = '';
+          filterState.query = '';
+          filterState.mode = 'all';
+          filterState.persona = 'all';
+          filterState.tags = [];
+          personaSelect.value = 'all';
+          renderList();
+        }
+      },
+      'Reset'
+    );
+    tagRow.appendChild(resetFiltersBtn);
+
+    filterBar.appendChild(modeRow);
+    filterBar.appendChild(tagRow);
+    box.appendChild(filterBar);
 
     // List container
     const listContainer = h('div', { className: 'yt-history-list' });
@@ -319,33 +423,69 @@
     footer.appendChild(doneBtn);
     box.appendChild(footer);
 
-    function renderList(query = '') {
+    function renderList(explicitQuery) {
+      if (typeof explicitQuery === 'string') {
+        filterState.query = explicitQuery;
+      } else {
+        filterState.query = searchInput.value || '';
+      }
+
       clearEl(listContainer);
       const allItems = getAllCachedSummaries();
-      const q = query.toLowerCase().trim();
-      const filtered = q
-        ? allItems.filter(
-            (it) => it.title.toLowerCase().includes(q) || (it.text || '').toLowerCase().includes(q)
-          )
-        : allItems;
+      const counts = computeHistoryFacetCounts(allItems);
+      const filteredEntries = filterHistoryItems(allItems, filterState);
+      const activeFilters = hasActiveHistoryFilters(filterState);
 
-      subtitle.textContent = q
-        ? `${filtered.length} of ${allItems.length} saved summar${allItems.length === 1 ? 'y' : 'ies'} match`
+      for (const m of HISTORY_MODE_TABS) {
+        const btn = modeBtns.get(m.id);
+        if (!btn) continue;
+        const cnt = m.id === 'all' ? counts.total : counts.modes[m.id] || 0;
+        btn.textContent = `${m.label} (${cnt})`;
+        const isOn = filterState.mode === m.id;
+        btn.classList.toggle('active', isOn);
+        btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+      }
+
+      for (const tagDef of HISTORY_FILTER_TAGS) {
+        const btn = tagBtns.get(tagDef.id);
+        if (!btn) continue;
+        const cnt = counts.tags[tagDef.id] || 0;
+        btn.textContent = cnt > 0 ? `${tagDef.label} (${cnt})` : tagDef.label;
+        const isOn = filterState.tags.includes(tagDef.id);
+        btn.classList.toggle('active', isOn);
+        btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+      }
+
+      for (const [presetId, opt] of personaOptions.entries()) {
+        const preset = SUMMARY_PERSONA_PRESETS[presetId];
+        const baseLabel = preset ? preset.shortLabel : presetId;
+        const pCount = counts.personas[presetId] || 0;
+        opt.textContent = pCount > 0 ? `${baseLabel} (${pCount})` : baseLabel;
+      }
+
+      resetFiltersBtn.style.display = activeFilters ? '' : 'none';
+
+      subtitle.textContent = activeFilters
+        ? `${filteredEntries.length} of ${allItems.length} saved summar${allItems.length === 1 ? 'y' : 'ies'} match`
         : `${allItems.length} previous summar${allItems.length === 1 ? 'y' : 'ies'} saved`;
 
-      if (filtered.length === 0) {
+      if (filteredEntries.length === 0) {
+        const rawQ = String(filterState.query || '').trim();
         const empty = h(
           'div',
           { className: 'yt-history-empty' },
-          q
-            ? `No previous summaries match "${query}".`
+          activeFilters
+            ? rawQ
+              ? `No previous summaries match "${filterState.query}".`
+              : 'No previous summaries match the active filters.'
             : 'No previous summaries yet. Videos you summarize will be saved here so you can access them even after closing the window.'
         );
         listContainer.appendChild(empty);
         return;
       }
 
-      for (const item of filtered) {
+      for (const entry of filteredEntries) {
+        const item = entry.item;
         const card = h('div', { className: 'yt-history-card' });
 
         // Left: Thumbnail preview
@@ -399,6 +539,11 @@
         if (item.model) {
           metaRow.appendChild(h('span', { className: 'yt-history-badge model' }, item.model));
         }
+        if (item.persona && SUMMARY_PERSONA_PRESETS[item.persona]) {
+          metaRow.appendChild(
+            h('span', { className: 'yt-history-badge persona' }, SUMMARY_PERSONA_PRESETS[item.persona].shortLabel)
+          );
+        }
         const tsValid = typeof item.ts === 'number' && Number.isFinite(item.ts) && item.ts > 0;
         const tsDate = tsValid ? new Date(item.ts) : null;
         metaRow.appendChild(
@@ -418,6 +563,16 @@
               : ''
           )
         );
+        for (const tagId of entry.tags) {
+          const tagDef = HISTORY_FILTER_TAGS.find((t) => t.id === tagId);
+          metaRow.appendChild(
+            h(
+              'span',
+              { className: 'yt-history-trait-badge', 'data-history-card-tag': tagId },
+              tagDef ? tagDef.shortLabel : tagId
+            )
+          );
+        }
 
         const snippetText = (item.text || '')
           .replace(/[#*`_\[\]]/g, '')
@@ -429,6 +584,11 @@
         infoCol.appendChild(itemTitle);
         infoCol.appendChild(metaRow);
         infoCol.appendChild(snippetEl);
+        if (entry.qaSnippet) {
+          infoCol.appendChild(
+            h('div', { className: 'yt-history-qa-match' }, `Matched in Q&A: ${entry.qaSnippet}`)
+          );
+        }
 
         // Right: Actions
         const actionsCol = h('div', { className: 'yt-history-actions' });

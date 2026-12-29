@@ -29,6 +29,7 @@ import { CHANNEL_RULE_OPTIONS, formatComparisonPct } from './title-comparison/co
 import { TitleComparisonHeader } from './title-comparison/TitleComparisonHeader';
 import { TitleDiffCard } from './title-comparison/TitleDiffCard';
 import { TitleSideBySideGrid } from './title-comparison/TitleSideBySideGrid';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface TitleComparisonModalProps {
   isOpen: boolean;
@@ -49,6 +50,7 @@ interface TitleComparisonModalProps {
 
 export const TitleComparisonModal: Component<TitleComparisonModalProps> = (props) => {
   let closeBtnEl: HTMLButtonElement | undefined;
+  let dialogEl: HTMLDivElement | undefined;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   const [viewMode, setViewMode] = createSignal<'side_by_side' | 'diff' | 'sandbox'>('side_by_side');
   const [changedOnly, setChangedOnly] = createSignal(false);
@@ -136,9 +138,14 @@ export const TitleComparisonModal: Component<TitleComparisonModalProps> = (props
     };
   });
 
+  useFocusTrap({
+    isOpen: () => props.isOpen,
+    getContainer: () => dialogEl,
+    initialFocus: () => closeBtnEl
+  });
+
   createEffect(() => {
     if (!props.isOpen) return;
-    closeBtnEl?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -204,7 +211,11 @@ export const TitleComparisonModal: Component<TitleComparisonModalProps> = (props
         class="fixed inset-0 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
       >
         <div
+          ref={(el) => {
+            dialogEl = el;
+          }}
           role="dialog"
+          tabindex={-1}
           aria-modal="true"
           aria-labelledby="title-comparison-heading"
           data-testid="title-comparison-modal"

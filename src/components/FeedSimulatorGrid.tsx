@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, type Component } from 'solid-js';
+import { For, Show, Suspense, createEffect, createMemo, createSignal, lazy, type Component } from 'solid-js';
 import { X } from 'lucide-solid';
 import {
   applyAiMadePrefix,
@@ -21,7 +21,9 @@ import {
   safeSimGetString,
   safeSimSetString
 } from '../utils/simulator-storage';
-import { TitleComparisonModal } from './TitleComparisonModal';
+const LazyTitleComparisonModal = lazy(() =>
+  import('./TitleComparisonModal').then((mod) => ({ default: mod.TitleComparisonModal }))
+);
 import {
   getLocalFramePreviewDataUri,
   getLocalOriginalThumbnailDataUri,
@@ -46,6 +48,10 @@ export const FeedSimulatorGrid: Component<FeedSimulatorGridProps> = (props) => {
   const cardFrameSelections = () => props.cardFrameSelections ?? {};
   const [hoveredAiThumbId, setHoveredAiThumbId] = createSignal<string | null>(null);
   const [compareModalVideoId, setCompareModalVideoId] = createSignal<string | null>(null);
+  const [compareModalEverOpened, setCompareModalEverOpened] = createSignal(false);
+  createEffect(() => {
+    if (compareModalVideoId()) setCompareModalEverOpened(true);
+  });
   const [feedSearchPrefs, setFeedSearchPrefs] = createSignal<FeedSearchPrefs>(loadInitialFeedPrefs());
   let feedSearchInputEl: HTMLInputElement | undefined;
 
@@ -292,22 +298,26 @@ export const FeedSimulatorGrid: Component<FeedSimulatorGridProps> = (props) => {
         </div>
       </Show>
 
-      <TitleComparisonModal
-        isOpen={Boolean(compareModalVideoId())}
-        videos={props.videos}
-        selectedVideoId={compareModalVideoId() || props.videos[0]?.id || ''}
-        onSelectVideoId={setCompareModalVideoId}
-        onClose={() => setCompareModalVideoId(null)}
-        dearrowSimulated={props.dearrowSimulated}
-        altTitlesEnabled={props.altTitlesEnabled}
-        altTitleMode={props.altTitleMode}
-        channelTitleRules={props.channelTitleRules}
-        cardTitleModes={props.cardTitleModes}
-        dearrowToggledOriginal={props.dearrowToggledOriginal}
-        onApplyCardMode={handleApplyModeFallback}
-        onRegenerateCardTitle={props.onRegenerateCardTitle}
-        onSetChannelTitleRule={props.onSetChannelTitleRule}
-      />
+      <Show when={compareModalEverOpened() || Boolean(compareModalVideoId())}>
+        <Suspense fallback={null}>
+          <LazyTitleComparisonModal
+            isOpen={Boolean(compareModalVideoId())}
+            videos={props.videos}
+            selectedVideoId={compareModalVideoId() || props.videos[0]?.id || ''}
+            onSelectVideoId={setCompareModalVideoId}
+            onClose={() => setCompareModalVideoId(null)}
+            dearrowSimulated={props.dearrowSimulated}
+            altTitlesEnabled={props.altTitlesEnabled}
+            altTitleMode={props.altTitleMode}
+            channelTitleRules={props.channelTitleRules}
+            cardTitleModes={props.cardTitleModes}
+            dearrowToggledOriginal={props.dearrowToggledOriginal}
+            onApplyCardMode={handleApplyModeFallback}
+            onRegenerateCardTitle={props.onRegenerateCardTitle}
+            onSetChannelTitleRule={props.onSetChannelTitleRule}
+          />
+        </Suspense>
+      </Show>
     </>
   );
 };

@@ -247,6 +247,123 @@
     return [];
   }
 
+  function resolveActiveChapterIndex(chapters, currentSec) {
+    if (!Array.isArray(chapters) || chapters.length === 0) return -1;
+    if (currentSec === null || currentSec === undefined) return -1;
+    const numSec = Number(currentSec);
+    if (!Number.isFinite(numSec) || numSec < 0) return -1;
+    const sec = Math.floor(numSec);
+    if (sec < chapters[0].startSec) return -1;
+
+    let activeIdx = -1;
+    for (let i = 0; i < chapters.length; i++) {
+      const ch = chapters[i];
+      if (sec >= ch.startSec) {
+        activeIdx = i;
+        if (ch.endSec !== null && ch.endSec !== undefined && sec < ch.endSec) {
+          return i;
+        }
+      } else {
+        break;
+      }
+    }
+    return activeIdx;
+  }
+
+  function stepChapterIndex(chapters, currentIdx, delta) {
+    if (!Array.isArray(chapters) || chapters.length === 0) return -1;
+    const total = chapters.length;
+    const step = Number.isFinite(Number(delta)) ? Math.trunc(Number(delta)) : 0;
+    const hasValidCurrent =
+      currentIdx !== null &&
+      currentIdx !== undefined &&
+      Number.isFinite(Number(currentIdx)) &&
+      Math.trunc(Number(currentIdx)) >= 0 &&
+      Math.trunc(Number(currentIdx)) < total;
+
+    if (step === 0) {
+      return hasValidCurrent ? Math.trunc(Number(currentIdx)) : 0;
+    }
+    if (!hasValidCurrent) {
+      return step > 0 ? 0 : total - 1;
+    }
+    const base = Math.trunc(Number(currentIdx));
+    return (((base + step) % total) + total) % total;
+  }
+
+  function computeChapterScrubberSegments(chapters, totalDurationSec = 0, currentSec = null) {
+    if (!Array.isArray(chapters) || chapters.length === 0) {
+      return {
+        totalDurationSec: 0,
+        activeIndex: -1,
+        progressPct: 0,
+        segments: []
+      };
+    }
+
+    const lastCh = chapters[chapters.length - 1];
+    const fallbackEnd =
+      lastCh.endSec !== null &&
+      lastCh.endSec !== undefined &&
+      Number.isFinite(lastCh.endSec) &&
+      lastCh.endSec > lastCh.startSec
+        ? lastCh.endSec
+        : lastCh.startSec + 60;
+    const effectiveTotal = Math.max(
+      1,
+      Math.floor(Math.max(Number(totalDurationSec) || 0, fallbackEnd))
+    );
+
+    const activeIndex = resolveActiveChapterIndex(chapters, currentSec);
+    const numCur = currentSec !== null && currentSec !== undefined ? Number(currentSec) : NaN;
+    const progressPct =
+      Number.isFinite(numCur) && numCur >= 0
+        ? Math.round((Math.min(effectiveTotal, Math.max(0, numCur)) / effectiveTotal) * 1000) / 10
+        : 0;
+
+    const segments = chapters.map((ch, idx) => {
+      const nextStart = idx + 1 < chapters.length ? chapters[idx + 1].startSec : effectiveTotal;
+      const segStart = Math.max(0, Math.min(effectiveTotal, Math.floor(ch.startSec)));
+      const rawEnd =
+        ch.endSec !== null && ch.endSec !== undefined && Number.isFinite(ch.endSec)
+          ? Math.min(effectiveTotal, Math.floor(ch.endSec))
+          : nextStart;
+      const segEnd = Math.max(segStart + 1, Math.min(effectiveTotal, rawEnd));
+      const durationSec = Math.max(0, segEnd - segStart);
+      const tsStr = ch.tsStr || `[${formatSecondsToTimestamp(segStart)}]`;
+      const cleanTs = tsStr.replace(/[\[\]]/g, '');
+      return {
+        index: idx,
+        title: ch.title,
+        tsStr,
+        cleanTs,
+        startSec: segStart,
+        endSec: segEnd,
+        durationSec,
+        durationLabel: formatSecondsToTimestamp(durationSec),
+        startPct: Math.round((segStart / effectiveTotal) * 1000) / 10,
+        widthPct: Math.round(((segEnd - segStart) / effectiveTotal) * 1000) / 10,
+        isActive: activeIndex === idx,
+        isPast: activeIndex > idx
+      };
+    });
+
+    return {
+      totalDurationSec: effectiveTotal,
+      activeIndex,
+      progressPct,
+      segments
+    };
+  }
+
+  function normalizeChapterJumpLabel(raw) {
+    return String(raw || '')
+      .toLowerCase()
+      .replace(/\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]/g, ' ')
+      .replace(/[^a-z0-9\u00c0-\u024f]+/g, ' ')
+      .trim();
+  }
+
   // --- FEAT-06: Offline Obsidian / Markdown Bundle Export ---
   function linkifyTimestampsForObsidian(text, videoId) {
     if (!text) return '';
@@ -539,6 +656,40 @@
     if (win && typeof win.showTtsFeedback === 'function') {
       win.showTtsFeedback(`Exported ${filename}`);
     }
+  }
+
+  function downloadStarredTurnsJson(win) {
+    const payload = buildStarredFollowUpTurnsJson(win.turns, win.title || win.videoId || '');
+    const content = JSON.stringify(payload, null, 2);
+    const safeTitle =
+      (win.title || win.videoId || 'video')
+        .replace(/[/\\?%*:|"<>]/g, '-')
+        .slice(0, 50)
+        .trim() || 'video';
+    const filename = `${safeTitle}-starred-turns.json`;
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    let a = null;
+    try {
+      a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+    } finally {
+      setTimeout(() => {
+        try {
+          if (a && a.parentNode) a.parentNode.removeChild(a);
+        } catch (_) {}
+        try {
+          URL.revokeObjectURL(url);
+        } catch (_) {}
+      }, 500);
+    }
+    if (win && typeof win.showTtsFeedback === 'function') {
+      win.showTtsFeedback(`Exported ${filename}`);
+    }
+    return payload;
   }
 
   async function copyMarkdownBundle(win) {

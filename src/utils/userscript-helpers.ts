@@ -56,6 +56,8 @@ export * from './helpers/tts-audio';
 export * from './helpers/video-frames';
 export * from './helpers/settings-export';
 export * from './helpers/media-playback';
+export * from './helpers/history-search';
+export * from './helpers/command-palette';
 
 
 export function getCacheKeyPrefix(mode: 'summary' | 'transcript', source: 'video' | 'text'): string {

@@ -3,6 +3,7 @@ import {
   computeTieredOverlayZIndex,
   resolveEscapeDismissTarget as defaultResolveEscapeDismissTarget,
   resolveWindowKeyboardShortcut as defaultResolveWindowKeyboardShortcut,
+  resolveCommandPaletteShortcut,
   type PodcastEpisode
 } from '../utils/userscript-helpers';
 import { resolveChatDrawerShortcutAction } from '../utils/chat-drawer';
@@ -64,6 +65,10 @@ export interface UseSimGlobalKeyboardParams {
   cycleTtsRate: (videoId: string, text: string) => void;
   applyTtsPitch: (videoId: string, val: number) => void;
   showTtsToast: (msg: string, targetVideoId?: string | null) => void;
+  commandPaletteOpen?: Accessor<boolean>;
+  setCommandPaletteOpen?: Setter<boolean>;
+  shortcutsOpen?: Accessor<boolean>;
+  setShortcutsOpen?: Setter<boolean>;
 }
 
 export function useSimGlobalKeyboard(params: UseSimGlobalKeyboardParams) {
@@ -93,7 +98,9 @@ export function useSimGlobalKeyboard(params: UseSimGlobalKeyboardParams) {
     params.isAnsweringFollowUp(),
     params.podcastEpisodes(),
     params.podcastPlaybackStatus(),
-    params.podcastActiveTurnIdx()
+    params.podcastActiveTurnIdx(),
+    params.commandPaletteOpen?.(),
+    params.shortcutsOpen?.()
   ], () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const openEntries = Object.entries(params.openWindows()).filter(([, win]) => !win.minimized);
@@ -107,7 +114,57 @@ export function useSimGlobalKeyboard(params: UseSimGlobalKeyboardParams) {
       const activeWinState = activeEntry?.[1] || null;
       const lightboxEl = document.querySelector('.yt-image-lightbox-scrim') as HTMLElement | null;
 
+      const targetEl = e.target as HTMLElement | null;
+      const isEditableTarget = Boolean(
+        targetEl &&
+          (targetEl.tagName === 'INPUT' ||
+            targetEl.tagName === 'TEXTAREA' ||
+            targetEl.tagName === 'SELECT' ||
+            targetEl.isContentEditable ||
+            targetEl.getAttribute('contenteditable') === 'true')
+      );
+      const hasBlockingOverlay = Boolean(
+        params.confirmDialog() || params.settingsOpen() || params.historyOpen() || params.quickMenuOpen() || lightboxEl
+      );
+      const paletteCmd = resolveCommandPaletteShortcut({
+        key: e.key,
+        code: e.code,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        isComposing: Boolean((e as any).isComposing) || e.keyCode === 229,
+        isEditable: isEditableTarget,
+        hasBlockingOverlay: hasBlockingOverlay || Boolean(params.commandPaletteOpen?.()) || Boolean(params.shortcutsOpen?.())
+      });
+      if (paletteCmd === 'toggle_palette' && params.setCommandPaletteOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        params.setShortcutsOpen?.(false);
+        params.setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (paletteCmd === 'open_shortcuts' && params.setShortcutsOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        params.setCommandPaletteOpen?.(false);
+        params.setShortcutsOpen(true);
+        return;
+      }
+
       if (e.key === 'Escape') {
+        if (params.shortcutsOpen?.() && params.setShortcutsOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          params.setShortcutsOpen(false);
+          return;
+        }
+        if (params.commandPaletteOpen?.() && params.setCommandPaletteOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          params.setCommandPaletteOpen(false);
+          return;
+        }
         const activeEl = document.activeElement as HTMLElement | null;
         const openOverlays = [];
         if (params.confirmDialog()) {
@@ -233,7 +290,15 @@ export function useSimGlobalKeyboard(params: UseSimGlobalKeyboardParams) {
         return;
       }
 
-      if (params.confirmDialog() || params.settingsOpen() || params.historyOpen() || params.quickMenuOpen() || lightboxEl) return;
+      if (
+        params.confirmDialog() ||
+        params.settingsOpen() ||
+        params.historyOpen() ||
+        params.quickMenuOpen() ||
+        params.commandPaletteOpen?.() ||
+        params.shortcutsOpen?.() ||
+        lightboxEl
+      ) return;
 
       if (
         resolveChatDrawerShortcutAction({

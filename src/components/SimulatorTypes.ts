@@ -54,6 +54,9 @@ export interface HistoryItem {
   summary: string;
   transcript: string;
   timestamp: number;
+  turns?: ChatTurn[];
+  hasFactCheck?: boolean;
+  hasVisuals?: boolean;
 }
 
 export interface ChatTurn {
@@ -64,6 +67,7 @@ export interface ChatTurn {
   fallbackFrom?: string;
   versions?: FollowUpTurnVersion[];
   activeVersionIndex?: number;
+  starred?: boolean;
   isVoice?: boolean;
   sources?: Array<{ uri: string; title: string }>;
   imageUri?: string;

@@ -8,7 +8,9 @@ import {
   Info,
   Clock,
   SlidersHorizontal,
-  MessageSquare
+  MessageSquare,
+  Search,
+  Keyboard
 } from 'lucide-solid';
 
 export type MainAppTab = 'simulator' | 'code' | 'tests' | 'docs';
@@ -24,20 +26,22 @@ interface AppHeaderProps {
   onCopyUserscript: () => void;
   chatDrawerOpen?: boolean;
   onToggleChatDrawer?: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 export function AppHeader(props: AppHeaderProps) {
   const navTabClass = (tab: MainAppTab) =>
-    `px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+    `px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
       props.activeTab === tab
         ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-semibold'
         : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
     }`;
 
   return (
-    <header class="border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] sticky top-0 z-[25] px-3 sm:px-8 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 lg:gap-8">
+    <header class="border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] sticky top-0 z-[25] px-3 sm:px-5 xl:px-8 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 sm:gap-3 xl:gap-5">
       <div class="flex items-center gap-2 whitespace-nowrap shrink-0">
-        <span class="font-display font-bold text-base sm:text-lg tracking-tight text-[var(--md-sys-color-on-surface)] whitespace-nowrap shrink-0 flex items-center gap-2.5">
+        <span class="font-display font-bold text-base xl:text-[17px] tracking-tight text-[var(--md-sys-color-on-surface)] whitespace-nowrap shrink-0 flex items-center gap-2">
           <span
             tabindex={0}
             aria-label="YouTube Feed Summariser v2.13.0 version and capabilities"
@@ -96,7 +100,7 @@ export function AppHeader(props: AppHeaderProps) {
         </button>
       </div>
 
-      <nav class="order-3 lg:order-2 flex flex-nowrap sm:flex-wrap items-center gap-1 sm:gap-2 w-full lg:w-auto max-w-full overflow-x-auto sm:overflow-visible pb-0.5 sm:pb-0" aria-label="Primary sections">
+      <nav class="order-3 lg:order-2 flex flex-nowrap sm:flex-wrap items-center gap-1 w-full lg:w-auto max-w-full overflow-x-auto sm:overflow-visible pb-0.5 sm:pb-0" aria-label="Primary sections">
         <button type="button" onClick={() => props.onSelectTab('simulator')} class={navTabClass('simulator')}>
           <Play class="w-3.5 h-3.5" />
           <span>Simulator</span>
@@ -116,7 +120,7 @@ export function AppHeader(props: AppHeaderProps) {
         <button
           type="button"
           onClick={() => props.onOpenHistory()}
-          class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] whitespace-nowrap shrink-0 cursor-pointer"
+          class="px-2.5 py-1.5 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] whitespace-nowrap shrink-0 cursor-pointer"
           title="Browse previous summaries (History)"
         >
           <Clock class="w-3.5 h-3.5" />
@@ -124,7 +128,32 @@ export function AppHeader(props: AppHeaderProps) {
         </button>
       </nav>
 
-      <div class="order-2 lg:order-3 flex items-center gap-2 shrink-0">
+      <div class="order-2 lg:order-3 flex items-center gap-1.5 shrink-0">
+        {props.onOpenCommandPalette && (
+          <button
+            type="button"
+            data-testid="open-command-palette-btn"
+            aria-label="Open Command Palette (Ctrl+K)"
+            title="Command Palette (Ctrl/⌘+K)"
+            onClick={() => props.onOpenCommandPalette?.()}
+            class="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-full border bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)]"
+          >
+            <Search class="w-3.5 h-3.5" aria-hidden="true" />
+            <span class="hidden md:inline font-mono text-[10px] opacity-80">Ctrl+K</span>
+          </button>
+        )}
+        {props.onOpenShortcuts && (
+          <button
+            type="button"
+            data-testid="open-shortcuts-btn"
+            aria-label="Show Keyboard Shortcuts (?)"
+            title="Keyboard Shortcuts (?)"
+            onClick={() => props.onOpenShortcuts?.()}
+            class="p-1.5 text-xs font-medium rounded-full border bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)]"
+          >
+            <Keyboard class="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
         {props.onToggleChatDrawer && (
           <button
             type="button"
@@ -132,7 +161,7 @@ export function AppHeader(props: AppHeaderProps) {
             aria-label="Toggle Gemini AI Chat Drawer"
             aria-expanded={Boolean(props.chatDrawerOpen)}
             onClick={() => props.onToggleChatDrawer?.()}
-            class={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 text-xs font-medium rounded-full border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            class={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               props.chatDrawerOpen
                 ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 font-semibold'
                 : 'bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)]'
@@ -146,9 +175,9 @@ export function AppHeader(props: AppHeaderProps) {
         <button
           type="button"
           onClick={() => props.onCopyUserscript()}
-          class="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-semibold rounded-full bg-[var(--md-sys-color-primary)] hover:opacity-90 text-[var(--md-sys-color-on-primary)] transition-opacity shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+          class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-[var(--md-sys-color-primary)] hover:opacity-90 text-[var(--md-sys-color-on-primary)] transition-opacity shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
         >
-          {props.copied ? <Check class="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Copy class="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+          {props.copied ? <Check class="w-3.5 h-3.5" /> : <Copy class="w-3.5 h-3.5" />}
           <span class="hidden sm:inline">{props.copied ? 'Copied!' : 'Copy Userscript'}</span>
           <span class="sm:hidden">{props.copied ? 'Copied!' : 'Copy'}</span>
         </button>

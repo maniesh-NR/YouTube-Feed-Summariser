@@ -354,6 +354,16 @@
     );
   }
 
+  function iconImport(size = 16) {
+    return hSvg(
+      'svg',
+      { viewBox: '0 0 24 24', width: size, height: size, fill: 'currentColor' },
+      hSvg('path', {
+        d: 'M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z'
+      })
+    );
+  }
+
   function iconFileText(size = 16) {
     return hSvg(
       'svg',

@@ -24,14 +24,22 @@ import {
   safeWatchUrl,
   computeTieredOverlayZIndex,
   resolveOverlayAriaAttrs,
+  HISTORY_FILTER_TAGS,
+  SUMMARY_PERSONA_PRESETS,
+  computeHistoryFacetCounts,
+  filterHistoryItems,
+  hasActiveHistoryFilters,
+  type HistoryModeFilter,
   type HistoryPageScope,
   type HistoryTabVisibility,
+  type HistoryTagId,
   type ResizeDirection,
   type WindowBounds,
   type WindowTilingLayout
 } from '../utils/userscript-helpers';
 import {
   getLocalThumbnailDataUri,
+  type ChatTurn,
   type HistoryItem,
   type MockVideo
 } from './SimulatorTypes';
@@ -64,6 +72,8 @@ interface HistoryDockProps {
   >;
   focusedVideoId: string | null;
   videos: MockVideo[];
+  conversationTurns?: Record<string, ChatTurn[]>;
+  factCheckResults?: Record<string, unknown>;
   ttsState: Record<string, { status: 'idle' | 'playing' | 'paused'; rate: number }>;
   podcastPlaybackStatus: Record<string, 'idle' | 'playing' | 'paused'>;
   onToggleTtsPlayback: (id: string) => void;
@@ -139,17 +149,64 @@ const HISTORY_RESIZE_HANDLES: Array<{
 export const HistoryDock: Component<HistoryDockProps> = (props) => {
   const isFullscreen = () => props.isFullscreen ?? false;
   const q = createMemo(() => props.historySearch.toLowerCase().trim());
-  const filtered = createMemo(() => {
-    const query = q();
-    return query
-      ? props.closedSummaries.filter(
-          (s) =>
-            s.title.toLowerCase().includes(query) ||
-            s.summary.toLowerCase().includes(query) ||
-            s.channel.toLowerCase().includes(query)
-        )
-      : props.closedSummaries;
+
+  const [modeFilter, setModeFilter] = createSignal<HistoryModeFilter>('all');
+  const [personaFilter, setPersonaFilter] = createSignal<string>('all');
+  const [selectedTags, setSelectedTags] = createSignal<HistoryTagId[]>([]);
+
+  const enrichedSummaries = createMemo(() => {
+    const vids = props.videos || [];
+    const turnsMap = props.conversationTurns || {};
+    const fcMap = props.factCheckResults || {};
+    return props.closedSummaries.map((item) => {
+      const matchedVid = vids.find((v) => v.id === item.id);
+      const itemTurns = Array.isArray(item.turns) && item.turns.length > 0 ? item.turns : turnsMap[item.id];
+      const hasFc = Boolean(item.hasFactCheck || fcMap[item.id] || matchedVid?.factCheck);
+      const hasVis = Boolean(
+        item.hasVisuals ||
+          (matchedVid && !matchedVid.noBestStandoutFrame) ||
+          /\[\[(?:FRAME|IMG|GEN|IMAGE)\s+/i.test(item.summary || '')
+      );
+      return {
+        ...item,
+        ...(itemTurns && itemTurns.length > 0 ? { turns: itemTurns } : {}),
+        ...(hasFc ? { hasFactCheck: true } : {}),
+        ...(hasVis ? { hasVisuals: true } : {})
+      };
+    });
   });
+
+  const facetCounts = createMemo(() => computeHistoryFacetCounts(enrichedSummaries()));
+  const filteredEntries = createMemo(() =>
+    filterHistoryItems(enrichedSummaries(), {
+      query: props.historySearch,
+      mode: modeFilter(),
+      persona: personaFilter(),
+      tags: selectedTags()
+    })
+  );
+  const filtered = createMemo(() => filteredEntries().map((entry) => entry.item as HistoryItem));
+  const anyFilterActive = createMemo(() =>
+    hasActiveHistoryFilters({
+      query: props.historySearch,
+      mode: modeFilter(),
+      persona: personaFilter(),
+      tags: selectedTags()
+    })
+  );
+
+  const toggleTag = (tagId: HistoryTagId) => {
+    setSelectedTags((prev) =>
+      prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]
+    );
+  };
+
+  const resetAllFilters = () => {
+    props.setHistorySearch('');
+    setModeFilter('all');
+    setPersonaFilter('all');
+    setSelectedTags([]);
+  };
 
   let searchInputEl: HTMLInputElement | undefined;
   let dockTileWrapEl: HTMLDivElement | undefined;
@@ -309,8 +366,13 @@ export const HistoryDock: Component<HistoryDockProps> = (props) => {
                   <span class="truncate">Previous Summaries</span>
                 </h2>
                 <p class="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-0.5 tabular-nums truncate">
-                  {props.closedSummaries.length} saved summar
-                  {props.closedSummaries.length === 1 ? 'y' : 'ies'} from your browsing sessions
+                  {anyFilterActive()
+                    ? `${filtered().length} of ${props.closedSummaries.length} saved summar${
+                        props.closedSummaries.length === 1 ? 'y' : 'ies'
+                      } match`
+                    : `${props.closedSummaries.length} saved summar${
+                        props.closedSummaries.length === 1 ? 'y' : 'ies'
+                      } from your browsing sessions`}
                 </p>
               </div>
             </div>
@@ -336,8 +398,8 @@ export const HistoryDock: Component<HistoryDockProps> = (props) => {
             </div>
           </div>
 
-          {/* Search Bar */}
-          <div class="px-5 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]">
+          {/* Search & Filter Bar */}
+          <div class="px-5 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] space-y-2.5">
             <div class="relative flex items-center">
               <Search class="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] absolute left-3.5 pointer-events-none" />
               <input
@@ -347,7 +409,7 @@ export const HistoryDock: Component<HistoryDockProps> = (props) => {
                 type="text"
                 value={props.historySearch}
                 onInput={(e) => props.setHistorySearch(e.currentTarget.value)}
-                placeholder="Search previous summaries by title or content..."
+                placeholder="Search titles, channels, summaries, or Q&A..."
                 class="w-full bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-full pl-9 pr-8 py-2 text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-history-search-input"
               />
               <Show when={props.historySearch}>
@@ -362,23 +424,125 @@ export const HistoryDock: Component<HistoryDockProps> = (props) => {
                 </button>
               </Show>
             </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] yt-history-filter-bar">
+              <div class="flex items-center gap-1 flex-wrap" role="group" aria-label="Filter history by mode">
+                {(
+                  [
+                    { id: 'all', label: 'All', count: facetCounts().modes.all },
+                    { id: 'summary', label: 'Summary', count: facetCounts().modes.summary },
+                    { id: 'transcript', label: 'Transcript', count: facetCounts().modes.transcript },
+                    { id: 'podcast', label: 'Podcast', count: facetCounts().modes.podcast }
+                  ] as const
+                ).map((m) => (
+                  <button
+                    type="button"
+                    data-history-mode={m.id}
+                    aria-pressed={modeFilter() === m.id}
+                    onClick={() => setModeFilter(m.id)}
+                    class={`px-2 py-1 rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums yt-history-mode-btn ${
+                      modeFilter() === m.id
+                        ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/60'
+                        : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                    }`}
+                  >
+                    {m.label} ({m.count})
+                  </button>
+                ))}
+              </div>
+
+              <div class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter history by tags and persona">
+                <For each={HISTORY_FILTER_TAGS}>
+                  {(tagDef) => {
+                    const active = () => selectedTags().includes(tagDef.id);
+                    const count = () => facetCounts().tags[tagDef.id] || 0;
+                    return (
+                      <button
+                        type="button"
+                        data-history-tag={tagDef.id}
+                        aria-pressed={active()}
+                        onClick={() => toggleTag(tagDef.id)}
+                        class={`px-2 py-1 rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums yt-history-tag-btn ${
+                          active()
+                            ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] border-[var(--md-sys-color-primary)]/60'
+                            : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                        }`}
+                      >
+                        {tagDef.label}
+                        <Show when={count() > 0}>
+                          <span class="ml-1 opacity-80">({count()})</span>
+                        </Show>
+                      </button>
+                    );
+                  }}
+                </For>
+
+                <select
+                  value={personaFilter()}
+                  onChange={(e) => setPersonaFilter(e.currentTarget.value)}
+                  aria-label="Filter history by persona"
+                  class="bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-history-persona-select cursor-pointer"
+                >
+                  <option value="all">All Personas</option>
+                  <For each={Object.values(SUMMARY_PERSONA_PRESETS)}>
+                    {(preset) => (
+                      <option value={preset.id}>
+                        {preset.shortLabel}
+                        {facetCounts().personas[preset.id]
+                          ? ` (${facetCounts().personas[preset.id]})`
+                          : ''}
+                      </option>
+                    )}
+                  </For>
+                </select>
+
+                <Show when={anyFilterActive()}>
+                  <button
+                    type="button"
+                    data-testid="history-reset-filters-btn"
+                    onClick={resetAllFilters}
+                    class="px-2 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] font-medium cursor-pointer whitespace-nowrap yt-history-reset-filters-btn"
+                    title="Reset search and tag filters"
+                  >
+                    Reset
+                  </button>
+                </Show>
+              </div>
+            </div>
           </div>
 
           {/* History List */}
           <div class="p-5 overflow-y-auto space-y-3 flex-1 yt-history-list">
             <Show
-              when={filtered().length > 0}
+              when={filteredEntries().length > 0}
               fallback={
-                <div class="text-center py-12 text-[var(--md-sys-color-on-surface-variant)] text-xs yt-history-empty">
-                  {q()
-                    ? `No previous summaries match "${props.historySearch}".`
-                    : 'No previous summaries yet. Summaries you create will be saved here so you can access them after closing.'}
+                <div class="text-center py-12 text-[var(--md-sys-color-on-surface-variant)] text-xs space-y-2 yt-history-empty">
+                  <div>
+                    {anyFilterActive()
+                      ? q()
+                        ? `No previous summaries match "${props.historySearch}".`
+                        : 'No previous summaries match the active filters.'
+                      : 'No previous summaries yet. Summaries you create will be saved here so you can access them after closing.'}
+                  </div>
+                  <Show when={anyFilterActive()}>
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      class="px-3 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] font-medium cursor-pointer"
+                    >
+                      Clear active filters
+                    </button>
+                  </Show>
                 </div>
               }
             >
-              <For each={filtered()}>
-                {(item) => {
+              <For each={filteredEntries()}>
+                {(entry) => {
+                  const item = entry.item as HistoryItem;
                   const watchHref = safeWatchUrl(item.id);
+                  const personaLabel = item.persona
+                    ? SUMMARY_PERSONA_PRESETS[item.persona]?.shortLabel || item.persona
+                    : '';
                   return (
                     <div class="bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 transition-colors yt-history-card">
                       <div
@@ -429,16 +593,40 @@ export const HistoryDock: Component<HistoryDockProps> = (props) => {
                           <span class="text-[var(--md-sys-color-tertiary)] font-medium text-[10px] yt-history-badge model">
                             {item.model}
                           </span>
+                          <Show when={personaLabel}>
+                            <span aria-hidden="true">·</span>
+                            <span class="text-[10px] font-medium text-[var(--md-sys-color-on-surface-variant)] yt-history-badge persona">
+                              {personaLabel}
+                            </span>
+                          </Show>
                           <span aria-hidden="true">·</span>
                           <span>{item.channel}</span>
                           <span aria-hidden="true">·</span>
                           <span class="text-[var(--md-sys-color-on-surface-variant)] yt-history-date tabular-nums">
                             {new Date(item.timestamp).toLocaleDateString()}
                           </span>
+                          <For each={entry.tags}>
+                            {(tagId) => {
+                              const tagDef = HISTORY_FILTER_TAGS.find((t) => t.id === tagId);
+                              return (
+                                <span
+                                  data-history-card-tag={tagId}
+                                  class="px-1.5 py-0.5 rounded bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-[10px] font-medium text-[var(--md-sys-color-on-surface)] yt-history-trait-badge"
+                                >
+                                  {tagDef?.shortLabel || tagId}
+                                </span>
+                              );
+                            }}
+                          </For>
                         </div>
                         <p class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] line-clamp-1 mt-1 yt-history-snippet">
                           {item.summary.replace(/[#*`]/g, '').slice(0, 140)}...
                         </p>
+                        <Show when={entry.qaSnippet}>
+                          <p class="text-[11px] text-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/40 border border-[var(--md-sys-color-primary)]/25 rounded-md px-2 py-0.5 mt-1 line-clamp-1 yt-history-qa-match">
+                            Matched in Q&amp;A: {entry.qaSnippet}
+                          </p>
+                        </Show>
                       </div>
 
                       <div class="flex items-center justify-end sm:justify-start gap-2 flex-shrink-0 flex-wrap yt-history-actions">
@@ -486,7 +674,7 @@ export const HistoryDock: Component<HistoryDockProps> = (props) => {
             <div class="px-5 py-2.5 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-2 flex-wrap text-xs yt-history-batch-bar">
               <div class="flex items-center gap-2 text-[var(--md-sys-color-on-surface-variant)]">
                 <span class="font-medium tabular-nums">
-                  {q() ? `${filtered().length} matched` : `${filtered().length} saved`}
+                  {anyFilterActive() ? `${filtered().length} matched` : `${filtered().length} saved`}
                 </span>
                 <Show when={batchStatus()}>
                   {(msg) => (
@@ -509,7 +697,7 @@ export const HistoryDock: Component<HistoryDockProps> = (props) => {
                   title="Download matching summaries as a single Obsidian Markdown bundle (.md)"
                 >
                   <Download class="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-                  <span>{q() ? 'Export Filtered (.md)' : 'Export (.md)'}</span>
+                  <span>{anyFilterActive() ? 'Export Filtered (.md)' : 'Export (.md)'}</span>
                 </button>
                 <button
                   type="button"

@@ -8,15 +8,21 @@ import {
   computeTieredOverlayZIndex,
   computeTranslatedTranscriptTtsProgress,
   extractSummaryChapters,
+  findTranscriptCueIndexForSeconds,
   formatMathSymbolsInText,
+  normalizeChapterJumpLabel,
+  normalizePodcastWaveformPreset,
   parseTimestampToSeconds,
+  parseTranscriptCues,
   resolveFocusTrapStep,
   resolveOverlayAriaAttrs,
   resolveSummaryPersonaInstruction,
   resolveSummaryWindowDisplayTitle,
   resolveVoiceInputCapability,
   safeWatchUrl,
-  type ResizeDirection
+  type PodcastWaveformPreset,
+  type ResizeDirection,
+  type SummaryChapter
 } from '../utils/userscript-helpers';
 import type { FactCheckData } from './SimulatorTypes';
 import { ReadabilityModal } from './ReadabilityModal';
@@ -243,12 +249,133 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
   );
   const totalDurationSec = createMemo(() => parseTimestampToSeconds(props.video.duration || '0:00'));
   const chapters = createMemo(() => extractSummaryChapters(props.video.summary, [], totalDurationSec()));
+  const activeTtsSec = createMemo<number | null>(() => {
+    if (props.tts.status === 'idle' || !props.activeTtsTs) return null;
+    const sec = parseTimestampToSeconds(props.activeTtsTs);
+    return Number.isFinite(sec) ? sec : null;
+  });
   const chunkPlan = createMemo(() =>
     buildLongVideoTranscriptChunks(props.video.transcript, {
       chapters: chapters(),
       totalDurationSec: totalDurationSec()
     })
   );
+
+  const [localPodcastWaveformPreset, setLocalPodcastWaveformPreset] = createSignal<PodcastWaveformPreset>(
+    typeof window !== 'undefined'
+      ? normalizePodcastWaveformPreset(localStorage.getItem('yt_podcast_waveform_preset'))
+      : 'bars'
+  );
+  const activePodcastWaveformPreset = createMemo<PodcastWaveformPreset>(() =>
+    props.podcastWaveformPreset ?? localPodcastWaveformPreset()
+  );
+  const handleSetPodcastWaveformPreset = (preset: PodcastWaveformPreset) => {
+    const next = normalizePodcastWaveformPreset(preset);
+    setLocalPodcastWaveformPreset(next);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('yt_podcast_waveform_preset', next);
+      } catch (_) {}
+    }
+    props.onChangePodcastWaveformPreset?.(next);
+  };
+
+  let winBodyRef: HTMLDivElement | undefined;
+  let sectionJumpTimer: number | null = null;
+  let lastJumpEl: HTMLElement | null = null;
+  onCleanup(() => {
+    if (sectionJumpTimer !== null) {
+      window.clearTimeout(sectionJumpTimer);
+      sectionJumpTimer = null;
+    }
+    if (lastJumpEl) {
+      lastJumpEl.classList.remove('yt-section-jump-target');
+      lastJumpEl = null;
+    }
+  });
+
+  const jumpToChapterSection = (ch: SummaryChapter) => {
+    props.onSeekTimestamp(ch.tsStr, ch.startSec);
+    requestAnimationFrame(() => {
+      const body = winBodyRef;
+      if (!body || !body.isConnected) return;
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
+      let target: HTMLElement | null = null;
+      if (props.winState.mode === 'transcript') {
+        const parsed = parseTranscriptCues(activeTranscriptText());
+        const cueIdx = findTranscriptCueIndexForSeconds(parsed.cues, ch.startSec);
+        const lineIdx = cueIdx >= 0 ? parsed.cues[cueIdx]?.lineIndex ?? cueIdx : -1;
+        if (lineIdx >= 0) {
+          target = body.querySelector<HTMLElement>(
+            `.yt-transcript-line[data-line-idx="${lineIdx}"]`
+          );
+        }
+        if (!target) {
+          target = body.querySelector<HTMLElement>(
+            `.yt-transcript-line .yt-ts-jump-btn[data-seek-sec="${ch.startSec}"]`
+          )?.closest('.yt-transcript-line') as HTMLElement | null;
+        }
+      } else {
+        target = body.querySelector<HTMLElement>(
+          `.yt-summary-text-body .yt-ts-jump-btn[data-seek-sec="${ch.startSec}"]`
+        );
+        if (!target) {
+          const allTsBtns = Array.from(
+            body.querySelectorAll<HTMLElement>('.yt-summary-text-body .yt-ts-jump-btn')
+          );
+          let bestDiff = Infinity;
+          for (const btn of allTsBtns) {
+            const s = Number(btn.getAttribute('data-seek-sec'));
+            if (!Number.isFinite(s)) continue;
+            const diff = Math.abs(s - ch.startSec);
+            if (diff <= 5 && diff < bestDiff) {
+              bestDiff = diff;
+              target = btn;
+            }
+          }
+        }
+        if (!target) {
+          const wantLabel = normalizeChapterJumpLabel(ch.title);
+          if (wantLabel) {
+            const blocks = Array.from(
+              body.querySelectorAll<HTMLElement>(
+                '.yt-summary-text-body div, .yt-summary-text-body h2, .yt-summary-text-body h3, .yt-summary-text-body h4, .yt-summary-text-body p'
+              )
+            );
+            target =
+              blocks.find((el) =>
+                normalizeChapterJumpLabel(el.textContent || '').includes(wantLabel)
+              ) || null;
+          }
+        }
+      }
+
+      if (target) {
+        if (lastJumpEl) {
+          lastJumpEl.classList.remove('yt-section-jump-target');
+          lastJumpEl = null;
+        }
+        if (sectionJumpTimer !== null) {
+          window.clearTimeout(sectionJumpTimer);
+          sectionJumpTimer = null;
+        }
+        target.scrollIntoView({
+          behavior: reducedMotion ? 'auto' : 'smooth',
+          block: 'center'
+        });
+        target.classList.add('yt-section-jump-target');
+        lastJumpEl = target;
+        sectionJumpTimer = window.setTimeout(() => {
+          target?.classList.remove('yt-section-jump-target');
+          if (lastJumpEl === target) lastJumpEl = null;
+          sectionJumpTimer = null;
+        }, 1400);
+      }
+    });
+  };
   const translatedTtsProgress = createMemo(() =>
     computeTranslatedTranscriptTtsProgress({
       mode: props.winState.mode,
@@ -471,6 +598,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
 
           {/* Scrollable Content Body */}
           <div
+            ref={winBodyRef}
             class={`${
               props.adaptive.isCompact ? 'p-3.5' : 'p-6'
             } flex-1 min-h-0 overflow-y-auto space-y-4 text-sm leading-relaxed text-[var(--md-sys-color-on-surface)] yt-win-body`}
@@ -503,6 +631,8 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               effectiveSystemInstruction={effectiveSystemInstruction()}
               altTitlesEnabled={props.altTitlesEnabled}
               chapters={chapters()}
+              totalDurationSec={totalDurationSec()}
+              activeTtsSec={activeTtsSec()}
               isLongVideoChunked={chunkPlan().isLongVideoChunked}
               chunkCount={chunkPlan().chunks.length}
               activeSeek={props.activeSeek}
@@ -535,6 +665,8 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               podcastPlaybackStatus={props.podcastPlaybackStatus}
               podcastActiveTurnIdx={props.podcastActiveTurnIdx}
               podcastRate={props.podcastRate}
+              podcastWaveformPreset={activePodcastWaveformPreset()}
+              onChangePodcastWaveformPreset={handleSetPodcastWaveformPreset}
               podcastQaDraft={props.podcastQaDraft}
               voiceInputEngine={props.voiceInputEngine ?? 'browser'}
               onToggleReadabilityMode={props.onToggleReadabilityMode}
@@ -548,6 +680,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               onSetTranscriptMode={props.onSetTranscriptMode}
               onSetAltTitlesEnabled={props.onSetAltTitlesEnabled}
               onSeekTimestamp={props.onSeekTimestamp}
+              onJumpToChapter={jumpToChapterSection}
               onToggleSimFactCheckUnavailable={props.onToggleSimFactCheckUnavailable}
               onRerunFactCheck={props.onRerunFactCheck}
               onToggleSummaryOpt={props.onToggleSummaryOpt}

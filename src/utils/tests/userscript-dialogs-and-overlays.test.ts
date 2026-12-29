@@ -393,6 +393,7 @@ test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with
   const meta = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'metadata.json'), 'utf8'));
   const userscript = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const secondaryOverlaysSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AppSecondaryOverlays.tsx'), 'utf8');
   const confirmModalSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ConfirmDialogModal.tsx'), 'utf8');
   const historyDock = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDock.tsx'), 'utf8');
   const settingsDir = path.resolve(process.cwd(), 'src/components/settings');
@@ -409,6 +410,7 @@ test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with
   for (const [label, src] of [
     ['youtube-feed-summariser.user.js', userscript],
     ['src/App.tsx', appSrc],
+    ['src/components/AppSecondaryOverlays.tsx', secondaryOverlaysSrc],
     ['src/components/ConfirmDialogModal.tsx', confirmModalSrc],
     ['src/components/HistoryDock.tsx', historyDock],
     ['src/components/SettingsModal.tsx', settingsModal]
@@ -418,7 +420,8 @@ test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with
 
   assert.ok(userscript.includes('showShadowConfirmDialog'));
   assert.ok(userscript.includes('closeActiveConfirmDialog'));
-  assert.ok(appSrc.includes('<ConfirmDialogModal'));
+  assert.ok(appSrc.includes('<AppSecondaryOverlays'));
+  assert.ok(secondaryOverlaysSrc.includes('<ConfirmDialogModal'));
   assert.ok(confirmModalSrc.includes('role="alertdialog"'));
   assert.ok(confirmModalSrc.includes('sim-confirm-dialog-scrim'));
   assert.ok(historyDock.includes('onClearAllHistory(e.currentTarget)'));
@@ -697,6 +700,10 @@ test('128. H-03 / M-02 architectural wiring across userscript and Simulator comp
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
   const winSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8');
   const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8');
+  const titleCompareSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/TitleComparisonModal.tsx'), 'utf8');
+  const paletteSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/CommandPaletteModal.tsx'), 'utf8');
+  const shortcutsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/KeyboardShortcutsModal.tsx'), 'utf8');
+  const focusTrapSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useFocusTrap.ts'), 'utf8');
   const historySrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDock.tsx'), 'utf8');
   const quickSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/QuickMenuWindow.tsx'), 'utf8');
 
@@ -711,7 +718,11 @@ test('128. H-03 / M-02 architectural wiring across userscript and Simulator comp
   assert.ok(winSrc.includes("computeTieredOverlayZIndex('lightbox'"));
   assert.ok(appSrc.includes('resolveEscapeDismissTarget'));
   assert.ok(appSrc.includes('resolveFocusTrapStep'));
-  assert.ok(settingsSrc.includes('resolveFocusTrapStep'));
+  assert.ok(focusTrapSrc.includes('resolveFocusTrapStep'));
+  assert.ok(settingsSrc.includes('useFocusTrap'));
+  assert.ok(titleCompareSrc.includes('useFocusTrap'));
+  assert.ok(paletteSrc.includes('useFocusTrap'));
+  assert.ok(shortcutsSrc.includes('useFocusTrap'));
   assert.ok(historySrc.includes("computeTieredOverlayZIndex('dock'"));
   assert.ok(quickSrc.includes("resolveOverlayAriaAttrs('quick_menu', 'simulator')"));
 });

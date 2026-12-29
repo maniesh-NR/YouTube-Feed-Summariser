@@ -1083,6 +1083,44 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       return res.starred;
     }
 
+    importStarredFollowUpTurnsJson(rawJson) {
+      const res = mergeStarredFollowUpTurnsFromJson(this.turns || [], rawJson);
+      const summary = formatStarredFollowUpImportSummary(res);
+      if (!res.ok) {
+        if (typeof this.showTtsFeedback === 'function') {
+          this.showTtsFeedback(summary);
+        }
+        return res;
+      }
+      this.turns = res.turns;
+      saveFollowUpChatHistory(this.videoId, this.turns);
+      writeCache(
+        this.videoId,
+        this.mode,
+        this.source,
+        {
+          videoId: this.videoId,
+          title: this.title,
+          gen: this.opts.gen,
+          text: this.text,
+          sources: this.sources,
+          notes: this.notes,
+          model: this.modelId,
+          usedOpts: this.opts,
+          turns: this.turns,
+          images: this.images,
+          fact: this.fact
+        },
+        this.getSummaryPersona()
+      );
+      this.commit(true);
+      this.renderBody({ forceBodyRebuild: true });
+      if (typeof this.showTtsFeedback === 'function') {
+        this.showTtsFeedback(summary);
+      }
+      return res;
+    }
+
     async translateCurrentContent(targetLang = null) {
       if (this.closed || !this.text || (this.mode !== 'summary' && this.mode !== 'transcript')) return;
       const lang = String(targetLang || this.translateTargetLang || getTranslateTargetLang() || 'Spanish').trim() || 'Spanish';

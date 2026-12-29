@@ -29,6 +29,7 @@ import {
   type AdaptiveWindowFlags,
   type PodcastEpisode,
   type PodcastHost,
+  type PodcastWaveformPreset,
   type ResponseRatingRecord,
   type SummaryChapter,
   type VoiceInputEngine
@@ -43,6 +44,7 @@ import {
 import { PodcastStudioPanel } from '../PodcastStudioPanel';
 import { ResponseRatingBar } from '../ResponseRatingBar';
 import { TimestampText } from '../TimestampText';
+import { ChapterScrubberBar } from './ChapterScrubberBar';
 
 export interface SummaryContentSectionProps {
   videoId: string;
@@ -65,6 +67,8 @@ export interface SummaryContentSectionProps {
   effectiveSystemInstruction: string;
   altTitlesEnabled: boolean;
   chapters: SummaryChapter[];
+  totalDurationSec?: number;
+  activeTtsSec?: number | null;
   isLongVideoChunked: boolean;
   chunkCount: number;
   activeSeek: ActiveSeekState | null;
@@ -111,6 +115,7 @@ export interface SummaryContentSectionProps {
   onSetTranscriptMode: (mode: 'fast' | 'deep') => void;
   onSetAltTitlesEnabled: (enabled: boolean) => void;
   onSeekTimestamp: (tsStr: string, seconds: number) => void;
+  onJumpToChapter?: (ch: SummaryChapter) => void;
   onToggleSimFactCheckUnavailable?: (val: boolean) => void;
   onRerunFactCheck?: () => void;
   onToggleSummaryOpt?: (patch: { fc?: boolean; src?: boolean; img?: boolean }) => void;
@@ -127,7 +132,9 @@ export interface SummaryContentSectionProps {
   onSetActiveMatchIndex: (idx: number) => void;
   onToggleFollowAlong: () => void;
   onChangePodcastHostCount: (count: number) => void;
-  onUpdatePodcastHost: (index: number, field: 'name' | 'voiceName', value: string) => void;
+  onUpdatePodcastHost: (index: number, field: 'name' | 'voiceName' | 'pitch' | 'role', value: string | number) => void;
+  podcastWaveformPreset?: PodcastWaveformPreset;
+  onChangePodcastWaveformPreset?: (preset: PodcastWaveformPreset) => void;
   onGeneratePodcast: () => void;
   onTogglePodcastPlayback: () => void;
   onStepPodcastTurn: (delta: number) => void;
@@ -369,45 +376,22 @@ export const SummaryContentSection: Component<SummaryContentSectionProps> = (pro
           </div>
 
           {props.chapters.length >= 2 && (
-            <div class="bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl p-3 space-y-2 yt-chapter-bar">
-              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span class="font-semibold text-[var(--md-sys-color-on-surface)]">
-                  Chapters ({props.chapters.length})
-                </span>
-                {props.isLongVideoChunked && (
-                  <span class="text-[11px] text-[var(--md-sys-color-primary)] font-medium tabular-nums yt-chapter-meta">
-                    Chapter-Aware Chunked (&gt;45m) &middot; {props.chunkCount} segments
-                  </span>
-                )}
-              </div>
-              <div class="flex flex-wrap gap-1.5 yt-chapter-list">
-                {props.chapters.map((ch) => {
-                  const isActive =
-                    props.activeSeek != null &&
-                    props.activeSeek.seconds >= ch.startSec &&
-                    (ch.endSec == null || props.activeSeek.seconds < ch.endSec);
-                  return (
-                    <button
-                      type="button"
-                      data-chapter-sec={ch.startSec}
-                      data-chapter-ts={ch.tsStr}
-                      onClick={() => props.onSeekTimestamp(ch.tsStr, ch.startSec)}
-                      class={`yt-chapter-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs transition-colors cursor-pointer whitespace-nowrap max-w-full ${
-                        isActive
-                          ? 'active bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/60 font-semibold'
-                          : 'bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)]'
-                      }`}
-                      title={`Jump to ${ch.tsStr} ${ch.title}`}
-                    >
-                      <span class="yt-chapter-ts font-mono tabular-nums text-[var(--md-sys-color-primary)] flex-shrink-0">
-                        {ch.tsStr}
-                      </span>
-                      <span class="yt-chapter-title truncate max-w-[200px]">{ch.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <ChapterScrubberBar
+              chapters={props.chapters}
+              totalDurationSec={props.totalDurationSec ?? 0}
+              activeSeek={props.activeSeek}
+              activeTtsSec={props.activeTtsSec ?? null}
+              isLongVideoChunked={props.isLongVideoChunked}
+              chunkCount={props.chunkCount}
+              isCompact={props.adaptive.isCompact}
+              onJumpToChapter={(ch) => {
+                if (props.onJumpToChapter) {
+                  props.onJumpToChapter(ch);
+                } else {
+                  props.onSeekTimestamp(ch.tsStr, ch.startSec);
+                }
+              }}
+            />
           )}
         </>
       )}
@@ -426,6 +410,8 @@ export const SummaryContentSection: Component<SummaryContentSectionProps> = (pro
           playbackStatus={props.podcastPlaybackStatus}
           activeTurnIdx={props.podcastActiveTurnIdx}
           playbackRate={props.podcastRate}
+          waveformPreset={props.podcastWaveformPreset}
+          onChangeWaveformPreset={props.onChangePodcastWaveformPreset}
           qaDraft={props.podcastQaDraft}
           onChangeHostCount={props.onChangePodcastHostCount}
           onUpdateHost={props.onUpdatePodcastHost}
@@ -439,6 +425,7 @@ export const SummaryContentSection: Component<SummaryContentSectionProps> = (pro
           onSubmitInteraction={props.onSubmitPodcastInteraction}
           onToggleVoiceQuestion={props.onTogglePodcastVoiceQuestion}
           onSeekTimestamp={props.onSeekTimestamp}
+          onShowToast={props.onShowToast}
           voiceInputEngine={props.voiceInputEngine}
         />
       ) : props.winMode === 'summary' ? (
@@ -861,7 +848,10 @@ export const SummaryContentSection: Component<SummaryContentSectionProps> = (pro
 
                       const attachScrollRef = (el: HTMLDivElement | null) => {
                         if (el && isHighlighted && props.followAlong) {
-                          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                          const reduced =
+                            typeof window !== 'undefined' &&
+                            window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+                          el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
                         }
                       };
 

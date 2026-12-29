@@ -104,6 +104,8 @@ export interface UseSimWindowLifecycleParams {
   windowPersonas: () => Record<string, SummaryPersona>;
   summaryPersona: () => SummaryPersona;
   composerText: () => { [id: string]: string };
+  conversationTurns?: () => Record<string, ChatTurn[]>;
+  factCheckResults?: () => Record<string, unknown>;
   podcastEpisodesRef: { current: Record<string, PodcastEpisode | null> };
   ttsToastTimersRef: { current: Record<string, ReturnType<typeof setTimeout>> };
   setWindowModels: (updater: (prev: { [id: string]: string }) => { [id: string]: string }) => void;
@@ -322,6 +324,11 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
       const win = params.openWindows()[id];
       const remainingOpenIds = Object.keys(params.openWindowsRef.current).filter((k) => k !== id);
       if (video) {
+        const savedTurns = params.conversationTurns?.()?.[id];
+        const hasFact = Boolean(params.factCheckResults?.()?.[id] || video.factCheck);
+        const hasVis = Boolean(
+          !video.noBestStandoutFrame || /\[\[(?:FRAME|IMG|GEN|IMAGE)\s+/i.test(video.summary || '')
+        );
         const nextHistoryItem: HistoryItem = {
           id: video.id,
           title: video.title,
@@ -333,7 +340,10 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
           persona: params.windowPersonas()[id] || params.summaryPersona(),
           summary: video.summary,
           transcript: video.transcript,
-          timestamp: Date.now()
+          timestamp: Date.now(),
+          ...(Array.isArray(savedTurns) && savedTurns.length > 0 ? { turns: savedTurns } : {}),
+          ...(hasFact ? { hasFactCheck: true } : {}),
+          ...(hasVis ? { hasVisuals: true } : {})
         };
         const storage = getBrowserLocalStorage();
         const saveRes = saveSimClosedSummary(storage, nextHistoryItem, remainingOpenIds);

@@ -6,6 +6,7 @@ import type {
   GeneratedTextFormattingPrefs,
   PodcastEpisode,
   PodcastHost,
+  PodcastWaveformPreset,
   ResizeDirection,
   ResponseRatingRecord,
   SummaryPersona,
@@ -211,9 +212,11 @@ export interface FloatingSummaryWindowProps {
   podcastPlaybackStatus: 'idle' | 'playing' | 'paused';
   podcastActiveTurnIdx: number;
   podcastRate: number;
+  podcastWaveformPreset?: PodcastWaveformPreset;
+  onChangePodcastWaveformPreset?: (preset: PodcastWaveformPreset) => void;
   podcastQaDraft: string;
   onChangePodcastHostCount: (count: number) => void;
-  onUpdatePodcastHost: (index: number, field: 'name' | 'voiceName', value: string) => void;
+  onUpdatePodcastHost: (index: number, field: 'name' | 'voiceName' | 'pitch' | 'role', value: string | number) => void;
   onGeneratePodcast: () => void;
   onTogglePodcastPlayback: () => void;
   onStepPodcastTurn: (delta: number) => void;

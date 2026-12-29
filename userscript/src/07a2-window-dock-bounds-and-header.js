@@ -241,6 +241,14 @@
     }
 
     cleanupWindowInteractions() {
+      if (this._sectionJumpHighlightTimer) {
+        clearTimeout(this._sectionJumpHighlightTimer);
+        this._sectionJumpHighlightTimer = null;
+      }
+      if (this._lastSectionJumpEl) {
+        try { this._lastSectionJumpEl.classList.remove('yt-section-jump-target'); } catch (_) {}
+        this._lastSectionJumpEl = null;
+      }
       if (this._resizeObserver) {
         try { this._resizeObserver.disconnect(); } catch (_) {}
         this._resizeObserver = null;
@@ -487,18 +495,123 @@
 
       if (this.bodyEl) {
         const chBtns = Array.from(this.bodyEl.querySelectorAll('.yt-chapter-btn'));
-        let activeChBtn = null;
-        for (const btn of chBtns) {
-          const chSec = Number(btn.getAttribute('data-chapter-sec') || '0');
-          if (chSec <= clampedSec) activeChBtn = btn;
+        const chSegs = Array.from(this.bodyEl.querySelectorAll('.yt-chapter-scrubber-seg'));
+        let activeIdx = -1;
+        const chapterList = Array.isArray(this._renderedChapters) ? this._renderedChapters : [];
+        if (chapterList.length > 0) {
+          activeIdx = resolveActiveChapterIndex(chapterList, clampedSec);
+        } else {
+          chBtns.forEach((btn, idx) => {
+            const chSec = Number(btn.getAttribute('data-chapter-sec') || '0');
+            if (chSec <= clampedSec) activeIdx = idx;
+          });
         }
-        chBtns.forEach((btn) => {
-          btn.classList.toggle('active', btn === activeChBtn);
+        chBtns.forEach((btn, idx) => {
+          const isAct = idx === activeIdx;
+          btn.classList.toggle('active', isAct);
+          if (isAct) btn.setAttribute('aria-current', 'location');
+          else btn.removeAttribute('aria-current');
         });
+        chSegs.forEach((seg, idx) => {
+          const isAct = idx === activeIdx;
+          const isPast = activeIdx > idx;
+          seg.classList.toggle('active', isAct);
+          seg.classList.toggle('past', isPast);
+          seg.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+        });
+        const readoutEl = this.bodyEl.querySelector('.yt-chapter-active-readout');
+        if (readoutEl) {
+          const activeCh = activeIdx >= 0 ? chapterList[activeIdx] : null;
+          if (activeCh) {
+            const cleanTs = String(activeCh.tsStr || '').replace(/[\[\]]/g, '') || formatSecondsToTimestamp(activeCh.startSec);
+            readoutEl.textContent = ` · ${cleanTs} ${activeCh.title}`;
+          } else {
+            readoutEl.textContent = '';
+          }
+        }
       }
 
       this.showTtsFeedback(`⏱ Jumped to ${tsLabel}`);
       announceLive(`Jumped to ${tsLabel}`);
+    }
+
+    jumpToChapter(chapter) {
+      if (!chapter) return;
+      const startSec = Math.max(0, Math.floor(Number(chapter.startSec) || 0));
+      this.seekPlayer(startSec);
+      if (!this.bodyEl || !this.bodyEl.isConnected) return;
+
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
+      let target = null;
+      if (this.mode === 'transcript') {
+        if (Array.isArray(this.transcriptCues) && this.transcriptCues.length > 0) {
+          const cueIdx = findTranscriptCueIndexForSeconds(this.transcriptCues, startSec);
+          if (cueIdx >= 0 && this.transcriptCues[cueIdx]?.lineEl) {
+            target = this.transcriptCues[cueIdx].lineEl;
+          }
+        }
+        if (!target) {
+          target = this.bodyEl.querySelector(`.yt-transcript-line[data-start-sec="${startSec}"]`);
+        }
+      } else {
+        target =
+          this.bodyEl.querySelector(`.yt-markdown-body [data-chapter-sec="${startSec}"]`) ||
+          this.bodyEl.querySelector(`.yt-markdown-body .yt-ts-link[data-seek-sec="${startSec}"]`);
+
+        if (!target) {
+          const allLinks = Array.from(this.bodyEl.querySelectorAll('.yt-markdown-body .yt-ts-link[data-seek-sec]'));
+          let bestDiff = Infinity;
+          for (const link of allLinks) {
+            const s = Number(link.getAttribute('data-seek-sec'));
+            if (!Number.isFinite(s)) continue;
+            const diff = Math.abs(s - startSec);
+            if (diff <= 5 && diff < bestDiff) {
+              bestDiff = diff;
+              target = link;
+            }
+          }
+        }
+
+        if (!target) {
+          const wantLabel = normalizeChapterJumpLabel(chapter.title || '');
+          if (wantLabel) {
+            const headings = Array.from(
+              this.bodyEl.querySelectorAll('.yt-markdown-body h3, .yt-markdown-body h4, .yt-markdown-body p')
+            );
+            target =
+              headings.find((el) => normalizeChapterJumpLabel(el.textContent || '').includes(wantLabel)) || null;
+          }
+        }
+      }
+
+      if (target && typeof target.scrollIntoView === 'function') {
+        if (this._sectionJumpHighlightTimer) {
+          clearTimeout(this._sectionJumpHighlightTimer);
+          this._sectionJumpHighlightTimer = null;
+        }
+        if (this._lastSectionJumpEl) {
+          this._lastSectionJumpEl.classList.remove('yt-section-jump-target');
+          this._lastSectionJumpEl = null;
+        }
+        try {
+          target.scrollIntoView({
+            behavior: reducedMotion ? 'auto' : 'smooth',
+            block: 'center'
+          });
+        } catch (_) {
+          target.scrollIntoView();
+        }
+        target.classList.add('yt-section-jump-target');
+        this._lastSectionJumpEl = target;
+        this._sectionJumpHighlightTimer = setTimeout(() => {
+          target.classList.remove('yt-section-jump-target');
+          if (this._lastSectionJumpEl === target) this._lastSectionJumpEl = null;
+          this._sectionJumpHighlightTimer = null;
+        }, 1400);
+      }
     }
 
     stopPlayer() {

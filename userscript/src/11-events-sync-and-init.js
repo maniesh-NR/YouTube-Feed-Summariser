@@ -18,6 +18,43 @@
           openOverlays.length > 0 || confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog || maximizedWindow
         );
 
+        // Global Command Palette (Ctrl/Cmd+K) and Keyboard Shortcuts (?) triggers
+        if (typeof resolveCommandPaletteShortcut === 'function') {
+          const deepTarget = (typeof getDeepActiveElement === 'function' ? getDeepActiveElement() : null) || e.target;
+          const tTag = String(deepTarget?.tagName || '').toUpperCase();
+          const isTargetEditable = Boolean(
+            tTag === 'INPUT' || tTag === 'TEXTAREA' || tTag === 'SELECT' || deepTarget?.isContentEditable
+          );
+          const hasBlockingOverlay = Boolean(
+            confirmDialog || imageLightbox || keyDialog || historyDialog || quickMenuDialog ||
+            modalsContainer?.querySelector('.yt-cmd-palette-scrim') ||
+            modalsContainer?.querySelector('.yt-shortcuts-scrim')
+          );
+          const cmdAction = resolveCommandPaletteShortcut({
+            key: e.key,
+            code: e.code,
+            ctrlKey: Boolean(e.ctrlKey),
+            metaKey: Boolean(e.metaKey),
+            altKey: Boolean(e.altKey),
+            shiftKey: Boolean(e.shiftKey),
+            isComposing: Boolean(e.isComposing),
+            isEditable: isTargetEditable,
+            hasBlockingOverlay
+          });
+          if (cmdAction === 'toggle_palette' && typeof toggleCommandPaletteDialog === 'function') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            toggleCommandPaletteDialog();
+            return;
+          }
+          if (cmdAction === 'open_shortcuts' && typeof openKeyboardShortcutsDialog === 'function') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            openKeyboardShortcutsDialog();
+            return;
+          }
+        }
+
         if (inHost || hasActiveModal) {
           if (inHost && e.key !== 'Escape') {
             e.stopImmediatePropagation();
@@ -1096,6 +1133,7 @@
     formatStarredFollowUpTurnsMarkdown,
     buildStarredFollowUpTurnsJson,
     mergeStarredFollowUpTurnsFromJson,
+    formatStarredFollowUpImportSummary,
     readFollowUpBranches,
     saveFollowUpBranches,
     buildTranslatePrompt,
@@ -1210,6 +1248,8 @@
     resetRecycledFeedCardState,
     exportAsPdf,
     copyMarkdownBundle,
+    downloadStarredTurnsMarkdown,
+    downloadStarredTurnsJson,
     activeWindows,
     isAbortError,
     createAbortError,
@@ -1302,6 +1342,45 @@
       saveGlobalOpts,
       setLastModel,
       setChannelTitleRule,
+      HISTORY_FILTER_TAGS,
+      normalizeHistoryModeValue,
+      normalizeHistoryFilterTags,
+      extractHistoryItemTags,
+      computeHistoryFacetCounts,
+      hasActiveHistoryFilters,
+      filterHistoryItems,
+      resolveActiveChapterIndex,
+      stepChapterIndex,
+      computeChapterScrubberSegments,
+      normalizeChapterJumpLabel,
+      normalizePodcastWaveformPreset,
+      getPodcastWaveformPreset,
+      setPodcastWaveformPreset,
+      computeMultiSpeakerWaveformAmplitudes,
+      renderMultiSpeakerWaveformPresetCanvas,
+      PODCAST_WAVEFORM_PRESETS,
+      PODCAST_WAVEFORM_PRESET_LIST,
+      PODCAST_HOST_ROLE_PRESETS,
+      PODCAST_VOICE_PITCH_PRESETS,
+      nearestPodcastVoicePitchPreset,
+      filterPodcastEpisodeTurns,
+      buildPodcastExportFilename,
+      formatPodcastEpisodeMarkdown,
+      formatPodcastEpisodeJson,
+      COMMAND_PALETTE_CATEGORY_LABELS,
+      COMMAND_PALETTE_MAX_RECENT,
+      COMMAND_PALETTE_MAX_PINNED,
+      DEFAULT_KEYBOARD_SHORTCUTS,
+      DEFAULT_COMMAND_PALETTE_ITEMS,
+      filterCommandPaletteItems,
+      resolveCommandPaletteShortcut,
+      groupKeyboardShortcutsByScope,
+      normalizeCommandPalettePrefs,
+      recordRecentCommandAction,
+      togglePinnedCommandAction,
+      buildCommandPaletteSections,
+      openCommandPaletteDialog,
+      openKeyboardShortcutsDialog,
       hasGenuineHarnessBinding: () => hasGenuineHarnessBinding,
       appliedTestConfig: Object.freeze({
         appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),

@@ -514,3 +514,13 @@
     safeGmSet('podcast_default_hosts', normalized, { retryWithEviction: false });
     return normalized;
   }
+
+  function getPodcastWaveformPreset() {
+    return normalizePodcastWaveformPreset(GM_getValue('podcast_waveform_preset', 'bars'));
+  }
+
+  function setPodcastWaveformPreset(preset) {
+    const safe = normalizePodcastWaveformPreset(preset);
+    safeGmSet('podcast_waveform_preset', safe, { retryWithEviction: false });
+    return safe;
+  }

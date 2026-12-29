@@ -8,7 +8,7 @@ import {
   type WindowBounds,
   type WindowTilingLayout
 } from '../utils/userscript-helpers';
-import type { HistoryItem, MockVideo } from './SimulatorTypes';
+import type { ChatTurn, HistoryItem, MockVideo } from './SimulatorTypes';
 import { HistoryDock } from './HistoryDock';
 
 export interface SimulatorHistoryLayerProps {
@@ -50,6 +50,8 @@ export interface SimulatorHistoryLayerProps {
   openWindows: Accessor<Record<string, { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' }>>;
   focusedVideoId: Accessor<string | null>;
   effectiveVideos: Accessor<MockVideo[]>;
+  conversationTurns?: Accessor<Record<string, ChatTurn[]>>;
+  factCheckResults?: Accessor<Record<string, unknown>>;
   ttsState: Accessor<Record<string, { status: 'idle' | 'playing' | 'paused'; rate: number }>>;
   podcastPlaybackStatus: Accessor<Record<string, 'idle' | 'playing' | 'paused'>>;
   podcastEpisodes: Accessor<Record<string, PodcastEpisode | null>>;
@@ -105,6 +107,8 @@ export const SimulatorHistoryLayer: Component<SimulatorHistoryLayerProps> = (pro
       openWindows={props.openWindows()}
       focusedVideoId={props.focusedVideoId()}
       videos={props.effectiveVideos()}
+      conversationTurns={props.conversationTurns?.()}
+      factCheckResults={props.factCheckResults?.()}
       ttsState={props.ttsState()}
       podcastPlaybackStatus={props.podcastPlaybackStatus()}
       onToggleTtsPlayback={(vid) => {

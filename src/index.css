@@ -92,6 +92,23 @@ select.m3-select {
   color-scheme: var(--md-color-scheme);
 }
 
+@keyframes yt-section-jump-pulse {
+  0% {
+    box-shadow: 0 0 0 3px var(--md-sys-color-primary);
+    background-color: var(--md-sys-color-primary-container);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.yt-section-jump-target {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+  animation: yt-section-jump-pulse 1.3s ease-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -102,3 +119,4 @@ select.m3-select {
     scroll-behavior: auto !important;
   }
 }
+

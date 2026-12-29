@@ -1,10 +1,14 @@
 import { For, Show, createEffect, createMemo, onCleanup, type Component } from 'solid-js';
-import { Radio, Mic, Volume2 } from 'lucide-solid';
+import { Radio, Mic } from 'lucide-solid';
 import {
   computeMultiSpeakerWaveformAmplitudes,
+  normalizePodcastWaveformPreset,
+  renderMultiSpeakerWaveformPresetCanvas,
+  PODCAST_WAVEFORM_PRESETS,
   type EffectiveTheme,
   type PodcastHost,
-  type PodcastTurn
+  type PodcastTurn,
+  type PodcastWaveformPreset
 } from '../utils/userscript-helpers';
 
 interface PodcastWaveformVisualizerProps {
@@ -12,6 +16,8 @@ interface PodcastWaveformVisualizerProps {
   activeTurn: PodcastTurn | null;
   playbackStatus: 'idle' | 'playing' | 'paused';
   playbackRate: number;
+  waveformPreset?: PodcastWaveformPreset;
+  onChangeWaveformPreset?: (preset: PodcastWaveformPreset) => void;
   isInteracting?: boolean;
   effectiveTheme?: EffectiveTheme;
   compact?: boolean;
@@ -21,6 +27,7 @@ interface PodcastWaveformVisualizerProps {
 export const PodcastWaveformVisualizer: Component<PodcastWaveformVisualizerProps> = (props) => {
   const isPlaying = () => props.playbackStatus === 'playing';
   const effectiveTheme = () => props.effectiveTheme ?? 'light';
+  const currentPreset = () => normalizePodcastWaveformPreset(props.waveformPreset);
 
   // Gather unique speakers involved in the podcast (primary hosts, plus user if in active conversation)
   const speakerTracks = createMemo(() => {
@@ -71,6 +78,13 @@ export const PodcastWaveformVisualizer: Component<PodcastWaveformVisualizerProps
     const playing = isPlaying();
     const rate = props.playbackRate;
     const tracks = speakerTracks();
+    const preset = currentPreset();
+    const presetMeta = PODCAST_WAVEFORM_PRESETS[preset];
+    const barCount = props.compact ? Math.max(8, presetMeta.barCount - 4) : presetMeta.barCount;
+    const isReducedMotion =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
     let animId = 0;
 
     const render = () => {
@@ -80,7 +94,7 @@ export const PodcastWaveformVisualizer: Component<PodcastWaveformVisualizerProps
         isPlaying: playing,
         playbackRate: rate,
         timestamp: now,
-        barCount: props.compact ? 10 : 16
+        barCount
       });
 
       results.forEach((res) => {
@@ -91,53 +105,29 @@ export const PodcastWaveformVisualizer: Component<PodcastWaveformVisualizerProps
 
         const w = cvs.width || 120;
         const h = cvs.height || 26;
-        ctx.clearRect(0, 0, w, h);
-
-        const amps = res.amplitudes;
-        const numBars = amps.length;
-        const gap = 2;
-        const barW = Math.max(2, (w - gap * (numBars - 1)) / numBars);
-
         const baseColor = res.color || (effectiveTheme() === 'dark' ? '#93c5fd' : '#1e40af');
-        const grad = ctx.createLinearGradient(0, h, 0, 0);
-        if (res.isSpeaking) {
-          grad.addColorStop(0, `${baseColor}99`);
-          grad.addColorStop(1, baseColor);
-        } else {
-          grad.addColorStop(0, `${baseColor}22`);
-          grad.addColorStop(1, `${baseColor}55`);
-        }
-
         const idleColor =
           effectiveTheme() === 'dark' ? 'rgba(226, 226, 233, 0.18)' : 'rgba(25, 28, 32, 0.16)';
 
-        for (let i = 0; i < numBars; i++) {
-          const a = amps[i];
-          const barH = Math.max(2, a * (h - 2));
-          const x = i * (barW + gap);
-          const y = (h - barH) / 2;
-
-          ctx.fillStyle = playing ? grad : idleColor;
-          ctx.beginPath();
-          if (ctx.roundRect) {
-            ctx.roundRect(x, y, barW, barH, 1.5);
-          } else {
-            ctx.rect(x, y, barW, barH);
-          }
-          ctx.fill();
-        }
+        renderMultiSpeakerWaveformPresetCanvas({
+          ctx,
+          width: w,
+          height: h,
+          preset,
+          amplitudes: res.amplitudes,
+          isSpeaking: res.isSpeaking,
+          isPlaying: playing,
+          baseColor,
+          idleColor
+        });
       });
 
-      if (playing) {
+      if (playing && !isReducedMotion) {
         animId = requestAnimationFrame(render);
       }
     };
 
-    if (playing) {
-      animId = requestAnimationFrame(render);
-    } else {
-      render();
-    }
+    render();
 
     onCleanup(() => {
       if (animId) cancelAnimationFrame(animId);
@@ -151,15 +141,45 @@ export const PodcastWaveformVisualizer: Component<PodcastWaveformVisualizerProps
       role="region"
       aria-label="Synchronized multi-speaker audio visualizer"
     >
-      <div class="flex items-center justify-between gap-2 px-1 text-[11px] text-[var(--md-sys-color-on-surface-variant)] font-medium">
-        <div class="flex items-center gap-1.5">
-          <Radio class={`w-3.5 h-3.5 ${isPlaying() ? 'text-[var(--md-sys-color-primary)] animate-pulse' : 'opacity-60'}`} />
-          <span>Live Studio Audio Bus</span>
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[var(--md-sys-color-on-surface-variant)] font-medium">
+        <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+          <Radio class={`w-3.5 h-3.5 flex-shrink-0 ${isPlaying() ? 'text-[var(--md-sys-color-primary)] animate-pulse' : 'opacity-60'}`} />
+          <span class="font-semibold text-[var(--md-sys-color-on-surface)]">Live Studio Audio Bus</span>
           <span class="text-[10px] opacity-75">
             ({speakerTracks().length} Channel{speakerTracks().length > 1 ? 's' : ''})
           </span>
         </div>
-        <div class="flex items-center gap-2">
+
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          {/* Waveform Preset Switcher */}
+          <div
+            class="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 sm:p-0.5 w-full sm:w-auto rounded-2xl sm:rounded-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] yt-podcast-waveform-presets"
+            data-testid="podcast-waveform-presets"
+            role="group"
+            aria-label="Waveform visualizer presets"
+          >
+            {(['bars', 'symmetric', 'smooth', 'minimal'] as PodcastWaveformPreset[]).map((pKey) => {
+              const meta = PODCAST_WAVEFORM_PRESETS[pKey];
+              const isSelected = () => currentPreset() === pKey;
+              return (
+                <button
+                  type="button"
+                  data-preset-id={pKey}
+                  aria-pressed={isSelected()}
+                  title={`${meta.label}: ${meta.description}`}
+                  onClick={() => props.onChangeWaveformPreset?.(pKey)}
+                  class={`px-2.5 sm:px-2 py-1 sm:py-0.5 rounded-full text-[11px] sm:text-[10px] font-medium whitespace-nowrap text-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] focus-visible:outline-offset-1 yt-podcast-preset-btn ${
+                    isSelected()
+                      ? 'active bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold shadow-xs'
+                      : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
+                  }`}
+                >
+                  {meta.label}
+                </button>
+              );
+            })}
+          </div>
+
           <Show when={props.isInteracting}>
             <span class="inline-flex items-center gap-1 text-[10px] text-[var(--md-sys-color-tertiary)] animate-pulse">
               <Mic class="w-2.5 h-2.5" />

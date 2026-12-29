@@ -47,6 +47,7 @@
               'a',
               {
                 className: 'yt-ts-link',
+                'data-seek-sec': String(sec),
                 href: validTsVid ? `/watch?v=${encodeURIComponent(validTsVid)}&t=${sec}s` : '#yt-seek',
                 title: `Jump to ${tsText}`,
                 onclick: (e) => {
@@ -98,6 +99,7 @@
             'a',
             {
               className: 'yt-ts-link',
+              'data-seek-sec': String(sec),
               href: validTsVid ? `/watch?v=${encodeURIComponent(validTsVid)}&t=${sec}s` : '#yt-seek',
               title: `Jump to ${tsText}`,
               onclick: (e) => {
@@ -542,7 +544,12 @@
           continue;
         }
         const hTag = level <= 2 ? 'h3' : 'h4';
-        container.appendChild(h(hTag, { className: `yt-md-${hTag}` }, parseInline(hText)));
+        const hTsMatch = /\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]/.exec(hText);
+        const hProps = { className: `yt-md-${hTag}` };
+        if (hTsMatch) {
+          hProps['data-chapter-sec'] = String(parseTimestampToSeconds(hTsMatch[1]));
+        }
+        container.appendChild(h(hTag, hProps, parseInline(hText)));
         continue;
       }
 
