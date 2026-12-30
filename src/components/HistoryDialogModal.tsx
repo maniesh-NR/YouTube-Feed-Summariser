@@ -1,27 +1,11 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
-import {
-  Clock,
-  Copy,
-  Download,
-  ExternalLink,
-  FileCode,
-  GripVertical,
-  Pin,
-  Search,
-  SlidersHorizontal,
-  Trash2,
-  X
-} from 'lucide-solid';
+import { Clock, GripVertical, SlidersHorizontal, X } from 'lucide-solid';
 import {
   computeTieredOverlayZIndex,
   resolveOverlayAriaAttrs,
-  HISTORY_FILTER_TAGS,
-  HISTORY_SORT_OPTIONS,
-  SUMMARY_PERSONA_PRESETS,
   computeHistoryFacetCounts,
   filterHistoryItems,
   hasActiveHistoryFilters,
-  normalizeHistorySortOrder,
   resolveHistoryBulkTargets,
   resolveHistoryKeyboardNavAction,
   safeWatchUrl,
@@ -29,111 +13,15 @@ import {
   stepHistorySelectionIndex,
   type HistoryModeFilter,
   type HistorySortOrder,
-  type HistoryTagId,
-  type ResizeDirection,
-  type WindowBounds
+  type HistoryTagId
 } from '../utils/userscript-helpers';
-import {
-  getLocalThumbnailDataUri,
-  type ChatTurn,
-  type HistoryItem,
-  type MockVideo
-} from './SimulatorTypes';
+import type { HistoryItem } from './SimulatorTypes';
+import { HistoryDialogCard } from './HistoryDialogCard';
+import { HistoryFilterToolbar } from './history-dialog/HistoryFilterToolbar';
+import { HistoryBatchBar } from './history-dialog/HistoryBatchBar';
+import { HISTORY_RESIZE_HANDLES, type HistoryDialogModalProps } from './history-dialog/types';
 
-export interface HistoryDialogModalProps {
-  historyOpen: boolean;
-  setHistoryOpen: (open: boolean) => void;
-  historyBounds: WindowBounds;
-  historyZIndex: number;
-  onFocusHistory: () => void;
-  onStartHistoryDrag: (e: MouseEvent) => void;
-  onStartHistoryResize: (dir: ResizeDirection) => (e: MouseEvent) => void;
-  onHistoryResizeKeyDown: (dir: ResizeDirection) => (e: KeyboardEvent) => void;
-  onHistoryGripKeyDown: (e: KeyboardEvent) => void;
-  onOpenSettings: () => void;
-  historySearch: string;
-  setHistorySearch: (search: string) => void;
-  closedSummaries: HistoryItem[];
-  pinnedHistoryIds?: string[];
-  onTogglePinHistory?: (id: string) => void;
-  onReopenSummary: (item: HistoryItem) => void;
-  onDeleteFromHistory: (id: string) => void;
-  onBulkDeleteFromHistory?: (
-    ids: string[],
-    triggerEl?: HTMLElement | null,
-    onDeleted?: (deletedIds: string[]) => void
-  ) => void;
-  onClearAllHistory: (triggerEl?: HTMLElement | null) => void;
-  videos: MockVideo[];
-  conversationTurns?: Record<string, ChatTurn[]>;
-  factCheckResults?: Record<string, unknown>;
-  onBatchExportHistory?: (
-    format: 'md' | 'json' | 'copy_md',
-    items: HistoryItem[],
-    filterQuery: string,
-    mode?: 'selected' | 'all_filtered'
-  ) => void;
-}
-
-const HISTORY_RESIZE_HANDLES: Array<{
-  dir: ResizeDirection;
-  orientation: 'horizontal' | 'vertical';
-  label: string;
-  cls: string;
-}> = [
-  {
-    dir: 'n',
-    orientation: 'horizontal',
-    label: 'Resize history top',
-    cls: 'left-3 right-3 top-0 h-1.5 cursor-ns-resize z-30 yt-resize-n'
-  },
-  {
-    dir: 's',
-    orientation: 'horizontal',
-    label: 'Resize history bottom',
-    cls: 'left-3 right-3 bottom-0 h-1.5 cursor-ns-resize z-30 yt-resize-s'
-  },
-  {
-    dir: 'e',
-    orientation: 'vertical',
-    label: 'Resize history right',
-    cls: 'top-3 bottom-3 right-0 w-1.5 cursor-ew-resize z-30 yt-resize-e'
-  },
-  {
-    dir: 'w',
-    orientation: 'vertical',
-    label: 'Resize history left',
-    cls: 'top-3 bottom-3 left-0 w-1.5 cursor-ew-resize z-30 yt-resize-w'
-  },
-  {
-    dir: 'nw',
-    orientation: 'horizontal',
-    label: 'Resize history top-left corner',
-    cls: 'left-0 top-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-nw'
-  },
-  {
-    dir: 'ne',
-    orientation: 'horizontal',
-    label: 'Resize history top-right corner',
-    cls: 'right-0 top-0 w-3.5 h-3.5 cursor-nesw-resize z-40 yt-resize-ne'
-  },
-  {
-    dir: 'sw',
-    orientation: 'horizontal',
-    label: 'Resize history bottom-left corner',
-    cls: 'left-0 bottom-0 w-3.5 h-3.5 cursor-nesw-resize z-40 yt-resize-sw'
-  },
-  {
-    dir: 'se',
-    orientation: 'horizontal',
-    label: 'Resize history bottom-right corner',
-    cls: 'right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-se'
-  }
-];
-
-const HISTORY_TAG_SHORT_LABEL_MAP = new Map<string, string>(
-  HISTORY_FILTER_TAGS.map((t) => [t.id, t.shortLabel])
-);
+export type { HistoryDialogModalProps };
 
 export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) => {
   const q = createMemo(() => props.historySearch.toLowerCase().trim());
@@ -474,182 +362,38 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
         </div>
 
         {/* Search & Filter Bar */}
-        <div class="px-5 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] space-y-2.5">
-          <div class="relative flex items-center">
-            <Search class="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] absolute left-3.5 pointer-events-none" />
-            <input
-              ref={(el) => {
-                searchInputEl = el;
-              }}
-              type="text"
-              value={props.historySearch}
-              onInput={(e) => props.setHistorySearch(e.currentTarget.value)}
-              aria-label="Search saved summary history"
-              aria-controls="yt-sim-history-listbox"
-              aria-activedescendant={
-                activeKeyboardItem() ? `yt-history-card-${activeKeyboardItem()!.id}` : undefined
-              }
-              placeholder="Search titles, channels, summaries, or Q&A..."
-              class="w-full bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-full pl-9 pr-8 py-2 text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-history-search-input"
-            />
-            <Show when={props.historySearch}>
-              <button
-                type="button"
-                onClick={() => props.setHistorySearch('')}
-                class="absolute right-3 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer"
-                title="Clear search"
-                aria-label="Clear history search"
-              >
-                <X class="w-3.5 h-3.5" />
-              </button>
-            </Show>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] yt-history-filter-bar">
-            <div class="flex items-center gap-1 flex-wrap" role="group" aria-label="Filter history by mode">
-              {(
-                [
-                  { id: 'all', label: 'All', count: facetCounts().modes.all },
-                  { id: 'summary', label: 'Summary', count: facetCounts().modes.summary },
-                  { id: 'transcript', label: 'Transcript', count: facetCounts().modes.transcript },
-                  { id: 'podcast', label: 'Podcast', count: facetCounts().modes.podcast }
-                ] as const
-              ).map((m) => (
-                <button
-                  type="button"
-                  data-history-mode={m.id}
-                  aria-pressed={modeFilter() === m.id}
-                  onClick={() => setModeFilter(m.id)}
-                  class={`px-2 py-1 rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums yt-history-mode-btn ${
-                    modeFilter() === m.id
-                      ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/60'
-                      : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                  }`}
-                >
-                  {m.label} ({m.count})
-                </button>
-              ))}
-            </div>
-
-            <div class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter history by tags and persona">
-              <For each={HISTORY_FILTER_TAGS}>
-                {(tagDef) => {
-                  const active = () => selectedTags().includes(tagDef.id);
-                  const count = () => facetCounts().tags[tagDef.id] || 0;
-                  return (
-                    <button
-                      type="button"
-                      data-history-tag={tagDef.id}
-                      aria-pressed={active()}
-                      onClick={() => toggleTag(tagDef.id)}
-                      class={`px-2 py-1 rounded-lg border font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums yt-history-tag-btn ${
-                        active()
-                          ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] border-[var(--md-sys-color-primary)]/60'
-                          : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                      }`}
-                    >
-                      {tagDef.label}
-                      <Show when={count() > 0}>
-                        <span class="ml-1 opacity-80">({count()})</span>
-                      </Show>
-                    </button>
-                  );
-                }}
-              </For>
-
-              <select
-                value={personaFilter()}
-                onChange={(e) => setPersonaFilter(e.currentTarget.value)}
-                aria-label="Filter history by persona"
-                class="bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-history-persona-select cursor-pointer"
-              >
-                <option value="all">All Personas</option>
-                <For each={Object.values(SUMMARY_PERSONA_PRESETS)}>
-                  {(preset) => (
-                    <option value={preset.id}>
-                      {preset.shortLabel}
-                      {facetCounts().personas[preset.id]
-                        ? ` (${facetCounts().personas[preset.id]})`
-                        : ''}
-                    </option>
-                  )}
-                </For>
-              </select>
-
-              <select
-                data-testid="history-sort-select"
-                value={sortBy()}
-                onChange={(e) => setSortBy(normalizeHistorySortOrder(e.currentTarget.value))}
-                aria-label="Sort history entries"
-                class="bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-history-sort-select cursor-pointer"
-              >
-                <For each={HISTORY_SORT_OPTIONS}>
-                  {(opt) => <option value={opt.id}>{opt.label}</option>}
-                </For>
-              </select>
-
-              <Show when={anyFilterActive()}>
-                <button
-                  type="button"
-                  data-testid="history-reset-filters-btn"
-                  onClick={resetAllFilters}
-                  class="px-2 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] font-medium cursor-pointer whitespace-nowrap yt-history-reset-filters-btn"
-                  title="Reset search and tag filters"
-                >
-                  Reset
-                </button>
-              </Show>
-            </div>
-          </div>
-
-          <Show when={filtered().length > 0}>
-            <div class="flex items-center justify-between gap-2 pt-1 flex-wrap text-[11px] yt-history-selection-bar">
-              <div class="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  data-testid="history-select-all-btn"
-                  onClick={toggleSelectAllVisible}
-                  class="px-2.5 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] font-medium cursor-pointer whitespace-nowrap yt-history-select-all-btn"
-                >
-                  {allVisibleSelected() ? 'Deselect All' : `Select All (${filtered().length})`}
-                </button>
-                <Show when={bulkTargets().selectedCount > 0}>
-                  <span
-                    data-testid="history-selected-count"
-                    class="text-[var(--md-sys-color-primary)] font-semibold tabular-nums"
-                  >
-                    {bulkTargets().selectedCount} selected
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="history-clear-selection-btn"
-                    onClick={clearSelection}
-                    class="px-2 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer whitespace-nowrap"
-                  >
-                    Clear Selection
-                  </button>
-                </Show>
-              </div>
-              <Show when={bulkTargets().selectedCount > 0 && props.onBulkDeleteFromHistory}>
-                <button
-                  type="button"
-                  data-testid="history-bulk-delete-btn"
-                  onClick={(e) => {
-                    const targetIds = bulkTargets().targets.map((item) => item.id);
-                    props.onBulkDeleteFromHistory?.(targetIds, e.currentTarget, (deletedIds) => {
-                      const delSet = new Set(deletedIds);
-                      setSelectedIds((prev) => prev.filter((id) => !delSet.has(id)));
-                    });
-                  }}
-                  class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] border border-[var(--md-sys-color-error)]/40 hover:opacity-90 font-semibold cursor-pointer whitespace-nowrap yt-history-bulk-delete-btn"
-                >
-                  <Trash2 class="w-3.5 h-3.5" />
-                  <span>Delete Selected ({bulkTargets().selectedCount})</span>
-                </button>
-              </Show>
-            </div>
-          </Show>
-        </div>
+        <HistoryFilterToolbar
+          historySearch={props.historySearch}
+          setHistorySearch={props.setHistorySearch}
+          setSearchInputRef={(el) => {
+            searchInputEl = el;
+          }}
+          activeKeyboardItemId={activeKeyboardItem()?.id}
+          modeFilter={modeFilter()}
+          setModeFilter={setModeFilter}
+          personaFilter={personaFilter()}
+          setPersonaFilter={setPersonaFilter}
+          selectedTags={selectedTags()}
+          toggleTag={toggleTag}
+          sortBy={sortBy()}
+          setSortBy={setSortBy}
+          facetCounts={facetCounts()}
+          anyFilterActive={anyFilterActive()}
+          resetAllFilters={resetAllFilters}
+          filteredCount={filtered().length}
+          allVisibleSelected={allVisibleSelected()}
+          toggleSelectAllVisible={toggleSelectAllVisible}
+          selectedCount={bulkTargets().selectedCount}
+          bulkTargets={bulkTargets().targets}
+          clearSelection={clearSelection}
+          hasBulkDelete={Boolean(props.onBulkDeleteFromHistory)}
+          onBulkDelete={(targetIds, triggerEl) => {
+            props.onBulkDeleteFromHistory?.(targetIds, triggerEl, (deletedIds) => {
+              const delSet = new Set(deletedIds);
+              setSelectedIds((prev) => prev.filter((id) => !delSet.has(id)));
+            });
+          }}
+        />
 
         {/* History List */}
         <div id="yt-sim-history-listbox" class="p-5 overflow-y-auto space-y-3 flex-1 yt-history-list">
@@ -679,190 +423,27 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
             <For each={filteredEntries()}>
               {(entry, entryIdx) => {
                 const item = entry.item as HistoryItem;
-                const watchHref = safeWatchUrl(item.id);
-                const personaLabel = item.persona
-                  ? SUMMARY_PERSONA_PRESETS[item.persona]?.shortLabel || item.persona
-                  : '';
-                const isSelected = () => validSelectedIdSet().has(item.id);
-                const isKeyboardActive = () => entryIdx() === activeKeyboardIdx();
-                onCleanup(() => {
-                  if (cardRefs.get(item.id)?.dataset?.historyCardId === item.id) {
-                    cardRefs.delete(item.id);
-                  }
-                });
                 return (
-                  <div
-                    ref={(el) => {
-                      cardRefs.set(item.id, el);
+                  <HistoryDialogCard
+                    entry={entry}
+                    isSelected={validSelectedIdSet().has(item.id)}
+                    isKeyboardActive={entryIdx() === activeKeyboardIdx()}
+                    safeWatchUrl={safeWatchUrl}
+                    onRegisterCardRef={(id, el) => {
+                      if (el) {
+                        cardRefs.set(id, el);
+                      } else if (cardRefs.get(id)?.dataset?.historyCardId === id) {
+                        cardRefs.delete(id);
+                      }
                     }}
-                    id={`yt-history-card-${item.id}`}
-                    data-history-card-id={item.id}
-                    data-history-pinned={entry.pinned ? 'true' : 'false'}
-                    data-history-keyboard-active={isKeyboardActive() ? 'true' : 'false'}
-                    class={`border rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-3.5 transition-colors yt-history-card ${
-                      isKeyboardActive()
-                        ? 'is-keyboard-active ring-2 ring-[var(--md-sys-color-primary)]/75 border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-secondary-container)]/35'
-                        : entry.pinned
-                        ? 'bg-[var(--md-sys-color-primary-container)]/15 border-[var(--md-sys-color-primary)]/45 is-pinned'
-                        : 'bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border-[var(--md-sys-color-outline-variant)]'
-                    }${isKeyboardActive() && entry.pinned ? ' is-pinned' : ''}`}
-                  >
-                    <div class="flex items-center gap-2.5 flex-shrink-0">
-                      <input
-                        type="checkbox"
-                        checked={isSelected()}
-                        onChange={() => toggleSelectOne(item.id)}
-                        data-testid={`history-select-${item.id}`}
-                        data-history-select={item.id}
-                        aria-label={`Select ${item.title}`}
-                        class="w-4 h-4 accent-[var(--md-sys-color-primary)] rounded cursor-pointer flex-shrink-0 yt-history-select-checkbox"
-                      />
-                      <div
-                        onClick={() => props.onReopenSummary(item)}
-                        class="w-24 h-14 bg-[var(--md-sys-color-surface-container-highest)] rounded-xl overflow-hidden flex-shrink-0 cursor-pointer relative group yt-history-thumb-wrap"
-                        title="Click to re-open summary"
-                      >
-                        <img
-                          src={getLocalThumbnailDataUri(item.channel)}
-                          referrerpolicy="no-referrer"
-                          alt={item.title}
-                          class="w-full h-full object-cover group-hover:scale-105 transition-transform yt-history-thumb"
-                        />
-                        <span class="absolute bottom-1 right-1 bg-black/80 text-[10px] px-1.5 rounded-full text-white font-mono tabular-nums">
-                          {item.duration}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div class="flex-1 min-w-0 yt-history-info">
-                      <Show
-                        when={watchHref}
-                        fallback={
-                          <span
-                            class="font-medium text-xs text-[var(--md-sys-color-on-surface)] truncate block yt-history-item-title"
-                            title={item.title}
-                          >
-                            {item.title}
-                          </span>
-                        }
-                      >
-                        {(href) => (
-                          <a
-                            href={href()}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="font-medium text-xs text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-primary)] truncate block transition-colors yt-history-item-title"
-                            title={`${item.title} (Open video in new tab)`}
-                          >
-                            {item.title}
-                          </a>
-                        )}
-                      </Show>
-                      <div class="flex items-center gap-2 mt-1 text-[11px] text-[var(--md-sys-color-on-surface-variant)] yt-history-item-meta flex-wrap">
-                        <Show when={entry.pinned}>
-                          <span
-                            data-history-pinned-badge={item.id}
-                            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-[10px] font-semibold yt-history-pinned-badge"
-                          >
-                            <Pin class="w-2.5 h-2.5" />
-                            <span>Pinned</span>
-                          </span>
-                        </Show>
-                        <span class="text-[var(--md-sys-color-primary)] font-semibold uppercase text-[10px] yt-history-badge mode">
-                          {item.mode}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span class="text-[var(--md-sys-color-tertiary)] font-medium text-[10px] yt-history-badge model">
-                          {item.model}
-                        </span>
-                        <Show when={personaLabel}>
-                          <span aria-hidden="true">·</span>
-                          <span class="text-[10px] font-medium text-[var(--md-sys-color-on-surface-variant)] yt-history-badge persona">
-                            {personaLabel}
-                          </span>
-                        </Show>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.channel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span class="text-[var(--md-sys-color-on-surface-variant)] yt-history-date tabular-nums">
-                          {new Date(item.timestamp).toLocaleDateString()}
-                        </span>
-                        <For each={entry.tags}>
-                          {(tagId) => {
-                            return (
-                              <span
-                                data-history-card-tag={tagId}
-                                class="px-1.5 py-0.5 rounded bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-[10px] font-medium text-[var(--md-sys-color-on-surface)] yt-history-trait-badge"
-                              >
-                                {HISTORY_TAG_SHORT_LABEL_MAP.get(tagId) || tagId}
-                              </span>
-                            );
-                          }}
-                        </For>
-                      </div>
-                      <p class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] line-clamp-1 mt-1 yt-history-snippet">
-                        {item.summary.replace(/[#*`]/g, '').slice(0, 140)}...
-                      </p>
-                      <Show when={entry.qaSnippet}>
-                        <p class="text-[11px] text-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/40 border border-[var(--md-sys-color-primary)]/25 rounded-md px-2 py-0.5 mt-1 line-clamp-1 yt-history-qa-match">
-                          Matched in Q&amp;A: {entry.qaSnippet}
-                        </p>
-                      </Show>
-                    </div>
-
-                    <div class="flex items-center justify-end sm:justify-start gap-2 flex-shrink-0 flex-wrap yt-history-actions">
-                      <button
-                        type="button"
-                        data-testid={`history-pin-btn-${item.id}`}
-                        data-history-pin-btn={item.id}
-                        aria-pressed={entry.pinned}
-                        onClick={() => props.onTogglePinHistory?.(item.id)}
-                        class={`p-1.5 rounded-full border transition-colors cursor-pointer yt-history-pin-btn ${
-                          entry.pinned
-                            ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/60'
-                            : 'border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)]'
-                        }`}
-                        title={entry.pinned ? 'Unpin from top' : 'Pin to top'}
-                        aria-label={entry.pinned ? `Unpin ${item.title}` : `Pin ${item.title} to top`}
-                      >
-                        <Pin class="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => props.onReopenSummary(item)}
-                        class="px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-primary)] hover:opacity-90 text-[var(--md-sys-color-on-primary)] font-semibold text-xs transition-opacity yt-history-reopen-btn cursor-pointer"
-                        title="Re-open summary window"
-                      >
-                        Open Summary
-                      </button>
-                      <Show when={watchHref}>
-                        {(href) => (
-                          <a
-                            href={href()}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="px-2.5 py-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] transition-colors flex items-center gap-1 text-xs yt-history-video-btn"
-                            title="Open original video in new tab"
-                          >
-                            <ExternalLink class="w-3.5 h-3.5" />
-                            <span class="hidden sm:inline">Watch</span>
-                          </a>
-                        )}
-                      </Show>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedIds((prev) => prev.filter((id) => id !== item.id));
-                          props.onDeleteFromHistory(item.id);
-                        }}
-                        class="p-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-error-container)] transition-colors yt-history-del-btn cursor-pointer"
-                        title="Remove from history"
-                        aria-label={`Remove ${item.title} from history`}
-                      >
-                        <X class="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                    onToggleSelect={toggleSelectOne}
+                    onReopenSummary={props.onReopenSummary}
+                    onTogglePin={props.onTogglePinHistory}
+                    onDelete={(id) => {
+                      setSelectedIds((prev) => prev.filter((prevId) => prevId !== id));
+                      props.onDeleteFromHistory(id);
+                    }}
+                  />
                 );
               }}
             </For>
@@ -871,68 +452,14 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
 
         {/* Batch Export Bar */}
         <Show when={props.onBatchExportHistory}>
-          <div class="px-5 py-2.5 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-2 flex-wrap text-xs yt-history-batch-bar">
-            <div class="flex items-center gap-2 text-[var(--md-sys-color-on-surface-variant)]">
-              <span class="font-medium tabular-nums">
-                {bulkTargets().selectedCount > 0
-                  ? `${bulkTargets().selectedCount} selected (of ${filtered().length})`
-                  : anyFilterActive()
-                  ? `${filtered().length} matched`
-                  : `${filtered().length} saved`}
-              </span>
-              <Show when={batchStatus()}>
-                {(msg) => (
-                  <span
-                    data-testid="history-batch-status"
-                    class="text-[11px] font-medium text-[var(--md-sys-color-primary)]"
-                  >
-                    {msg()}
-                  </span>
-                )}
-              </Show>
-            </div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                data-testid="history-batch-export-md"
-                disabled={bulkTargets().targets.length === 0}
-                onClick={() => triggerHistoryBatch('md')}
-                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] font-medium disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0 yt-history-batch-btn"
-                title="Download selected or matching summaries as a single Obsidian Markdown bundle (.md)"
-              >
-                <Download class="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-                <span>
-                  {bulkTargets().selectedCount > 0
-                    ? `Export Selected (${bulkTargets().selectedCount}) (.md)`
-                    : anyFilterActive()
-                    ? 'Export Filtered (.md)'
-                    : 'Export (.md)'}
-                </span>
-              </button>
-              <button
-                type="button"
-                data-testid="history-batch-export-json"
-                disabled={bulkTargets().targets.length === 0}
-                onClick={() => triggerHistoryBatch('json')}
-                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] font-medium disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0 yt-history-batch-btn"
-                title="Download selected or matching summaries as structured JSON (.json)"
-              >
-                <FileCode class="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)]" />
-                <span>Export (.json)</span>
-              </button>
-              <button
-                type="button"
-                data-testid="history-batch-copy-md"
-                disabled={bulkTargets().targets.length === 0}
-                onClick={() => triggerHistoryBatch('copy_md')}
-                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] font-medium disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0 yt-history-batch-btn"
-                title="Copy selected or matching summaries Markdown bundle to clipboard"
-              >
-                <Copy class="w-3.5 h-3.5 text-[var(--md-sys-color-success)]" />
-                <span>Copy (.md)</span>
-              </button>
-            </div>
-          </div>
+          <HistoryBatchBar
+            selectedCount={bulkTargets().selectedCount}
+            filteredCount={filtered().length}
+            targetsCount={bulkTargets().targets.length}
+            anyFilterActive={anyFilterActive()}
+            batchStatus={batchStatus()}
+            onTriggerBatch={triggerHistoryBatch}
+          />
         </Show>
 
         {/* Footer */}

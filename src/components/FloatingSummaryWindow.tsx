@@ -1,27 +1,19 @@
-import { Show, Suspense, createEffect, createMemo, createSignal, lazy, on, onCleanup, type Component } from 'solid-js';
-import { Portal } from 'solid-js/web';
-import { Play, ShieldAlert, X } from 'lucide-solid';
+import { Show, Suspense, createMemo, createSignal, lazy, onCleanup, type Component } from 'solid-js';
+import { Pause, Play, ShieldAlert } from 'lucide-solid';
 import {
   SUMMARY_PERSONA_PRESETS,
   applyAiMadePrefix,
   buildLongVideoTranscriptChunks,
-  computeTieredOverlayZIndex,
   computeTranslatedTranscriptTtsProgress,
   extractSummaryChapters,
-  findTranscriptCueIndexForSeconds,
   formatMathSymbolsInText,
-  normalizeChapterJumpLabel,
   normalizePodcastWaveformPreset,
   parseTimestampToSeconds,
-  parseTranscriptCues,
-  resolveFocusTrapStep,
-  resolveOverlayAriaAttrs,
   resolveSummaryPersonaInstruction,
   resolveSummaryWindowDisplayTitle,
   resolveVoiceInputCapability,
   safeWatchUrl,
   type PodcastWaveformPreset,
-  type ResizeDirection,
   type SummaryChapter
 } from '../utils/userscript-helpers';
 import type { FactCheckData } from './SimulatorTypes';
@@ -30,6 +22,13 @@ import { SummaryWindowHeader } from './summary-window/SummaryWindowHeader';
 import { SummaryWindowToolbar } from './summary-window/SummaryWindowToolbar';
 import { SummaryContentSection } from './summary-window/SummaryContentSection';
 import { FollowUpComposer } from './summary-window/FollowUpComposer';
+import { SummaryImageLightbox } from './summary-window/SummaryImageLightbox';
+import { RESIZE_HANDLE_META } from './summary-window/resize-handles';
+import {
+  clearChapterJumpHighlight,
+  scrollToChapterSection,
+  type ChapterJumpHighlightState
+} from './summary-window/chapter-jump';
 import type { FloatingSummaryWindowProps } from './summary-window/types';
 
 const LazyReadabilityModal = lazy(() =>
@@ -42,71 +41,6 @@ const LazyFollowUpThreadSection = lazy(() =>
 );
 
 export type { FloatingSummaryWindowProps };
-
-const RESIZE_HANDLE_META: Array<{
-  dir: ResizeDirection;
-  orientation: 'horizontal' | 'vertical';
-  label: string;
-  title: string;
-  cls: string;
-}> = [
-  {
-    dir: 'n',
-    orientation: 'horizontal',
-    label: 'Resize height from top',
-    title: 'Drag or press Arrow keys to resize height from top',
-    cls: 'left-3 right-3 top-0 h-1.5 cursor-ns-resize z-30 hover:bg-[var(--md-sys-color-primary)]/30 yt-resize-n'
-  },
-  {
-    dir: 'e',
-    orientation: 'vertical',
-    label: 'Resize width',
-    title: 'Drag or press Arrow keys to resize width',
-    cls: 'top-3 bottom-3 right-0 w-1.5 cursor-ew-resize z-30 hover:bg-[var(--md-sys-color-primary)]/30 yt-resize-e'
-  },
-  {
-    dir: 'w',
-    orientation: 'vertical',
-    label: 'Resize width from left',
-    title: 'Drag or press Arrow keys to resize width from left',
-    cls: 'top-3 bottom-3 left-0 w-1.5 cursor-ew-resize z-30 hover:bg-[var(--md-sys-color-primary)]/30 yt-resize-w'
-  },
-  {
-    dir: 's',
-    orientation: 'horizontal',
-    label: 'Resize height',
-    title: 'Drag or press Arrow keys to resize height',
-    cls: 'left-3 right-3 bottom-0 h-1.5 cursor-ns-resize z-30 hover:bg-[var(--md-sys-color-primary)]/30 yt-resize-s'
-  },
-  {
-    dir: 'nw',
-    orientation: 'horizontal',
-    label: 'Resize corner top-left',
-    title: 'Drag or press Arrow keys to resize top-left corner',
-    cls: 'left-0 top-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-nw'
-  },
-  {
-    dir: 'ne',
-    orientation: 'horizontal',
-    label: 'Resize corner top-right',
-    title: 'Drag or press Arrow keys to resize top-right corner',
-    cls: 'right-0 top-0 w-3.5 h-3.5 cursor-nesw-resize z-40 yt-resize-ne'
-  },
-  {
-    dir: 'se',
-    orientation: 'horizontal',
-    label: 'Resize summary window',
-    title: 'Drag or press Arrow keys to resize bottom-right corner',
-    cls: 'right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-se'
-  },
-  {
-    dir: 'sw',
-    orientation: 'horizontal',
-    label: 'Resize corner bottom-left',
-    title: 'Drag or press Arrow keys to resize bottom-left corner',
-    cls: 'left-0 bottom-0 w-3.5 h-3.5 cursor-nesw-resize z-40 yt-resize-sw'
-  }
-];
 
 export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (props) => {
   const safeVideoWatchUrl = () => safeWatchUrl(props.video.id);
@@ -142,7 +76,6 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
 
   const [lightboxImage, setLightboxImage] = createSignal<{ src: string; caption: string } | null>(null);
   const lightboxTriggerRef = { current: null as HTMLElement | null };
-  const lightboxBoxRef = { current: null as HTMLDivElement | null };
 
   const openLightbox = (payload: { src: string; caption: string }) => {
     lightboxTriggerRef.current =
@@ -174,66 +107,6 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
       }
     });
   };
-
-  createEffect(
-    on(
-      () => [lightboxImage(), closeLightbox],
-      () => {
-        if (!lightboxImage()) return;
-        const raf = requestAnimationFrame(() => {
-          const box = lightboxBoxRef.current;
-          if (!box) return;
-          const closeBtn = box.querySelector('button[aria-label="Close image preview"]') as HTMLElement | null;
-          try {
-            (closeBtn || box).focus();
-          } catch {}
-        });
-        const onKeyDown = (e: KeyboardEvent) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            e.stopImmediatePropagation();
-            closeLightbox(true);
-            return;
-          }
-          if (e.key === 'Tab') {
-            const box = lightboxBoxRef.current;
-            if (!box) return;
-            const focusables = Array.from(
-              box.querySelectorAll<HTMLElement>(
-                'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-              )
-            ).filter((el) => el.isConnected && (el.offsetParent !== null || el.getClientRects().length > 0));
-            if (focusables.length === 0) {
-              e.preventDefault();
-              box.focus();
-              return;
-            }
-            const activeIdx = focusables.indexOf(document.activeElement as HTMLElement);
-            const step = resolveFocusTrapStep({
-              totalFocusable: focusables.length,
-              activeIndex: activeIdx,
-              shiftKey: e.shiftKey
-            });
-            if (step.shouldTrap) {
-              e.preventDefault();
-              e.stopPropagation();
-              if (step.targetIndex >= 0) {
-                focusables[step.targetIndex]?.focus();
-              } else {
-                box.focus();
-              }
-            }
-          }
-        };
-        window.addEventListener('keydown', onKeyDown, true);
-        onCleanup(() => {
-          cancelAnimationFrame(raf);
-          window.removeEventListener('keydown', onKeyDown, true);
-        });
-      }
-    )
-  );
 
   const resolvedAiTitle = createMemo(() =>
     props.video.aiTitle
@@ -289,100 +162,20 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
   };
 
   let winBodyRef: HTMLDivElement | undefined;
-  let sectionJumpTimer: number | null = null;
-  let lastJumpEl: HTMLElement | null = null;
-  onCleanup(() => {
-    if (sectionJumpTimer !== null) {
-      window.clearTimeout(sectionJumpTimer);
-      sectionJumpTimer = null;
-    }
-    if (lastJumpEl) {
-      lastJumpEl.classList.remove('yt-section-jump-target');
-      lastJumpEl = null;
-    }
-  });
+  const chapterJumpState: ChapterJumpHighlightState = { timer: null, lastEl: null };
+  onCleanup(() => clearChapterJumpHighlight(chapterJumpState));
 
   const jumpToChapterSection = (ch: SummaryChapter) => {
     props.onSeekTimestamp(ch.tsStr, ch.startSec);
-    requestAnimationFrame(() => {
-      const body = winBodyRef;
-      if (!body || !body.isConnected) return;
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
-
-      let target: HTMLElement | null = null;
-      if (props.winState.mode === 'transcript') {
-        const parsed = parseTranscriptCues(activeTranscriptText());
-        const cueIdx = findTranscriptCueIndexForSeconds(parsed.cues, ch.startSec);
-        const lineIdx = cueIdx >= 0 ? parsed.cues[cueIdx]?.lineIndex ?? cueIdx : -1;
-        if (lineIdx >= 0) {
-          target = body.querySelector<HTMLElement>(
-            `.yt-transcript-line[data-line-idx="${lineIdx}"]`
-          );
-        }
-        if (!target) {
-          target = body.querySelector<HTMLElement>(
-            `.yt-transcript-line .yt-ts-jump-btn[data-seek-sec="${ch.startSec}"]`
-          )?.closest('.yt-transcript-line') as HTMLElement | null;
-        }
-      } else {
-        target = body.querySelector<HTMLElement>(
-          `.yt-summary-text-body .yt-ts-jump-btn[data-seek-sec="${ch.startSec}"]`
-        );
-        if (!target) {
-          const allTsBtns = Array.from(
-            body.querySelectorAll<HTMLElement>('.yt-summary-text-body .yt-ts-jump-btn')
-          );
-          let bestDiff = Infinity;
-          for (const btn of allTsBtns) {
-            const s = Number(btn.getAttribute('data-seek-sec'));
-            if (!Number.isFinite(s)) continue;
-            const diff = Math.abs(s - ch.startSec);
-            if (diff <= 5 && diff < bestDiff) {
-              bestDiff = diff;
-              target = btn;
-            }
-          }
-        }
-        if (!target) {
-          const wantLabel = normalizeChapterJumpLabel(ch.title);
-          if (wantLabel) {
-            const blocks = Array.from(
-              body.querySelectorAll<HTMLElement>(
-                '.yt-summary-text-body div, .yt-summary-text-body h2, .yt-summary-text-body h3, .yt-summary-text-body h4, .yt-summary-text-body p'
-              )
-            );
-            target =
-              blocks.find((el) =>
-                normalizeChapterJumpLabel(el.textContent || '').includes(wantLabel)
-              ) || null;
-          }
-        }
-      }
-
-      if (target) {
-        if (lastJumpEl) {
-          lastJumpEl.classList.remove('yt-section-jump-target');
-          lastJumpEl = null;
-        }
-        if (sectionJumpTimer !== null) {
-          window.clearTimeout(sectionJumpTimer);
-          sectionJumpTimer = null;
-        }
-        target.scrollIntoView({
-          behavior: reducedMotion ? 'auto' : 'smooth',
-          block: 'center'
-        });
-        target.classList.add('yt-section-jump-target');
-        lastJumpEl = target;
-        sectionJumpTimer = window.setTimeout(() => {
-          target?.classList.remove('yt-section-jump-target');
-          if (lastJumpEl === target) lastJumpEl = null;
-          sectionJumpTimer = null;
-        }, 1400);
-      }
-    });
+    requestAnimationFrame(() =>
+      scrollToChapterSection({
+        body: winBodyRef,
+        chapter: ch,
+        mode: props.winState.mode,
+        activeTranscriptText: activeTranscriptText(),
+        state: chapterJumpState
+      })
+    );
   };
   const translatedTtsProgress = createMemo(() =>
     computeTranslatedTranscriptTtsProgress({
@@ -603,15 +396,28 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
                   {props.activeSeek.cueIndex + 1}
                 </span>
               </div>
-              {props.winState.mode !== 'transcript' && (
-                <button
-                  type="button"
-                  onClick={() => props.onChangeWinMode('transcript')}
-                  class="text-[var(--md-sys-color-primary)] hover:underline font-sans font-semibold cursor-pointer"
-                >
-                  View cue in Transcript
-                </button>
-              )}
+              <div class="flex items-center gap-2">
+                {props.onToggleSimPlayback && (
+                  <button
+                    type="button"
+                    data-testid="banner-playback-toggle"
+                    onClick={() => props.onToggleSimPlayback?.()}
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-[11px] font-semibold cursor-pointer hover:opacity-90"
+                  >
+                    {props.simPlaybackPlaying ? <Pause class="w-3 h-3" /> : <Play class="w-3 h-3 fill-current" />}
+                    <span>{props.simPlaybackPlaying ? 'Pause' : 'Play'}</span>
+                  </button>
+                )}
+                {props.winState.mode !== 'transcript' && (
+                  <button
+                    type="button"
+                    onClick={() => props.onChangeWinMode('transcript')}
+                    class="text-[var(--md-sys-color-primary)] hover:underline font-sans font-semibold cursor-pointer"
+                  >
+                    View cue in Transcript
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -655,6 +461,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               isLongVideoChunked={chunkPlan().isLongVideoChunked}
               chunkCount={chunkPlan().chunks.length}
               activeSeek={props.activeSeek}
+              simPlaybackPlaying={props.simPlaybackPlaying}
               followAlong={props.followAlong}
               showVisuals={props.showVisuals ?? true}
               showFactCheck={props.showFactCheck ?? true}
@@ -699,6 +506,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               onSetTranscriptMode={props.onSetTranscriptMode}
               onSetAltTitlesEnabled={props.onSetAltTitlesEnabled}
               onSeekTimestamp={props.onSeekTimestamp}
+              onToggleSimPlayback={props.onToggleSimPlayback}
               onJumpToChapter={jumpToChapterSection}
               onToggleSimFactCheckUnavailable={props.onToggleSimFactCheckUnavailable}
               onRerunFactCheck={props.onRerunFactCheck}
@@ -784,54 +592,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
         </>
       )}
 
-      <Show when={lightboxImage()}>
-        {(img) => {
-          const lightboxAria = resolveOverlayAriaAttrs('lightbox', 'simulator');
-          return (
-            <Portal mount={document.body}>
-              <div
-                role={lightboxAria.role}
-                aria-modal={lightboxAria.ariaModal}
-                aria-label={`Image preview: ${img().caption}`}
-                onClick={() => closeLightbox(true)}
-                style={{ 'z-index': computeTieredOverlayZIndex('lightbox', 0, 'simulator') }}
-                class="fixed inset-0 bg-black/75 flex items-center justify-center p-4 yt-image-lightbox-scrim"
-              >
-                <div
-                  ref={(el) => {
-                    lightboxBoxRef.current = el;
-                  }}
-                  tabindex={-1}
-                  onClick={(e) => e.stopPropagation()}
-                  class="w-full max-w-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl overflow-hidden shadow-2xl yt-image-lightbox-box"
-                >
-                  <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)]">
-                    <span class="text-xs font-semibold text-[var(--md-sys-color-on-surface)] truncate">
-                      {img().caption}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => closeLightbox(true)}
-                      aria-label="Close image preview"
-                      class="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] cursor-pointer"
-                    >
-                      <X class="w-4 h-4" />
-                    </button>
-                  </div>
-                  <div class="p-4 flex items-center justify-center bg-black/30 max-h-[70vh] overflow-auto">
-                    <img
-                      src={img().src}
-                      alt={img().caption}
-                      referrerpolicy="no-referrer"
-                      class="max-w-full max-h-[60vh] rounded-lg"
-                    />
-                  </div>
-                </div>
-              </div>
-            </Portal>
-          );
-        }}
-      </Show>
+      <SummaryImageLightbox image={lightboxImage()} onClose={closeLightbox} />
     </div>
   );
 };

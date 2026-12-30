@@ -134,9 +134,11 @@ export interface FloatingSummaryWindowProps {
   onToggleSkipSilence: (contentText: string) => void;
   // FEAT-01 Seek & Follow-Along
   activeSeek: ActiveSeekState | null;
+  simPlaybackPlaying?: boolean;
   followAlong: boolean;
   onToggleFollowAlong: () => void;
   onSeekTimestamp: (tsStr: string, seconds: number) => void;
+  onToggleSimPlayback?: () => void;
   // Transcript Search
   transcriptSearchQuery: string;
   onChangeTranscriptSearch: (q: string) => void;

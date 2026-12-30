@@ -160,6 +160,7 @@ export interface UseSimWindowLifecycleParams {
   setConfirmDialog: (val: SimConfirmDialogSpec | null) => void;
   confirmTriggerElRef: { current: HTMLElement | null };
   stopTts: (id: string) => void;
+  stopSimPlayback?: (id: string) => void;
   stopPodcastPlayback: (id: string) => void;
   stopVoiceRecognition: (id: string) => void;
   stopPodcastVoiceRecognition: (id: string) => void;
@@ -307,6 +308,7 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
   const closeWindow = (id: string) => {
     batch(() => {
       params.stopTts(id);
+      params.stopSimPlayback?.(id);
       params.stopPodcastPlayback(id);
       params.stopVoiceRecognition(id);
       params.stopPodcastVoiceRecognition(id);

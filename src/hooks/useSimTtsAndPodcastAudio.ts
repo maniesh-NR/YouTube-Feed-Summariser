@@ -1,84 +1,39 @@
-import { createEffect, onCleanup, onMount, type Accessor, type Setter } from 'solid-js';
+import { createEffect, onCleanup, onMount } from 'solid-js';
 import {
   cleanTextForSpeech,
   parseTranscriptCues,
   findActiveCueByCharIndex,
   rankBrowserSpeechVoices,
-  sanitizeSpokenTurnText,
   isTtsPlaybackSessionCurrent,
   classifySpeechSynthesisError,
   validateSentencePlaybackInput,
   resolveExclusiveMediaStopTargets,
   splitTextIntoTtsSentences,
-  computeSteppedTtsSentenceIndex,
-  recalculateTtsProgressOnRateChange,
   computeTtsSentenceOffsets,
   findSentenceIndexForCharOffset,
-  type TranscriptCue,
-  type CustomVoiceProfile,
-  type PodcastEpisode,
-  type PodcastTurn
+  type TranscriptCue
 } from '../utils/userscript-helpers';
-import { safeSimSetString, type SimStorageLike } from '../utils/simulator-storage';
+import {
+  clearActiveTtsIntervalRef,
+  clearTtsDelayTimerRef,
+  createSimAudioRefs,
+  detachUtteranceHandlers,
+  type SimTtsRestartOptions,
+  type SimTtsStartOptions,
+  type UseSimTtsAndPodcastAudioOptions
+} from './sim-audio/types-and-refs';
+import { createSimPodcastAudioEngine } from './sim-audio/podcast-audio-engine';
+import { createSimTtsPlaybackControls } from './sim-audio/tts-playback-controls';
 
-export type SimTtsStatus = 'idle' | 'playing' | 'paused';
-export type SimTtsStateMap = { [id: string]: { status: SimTtsStatus; rate: number } };
-
-export interface SimTtsProgressEntry {
-  cues: TranscriptCue[];
-  totalChars: number;
-  estMs: number;
-  elapsedBeforePauseMs: number;
-  segmentStartedAt: number;
-  rate: number;
-  charOffset: number;
-  fullSpokenLength: number;
-  sentenceOffsets: number[];
-}
-
-export interface SimWindowAudioContextRef {
-  mode: 'summary' | 'transcript' | 'podcast';
-}
-
-export interface SimVideoAudioSource {
-  id: string;
-  summary: string;
-  transcript: string;
-}
-
-export interface SimTranslationAudioEntry {
-  showTranslated?: boolean;
-  text?: string;
-}
-
-export interface UseSimTtsAndPodcastAudioOptions {
-  openWindowsRef: { current: Record<string, SimWindowAudioContextRef | undefined> };
-  effectiveVideosRef: { current: SimVideoAudioSource[] };
-  translationsMapRef: { current: Record<string, SimTranslationAudioEntry | undefined> };
-  podcastEpisodesRef: { current: Record<string, PodcastEpisode | null> };
-  podcastRateRef: { current: Record<string, number> };
-  podcastRate: Accessor<Record<string, number>>;
-  podcastPlaybackStatus: Accessor<Record<string, SimTtsStatus>>;
-  setPodcastPlaybackStatus: Setter<Record<string, SimTtsStatus>>;
-  setPodcastActiveTurnIdx: Setter<Record<string, number>>;
-  ttsStateRef: { current: SimTtsStateMap };
-  setTtsState: Setter<SimTtsStateMap>;
-  ttsVolumeRef: { current: Record<string, number> };
-  setTtsVolume: Setter<Record<string, number>>;
-  ttsPitchRef: { current: Record<string, number> };
-  setTtsPitch: Setter<Record<string, number>>;
-  skipSilenceRef: { current: Record<string, boolean> };
-  selectedVoiceRef: { current: Record<string, string> };
-  defaultTtsVoiceRef: { current: string };
-  browserVoicesRef: { current: SpeechSynthesisVoice[] };
-  customVoiceProfilesRef: { current: CustomVoiceProfile[] };
-  selectedTtsModelRef: { current: string };
-  setActiveTtsLine: Setter<{ [id: string]: number | null }>;
-  setActiveTtsTs: Setter<{ [id: string]: string | null }>;
-  showTtsToast: (msg: string, targetVideoId?: string | null) => void;
-  announceLive: (msg: string) => void;
-  getStorage: () => SimStorageLike | null;
-}
+export type {
+  SimTtsStatus,
+  SimTtsStateMap,
+  SimTtsProgressEntry,
+  SimWindowAudioContextRef,
+  SimVideoAudioSource,
+  SimTranslationAudioEntry,
+  UseSimTtsAndPodcastAudioOptions
+} from './sim-audio/types-and-refs';
 
 export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) {
   const {
@@ -110,55 +65,29 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
     getStorage
   } = opts;
 
-  const activeTtsTimerRef = { current: null as ReturnType<typeof setInterval> | null };
-  const activeUtteranceRef = { current: null as SpeechSynthesisUtterance | null };
-  const activeTtsVideoIdRef = { current: null as string | null };
-  const ttsRunSeqRef = { current: {} as Record<string, number> };
-  const ttsDelayTimerRef = { current: {} as Record<string, ReturnType<typeof setTimeout>> };
-  const ttsProgressStateRef = { current: {} as Record<string, SimTtsProgressEntry> };
-  const ttsSentenceIndexRef = { current: {} as Record<string, number> };
-  const ttsPendingRestartRef = {
-    current: {} as Record<
-      string,
-      {
-        startSentenceIndex: number;
-        elapsedBeforePauseMs?: number;
-      } | null
-    >
-  };
-
-  const podcastRunSeqRef = { current: {} as Record<string, number> };
-  const podcastFallbackTimerRef = { current: {} as Record<string, ReturnType<typeof setTimeout>> };
-  const podcastStatusRef = { current: {} as Record<string, SimTtsStatus> };
-  const activePodcastUtteranceRef = { current: null as SpeechSynthesisUtterance | null };
-  const activePodcastVideoIdRef = { current: null as string | null };
+  const refs = createSimAudioRefs();
+  const {
+    activeTtsTimerRef,
+    activeUtteranceRef,
+    activeTtsVideoIdRef,
+    ttsRunSeqRef,
+    ttsDelayTimerRef,
+    ttsProgressStateRef,
+    ttsSentenceIndexRef,
+    ttsPendingRestartRef,
+    podcastRunSeqRef,
+    podcastFallbackTimerRef,
+    podcastStatusRef,
+    activePodcastUtteranceRef,
+    activePodcastVideoIdRef
+  } = refs;
 
   createEffect(() => {
     podcastStatusRef.current = podcastPlaybackStatus();
   });
 
-  const clearTtsDelayTimer = (id: string) => {
-    if (ttsDelayTimerRef.current[id]) {
-      clearTimeout(ttsDelayTimerRef.current[id]);
-      delete ttsDelayTimerRef.current[id];
-    }
-  };
-
-  const clearActiveTtsInterval = () => {
-    if (activeTtsTimerRef.current) {
-      clearInterval(activeTtsTimerRef.current);
-      activeTtsTimerRef.current = null;
-    }
-  };
-
-  const detachUtteranceHandlers = (utt: SpeechSynthesisUtterance | null) => {
-    if (!utt) return;
-    try {
-      utt.onend = null;
-      utt.onerror = null;
-      utt.onboundary = null;
-    } catch {}
-  };
+  const clearTtsDelayTimer = (id: string) => clearTtsDelayTimerRef(refs, id);
+  const clearActiveTtsInterval = () => clearActiveTtsIntervalRef(refs);
 
   const cleanupAudioOnUnmount = () => {
     Object.keys(ttsDelayTimerRef.current).forEach((vid) => {
@@ -260,56 +189,6 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
     return { isTx, clean, fullBase, sentences, sentenceOffsets, cues };
   };
 
-  const stopPodcastPlayback = (
-    videoId: string,
-    resetTurn = true,
-    options?: { skipGlobalSpeechCancel?: boolean }
-  ) => {
-    podcastRunSeqRef.current[videoId] = (podcastRunSeqRef.current[videoId] || 0) + 1;
-    if (podcastFallbackTimerRef.current[videoId]) {
-      clearTimeout(podcastFallbackTimerRef.current[videoId]);
-      delete podcastFallbackTimerRef.current[videoId];
-    }
-    if (activePodcastVideoIdRef.current === videoId || activePodcastVideoIdRef.current === null) {
-      detachUtteranceHandlers(activePodcastUtteranceRef.current);
-      activePodcastUtteranceRef.current = null;
-      activePodcastVideoIdRef.current = null;
-    }
-    if (!options?.skipGlobalSpeechCancel && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
-    }
-    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'idle' };
-    setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'idle' }));
-    if (resetTurn) {
-      setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: 0 }));
-    }
-  };
-
-  const pausePodcastPlayback = (videoId: string) => {
-    if (podcastStatusRef.current[videoId] !== 'playing') {
-      return;
-    }
-    podcastRunSeqRef.current[videoId] = (podcastRunSeqRef.current[videoId] || 0) + 1;
-    if (podcastFallbackTimerRef.current[videoId]) {
-      clearTimeout(podcastFallbackTimerRef.current[videoId]);
-      delete podcastFallbackTimerRef.current[videoId];
-    }
-    if (activePodcastVideoIdRef.current === videoId || activePodcastVideoIdRef.current === null) {
-      detachUtteranceHandlers(activePodcastUtteranceRef.current);
-      activePodcastUtteranceRef.current = null;
-      activePodcastVideoIdRef.current = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
-    }
-    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'paused' };
-    setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'paused' }));
-  };
-
   const stopTts = (id: string, options?: { skipGlobalSpeechCancel?: boolean }) => {
     ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
     clearTtsDelayTimer(id);
@@ -336,6 +215,13 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
     setActiveTtsLine((prev) => ({ ...prev, [id]: null }));
     setActiveTtsTs((prev) => ({ ...prev, [id]: null }));
   };
+
+  // Wired below once podcastEngine is created; enforceExclusiveAudioStart references stopPodcastPlayback lazily at call time.
+  let stopPodcastPlaybackRef: (
+    videoId: string,
+    resetTurn?: boolean,
+    options?: { skipGlobalSpeechCancel?: boolean }
+  ) => void = () => {};
 
   const enforceExclusiveAudioStart = (
     starterId: string,
@@ -371,7 +257,7 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
     const selfStopOpts = { skipGlobalSpeechCancel: Boolean(options?.skipGlobalSpeechCancel) };
 
     if (kind === 'tts' && plan.stopSelfPodcast) {
-      stopPodcastPlayback(starterId, true, selfStopOpts);
+      stopPodcastPlaybackRef(starterId, true, selfStopOpts);
     }
     if (kind === 'podcast' && plan.stopSelfTts) {
       stopTts(starterId, selfStopOpts);
@@ -380,109 +266,26 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
       stopTts(otherId, { skipGlobalSpeechCancel: true });
     });
     plan.stopOtherPodcastIds.forEach((otherId) => {
-      stopPodcastPlayback(otherId, true, { skipGlobalSpeechCancel: true });
+      stopPodcastPlaybackRef(otherId, true, { skipGlobalSpeechCancel: true });
     });
   };
 
+  const podcastEngine = createSimPodcastAudioEngine({
+    refs,
+    openWindowsRef,
+    podcastEpisodesRef,
+    podcastRateRef,
+    podcastRate,
+    browserVoicesRef,
+    setPodcastPlaybackStatus,
+    setPodcastActiveTurnIdx,
+    showTtsToast,
+    enforceExclusiveAudioStart
+  });
+  stopPodcastPlaybackRef = podcastEngine.stopPodcastPlayback;
+
   const stopOtherSimulatorTts = (exceptId: string) => {
     enforceExclusiveAudioStart(exceptId, 'tts', { skipGlobalSpeechCancel: true });
-  };
-
-  const playPodcastTurns = (videoId: string, initialEpisode: PodcastEpisode, startIdx = 0) => {
-    const liveEpInit = podcastEpisodesRef.current[videoId] || initialEpisode;
-    if (!liveEpInit || !liveEpInit.turns.length) return;
-    enforceExclusiveAudioStart(videoId, 'podcast');
-    stopPodcastPlayback(videoId, false);
-    const runSeq = (podcastRunSeqRef.current[videoId] || 0) + 1;
-    podcastRunSeqRef.current[videoId] = runSeq;
-    const boundedStart = Math.max(0, Math.min(startIdx, liveEpInit.turns.length - 1));
-    podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'playing' };
-    setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'playing' }));
-
-    const speakIdx = (idx: number) => {
-      if (podcastRunSeqRef.current[videoId] !== runSeq || !openWindowsRef.current[videoId]) return;
-      const episode = podcastEpisodesRef.current[videoId] || initialEpisode;
-      if (!episode || idx >= episode.turns.length) {
-        if (activePodcastVideoIdRef.current === videoId) {
-          detachUtteranceHandlers(activePodcastUtteranceRef.current);
-          activePodcastUtteranceRef.current = null;
-          activePodcastVideoIdRef.current = null;
-        }
-        podcastStatusRef.current = { ...podcastStatusRef.current, [videoId]: 'idle' };
-        setPodcastPlaybackStatus((prev) => ({ ...prev, [videoId]: 'idle' }));
-        setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: 0 }));
-        showTtsToast('Podcast episode finished', videoId);
-        return;
-      }
-      setPodcastActiveTurnIdx((prev) => ({ ...prev, [videoId]: idx }));
-      const turn: PodcastTurn = episode.turns[idx];
-      const hostNames = episode.hosts.map((h) => h.name);
-      const host =
-        episode.hosts.find((h) => h.name.toLowerCase() === turn.speaker.toLowerCase()) || episode.hosts[0];
-      const rate = podcastRateRef.current[videoId] ?? podcastRate()[videoId] ?? 1.0;
-
-      let advanced = false;
-      let turnUtt: SpeechSynthesisUtterance | null = null;
-      const advanceNext = () => {
-        if (advanced) return;
-        advanced = true;
-        if (turnUtt) {
-          detachUtteranceHandlers(turnUtt);
-          if (activePodcastUtteranceRef.current === turnUtt) {
-            activePodcastUtteranceRef.current = null;
-            activePodcastVideoIdRef.current = null;
-          }
-        }
-        if (podcastFallbackTimerRef.current[videoId]) {
-          clearTimeout(podcastFallbackTimerRef.current[videoId]);
-          delete podcastFallbackTimerRef.current[videoId];
-        }
-        if (podcastRunSeqRef.current[videoId] === runSeq && openWindowsRef.current[videoId]) {
-          speakIdx(idx + 1);
-        }
-      };
-
-      const spokenNoSelfName = sanitizeSpokenTurnText(turn.text, hostNames);
-      const cleaned = cleanTextForSpeech(spokenNoSelfName, { skipSilence: false });
-      const approxMs = Math.max(1200, Math.min(6000, Math.round((cleaned.length / 19) * (1000 / rate))));
-      const turnStartedAt = Date.now();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window && cleaned) {
-        try {
-          const utt = new SpeechSynthesisUtterance(cleaned);
-          turnUtt = utt;
-          utt.rate = rate;
-          utt.pitch = turn.pitch || host?.pitch || 1.0;
-          if (browserVoicesRef.current.length > 0) {
-            const voiceSlot = Math.max(0, episode.hosts.indexOf(host));
-            const picked = browserVoicesRef.current[voiceSlot % browserVoicesRef.current.length];
-            if (picked) {
-              try {
-                utt.voice = picked;
-              } catch {}
-            }
-          }
-          utt.onend = () => {
-            if (podcastRunSeqRef.current[videoId] !== runSeq) return;
-            if (Date.now() - turnStartedAt < 250) return;
-            advanceNext();
-          };
-          utt.onerror = () => {
-            if (podcastRunSeqRef.current[videoId] !== runSeq) return;
-            detachUtteranceHandlers(utt);
-            if (activePodcastUtteranceRef.current === utt) {
-              activePodcastUtteranceRef.current = null;
-              activePodcastVideoIdRef.current = null;
-            }
-          };
-          activePodcastUtteranceRef.current = utt;
-          activePodcastVideoIdRef.current = videoId;
-          window.speechSynthesis.speak(utt);
-        } catch {}
-      }
-      podcastFallbackTimerRef.current[videoId] = setTimeout(advanceNext, approxMs);
-    };
-
-    speakIdx(boundedStart);
   };
 
   const cancelSimulatorSpeechKeepPaused = (
@@ -513,16 +316,7 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
   const startTtsPlayback = (
     id: string,
     text: string,
-    optionsOrRate?:
-      | number
-      | {
-          rateOverride?: number;
-          startSentenceIndex?: number;
-          voiceOverride?: string;
-          skipSilenceOverride?: boolean;
-          initialElapsedMs?: number;
-          suppressVoiceToast?: boolean;
-        }
+    optionsOrRate?: number | SimTtsStartOptions
   ) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       showTtsToast('Speech Synthesis API is not supported in this browser.', id);
@@ -699,19 +493,7 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
     }
   };
 
-  const scheduleTtsRestart = (
-    id: string,
-    text: string,
-    options?: {
-      rate?: number;
-      startSentenceIndex?: number;
-      voiceOverride?: string;
-      skipSilenceOverride?: boolean;
-      initialElapsedMs?: number;
-      delayMs?: number;
-      suppressVoiceToast?: boolean;
-    }
-  ) => {
+  const scheduleTtsRestart = (id: string, text: string, options?: SimTtsRestartOptions) => {
     const rate = options?.rate ?? ttsStateRef.current[id]?.rate ?? 1.0;
     const nextIdx = Math.max(0, Math.floor(options?.startSentenceIndex ?? ttsSentenceIndexRef.current[id] ?? 0));
     ttsRunSeqRef.current[id] = (ttsRunSeqRef.current[id] || 0) + 1;
@@ -747,236 +529,30 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
     }, options?.delayMs ?? 40);
   };
 
-  const toggleTts = (id: string, text: string) => {
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      showTtsToast('Speech Synthesis API is not supported in this browser.', id);
-      announceLive('Speech Synthesis API is not supported in this browser.');
-      return;
-    }
-
-    if (current.status === 'playing') {
-      const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
-      const prog = ttsProgressStateRef.current[id];
-      if (prog && prog.segmentStartedAt > 0) {
-        prog.elapsedBeforePauseMs += Math.max(0, Date.now() - prog.segmentStartedAt);
-        prog.segmentStartedAt = 0;
-      }
-      clearActiveTtsInterval();
-      if (hasPendingDelay) {
-        cancelSimulatorSpeechKeepPaused(
-          id,
-          ttsSentenceIndexRef.current[id] ?? 0,
-          prog?.elapsedBeforePauseMs
-        );
-      } else {
-        try {
-          window.speechSynthesis.pause();
-        } catch {
-          showTtsToast('Unable to pause browser speech playback.', id);
-          stopTts(id);
-          return;
-        }
-      }
-      ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, status: 'paused' } };
-      setTtsState((prev) => ({ ...prev, [id]: { ...current, status: 'paused' } }));
-      showTtsToast('Paused', id);
-    } else if (current.status === 'paused') {
-      const pendingRestart = ttsPendingRestartRef.current[id];
-      if (pendingRestart) {
-        delete ttsPendingRestartRef.current[id];
-        startTtsPlayback(id, resolveSimulatorTtsText(id, text), {
-          rateOverride: current.rate,
-          startSentenceIndex: pendingRestart.startSentenceIndex,
-          initialElapsedMs: pendingRestart.elapsedBeforePauseMs,
-          suppressVoiceToast: true
-        });
-        showTtsToast('Playing', id);
-        return;
-      }
-      enforceExclusiveAudioStart(id, 'tts', { skipGlobalSpeechCancel: true });
-      try {
-        window.speechSynthesis.resume();
-      } catch {
-        showTtsToast('Unable to resume browser speech playback.', id);
-        stopTts(id);
-        return;
-      }
-      const activeSessionId = ttsRunSeqRef.current[id] || 0;
-      if (activeSessionId > 0 && ttsProgressStateRef.current[id]?.cues?.length) {
-        startTtsProgressInterval(id, activeSessionId);
-      } else if (ttsProgressStateRef.current[id]) {
-        ttsProgressStateRef.current[id].segmentStartedAt = Date.now();
-      }
-      ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, status: 'playing' } };
-      setTtsState((prev) => ({ ...prev, [id]: { ...current, status: 'playing' } }));
-      showTtsToast('Playing', id);
-    } else {
-      const resolved = resolveSimulatorTtsText(id, text);
-      if (!resolved) return;
-      startTtsPlayback(id, resolved);
-      if (ttsStateRef.current[id]?.status === 'playing') {
-        showTtsToast('Playing', id);
-      }
-    }
-  };
-
-  const setTtsRate = (id: string, rawRate: number, explicitText?: string) => {
-    const rate =
-      typeof rawRate === 'number' && Number.isFinite(rawRate)
-        ? Math.max(0.5, Math.min(2.0, Math.round(rawRate * 100) / 100))
-        : 1.0;
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    const prevRate = current.rate ?? 1.0;
-    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
-    const isPlayingOrPending = current.status === 'playing' || hasPendingDelay;
-
-    let recalcElapsed: number | undefined;
-    const prog = ttsProgressStateRef.current[id];
-    if (prog) {
-      const recalc = recalculateTtsProgressOnRateChange({
-        totalChars: prog.totalChars || 1,
-        previousRate: prog.rate || prevRate,
-        nextRate: rate,
-        elapsedBeforePauseMs: prog.elapsedBeforePauseMs || 0,
-        segmentStartedAt: prog.segmentStartedAt || 0,
-        nowMs: Date.now(),
-        isPlaying: isPlayingOrPending && prog.segmentStartedAt > 0
-      });
-      prog.estMs = recalc.estMs;
-      prog.elapsedBeforePauseMs = recalc.elapsedBeforePauseMs;
-      prog.segmentStartedAt = recalc.segmentStartedAt;
-      prog.rate = rate;
-      recalcElapsed = recalc.elapsedBeforePauseMs;
-    }
-
-    ttsStateRef.current = { ...ttsStateRef.current, [id]: { ...current, rate } };
-    setTtsState((prev) => ({ ...prev, [id]: { ...current, rate } }));
-
-    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
-      activeUtteranceRef.current.rate = rate;
-    }
-
-    if (isPlayingOrPending) {
-      scheduleTtsRestart(id, resolveSimulatorTtsText(id, explicitText), {
-        rate,
-        startSentenceIndex: ttsSentenceIndexRef.current[id] ?? 0,
-        initialElapsedMs: recalcElapsed,
-        suppressVoiceToast: true,
-        delayMs: 40
-      });
-    } else if (current.status === 'paused') {
-      cancelSimulatorSpeechKeepPaused(
-        id,
-        ttsSentenceIndexRef.current[id] ?? 0,
-        recalcElapsed ?? ttsPendingRestartRef.current[id]?.elapsedBeforePauseMs
-      );
-    }
-  };
-
-  const cycleTtsRate = (id: string, text: string) => {
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
-    const curIdx = rates.findIndex((r) => Math.abs(r - current.rate) < 0.05);
-    const nextIdx = curIdx === -1 ? 2 : (curIdx + 1) % rates.length;
-    const nextRate = rates[nextIdx];
-    setTtsRate(id, nextRate, text);
-    showTtsToast(`Speed: ${nextRate}x`, id);
-  };
-
-  const stepTtsSentence = (id: string, text: string, delta: number) => {
-    const current = ttsStateRef.current[id] || { status: 'idle', rate: 1.0 };
-    const hasPendingDelay = Boolean(ttsDelayTimerRef.current[id]);
-    const isPlayingOrPending = current.status === 'playing' || hasPendingDelay;
-    const resolvedText = resolveSimulatorTtsText(id, text);
-    if (!isPlayingOrPending && current.status !== 'paused') {
-      if (!resolvedText) return;
-      startTtsPlayback(id, resolvedText, { startSentenceIndex: 0 });
-      if (ttsStateRef.current[id]?.status === 'playing') {
-        showTtsToast('Starting speech', id);
-      }
-      return;
-    }
-
-    const plan = buildTtsSentencePlan(id, resolvedText);
-    if (!plan.clean || plan.sentences.length === 0) return;
-
-    const curSentenceIdx = ttsSentenceIndexRef.current[id] ?? 0;
-    const stepped = computeSteppedTtsSentenceIndex({
-      sentenceCount: plan.sentences.length,
-      currentIndex: curSentenceIdx,
-      delta
-    });
-    const nextIdx = stepped.targetIndex;
-    ttsSentenceIndexRef.current[id] = nextIdx;
-    const nextCharOffset = plan.sentenceOffsets[nextIdx] ?? 0;
-
-    const totalChars =
-      plan.cues.length > 0
-        ? plan.cues[plan.cues.length - 1].charEnd || plan.fullBase.length
-        : Math.max(1, plan.fullBase.length);
-    const estMs = Math.max(1000, (totalChars / 14) * (1000 / Math.max(0.5, current.rate || 1.0)));
-    const nextElapsed = totalChars > 0 ? (nextCharOffset / totalChars) * estMs : 0;
-
-    if (plan.isTx && plan.cues.length > 0) {
-      const cue = findActiveCueByCharIndex(plan.cues, nextCharOffset) || plan.cues[0];
-      if (cue) {
-        setActiveTtsLine((prev) => ({ ...prev, [id]: cue.lineIndex }));
-        setActiveTtsTs((prev) => ({ ...prev, [id]: cue.tsStr }));
-      }
-    }
-
-    if (ttsProgressStateRef.current[id]) {
-      ttsProgressStateRef.current[id].charOffset = nextCharOffset;
-      ttsProgressStateRef.current[id].elapsedBeforePauseMs = nextElapsed;
-    }
-
-    const label = delta < 0 ? 'Rewound' : 'Skipped';
-    if (current.status === 'paused' && !hasPendingDelay) {
-      cancelSimulatorSpeechKeepPaused(id, nextIdx, nextElapsed);
-      showTtsToast(`${label} (${nextIdx + 1}/${plan.sentences.length})`, id);
-      return;
-    }
-
-    scheduleTtsRestart(id, resolvedText, {
-      rate: current.rate,
-      startSentenceIndex: nextIdx,
-      initialElapsedMs: nextElapsed,
-      suppressVoiceToast: true,
-      delayMs: 40
-    });
-    showTtsToast(`${label} (${nextIdx + 1}/${plan.sentences.length})`, id);
-  };
-
-  const rewindTts = (id: string, text: string) => {
-    stepTtsSentence(id, text, -1);
-  };
-
-  const skipTts = (id: string, text: string) => {
-    stepTtsSentence(id, text, 1);
-  };
-
-  const applyTtsVolume = (id: string, rawVal: number) => {
-    const val = typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.max(0, Math.min(1, rawVal)) : 1.0;
-    ttsVolumeRef.current = { ...ttsVolumeRef.current, [id]: val };
-    setTtsVolume((prev) => ({ ...prev, [id]: val }));
-    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
-      activeUtteranceRef.current.volume = val;
-    }
-  };
-
-  const applyTtsPitch = (id: string, rawVal: number) => {
-    const clamped =
-      typeof rawVal === 'number' && Number.isFinite(rawVal)
-        ? Math.max(0.5, Math.min(2.0, Math.round(rawVal * 100) / 100))
-        : 1.0;
-    ttsPitchRef.current = { ...ttsPitchRef.current, [id]: clamped };
-    setTtsPitch((prev) => ({ ...prev, [id]: clamped }));
-    safeSimSetString(getStorage(), 'lastTtsPitch', String(clamped));
-    if (isSimulatorTtsOwnedBy(id) && activeUtteranceRef.current) {
-      activeUtteranceRef.current.pitch = clamped;
-    }
-  };
+  const ttsControls = createSimTtsPlaybackControls({
+    refs,
+    ttsStateRef,
+    setTtsState,
+    ttsVolumeRef,
+    setTtsVolume,
+    ttsPitchRef,
+    setTtsPitch,
+    setActiveTtsLine,
+    setActiveTtsTs,
+    showTtsToast,
+    announceLive,
+    getStorage,
+    clearActiveTtsInterval,
+    startTtsProgressInterval,
+    isSimulatorTtsOwnedBy,
+    resolveSimulatorTtsText,
+    buildTtsSentencePlan,
+    stopTts,
+    enforceExclusiveAudioStart,
+    cancelSimulatorSpeechKeepPaused,
+    startTtsPlayback,
+    scheduleTtsRestart
+  });
 
   return {
     activeTtsTimerRef,
@@ -1000,22 +576,22 @@ export function useSimTtsAndPodcastAudio(opts: UseSimTtsAndPodcastAudioOptions) 
     isSimulatorTtsOwnedBy,
     resolveSimulatorTtsText,
     buildTtsSentencePlan,
-    stopPodcastPlayback,
-    pausePodcastPlayback,
-    playPodcastTurns,
+    stopPodcastPlayback: podcastEngine.stopPodcastPlayback,
+    pausePodcastPlayback: podcastEngine.pausePodcastPlayback,
+    playPodcastTurns: podcastEngine.playPodcastTurns,
     stopTts,
     enforceExclusiveAudioStart,
     stopOtherSimulatorTts,
     cancelSimulatorSpeechKeepPaused,
     startTtsPlayback,
     scheduleTtsRestart,
-    toggleTts,
-    setTtsRate,
-    cycleTtsRate,
-    stepTtsSentence,
-    rewindTts,
-    skipTts,
-    applyTtsVolume,
-    applyTtsPitch
+    toggleTts: ttsControls.toggleTts,
+    setTtsRate: ttsControls.setTtsRate,
+    cycleTtsRate: ttsControls.cycleTtsRate,
+    stepTtsSentence: ttsControls.stepTtsSentence,
+    rewindTts: ttsControls.rewindTts,
+    skipTts: ttsControls.skipTts,
+    applyTtsVolume: ttsControls.applyTtsVolume,
+    applyTtsPitch: ttsControls.applyTtsPitch
   };
 }

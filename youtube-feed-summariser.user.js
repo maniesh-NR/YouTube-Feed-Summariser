@@ -1084,6 +1084,7 @@
     };
   }
 
+
   function extractVideoIdFromManagedCacheKey(key) {
     if (!key || typeof key !== 'string') return '';
     if (!MANAGED_SUMMARY_CACHE_PREFIXES.some((p) => key.startsWith(p))) return '';
@@ -3552,6 +3553,100 @@
     const targetChar = Math.round(progress * totalChars);
 
     return findActiveCueByCharIndex(cues, targetChar);
+  }
+
+  function formatSrtTimestamp(seconds) {
+    const safeMs = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 1000));
+    const hrs = Math.floor(safeMs / 3600000);
+    const mins = Math.floor((safeMs % 3600000) / 60000);
+    const secs = Math.floor((safeMs % 60000) / 1000);
+    const ms = safeMs % 1000;
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+  }
+
+  function formatVttTimestamp(seconds) {
+    return formatSrtTimestamp(seconds).replace(',', '.');
+  }
+
+  function parseSubtitleCuesFromTranscript(transcriptText, options = {}) {
+    const raw = String(transcriptText || '');
+    if (!raw.trim()) return [];
+    const defaultDur = Math.max(1, Number(options.defaultCueDurationSec) || 5);
+    const lines = raw.split('\n');
+    const parsed = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const tsMatch = /^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*(.*)$/.exec(trimmed);
+      if (!tsMatch) continue;
+      const tsStr = trimmed.slice(1, trimmed.indexOf(']'));
+      const text = trimmed.slice(trimmed.indexOf(']') + 1).trim();
+      if (!text) continue;
+      const parts = tsStr.split(':').map(Number);
+      const startSec = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+      parsed.push({ startSec, text });
+    }
+
+    return parsed.map((cue, idx) => {
+      const next = parsed[idx + 1];
+      const endSec = next && next.startSec > cue.startSec ? next.startSec : cue.startSec + defaultDur;
+      return {
+        index: idx + 1,
+        startSec: cue.startSec,
+        endSec,
+        text: cue.text
+      };
+    });
+  }
+
+  function formatTranscriptAsSrt(transcriptText, options = {}) {
+    const cues = parseSubtitleCuesFromTranscript(transcriptText, options);
+    if (cues.length === 0) return '';
+    return cues
+      .map(
+        (cue) =>
+          `${cue.index}\n${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(cue.endSec)}\n${cue.text}`
+      )
+      .join('\n\n');
+  }
+
+  function formatTranscriptAsVtt(transcriptText, options = {}) {
+    const cues = parseSubtitleCuesFromTranscript(transcriptText, options);
+    if (cues.length === 0) return '';
+    const body = cues
+      .map((cue) => `${formatVttTimestamp(cue.startSec)} --> ${formatVttTimestamp(cue.endSec)}\n${cue.text}`)
+      .join('\n\n');
+    return `WEBVTT\n\n${body}`;
+  }
+
+  function computeTranscriptStats(transcriptText, wordsPerMinute = 200) {
+    const wpm = Number.isFinite(wordsPerMinute) && wordsPerMinute > 0 ? wordsPerMinute : 200;
+    const raw = String(transcriptText || '');
+    if (!raw.trim()) {
+      return { wordCount: 0, readingMinutes: 0, label: '0 words' };
+    }
+    const bodyLines = [];
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const t = rawLine.trim();
+      if (!t || t.startsWith('#')) continue;
+      const stripped = t.replace(/^\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]\s*/, '').trim();
+      if (stripped) bodyLines.push(stripped);
+    }
+    const joined = bodyLines.join(' ').trim();
+    const wordCount = joined ? joined.split(/\s+/).filter(Boolean).length : 0;
+    if (wordCount === 0) {
+      return { wordCount: 0, readingMinutes: 0, label: '0 words' };
+    }
+    const readingMinutes = Math.max(1, Math.round(wordCount / wpm));
+    const formattedWords = wordCount.toLocaleString('en-US');
+    const wordNoun = wordCount === 1 ? 'word' : 'words';
+    const timePart = wordCount < wpm ? '<1 min read' : `${readingMinutes} min read`;
+    return {
+      wordCount,
+      readingMinutes,
+      label: `${formattedWords} ${wordNoun} · ${timePart}`
+    };
   }
 
   const MAX_FOLLOWUP_DRAFT_CHARS = 8000;
@@ -7500,6 +7595,27 @@ ${clipped}
     return 0;
   }
 
+  function parseJumpTimecodeInput(raw) {
+    const cleaned = String(raw || '').replace(/[\[\]]/g, '').trim();
+    if (!cleaned) return null;
+    if (/^\d+s?$/i.test(cleaned)) {
+      const secs = Number(cleaned.replace(/s$/i, ''));
+      return Number.isFinite(secs) && secs >= 0 ? secs : null;
+    }
+    const parts = cleaned.split(':');
+    if (parts.length !== 2 && parts.length !== 3) return null;
+    if (parts.some((p) => !/^\d{1,2}$/.test(p))) return null;
+    const nums = parts.map(Number);
+    if (parts.length === 2) {
+      const [m, s] = nums;
+      if (s >= 60) return null;
+      return m * 60 + s;
+    }
+    const [h, m, s] = nums;
+    if (m >= 60 || s >= 60) return null;
+    return h * 3600 + m * 60 + s;
+  }
+
   function formatSecondsToTimestamp(seconds) {
     const clamped = Math.max(0, Math.floor(Number(seconds) || 0));
     const h = Math.floor(clamped / 3600);
@@ -7526,6 +7642,18 @@ ${clipped}
       }
     }
     return bestIdx;
+  }
+
+  function resolveTranscriptPlaybackCue(cues, targetSec, prevCueIndex = -1) {
+    const cueIndex = findTranscriptCueIndexForSeconds(cues, targetSec);
+    if (cueIndex < 0 || !cues[cueIndex]) {
+      return { cueIndex: -1, cue: null, changed: false };
+    }
+    return {
+      cueIndex,
+      cue: cues[cueIndex],
+      changed: cueIndex !== prevCueIndex
+    };
   }
 
   // --- FEAT-02: Per-Channel Auto-Title Allow/Exempt Rules ---
@@ -8722,6 +8850,7 @@ ${clipped}
     return record;
   }
 
+
   function clampWindowBounds(bounds, viewport, minWidth = 340, minHeight = 300) {
     const vw = Math.max(280, viewport?.width || (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280);
     const vh = Math.max(320, viewport?.height || (typeof window !== 'undefined' ? window.innerHeight : 800) || 800);
@@ -9545,6 +9674,7 @@ ${clipped}
     const cleanIndex = normalizeIndexMap(rawIndex);
     return countUniqueCachedVideoIds([], Object.keys(cleanIndex));
   }
+
 
   function shouldDeferBackgroundAltTitleFetch(options) {
     const opts = options || {};
@@ -13016,6 +13146,26 @@ ${clipped}
 
   function getTranslatedTranscriptEnabled() {
     return GM_getValue('translated_transcript_enabled', false) === true;
+  }
+
+  function getTranscriptHideSponsors() {
+    return GM_getValue('transcript_hide_sponsors', false) === true;
+  }
+
+  function setTranscriptHideSponsors(val) {
+    const enabled = Boolean(val);
+    safeGmSet('transcript_hide_sponsors', enabled, { retryWithEviction: false });
+    return enabled;
+  }
+
+  function getTranscriptCompactDensity() {
+    return GM_getValue('transcript_compact_density', false) === true;
+  }
+
+  function setTranscriptCompactDensity(val) {
+    const enabled = Boolean(val);
+    safeGmSet('transcript_compact_density', enabled, { retryWithEviction: false });
+    return enabled;
   }
 
   function setTranslatedTranscriptEnabled(val) {
@@ -17725,6 +17875,7 @@ ${clipped}
     return container;
   }
 
+
   // --- FACT-CHECK PASS (§10) ---
   async function runFactCheckPass(win, summaryText, { keyObj, modelId = '', signal = null } = {}) {
     if (signal?.aborted) throw createAbortError('Fact check cancelled');
@@ -19299,6 +19450,7 @@ Return JSON with exact placement instructions:
     };
   }
 
+
   class SummaryWindow {
     constructor(videoId, title, initialMeta = {}) {
       this.videoId = videoId;
@@ -19478,6 +19630,10 @@ Return JSON with exact placement instructions:
       this.transcriptFilterOnly = false;
       this.followAlong = initialMeta.followAlong !== undefined ? Boolean(initialMeta.followAlong) : getFollowAlongLock();
       this.transcriptFollowBtn = null;
+      this.currentPlaybackCue = null;
+      this._activePlaybackLineEl = null;
+      this._videoSyncCleanup = null;
+      this._lastPlaybackSyncSec = -1;
       this.transcriptMatchIdx = 0;
       this.transcriptMatchCount = 0;
       this.transcriptMarks = [];
@@ -20144,6 +20300,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     }
 
     cleanupWindowInteractions() {
+      if (typeof this._detachWatchVideoPlaybackSync === 'function') {
+        this._detachWatchVideoPlaybackSync();
+      }
       if (this._sectionJumpHighlightTimer) {
         clearTimeout(this._sectionJumpHighlightTimer);
         this._sectionJumpHighlightTimer = null;
@@ -20335,6 +20494,67 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
     }
 
+    _detachWatchVideoPlaybackSync() {
+      if (typeof this._videoSyncCleanup === 'function') {
+        try { this._videoSyncCleanup(); } catch (_) {}
+        this._videoSyncCleanup = null;
+      }
+    }
+
+    syncTranscriptWithWatchTime(currentSec, options = {}) {
+      if (this.closed || this.mode !== 'transcript') return null;
+      const cues = Array.isArray(this.transcriptCues) ? this.transcriptCues : [];
+      if (cues.length === 0) return null;
+      const clampedSec = Math.max(0, Math.floor(Number(currentSec) || 0));
+      const forceScroll = Boolean(options && options.forceScroll);
+      if (!forceScroll && clampedSec === this._lastPlaybackSyncSec) return this.currentPlaybackCue;
+      this._lastPlaybackSyncSec = clampedSec;
+      const prevIdx =
+        this.currentPlaybackCue && Array.isArray(cues)
+          ? cues.indexOf(this.currentPlaybackCue)
+          : -1;
+      const resolved = resolveTranscriptPlaybackCue(cues, clampedSec, prevIdx);
+      if (resolved.cue && (resolved.changed || forceScroll)) {
+        this.highlightActiveTranscriptLine(resolved.cue, {
+          kind: 'playback',
+          forceScroll
+        });
+      }
+      return resolved.cue;
+    }
+
+    attachWatchVideoPlaybackSync() {
+      this._detachWatchVideoPlaybackSync();
+      if (typeof document === 'undefined' || this.closed) return false;
+      const videoEl = document.querySelector('video.html5-main-video, #movie_player video, video');
+      if (!videoEl || typeof videoEl.addEventListener !== 'function') return false;
+      const isWatchMatch =
+        typeof window !== 'undefined' &&
+        window.location?.pathname?.includes('/watch') &&
+        window.location?.search?.includes(this.videoId);
+      const dataVid = videoEl.dataset?.videoId;
+      if (!isWatchMatch && dataVid && dataVid !== this.videoId) return false;
+
+      const onTimeUpdate = () => {
+        if (this.closed || !this.isOpen || this.mode !== 'transcript') return;
+        this.syncTranscriptWithWatchTime(videoEl.currentTime || 0, { forceScroll: false });
+      };
+      const onSeeked = () => {
+        if (this.closed || !this.isOpen || this.mode !== 'transcript') return;
+        this.syncTranscriptWithWatchTime(videoEl.currentTime || 0, { forceScroll: true });
+      };
+      videoEl.addEventListener('timeupdate', onTimeUpdate);
+      videoEl.addEventListener('seeked', onSeeked);
+      this._videoSyncCleanup = () => {
+        try { videoEl.removeEventListener('timeupdate', onTimeUpdate); } catch (_) {}
+        try { videoEl.removeEventListener('seeked', onSeeked); } catch (_) {}
+      };
+      if (Number.isFinite(videoEl.currentTime) && (videoEl.currentTime > 0 || !videoEl.paused)) {
+        this.syncTranscriptWithWatchTime(videoEl.currentTime || 0, { forceScroll: false });
+      }
+      return true;
+    }
+
     seekPlayer(seconds) {
       const clampedSec = Math.max(0, Math.floor(Number(seconds) || 0));
       this.lastSeekSeconds = clampedSec;
@@ -20353,9 +20573,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       } catch (_) {}
 
       if (this.transcriptCues && this.transcriptCues.length > 0) {
-        const cueIdx = findTranscriptCueIndexForSeconds(this.transcriptCues, clampedSec);
-        if (cueIdx >= 0 && this.transcriptCues[cueIdx]) {
-          this.highlightActiveTranscriptLine(this.transcriptCues[cueIdx]);
+        const resolved = resolveTranscriptPlaybackCue(this.transcriptCues, clampedSec);
+        if (resolved.cue) {
+          this.highlightActiveTranscriptLine(resolved.cue, { kind: 'playback', forceScroll: true });
         }
       }
 
@@ -20590,11 +20810,14 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       this.focus();
       this._lastBodyRenderSig = '';
       this.renderBody();
+      this.attachWatchVideoPlaybackSync();
       if (this.ttsState !== 'idle') {
         if (this.mode === 'transcript' && this.currentSpeakingCue) {
-          this.highlightActiveTranscriptLine(this.currentSpeakingCue);
+          this.highlightActiveTranscriptLine(this.currentSpeakingCue, { kind: 'tts' });
         }
         this.updateTtsUI();
+      } else if (this.mode === 'transcript' && this.currentPlaybackCue) {
+        this.highlightActiveTranscriptLine(this.currentPlaybackCue, { kind: 'playback', forceScroll: true });
       }
     }
 
@@ -20659,7 +20882,6 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       (this.windowBox || modalsContainer).appendChild(menu);
       this.winOverflowMenuEl = menu;
     }
-
 
     syncHeaderTitleDom() {
       if (this.title && this.title !== this._lastHeaderDisplayTitle) {
@@ -21573,6 +21795,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       return r2;
     }
 
+
     buildTtsControls() {
       const wrap = h('div', { className: 'yt-tts-group' });
       const canPlay = this.status === 'done' && Boolean(this.getActiveTtsSourceText());
@@ -22018,12 +22241,93 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
     _clearActiveSpeakingLineEl(lineEl) {
       if (!lineEl) return;
-      lineEl.classList?.remove('yt-transcript-line-speaking');
       const ind = lineEl.querySelector?.('.yt-speaking-indicator');
       if (ind) ind.remove();
+      if (!lineEl.classList?.contains('yt-transcript-line-playing')) {
+        lineEl.classList?.remove('yt-transcript-line-speaking');
+        lineEl.setAttribute?.('data-scroll-synced', 'false');
+      }
     }
 
-    highlightActiveTranscriptLine(cue) {
+    _clearActivePlaybackLineEl(lineEl) {
+      if (!lineEl) return;
+      lineEl.classList?.remove('yt-transcript-line-playing');
+      const ind = lineEl.querySelector?.('.yt-playback-indicator');
+      if (ind) ind.remove();
+      if (!lineEl.querySelector?.('.yt-speaking-indicator')) {
+        lineEl.classList?.remove('yt-transcript-line-speaking');
+        lineEl.setAttribute?.('data-scroll-synced', 'false');
+      }
+    }
+
+    highlightActiveTranscriptLine(cue, options = {}) {
+      const kind = options && options.kind === 'playback' ? 'playback' : 'tts';
+      const forceScroll = Boolean(options && options.forceScroll);
+
+      if (kind === 'playback') {
+        const prevCue = this.currentPlaybackCue;
+        this.currentPlaybackCue = cue || null;
+        if (!this.bodyEl) return;
+
+        if (!cue) {
+          if (this._activePlaybackLineEl) {
+            this._clearActivePlaybackLineEl(this._activePlaybackLineEl);
+            this._activePlaybackLineEl = null;
+          }
+          return;
+        }
+
+        let targetEl = cue.lineEl && cue.lineEl.isConnected ? cue.lineEl : null;
+        if (!targetEl) {
+          targetEl = this.bodyEl.querySelector(`.yt-transcript-line[data-start-sec="${cue.startSec}"]`);
+        }
+        if (!targetEl && cue.tsStr) {
+          targetEl = this.bodyEl.querySelector(`.yt-transcript-line[data-ts="${cue.tsStr}"]`);
+        }
+        if (!targetEl && typeof (cue.lineIndex ?? cue.rawIndex) === 'number') {
+          const idx = typeof cue.lineIndex === 'number' ? cue.lineIndex : cue.rawIndex;
+          targetEl = this.bodyEl.querySelector(`.yt-transcript-line[data-line-idx="${idx}"]`);
+        }
+
+        const prevEl = this._activePlaybackLineEl;
+        if (prevEl && prevEl !== targetEl) {
+          this._clearActivePlaybackLineEl(prevEl);
+        } else if (!prevEl) {
+          const stray = this.bodyEl.querySelector('.yt-transcript-line-playing');
+          if (stray && stray !== targetEl) {
+            this._clearActivePlaybackLineEl(stray);
+          }
+        }
+
+        this._activePlaybackLineEl = targetEl || null;
+        if (targetEl) {
+          targetEl.classList.add('yt-transcript-line-playing', 'yt-transcript-line-speaking');
+          targetEl.setAttribute('data-scroll-synced', this.followAlong !== false ? 'true' : 'paused');
+          if (!targetEl.querySelector('.yt-speaking-indicator') && !targetEl.querySelector('.yt-playback-indicator')) {
+            const badge = h(
+              'span',
+              { className: 'yt-playback-indicator', title: `Active playback cue ${cue.tsStr || ''}`.trim() },
+              iconPlay(10),
+              h('span', {}, 'Playing')
+            );
+            targetEl.insertBefore(badge, targetEl.firstChild);
+          }
+          const cueChanged =
+            !prevCue ||
+            prevCue.startSec !== cue.startSec ||
+            (prevCue.rawIndex ?? prevCue.lineIndex) !== (cue.rawIndex ?? cue.lineIndex);
+          if (this.followAlong !== false && this.mode === 'transcript' && this.ttsState !== 'playing' && (cueChanged || forceScroll)) {
+            const reduced =
+              typeof window !== 'undefined' &&
+              window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+            try {
+              targetEl.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+            } catch (_) {}
+          }
+        }
+        return;
+      }
+
       this.currentSpeakingCue = cue;
       this.updateHeaderTranslatedTtsProgress();
       if (!this.bodyEl) return;
@@ -22043,15 +22347,16 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       if (!targetEl && cue.tsStr) {
         targetEl = this.bodyEl.querySelector(`.yt-transcript-line[data-ts="${cue.tsStr}"]`);
       }
-      if (!targetEl && typeof cue.lineIndex === 'number') {
-        targetEl = this.bodyEl.querySelector(`.yt-transcript-line[data-line-idx="${cue.lineIndex}"]`);
+      if (!targetEl && typeof (cue.lineIndex ?? cue.rawIndex) === 'number') {
+        const idx = typeof cue.lineIndex === 'number' ? cue.lineIndex : cue.rawIndex;
+        targetEl = this.bodyEl.querySelector(`.yt-transcript-line[data-line-idx="${idx}"]`);
       }
 
       const prevEl = this._activeSpeakingLineEl;
       if (prevEl && prevEl !== targetEl) {
         this._clearActiveSpeakingLineEl(prevEl);
       } else if (!prevEl) {
-        const stray = this.bodyEl.querySelector('.yt-transcript-line-speaking');
+        const stray = this.bodyEl.querySelector('.yt-transcript-line-speaking:not(.yt-transcript-line-playing)');
         if (stray && stray !== targetEl) {
           this._clearActiveSpeakingLineEl(stray);
         }
@@ -22059,39 +22364,62 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       this._activeSpeakingLineEl = targetEl || null;
       if (targetEl) {
+        const existingPlaybackBadge = targetEl.querySelector('.yt-playback-indicator');
+        if (existingPlaybackBadge) existingPlaybackBadge.remove();
         targetEl.classList.add('yt-transcript-line-speaking');
-        targetEl.setAttribute('data-scroll-synced', this.followAlong !== false ? 'true' : 'false');
+        targetEl.setAttribute('data-scroll-synced', this.followAlong !== false ? 'true' : 'paused');
         if (!targetEl.querySelector('.yt-speaking-indicator')) {
           const badge = h('span', { className: 'yt-speaking-indicator', title: `Speaking ${cue.tsStr}` });
           badge.appendChild(iconSpeaker(12));
           targetEl.insertBefore(badge, targetEl.firstChild);
         }
         if (this.followAlong !== false) {
+          const reduced =
+            typeof window !== 'undefined' &&
+            window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
           try {
-            targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            targetEl.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
           } catch (_) {}
         }
       }
     }
 
-    clearTranscriptHighlight() {
+    clearTranscriptHighlight(options = {}) {
       this.currentSpeakingCue = null;
       if (this.ttsProgressTimer) {
         clearInterval(this.ttsProgressTimer);
         this.ttsProgressTimer = null;
       }
       this.updateHeaderTranslatedTtsProgress();
-      if (!this.bodyEl) {
+      if (this.bodyEl) {
+        if (this._activeSpeakingLineEl) {
+          this._clearActiveSpeakingLineEl(this._activeSpeakingLineEl);
+          this._activeSpeakingLineEl = null;
+        }
+        const remaining = this.bodyEl.querySelectorAll('.yt-transcript-line-speaking');
+        for (const line of remaining) {
+          this._clearActiveSpeakingLineEl(line);
+        }
+      } else {
         this._activeSpeakingLineEl = null;
-        return;
       }
-      if (this._activeSpeakingLineEl) {
-        this._clearActiveSpeakingLineEl(this._activeSpeakingLineEl);
-        this._activeSpeakingLineEl = null;
-      }
-      const remaining = this.bodyEl.querySelectorAll('.yt-transcript-line-speaking');
-      for (const line of remaining) {
-        this._clearActiveSpeakingLineEl(line);
+
+      if (options && options.clearPlayback) {
+        this.currentPlaybackCue = null;
+        if (this.bodyEl) {
+          if (this._activePlaybackLineEl) {
+            this._clearActivePlaybackLineEl(this._activePlaybackLineEl);
+            this._activePlaybackLineEl = null;
+          }
+          const remainingPlay = this.bodyEl.querySelectorAll('.yt-transcript-line-playing');
+          for (const line of remainingPlay) {
+            this._clearActivePlaybackLineEl(line);
+          }
+        } else {
+          this._activePlaybackLineEl = null;
+        }
+      } else if (options && options.keepPlayback && this.currentPlaybackCue) {
+        this.highlightActiveTranscriptLine(this.currentPlaybackCue, { kind: 'playback', forceScroll: false });
       }
     }
 
@@ -22191,6 +22519,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       const sentenceOffsets = computeTtsSentenceOffsets(fullBase, sentences);
       return { clean, fullBase, transcriptCues, sentences, sentenceOffsets };
     }
+
 
     async startTts() {
       if (this.closed) return;
@@ -22582,7 +22911,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
       this._ttsProgressState = null;
       this._ttsPendingRestart = null;
-      this.clearTranscriptHighlight();
+      this.clearTranscriptHighlight({ keepPlayback: true });
       if (this.ttsProgressTimer) {
         clearInterval(this.ttsProgressTimer);
         this.ttsProgressTimer = null;
@@ -23515,6 +23844,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         this.followUpModel = select.value;
       }
     }
+
 
     buildComposerRecoveryBarEl() {
       if (!this.lastFollowUpError?.message) return null;
@@ -26800,6 +27130,18 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       const countBadge = h('span', { className: 'yt-transcript-match-count' }, '0 matches');
       this.transcriptCountEl = countBadge;
 
+      const statsTxText = (this.translationActive && this.translatedText) ? this.translatedText : (this.text || '');
+      const initialStats = computeTranscriptStats(statsTxText);
+      const statsBadge = h(
+        'span',
+        {
+          className: 'yt-transcript-stats-badge',
+          title: 'Estimated word count and reading time for the currently visible transcript lines (200 wpm)'
+        },
+        initialStats.label
+      );
+      this.transcriptStatsEl = statsBadge;
+
       const prevBtn = h(
         'button',
         {
@@ -26847,6 +27189,17 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             followBtn.appendChild(iconSync(12));
             followBtn.appendChild(h('span', {}, this.followAlong ? 'Follow-Along: On' : 'Follow-Along: Paused'));
             this.commit(true);
+            if (this.followAlong && this.mode === 'transcript') {
+              if (this.currentSpeakingCue && (this.ttsState === 'playing' || this.ttsState === 'paused')) {
+                this.highlightActiveTranscriptLine(this.currentSpeakingCue, { kind: 'tts', forceScroll: true });
+              } else if (this.currentPlaybackCue) {
+                this.highlightActiveTranscriptLine(this.currentPlaybackCue, { kind: 'playback', forceScroll: true });
+              }
+            } else if (!this.followAlong && this.bodyEl) {
+              for (const line of this.bodyEl.querySelectorAll('.yt-transcript-line[data-scroll-synced="true"]')) {
+                line.setAttribute('data-scroll-synced', 'paused');
+              }
+            }
             announceLive(this.followAlong ? 'Follow-along auto-scroll enabled' : 'Follow-along auto-scroll paused');
           }
         },
@@ -26855,15 +27208,297 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       );
       this.transcriptFollowBtn = followBtn;
 
+      if (typeof this.transcriptHideSponsors !== 'boolean') {
+        this.transcriptHideSponsors = getTranscriptHideSponsors();
+      }
+
+      const syncHideSponsorsBtn = (count) => {
+        if (!this.transcriptHideSponsorsBtn) return;
+        const active = Boolean(this.transcriptHideSponsors);
+        this.transcriptHideSponsorsBtn.classList.toggle('active', active);
+        this.transcriptHideSponsorsBtn.setAttribute('aria-checked', active ? 'true' : 'false');
+        const labelText = active
+          ? count > 0
+            ? `Promos hidden (${count})`
+            : 'Promos hidden'
+          : count > 0
+            ? `Hide promos (${count})`
+            : 'Hide promos';
+        const spanEl = this.transcriptHideSponsorsBtn.querySelector('.yt-transcript-hide-sponsors-label');
+        if (spanEl) spanEl.textContent = labelText;
+      };
+      this.syncTranscriptHideSponsorsBtn = syncHideSponsorsBtn;
+
+      const activeTxForCount = (this.translationActive && this.translatedText) ? this.translatedText : (this.text || '');
+      const initialSponsorCount = activeTxForCount.split('\n').reduce((acc, rawLine) => {
+        const t = rawLine.trim();
+        return acc + (t && !t.startsWith('#') && isSponsorOrPromoLine(t) ? 1 : 0);
+      }, 0);
+
+      const switchTrack = h(
+        'span',
+        { className: 'yt-transcript-switch-track', 'aria-hidden': 'true' },
+        h('span', { className: 'yt-transcript-switch-thumb' })
+      );
+
+      const hideSponsorsBtn = h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          className: `yt-sec-btn yt-transcript-hide-sponsors-btn ${this.transcriptHideSponsors ? 'active' : ''}`,
+          'aria-checked': this.transcriptHideSponsors ? 'true' : 'false',
+          title: 'Automatically hide detected sponsor segments and promo lines (saved across videos; applies to Copy, SRT, and VTT)',
+          'aria-label': 'Automatically hide sponsor segments and promo lines',
+          onclick: () => {
+            this.transcriptHideSponsors = !this.transcriptHideSponsors;
+            setTranscriptHideSponsors(this.transcriptHideSponsors);
+            this.transcriptMatchIdx = 0;
+            this.refreshTranscriptBody();
+            const curCount = this.transcriptSponsorCount || 0;
+            const msg = this.transcriptHideSponsors
+              ? curCount > 0
+                ? `Hid ${curCount} sponsor/promo line${curCount === 1 ? '' : 's'}`
+                : 'Auto-hide sponsors & promos enabled'
+              : 'Showing all transcript lines';
+            showGlobalToast(msg);
+            announceLive(msg);
+          }
+        },
+        switchTrack,
+        h('span', { className: 'yt-transcript-hide-sponsors-label' }, this.transcriptHideSponsors
+          ? initialSponsorCount > 0
+            ? `Promos hidden (${initialSponsorCount})`
+            : 'Promos hidden'
+          : initialSponsorCount > 0
+            ? `Hide promos (${initialSponsorCount})`
+            : 'Hide promos')
+      );
+      this.transcriptHideSponsorsBtn = hideSponsorsBtn;
+
+      if (typeof this.transcriptCompactDensity !== 'boolean') {
+        this.transcriptCompactDensity = getTranscriptCompactDensity();
+      }
+      const densityBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: `yt-sec-btn yt-transcript-density-btn ${this.transcriptCompactDensity ? 'active' : ''}`,
+          'aria-pressed': this.transcriptCompactDensity ? 'true' : 'false',
+          'data-density': this.transcriptCompactDensity ? 'compact' : 'comfortable',
+          'data-testid': 'transcript-density-toggle',
+          title: this.transcriptCompactDensity
+            ? 'Line spacing: Compact (click for Comfortable)'
+            : 'Line spacing: Comfortable (click for Compact)',
+          'aria-label': 'Toggle transcript compact or comfortable line spacing',
+          onclick: () => {
+            this.transcriptCompactDensity = !this.transcriptCompactDensity;
+            setTranscriptCompactDensity(this.transcriptCompactDensity);
+            const isCompact = Boolean(this.transcriptCompactDensity);
+            densityBtn.classList.toggle('active', isCompact);
+            densityBtn.setAttribute('aria-pressed', isCompact ? 'true' : 'false');
+            densityBtn.setAttribute('data-density', isCompact ? 'compact' : 'comfortable');
+            densityBtn.title = isCompact
+              ? 'Line spacing: Compact (click for Comfortable)'
+              : 'Line spacing: Comfortable (click for Compact)';
+            const labelEl = densityBtn.querySelector('.yt-transcript-density-label');
+            if (labelEl) {
+              labelEl.textContent = isCompact ? 'Spacing: Compact' : 'Spacing: Comfort';
+            }
+            const container = this.bodyEl?.querySelector('.yt-transcript-container');
+            if (container) {
+              container.classList.toggle('yt-transcript-compact', isCompact);
+              container.setAttribute('data-density', isCompact ? 'compact' : 'comfortable');
+            }
+            const msg = isCompact ? 'Transcript spacing: Compact' : 'Transcript spacing: Comfortable';
+            showGlobalToast(msg);
+            announceLive(msg);
+          }
+        },
+        h('span', { className: 'yt-transcript-density-label' }, this.transcriptCompactDensity ? 'Spacing: Compact' : 'Spacing: Comfort')
+      );
+      this.transcriptDensityBtn = densityBtn;
+
+      const getSubtitleSourceText = () => {
+        const activeTxText = (this.translationActive && this.translatedText) ? this.translatedText : (this.text || '');
+        const q = (this.transcriptSearchQuery || '').trim().toLowerCase();
+        const hidePromos = Boolean(this.transcriptHideSponsors);
+        if (!hidePromos && !(this.transcriptFilterOnly && q)) return activeTxText;
+        return activeTxText
+          .split('\n')
+          .filter((l) => {
+            const t = l.trim();
+            if (hidePromos && t && !t.startsWith('#') && isSponsorOrPromoLine(t)) return false;
+            if (this.transcriptFilterOnly && q) {
+              return l.toLowerCase().includes(q) || l.startsWith('## Transcript');
+            }
+            return true;
+          })
+          .join('\n');
+      };
+
+      const downloadSubtitles = (ext) => {
+        const srcText = getSubtitleSourceText();
+        const content = ext === 'vtt' ? formatTranscriptAsVtt(srcText) : formatTranscriptAsSrt(srcText);
+        if (!content) {
+          showGlobalToast('No timestamped cues available to export');
+          return;
+        }
+        const safeTitle = (this.title || this.videoId || 'transcript')
+          .replace(/[/\\?%*:|"<>]/g, '-')
+          .slice(0, 60)
+          .trim() || 'transcript';
+        const mime = ext === 'vtt' ? 'text/vtt;charset=utf-8' : 'application/x-subrip;charset=utf-8';
+        const blob = new Blob([content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        let a = null;
+        try {
+          a = document.createElement('a');
+          a.href = url;
+          a.download = `${safeTitle}.${ext}`;
+          document.body.appendChild(a);
+          a.click();
+        } finally {
+          setTimeout(() => {
+            try { if (a && a.parentNode) a.parentNode.removeChild(a); } catch (_) {}
+            try { URL.revokeObjectURL(url); } catch (_) {}
+          }, 500);
+        }
+        showGlobalToast(`Exported transcript as .${ext}`);
+        announceLive(`Exported transcript as ${ext.toUpperCase()}`);
+      };
+
+      const copyBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-sec-btn yt-transcript-copy-btn',
+          title: 'Copy transcript to clipboard',
+          'aria-label': 'Copy transcript to clipboard',
+          onclick: () => {
+            copyTextSafely(getSubtitleSourceText());
+            showGlobalToast('Transcript copied to clipboard');
+            announceLive('Transcript copied to clipboard');
+          }
+        },
+        iconCopy(12),
+        h('span', {}, 'Copy')
+      );
+
+      const exportSrtBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-sec-btn yt-transcript-export-srt-btn',
+          title: 'Export transcript as SRT subtitles',
+          'aria-label': 'Export transcript as SRT subtitles',
+          onclick: () => downloadSubtitles('srt')
+        },
+        iconExport(12),
+        h('span', {}, 'SRT')
+      );
+
+      const exportVttBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-sec-btn yt-transcript-export-vtt-btn',
+          title: 'Export transcript as WebVTT subtitles',
+          'aria-label': 'Export transcript as WebVTT subtitles',
+          onclick: () => downloadSubtitles('vtt')
+        },
+        iconExport(12),
+        h('span', {}, 'VTT')
+      );
+
+      const jumpInput = h('input', {
+        type: 'text',
+        className: 'yt-transcript-jump-input',
+        placeholder: '1:20',
+        'aria-label': 'Jump to timecode',
+        title: 'Jump to timecode (e.g. 1:20, 1:05:30, or 90)',
+        onkeydown: (e) => {
+          if (e.key === 'Escape') {
+            jumpInput.value = '';
+            jumpInput.blur();
+          }
+        }
+      });
+
+      const handleJumpToTimecode = (e) => {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        const sec = parseJumpTimecodeInput(jumpInput.value);
+        if (sec === null) {
+          showGlobalToast('Enter a valid timecode (e.g. 1:20, 1:05:30, or 90)');
+          return;
+        }
+        const tsStr = formatSecondsToTimestamp(sec);
+        this.seekPlayer(sec);
+        const cues = Array.isArray(this.transcriptCues) ? this.transcriptCues : [];
+        let bestCue = null;
+        let bestSec = -1;
+        for (let i = 0; i < cues.length; i++) {
+          const cue = cues[i];
+          if (cue && Number.isFinite(cue.startSec) && cue.startSec <= sec && cue.startSec >= bestSec) {
+            bestSec = cue.startSec;
+            bestCue = cue;
+          }
+        }
+        if (!bestCue && cues.length > 0) bestCue = cues[0];
+        if (bestCue && bestCue.lineEl) {
+          for (let i = 0; i < cues.length; i++) {
+            cues[i]?.lineEl?.classList?.remove?.('yt-transcript-jump-flash');
+          }
+          bestCue.lineEl.classList?.add?.('yt-transcript-jump-flash');
+          if (this._txJumpFlashTimer) clearTimeout(this._txJumpFlashTimer);
+          this._txJumpFlashTimer = setTimeout(() => {
+            bestCue.lineEl?.classList?.remove?.('yt-transcript-jump-flash');
+          }, 1600);
+          try {
+            const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+            bestCue.lineEl.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+          } catch (_) {}
+        }
+        announceLive(`Jumped to ${tsStr}`);
+      };
+
+      const jumpBtn = h(
+        'button',
+        {
+          type: 'submit',
+          className: 'yt-transcript-jump-btn',
+          title: 'Jump to entered timecode'
+        },
+        'Go'
+      );
+
+      const jumpForm = h(
+        'form',
+        {
+          className: 'yt-transcript-jump-form',
+          onsubmit: handleJumpToTimecode
+        },
+        jumpInput,
+        jumpBtn
+      );
+
       bar.appendChild(inputWrap);
       bar.appendChild(countBadge);
+      bar.appendChild(statsBadge);
+      bar.appendChild(jumpForm);
       bar.appendChild(prevBtn);
       bar.appendChild(nextBtn);
       bar.appendChild(filterToggle);
+      bar.appendChild(hideSponsorsBtn);
+      bar.appendChild(densityBtn);
       bar.appendChild(followBtn);
+      bar.appendChild(copyBtn);
+      bar.appendChild(exportSrtBtn);
+      bar.appendChild(exportVttBtn);
 
       return bar;
     }
+
 
     clearBtnVisible() {
       if (this.transcriptClearBtn) {
@@ -26880,19 +27515,37 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     buildTranscriptBody() {
-      const container = h('div', { className: 'yt-markdown-body yt-transcript-container' });
+      if (typeof this.transcriptCompactDensity !== 'boolean') {
+        this.transcriptCompactDensity = getTranscriptCompactDensity();
+      }
+      const isCompactDensity = Boolean(this.transcriptCompactDensity);
+      const container = h('div', {
+        className: `yt-markdown-body yt-transcript-container${isCompactDensity ? ' yt-transcript-compact' : ''}`,
+        'data-density': isCompactDensity ? 'compact' : 'comfortable'
+      });
       this.transcriptMarks = [];
       this.transcriptCues = [];
+      this._activePlaybackLineEl = null;
 
       const query = (this.transcriptSearchQuery || '').trim();
       const queryLower = query.toLowerCase();
       const activeTxText = (this.translationActive && this.translatedText) ? this.translatedText : (this.text || '');
       const lines = activeTxText.split('\n');
+      if (typeof this.transcriptHideSponsors !== 'boolean') {
+        this.transcriptHideSponsors = getTranscriptHideSponsors();
+      }
+      const hidePromos = Boolean(this.transcriptHideSponsors);
+      let sponsorCount = 0;
+      const visibleLinesForStats = [];
 
       for (let i = 0; i < lines.length; i++) {
         const rawLine = lines[i];
         const trimmed = rawLine.trim();
         if (!trimmed) continue;
+
+        const isSponsor = !trimmed.startsWith('#') && isSponsorOrPromoLine(trimmed);
+        if (isSponsor) sponsorCount += 1;
+        if (hidePromos && isSponsor) continue;
 
         // In filter-only mode, skip non-matching lines (unless it's the main header)
         if (this.transcriptFilterOnly && queryLower) {
@@ -26900,6 +27553,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             continue;
           }
         }
+        visibleLinesForStats.push(trimmed);
 
         // Headings like ## Transcript
         if (trimmed.startsWith('#')) {
@@ -26926,19 +27580,36 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           const isCurrentlySpeaking = Boolean(
             (this.ttsState === 'playing' || this.ttsState === 'paused') &&
             this.currentSpeakingCue &&
-            (this.currentSpeakingCue.startSec === sec || this.currentSpeakingCue.rawIndex === i)
+            (this.currentSpeakingCue.startSec === sec ||
+              this.currentSpeakingCue.rawIndex === i ||
+              this.currentSpeakingCue.lineIndex === i)
           );
+          const isCurrentlyPlaying = Boolean(
+            this.currentPlaybackCue &&
+            (this.currentPlaybackCue.startSec === sec ||
+              this.currentPlaybackCue.rawIndex === i ||
+              this.currentPlaybackCue.lineIndex === i)
+          );
+          const isHighlighted = isCurrentlySpeaking || isCurrentlyPlaying;
 
           const lineEl = h('div', {
-            className: 'yt-transcript-line' + (isCurrentlySpeaking ? ' yt-transcript-line-speaking' : ''),
+            className:
+              'yt-transcript-line' +
+              (isHighlighted ? ' yt-transcript-line-speaking' : '') +
+              (isCurrentlyPlaying ? ' yt-transcript-line-playing' : ''),
             'data-start-sec': String(sec),
             'data-ts': tsStr,
-            'data-line-idx': String(i)
+            'data-line-idx': String(i),
+            'data-scroll-synced': isHighlighted ? (this.followAlong !== false ? 'true' : 'paused') : 'false'
           });
+          if (isCurrentlyPlaying) {
+            this._activePlaybackLineEl = lineEl;
+          }
 
           this.transcriptCues.push({
             lineEl,
             rawIndex: i,
+            lineIndex: i,
             startSec: sec,
             tsStr,
             text: restText
@@ -26948,7 +27619,60 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             const badge = h('span', { className: 'yt-speaking-indicator', title: `Speaking ${tsStr}` });
             badge.appendChild(iconSpeaker(12));
             lineEl.appendChild(badge);
+          } else if (isCurrentlyPlaying) {
+            const badge = h(
+              'span',
+              { className: 'yt-playback-indicator', title: `Active playback cue ${tsStr}` },
+              iconPlay(10),
+              h('span', {}, 'Playing')
+            );
+            lineEl.appendChild(badge);
           }
+
+          const cueJumpBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-transcript-cue-jump-btn',
+              title: `Jump video to ${tsStr}`,
+              'aria-label': `Jump video to ${tsStr}`,
+              onclick: (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.seekPlayer(sec);
+              }
+            },
+            iconPlay(10),
+            h('span', {}, 'Jump')
+          );
+          lineEl.appendChild(cueJumpBtn);
+
+          const cueCopyLabel = h('span', {}, 'Copy');
+          const cueCopyBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-transcript-cue-copy-btn',
+              title: `Copy cue ${tsStr} with text`,
+              'aria-label': `Copy cue ${tsStr} with text`,
+              onclick: (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                copyTextSafely(`${tsStr} ${restText}`);
+                cueCopyLabel.textContent = 'Copied';
+                cueCopyBtn.classList?.add?.('copied');
+                setTimeout(() => {
+                  cueCopyLabel.textContent = 'Copy';
+                  cueCopyBtn.classList?.remove?.('copied');
+                }, 1400);
+                showGlobalToast('Cue copied to clipboard');
+                announceLive(`Copied cue ${tsStr}`);
+              }
+            },
+            iconCopy(10),
+            cueCopyLabel
+          );
+          lineEl.appendChild(cueCopyBtn);
 
           const tsLink = h(
             'a',
@@ -26978,6 +27702,39 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         const p = h('p', { className: 'yt-md-p' });
         this.appendTranscriptHighlightedText(p, formatMathSymbolsInText(trimmed), query);
         container.appendChild(p);
+      }
+
+      this.transcriptSponsorCount = sponsorCount;
+      if (typeof this.syncTranscriptHideSponsorsBtn === 'function') {
+        this.syncTranscriptHideSponsorsBtn(sponsorCount);
+      }
+      if (hidePromos && sponsorCount > 0) {
+        const banner = h(
+          'div',
+          { className: 'yt-transcript-sponsor-banner' },
+          h('span', {}, `${sponsorCount} sponsor/promo line${sponsorCount === 1 ? '' : 's'} hidden automatically`),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-transcript-sponsor-show-btn',
+              onclick: () => {
+                this.transcriptHideSponsors = false;
+                setTranscriptHideSponsors(false);
+                this.transcriptMatchIdx = 0;
+                this.refreshTranscriptBody();
+                showGlobalToast('Showing all transcript lines');
+                announceLive('Showing all transcript lines');
+              }
+            },
+            'Show all'
+          )
+        );
+        container.insertBefore(banner, container.firstChild || null);
+      }
+      if (this.transcriptStatsEl) {
+        const stats = computeTranscriptStats(visibleLinesForStats.join('\n'));
+        this.transcriptStatsEl.textContent = stats.label;
       }
 
       // Update match count badge
@@ -29317,6 +30074,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
     }
 
+
     buildReadabilityView() {
       const wrap = h('div', {
         className: `yt-readability-container yt-readability-theme-${this.readabilityTheme} theme-${this.readabilityTheme}`
@@ -29774,6 +30532,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       wrap.appendChild(content);
       return wrap;
     }
+
 
     openExportMenu(anchorEl) {
       if (this.exportMenuEl) {
@@ -30350,6 +31109,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       row.appendChild(cb);
       return { row, cb };
     };
+
 
     // --- SECTION 1: APPEARANCE & FORMATTING ---
     const appSec = makeSection('appearance', 'Interface Theme, Formatting & Reader View');
@@ -32701,7 +33461,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
   }
   const openKeyManagerDialog = openSettingsDialog;
 
-  // --- PREVIOUS SUMMARIES & HISTORY DIALOG ---
+  // --- PREVIOUS SUMMARIES & HISTORY DIALOG (SHELL & FULLSCREEN DOCK SYNC) ---
   let dockHistoryTab = null;
   let lastSyncedFullscreen = null;
   let fullscreenListenersAttached = false;
@@ -32841,6 +33601,233 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
   }
 
+  function buildHistoryDialogFilterControls({ filterState, selectedIds, listState, HISTORY_MODE_TABS, closeBtn, onRenderList }) {
+    const searchBar = h('div', { className: 'yt-history-search-bar' });
+    const searchInput = h('input', {
+      type: 'text',
+      className: 'yt-history-search-input',
+      placeholder: 'Search summaries, titles, transcripts, or Q&A…',
+      'aria-label': 'Search saved summary history',
+      'aria-controls': 'yt-us-history-listbox',
+      onkeydown: (e) => {
+        if (e.key === 'Escape' && searchInput.value) {
+          e.preventDefault();
+          e.stopPropagation();
+          searchInput.value = '';
+          filterState.query = '';
+          onRenderList();
+        }
+      }
+    });
+    searchBar.appendChild(searchInput);
+
+    const filterBar = h('div', { className: 'yt-history-filter-bar' });
+    const modeRow = h('div', { className: 'yt-history-mode-row', role: 'group', 'aria-label': 'Filter history by mode' });
+    const modeBtns = new Map();
+    for (const m of HISTORY_MODE_TABS) {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          className: `yt-history-mode-btn${m.id === 'all' ? ' active' : ''}`,
+          'data-history-mode': m.id,
+          'aria-pressed': m.id === 'all' ? 'true' : 'false',
+          onclick: () => {
+            filterState.mode = m.id;
+            onRenderList();
+          }
+        },
+        m.label
+      );
+      modeBtns.set(m.id, btn);
+      modeRow.appendChild(btn);
+    }
+
+    const tagRow = h('div', { className: 'yt-history-tag-row', role: 'group', 'aria-label': 'Filter history by tags and persona' });
+    const tagBtns = new Map();
+    for (const tagDef of HISTORY_FILTER_TAGS) {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-history-tag-btn',
+          'data-history-tag': tagDef.id,
+          'aria-pressed': 'false',
+          onclick: () => {
+            if (filterState.tags.includes(tagDef.id)) {
+              filterState.tags = filterState.tags.filter((id) => id !== tagDef.id);
+            } else {
+              filterState.tags = [...filterState.tags, tagDef.id];
+            }
+            onRenderList();
+          }
+        },
+        tagDef.label
+      );
+      tagBtns.set(tagDef.id, btn);
+      tagRow.appendChild(btn);
+    }
+
+    const personaOptions = new Map();
+    const personaSelect = h(
+      'select',
+      {
+        className: 'yt-select yt-history-persona-select',
+        'aria-label': 'Filter history by persona',
+        onchange: (e) => {
+          filterState.persona = e.target.value || 'all';
+          onRenderList();
+        }
+      },
+      h('option', { value: 'all' }, 'All Personas'),
+      ...Object.values(SUMMARY_PERSONA_PRESETS).map((preset) => {
+        const opt = h('option', { value: preset.id }, preset.shortLabel);
+        personaOptions.set(preset.id, opt);
+        return opt;
+      })
+    );
+    tagRow.appendChild(personaSelect);
+
+    const sortSelect = h(
+      'select',
+      {
+        className: 'yt-select yt-history-sort-select',
+        'data-testid': 'history-sort-select',
+        'aria-label': 'Sort history entries',
+        onchange: (e) => {
+          filterState.sortBy = normalizeHistorySortOrder(e.target.value);
+          onRenderList();
+        }
+      },
+      ...HISTORY_SORT_OPTIONS.map((opt) => h('option', { value: opt.id }, opt.label))
+    );
+    tagRow.appendChild(sortSelect);
+
+    const resetFiltersBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-history-reset-filters-btn',
+        style: 'display:none',
+        onclick: () => {
+          searchInput.value = '';
+          filterState.query = '';
+          filterState.mode = 'all';
+          filterState.persona = 'all';
+          filterState.tags = [];
+          filterState.sortBy = 'newest';
+          personaSelect.value = 'all';
+          sortSelect.value = 'newest';
+          onRenderList();
+        }
+      },
+      'Reset'
+    );
+    tagRow.appendChild(resetFiltersBtn);
+
+    const selectionBar = h('div', { className: 'yt-history-selection-bar', style: 'display:none' });
+    const selectionLeft = h('div', { className: 'yt-history-selection-left' });
+    const selectAllBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-history-select-all-btn',
+        'data-history-select-all': 'true',
+        onclick: () => {
+          if (listState.currentFilteredItems.length === 0) return;
+          const allSelected = listState.currentFilteredItems.every((it) => selectedIds.has(it.videoId));
+          if (allSelected) {
+            for (const it of listState.currentFilteredItems) {
+              selectedIds.delete(it.videoId);
+            }
+          } else {
+            for (const it of listState.currentFilteredItems) {
+              if (it.videoId) selectedIds.add(it.videoId);
+            }
+          }
+          onRenderList();
+        }
+      },
+      'Select All'
+    );
+    const selectedCountEl = h('span', { className: 'yt-history-selected-count', style: 'display:none' });
+    const clearSelectionBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-history-clear-selection-btn',
+        style: 'display:none',
+        onclick: () => {
+          selectedIds.clear();
+          onRenderList();
+        }
+      },
+      'Clear Selection'
+    );
+    selectionLeft.appendChild(selectAllBtn);
+    selectionLeft.appendChild(selectedCountEl);
+    selectionLeft.appendChild(clearSelectionBtn);
+
+    const bulkDeleteBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-del-btn yt-history-bulk-delete-btn',
+        style: 'display:none',
+        onclick: async () => {
+          const bulk = resolveHistoryBulkTargets(listState.currentFilteredItems, Array.from(selectedIds));
+          if (bulk.mode !== 'selected' || bulk.targets.length === 0) return;
+          const targetIds = bulk.targets.map((it) => it.videoId).filter(Boolean);
+          const count = targetIds.length;
+          const confirmed = await showShadowConfirmDialog({
+            title: 'Delete Selected Summaries?',
+            message: `Delete ${count} selected saved summar${count === 1 ? 'y' : 'ies'}? Open windows will remain.`,
+            confirmLabel: `Delete (${count})`,
+            cancelLabel: 'Cancel',
+            danger: true,
+            triggerEl: bulkDeleteBtn,
+            afterConfirmFocusEl: closeBtn
+          });
+          if (!confirmed) return;
+          for (const vid of targetIds) {
+            deleteCachedVideo(vid);
+            selectedIds.delete(vid);
+          }
+          updateDockHistoryTab();
+          onRenderList(searchInput.value || '');
+          const msg = `Removed ${count} selected summar${count === 1 ? 'y' : 'ies'} from history`;
+          showGlobalToast(msg);
+          announceLive(msg);
+        }
+      },
+      iconTrash(12),
+      h('span', { className: 'yt-history-bulk-delete-label' }, 'Delete Selected (0)')
+    );
+    selectionBar.appendChild(selectionLeft);
+    selectionBar.appendChild(bulkDeleteBtn);
+
+    filterBar.appendChild(modeRow);
+    filterBar.appendChild(tagRow);
+    filterBar.appendChild(selectionBar);
+
+    return {
+      searchBar,
+      searchInput,
+      filterBar,
+      modeBtns,
+      tagBtns,
+      personaOptions,
+      personaSelect,
+      sortSelect,
+      resetFiltersBtn,
+      selectionBar,
+      selectAllBtn,
+      selectedCountEl,
+      clearSelectionBtn,
+      bulkDeleteBtn
+    };
+  }
+
   function openHistoryDialog(options = {}) {
     ensureHostAndShadow();
     const openerEl = options?.openerEl !== undefined ? options.openerEl : getDeepActiveElement();
@@ -32958,230 +33945,50 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       sortBy: 'newest'
     };
     const selectedIds = new Set();
-    let currentFilteredItems = [];
-    let renderedCards = [];
-    let activeKeyboardIdx = 0;
-    let lastFilterSig = '';
+    const listState = {
+      currentFilteredItems: [],
+      renderedCards: [],
+      activeKeyboardIdx: 0,
+      lastFilterSig: ''
+    };
     const tagShortLabelMap = new Map(HISTORY_FILTER_TAGS.map((t) => [t.id, t.shortLabel]));
     const dateFormatter = typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
       ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
       : null;
 
-    const searchBar = h('div', { className: 'yt-history-search-bar' });
-    const searchInput = h('input', {
-      type: 'text',
-      className: 'yt-history-search-input',
-      placeholder: 'Search summaries, titles, transcripts, or Q&A…',
-      'aria-label': 'Search saved summary history',
-      'aria-controls': 'yt-us-history-listbox',
-      onkeydown: (e) => {
-        if (e.key === 'Escape' && searchInput.value) {
-          e.preventDefault();
-          e.stopPropagation();
-          searchInput.value = '';
-          filterState.query = '';
-          renderList();
-        }
-      }
-    });
-    searchBar.appendChild(searchInput);
-    box.appendChild(searchBar);
-
-    const filterBar = h('div', { className: 'yt-history-filter-bar' });
-    const modeRow = h('div', { className: 'yt-history-mode-row', role: 'group', 'aria-label': 'Filter history by mode' });
-    const modeBtns = new Map();
     const HISTORY_MODE_TABS = [
       { id: 'all', label: 'All' },
       { id: 'summary', label: 'Summary' },
       { id: 'transcript', label: 'Transcript' },
       { id: 'podcast', label: 'Podcast' }
     ];
-    for (const m of HISTORY_MODE_TABS) {
-      const btn = h(
-        'button',
-        {
-          type: 'button',
-          className: `yt-history-mode-btn${m.id === 'all' ? ' active' : ''}`,
-          'data-history-mode': m.id,
-          'aria-pressed': m.id === 'all' ? 'true' : 'false',
-          onclick: () => {
-            filterState.mode = m.id;
-            renderList();
-          }
-        },
-        m.label
-      );
-      modeBtns.set(m.id, btn);
-      modeRow.appendChild(btn);
-    }
 
-    const tagRow = h('div', { className: 'yt-history-tag-row', role: 'group', 'aria-label': 'Filter history by tags and persona' });
-    const tagBtns = new Map();
-    for (const tagDef of HISTORY_FILTER_TAGS) {
-      const btn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-history-tag-btn',
-          'data-history-tag': tagDef.id,
-          'aria-pressed': 'false',
-          onclick: () => {
-            if (filterState.tags.includes(tagDef.id)) {
-              filterState.tags = filterState.tags.filter((id) => id !== tagDef.id);
-            } else {
-              filterState.tags = [...filterState.tags, tagDef.id];
-            }
-            renderList();
-          }
-        },
-        tagDef.label
-      );
-      tagBtns.set(tagDef.id, btn);
-      tagRow.appendChild(btn);
-    }
+    let renderList = () => {};
+    const {
+      searchBar,
+      searchInput,
+      filterBar,
+      modeBtns,
+      tagBtns,
+      personaOptions,
+      personaSelect,
+      sortSelect,
+      resetFiltersBtn,
+      selectionBar,
+      selectAllBtn,
+      selectedCountEl,
+      clearSelectionBtn,
+      bulkDeleteBtn
+    } = buildHistoryDialogFilterControls({
+      filterState,
+      selectedIds,
+      listState,
+      HISTORY_MODE_TABS,
+      closeBtn,
+      onRenderList: (...args) => renderList(...args)
+    });
 
-    const personaOptions = new Map();
-    const personaSelect = h(
-      'select',
-      {
-        className: 'yt-select yt-history-persona-select',
-        'aria-label': 'Filter history by persona',
-        onchange: (e) => {
-          filterState.persona = e.target.value || 'all';
-          renderList();
-        }
-      },
-      h('option', { value: 'all' }, 'All Personas'),
-      ...Object.values(SUMMARY_PERSONA_PRESETS).map((preset) => {
-        const opt = h('option', { value: preset.id }, preset.shortLabel);
-        personaOptions.set(preset.id, opt);
-        return opt;
-      })
-    );
-    tagRow.appendChild(personaSelect);
-
-    const sortSelect = h(
-      'select',
-      {
-        className: 'yt-select yt-history-sort-select',
-        'data-testid': 'history-sort-select',
-        'aria-label': 'Sort history entries',
-        onchange: (e) => {
-          filterState.sortBy = normalizeHistorySortOrder(e.target.value);
-          renderList();
-        }
-      },
-      ...HISTORY_SORT_OPTIONS.map((opt) => h('option', { value: opt.id }, opt.label))
-    );
-    tagRow.appendChild(sortSelect);
-
-    const resetFiltersBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'yt-sec-btn yt-history-reset-filters-btn',
-        style: 'display:none',
-        onclick: () => {
-          searchInput.value = '';
-          filterState.query = '';
-          filterState.mode = 'all';
-          filterState.persona = 'all';
-          filterState.tags = [];
-          filterState.sortBy = 'newest';
-          personaSelect.value = 'all';
-          sortSelect.value = 'newest';
-          renderList();
-        }
-      },
-      'Reset'
-    );
-    tagRow.appendChild(resetFiltersBtn);
-
-    // Multi-select & bulk delete toolbar
-    const selectionBar = h('div', { className: 'yt-history-selection-bar', style: 'display:none' });
-    const selectionLeft = h('div', { className: 'yt-history-selection-left' });
-    const selectAllBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'yt-sec-btn yt-history-select-all-btn',
-        'data-history-select-all': 'true',
-        onclick: () => {
-          if (currentFilteredItems.length === 0) return;
-          const allSelected = currentFilteredItems.every((it) => selectedIds.has(it.videoId));
-          if (allSelected) {
-            for (const it of currentFilteredItems) {
-              selectedIds.delete(it.videoId);
-            }
-          } else {
-            for (const it of currentFilteredItems) {
-              if (it.videoId) selectedIds.add(it.videoId);
-            }
-          }
-          renderList();
-        }
-      },
-      'Select All'
-    );
-    const selectedCountEl = h('span', { className: 'yt-history-selected-count', style: 'display:none' });
-    const clearSelectionBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'yt-sec-btn yt-history-clear-selection-btn',
-        style: 'display:none',
-        onclick: () => {
-          selectedIds.clear();
-          renderList();
-        }
-      },
-      'Clear Selection'
-    );
-    selectionLeft.appendChild(selectAllBtn);
-    selectionLeft.appendChild(selectedCountEl);
-    selectionLeft.appendChild(clearSelectionBtn);
-
-    const bulkDeleteBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'yt-sec-btn yt-del-btn yt-history-bulk-delete-btn',
-        style: 'display:none',
-        onclick: async () => {
-          const bulk = resolveHistoryBulkTargets(currentFilteredItems, Array.from(selectedIds));
-          if (bulk.mode !== 'selected' || bulk.targets.length === 0) return;
-          const targetIds = bulk.targets.map((it) => it.videoId).filter(Boolean);
-          const count = targetIds.length;
-          const confirmed = await showShadowConfirmDialog({
-            title: 'Delete Selected Summaries?',
-            message: `Delete ${count} selected saved summar${count === 1 ? 'y' : 'ies'}? Open windows will remain.`,
-            confirmLabel: `Delete (${count})`,
-            cancelLabel: 'Cancel',
-            danger: true,
-            triggerEl: bulkDeleteBtn,
-            afterConfirmFocusEl: closeBtn
-          });
-          if (!confirmed) return;
-          for (const vid of targetIds) {
-            deleteCachedVideo(vid);
-            selectedIds.delete(vid);
-          }
-          updateDockHistoryTab();
-          renderList(searchInput.value || '');
-          const msg = `Removed ${count} selected summar${count === 1 ? 'y' : 'ies'} from history`;
-          showGlobalToast(msg);
-          announceLive(msg);
-        }
-      },
-      iconTrash(12),
-      h('span', { className: 'yt-history-bulk-delete-label' }, 'Delete Selected (0)')
-    );
-    selectionBar.appendChild(selectionLeft);
-    selectionBar.appendChild(bulkDeleteBtn);
-
-    filterBar.appendChild(modeRow);
-    filterBar.appendChild(tagRow);
-    filterBar.appendChild(selectionBar);
+    box.appendChild(searchBar);
     box.appendChild(filterBar);
 
     // List container
@@ -33207,7 +34014,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     };
 
     const runBatchExport = async (format) => {
-      const bulk = resolveHistoryBulkTargets(currentFilteredItems, Array.from(selectedIds));
+      const bulk = resolveHistoryBulkTargets(listState.currentFilteredItems, Array.from(selectedIds));
       if (!bulk.targets.length) return;
       const res = await exportHistoryBatch(format, bulk.targets, filterState.query, bulk.mode);
       if (format === 'md') {
@@ -33319,16 +34126,17 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     box.appendChild(footer);
 
     function syncActiveHistoryCardHighlight(shouldScroll) {
-      if (!renderedCards.length) {
+      const cards = listState.renderedCards;
+      if (!cards.length) {
         searchInput.removeAttribute('aria-activedescendant');
         return;
       }
-      if (activeKeyboardIdx < 0 || activeKeyboardIdx >= renderedCards.length) {
-        activeKeyboardIdx = 0;
+      if (listState.activeKeyboardIdx < 0 || listState.activeKeyboardIdx >= cards.length) {
+        listState.activeKeyboardIdx = 0;
       }
-      for (let idx = 0; idx < renderedCards.length; idx++) {
-        const card = renderedCards[idx];
-        const isAct = idx === activeKeyboardIdx;
+      for (let idx = 0; idx < cards.length; idx++) {
+        const card = cards[idx];
+        const isAct = idx === listState.activeKeyboardIdx;
         card.classList.toggle('is-keyboard-active', isAct);
         card.setAttribute('data-history-keyboard-active', isAct ? 'true' : 'false');
         if (isAct) {
@@ -33361,10 +34169,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         e._ytaisHistoryHandled = true;
         if (typeof e.preventDefault === 'function') e.preventDefault();
         if (typeof e.stopPropagation === 'function') e.stopPropagation();
-        if (currentFilteredItems.length === 0) return true;
-        activeKeyboardIdx = stepHistorySelectionIndex(
-          activeKeyboardIdx,
-          currentFilteredItems.length,
+        if (listState.currentFilteredItems.length === 0) return true;
+        listState.activeKeyboardIdx = stepHistorySelectionIndex(
+          listState.activeKeyboardIdx,
+          listState.currentFilteredItems.length,
           action.delta
         );
         syncActiveHistoryCardHighlight(true);
@@ -33372,8 +34180,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
       if (action.action === 'activate') {
         const targetItem =
-          activeKeyboardIdx >= 0 && activeKeyboardIdx < currentFilteredItems.length
-            ? currentFilteredItems[activeKeyboardIdx]
+          listState.activeKeyboardIdx >= 0 && listState.activeKeyboardIdx < listState.currentFilteredItems.length
+            ? listState.currentFilteredItems[listState.activeKeyboardIdx]
             : null;
         if (!targetItem) return false;
         e._ytaisHistoryHandled = true;
@@ -33388,6 +34196,331 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     box.addEventListener('keydown', handleHistoryBoxKeyDown);
     scrim._ytaisHandleKeydown = handleHistoryBoxKeyDown;
+
+    renderList = createHistoryDialogListRenderer({
+      filterState,
+      selectedIds,
+      listState,
+      tagShortLabelMap,
+      dateFormatter,
+      HISTORY_MODE_TABS,
+      searchInput,
+      listContainer,
+      modeBtns,
+      tagBtns,
+      personaOptions,
+      personaSelect,
+      sortSelect,
+      resetFiltersBtn,
+      subtitle,
+      selectionBar,
+      selectAllBtn,
+      selectedCountEl,
+      clearSelectionBtn,
+      bulkDeleteBtn,
+      batchCountEl,
+      batchMdBtn,
+      batchJsonBtn,
+      batchCopyBtn,
+      clearAllBtn,
+      syncActiveHistoryCardHighlight,
+      closeHistory
+    });
+
+    scrim._ytaisRefresh = () => renderList(searchInput.value || '');
+    searchInput.addEventListener('input', (e) => {
+      renderList(e.target.value);
+    });
+
+    cleanupInteractions = attachFloatingWindowInteractions({
+      box,
+      headerEl: header,
+      initialBounds: initBounds,
+      minWidth: 360,
+      minHeight: 300,
+      onSaveBounds: (b) => setLastHistoryBounds(b),
+      onFocus: () => {
+        if (overlayReg) overlayReg.raise();
+      }
+    });
+    scrim._ytaisCleanup = cleanupInteractions;
+
+    overlayReg = registerOverlayDialog({
+      id: 'history',
+      tier: 'history',
+      kind: 'history',
+      scrimEl: scrim,
+      boxEl: box,
+      closeFn: closeHistory,
+      openerEl,
+      trapFocus: false
+    });
+
+    renderList();
+    scrim.appendChild(box);
+    modalsContainer.appendChild(scrim);
+    if (typeof searchInput.focus === 'function') {
+      try { searchInput.focus(); } catch (_) {}
+    }
+  }
+
+  // --- PREVIOUS SUMMARIES & HISTORY DIALOG (LIST RENDERER & CARD BUILDER) ---
+  function buildHistoryDialogCard(ctx, entry, entryIdx, onRerender) {
+    const {
+      selectedIds,
+      listState,
+      tagShortLabelMap,
+      dateFormatter,
+      searchInput,
+      closeHistory
+    } = ctx;
+    const item = entry.item;
+    const isPinned = Boolean(entry.pinned);
+    const isKeyboardActive = entryIdx === listState.activeKeyboardIdx;
+    const card = h('div', {
+      id: `yt-us-history-card-${item.videoId}`,
+      className: `yt-history-card${isPinned ? ' is-pinned' : ''}${isKeyboardActive ? ' is-keyboard-active' : ''}`,
+      'data-history-card-id': item.videoId,
+      'data-history-pinned': isPinned ? 'true' : 'false',
+      'data-history-keyboard-active': isKeyboardActive ? 'true' : 'false'
+    });
+
+    const selectCheckbox = h('input', {
+      type: 'checkbox',
+      className: 'yt-history-select-checkbox',
+      'data-history-select': item.videoId,
+      'aria-label': `Select ${item.title}`,
+      checked: selectedIds.has(item.videoId),
+      onchange: () => {
+        if (selectCheckbox.checked) selectedIds.add(item.videoId);
+        else selectedIds.delete(item.videoId);
+        onRerender();
+      }
+    });
+    card.appendChild(selectCheckbox);
+
+    // Left: Thumbnail preview
+    const thumbWrap = h(
+      'div',
+      {
+        className: 'yt-history-thumb-wrap',
+        onclick: () => {
+          closeHistory({ skipRestoreFocus: true });
+          openForVideo({ videoId: item.videoId, title: item.title, mode: item.mode });
+        }
+      },
+      h('img', {
+        src: `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
+        alt: item.title,
+        className: 'yt-history-thumb',
+        onerror: (e) => {
+          e.target.style.display = 'none';
+        }
+      })
+    );
+
+    // Middle: Info & snippet
+    const infoCol = h('div', { className: 'yt-history-info' });
+    const safeHistoryWatchUrl = safeWatchUrl(item.videoId);
+    const itemTitle = safeHistoryWatchUrl
+      ? h(
+          'a',
+          {
+            className: 'yt-history-item-title',
+            href: safeHistoryWatchUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: `${item.title} (Open video in new tab)`
+          },
+          item.title
+        )
+      : h(
+          'span',
+          {
+            className: 'yt-history-item-title',
+            title: item.title
+          },
+          item.title
+        );
+
+    const metaRow = h('div', { className: 'yt-history-item-meta' });
+    if (isPinned) {
+      metaRow.appendChild(
+        h(
+          'span',
+          { className: 'yt-history-pinned-badge', 'data-history-pinned-badge': item.videoId },
+          iconPin(10, true),
+          h('span', {}, 'Pinned')
+        )
+      );
+    }
+    metaRow.appendChild(
+      h(
+        'span',
+        { className: 'yt-history-badge mode' },
+        item.mode === 'transcript' ? 'Transcript' : item.mode === 'podcast' ? 'Podcast' : 'Summary'
+      )
+    );
+    if (item.model) {
+      metaRow.appendChild(h('span', { className: 'yt-history-badge model' }, item.model));
+    }
+    if (item.persona && SUMMARY_PERSONA_PRESETS[item.persona]) {
+      metaRow.appendChild(
+        h('span', { className: 'yt-history-badge persona' }, SUMMARY_PERSONA_PRESETS[item.persona].shortLabel)
+      );
+    }
+    const tsValid = typeof item.ts === 'number' && Number.isFinite(item.ts) && item.ts > 0;
+    const tsDate = tsValid ? new Date(item.ts) : null;
+    metaRow.appendChild(
+      h(
+        'span',
+        {
+          className: 'yt-history-date',
+          title: tsDate ? tsDate.toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : ''
+        },
+        tsDate
+          ? dateFormatter
+            ? dateFormatter.format(tsDate)
+            : tsDate.toLocaleString()
+          : ''
+      )
+    );
+    for (const tagId of entry.tags) {
+      metaRow.appendChild(
+        h(
+          'span',
+          { className: 'yt-history-trait-badge', 'data-history-card-tag': tagId },
+          tagShortLabelMap.get(tagId) || tagId
+        )
+      );
+    }
+
+    const snippetText = (item.text || '')
+      .replace(/[#*`_\[\]]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160);
+    const snippetEl = h('div', { className: 'yt-history-snippet' }, snippetText ? `${snippetText}…` : 'Summary ready.');
+
+    infoCol.appendChild(itemTitle);
+    infoCol.appendChild(metaRow);
+    infoCol.appendChild(snippetEl);
+    if (entry.qaSnippet) {
+      infoCol.appendChild(
+        h('div', { className: 'yt-history-qa-match' }, `Matched in Q&A: ${entry.qaSnippet}`)
+      );
+    }
+
+    // Right: Actions
+    const actionsCol = h('div', { className: 'yt-history-actions' });
+    const pinBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: `yt-sec-btn yt-history-pin-btn${isPinned ? ' is-pinned' : ''}`,
+        'data-history-pin-btn': item.videoId,
+        'aria-pressed': isPinned ? 'true' : 'false',
+        title: isPinned ? 'Unpin from top' : 'Pin to top',
+        'aria-label': isPinned ? `Unpin ${item.title}` : `Pin ${item.title} to top`,
+        onclick: () => {
+          const res = togglePinnedHistoryVideoId(item.videoId);
+          onRerender();
+          announceLive(res.pinned ? `Pinned ${item.title}` : `Unpinned ${item.title}`);
+        }
+      },
+      iconPin(13, isPinned)
+    );
+    const reopenBtn = h(
+      'button',
+      {
+        className: 'yt-primary-btn yt-history-reopen-btn',
+        title: 'Re-open this summary in dock',
+        onclick: () => {
+          closeHistory({ skipRestoreFocus: true });
+          openForVideo({ videoId: item.videoId, title: item.title, mode: item.mode });
+        }
+      },
+      'Open Summary'
+    );
+
+    const openVideoBtn = safeHistoryWatchUrl
+      ? h(
+          'a',
+          {
+            className: 'yt-sec-btn yt-history-video-btn',
+            href: safeHistoryWatchUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: 'Open video in new tab'
+          },
+          iconExternal(12),
+          h('span', {}, 'Watch video')
+        )
+      : h(
+          'span',
+          {
+            className: 'yt-sec-btn yt-history-video-btn yt-ext-link-disabled',
+            title: 'Video URL unavailable'
+          },
+          iconExternal(12),
+          h('span', {}, 'Unavailable')
+        );
+
+    const delBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-sec-btn yt-history-del-btn',
+        title: 'Remove from history',
+        'aria-label': `Remove ${item.title} from history`,
+        onclick: () => {
+          selectedIds.delete(item.videoId);
+          deleteCachedVideo(item.videoId);
+          updateDockHistoryTab();
+          onRerender(searchInput.value);
+        }
+      },
+      iconClose(12)
+    );
+
+    actionsCol.appendChild(pinBtn);
+    actionsCol.appendChild(reopenBtn);
+    actionsCol.appendChild(openVideoBtn);
+    actionsCol.appendChild(delBtn);
+
+    card.appendChild(thumbWrap);
+    card.appendChild(infoCol);
+    card.appendChild(actionsCol);
+    return card;
+  }
+
+  function createHistoryDialogListRenderer(ctx) {
+    const {
+      filterState,
+      selectedIds,
+      listState,
+      HISTORY_MODE_TABS,
+      searchInput,
+      listContainer,
+      modeBtns,
+      tagBtns,
+      personaOptions,
+      personaSelect,
+      sortSelect,
+      resetFiltersBtn,
+      subtitle,
+      selectionBar,
+      selectAllBtn,
+      selectedCountEl,
+      clearSelectionBtn,
+      bulkDeleteBtn,
+      batchCountEl,
+      batchMdBtn,
+      batchJsonBtn,
+      batchCopyBtn,
+      clearAllBtn,
+      syncActiveHistoryCardHighlight
+    } = ctx;
 
     function renderList(explicitQuery) {
       if (typeof explicitQuery === 'string') {
@@ -33410,19 +34543,19 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         sortBy: filterState.sortBy,
         hasQuery: Boolean(String(filterState.query || '').trim())
       });
-      currentFilteredItems = filteredEntries.map((entry) => entry.item);
-      renderedCards = [];
+      listState.currentFilteredItems = filteredEntries.map((entry) => entry.item);
+      listState.renderedCards = [];
       const curSig = `${String(filterState.query || '').trim().toLowerCase()}|${filterState.mode}|${filterState.persona}|${filterState.tags.join(',')}|${filterState.sortBy}`;
-      if (currentFilteredItems.length === 0) {
-        activeKeyboardIdx = -1;
-        lastFilterSig = curSig;
-      } else if (curSig !== lastFilterSig) {
-        lastFilterSig = curSig;
-        activeKeyboardIdx = 0;
-      } else if (activeKeyboardIdx < 0) {
-        activeKeyboardIdx = 0;
-      } else if (activeKeyboardIdx >= currentFilteredItems.length) {
-        activeKeyboardIdx = currentFilteredItems.length - 1;
+      if (listState.currentFilteredItems.length === 0) {
+        listState.activeKeyboardIdx = -1;
+        listState.lastFilterSig = curSig;
+      } else if (curSig !== listState.lastFilterSig) {
+        listState.lastFilterSig = curSig;
+        listState.activeKeyboardIdx = 0;
+      } else if (listState.activeKeyboardIdx < 0) {
+        listState.activeKeyboardIdx = 0;
+      } else if (listState.activeKeyboardIdx >= listState.currentFilteredItems.length) {
+        listState.activeKeyboardIdx = listState.currentFilteredItems.length - 1;
       }
       const activeFilters = hasActiveHistoryFilters(filterState);
       sortSelect.value = normalizeHistorySortOrder(filterState.sortBy);
@@ -33460,12 +34593,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         ? `${filteredEntries.length} of ${allItems.length} saved summar${allItems.length === 1 ? 'y' : 'ies'} match`
         : `${allItems.length} previous summar${allItems.length === 1 ? 'y' : 'ies'} saved`;
 
-      const bulkInfo = resolveHistoryBulkTargets(currentFilteredItems, Array.from(selectedIds));
+      const bulkInfo = resolveHistoryBulkTargets(listState.currentFilteredItems, Array.from(selectedIds));
       const allVisibleSelected =
-        currentFilteredItems.length > 0 && currentFilteredItems.every((it) => selectedIds.has(it.videoId));
+        listState.currentFilteredItems.length > 0 && listState.currentFilteredItems.every((it) => selectedIds.has(it.videoId));
 
-      selectionBar.style.display = currentFilteredItems.length > 0 ? '' : 'none';
-      selectAllBtn.textContent = allVisibleSelected ? 'Deselect All' : `Select All (${currentFilteredItems.length})`;
+      selectionBar.style.display = listState.currentFilteredItems.length > 0 ? '' : 'none';
+      selectAllBtn.textContent = allVisibleSelected ? 'Deselect All' : `Select All (${listState.currentFilteredItems.length})`;
       selectedCountEl.textContent = `${bulkInfo.selectedCount} selected`;
       selectedCountEl.style.display = bulkInfo.selectedCount > 0 ? '' : 'none';
       clearSelectionBtn.style.display = bulkInfo.selectedCount > 0 ? '' : 'none';
@@ -33477,10 +34610,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       batchCountEl.textContent =
         bulkInfo.selectedCount > 0
-          ? `${bulkInfo.selectedCount} selected (of ${currentFilteredItems.length})`
+          ? `${bulkInfo.selectedCount} selected (of ${listState.currentFilteredItems.length})`
           : activeFilters
-          ? `${currentFilteredItems.length} matched`
-          : `${currentFilteredItems.length} saved`;
+          ? `${listState.currentFilteredItems.length} matched`
+          : `${listState.currentFilteredItems.length} saved`;
       const batchMdLabelEl = batchMdBtn.querySelector('.yt-history-batch-md-label');
       if (batchMdLabelEl) {
         batchMdLabelEl.textContent =
@@ -33539,265 +34672,14 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
 
       for (let entryIdx = 0; entryIdx < filteredEntries.length; entryIdx++) {
-        const entry = filteredEntries[entryIdx];
-        const item = entry.item;
-        const isPinned = Boolean(entry.pinned);
-        const isKeyboardActive = entryIdx === activeKeyboardIdx;
-        const card = h('div', {
-          id: `yt-us-history-card-${item.videoId}`,
-          className: `yt-history-card${isPinned ? ' is-pinned' : ''}${isKeyboardActive ? ' is-keyboard-active' : ''}`,
-          'data-history-card-id': item.videoId,
-          'data-history-pinned': isPinned ? 'true' : 'false',
-          'data-history-keyboard-active': isKeyboardActive ? 'true' : 'false'
-        });
-
-        const selectCheckbox = h('input', {
-          type: 'checkbox',
-          className: 'yt-history-select-checkbox',
-          'data-history-select': item.videoId,
-          'aria-label': `Select ${item.title}`,
-          checked: selectedIds.has(item.videoId),
-          onchange: () => {
-            if (selectCheckbox.checked) selectedIds.add(item.videoId);
-            else selectedIds.delete(item.videoId);
-            renderList();
-          }
-        });
-        card.appendChild(selectCheckbox);
-
-        // Left: Thumbnail preview
-        const thumbWrap = h(
-          'div',
-          {
-            className: 'yt-history-thumb-wrap',
-            onclick: () => {
-              closeHistory({ skipRestoreFocus: true });
-              openForVideo({ videoId: item.videoId, title: item.title, mode: item.mode });
-            }
-          },
-          h('img', {
-            src: `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
-            alt: item.title,
-            className: 'yt-history-thumb',
-            onerror: (e) => {
-              e.target.style.display = 'none';
-            }
-          })
-        );
-
-        // Middle: Info & snippet
-        const infoCol = h('div', { className: 'yt-history-info' });
-        const safeHistoryWatchUrl = safeWatchUrl(item.videoId);
-        const itemTitle = safeHistoryWatchUrl
-          ? h(
-              'a',
-              {
-                className: 'yt-history-item-title',
-                href: safeHistoryWatchUrl,
-                target: '_blank',
-                rel: 'noopener noreferrer',
-                title: `${item.title} (Open video in new tab)`
-              },
-              item.title
-            )
-          : h(
-              'span',
-              {
-                className: 'yt-history-item-title',
-                title: item.title
-              },
-              item.title
-            );
-
-        const metaRow = h('div', { className: 'yt-history-item-meta' });
-        if (isPinned) {
-          metaRow.appendChild(
-            h(
-              'span',
-              { className: 'yt-history-pinned-badge', 'data-history-pinned-badge': item.videoId },
-              iconPin(10, true),
-              h('span', {}, 'Pinned')
-            )
-          );
-        }
-        metaRow.appendChild(
-          h(
-            'span',
-            { className: 'yt-history-badge mode' },
-            item.mode === 'transcript' ? 'Transcript' : item.mode === 'podcast' ? 'Podcast' : 'Summary'
-          )
-        );
-        if (item.model) {
-          metaRow.appendChild(h('span', { className: 'yt-history-badge model' }, item.model));
-        }
-        if (item.persona && SUMMARY_PERSONA_PRESETS[item.persona]) {
-          metaRow.appendChild(
-            h('span', { className: 'yt-history-badge persona' }, SUMMARY_PERSONA_PRESETS[item.persona].shortLabel)
-          );
-        }
-        const tsValid = typeof item.ts === 'number' && Number.isFinite(item.ts) && item.ts > 0;
-        const tsDate = tsValid ? new Date(item.ts) : null;
-        metaRow.appendChild(
-          h(
-            'span',
-            {
-              className: 'yt-history-date',
-              title: tsDate ? tsDate.toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : ''
-            },
-            tsDate
-              ? dateFormatter
-                ? dateFormatter.format(tsDate)
-                : tsDate.toLocaleString()
-              : ''
-          )
-        );
-        for (const tagId of entry.tags) {
-          metaRow.appendChild(
-            h(
-              'span',
-              { className: 'yt-history-trait-badge', 'data-history-card-tag': tagId },
-              tagShortLabelMap.get(tagId) || tagId
-            )
-          );
-        }
-
-        const snippetText = (item.text || '')
-          .replace(/[#*`_\[\]]/g, '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 160);
-        const snippetEl = h('div', { className: 'yt-history-snippet' }, snippetText ? `${snippetText}…` : 'Summary ready.');
-
-        infoCol.appendChild(itemTitle);
-        infoCol.appendChild(metaRow);
-        infoCol.appendChild(snippetEl);
-        if (entry.qaSnippet) {
-          infoCol.appendChild(
-            h('div', { className: 'yt-history-qa-match' }, `Matched in Q&A: ${entry.qaSnippet}`)
-          );
-        }
-
-        // Right: Actions
-        const actionsCol = h('div', { className: 'yt-history-actions' });
-        const pinBtn = h(
-          'button',
-          {
-            type: 'button',
-            className: `yt-sec-btn yt-history-pin-btn${isPinned ? ' is-pinned' : ''}`,
-            'data-history-pin-btn': item.videoId,
-            'aria-pressed': isPinned ? 'true' : 'false',
-            title: isPinned ? 'Unpin from top' : 'Pin to top',
-            'aria-label': isPinned ? `Unpin ${item.title}` : `Pin ${item.title} to top`,
-            onclick: () => {
-              const res = togglePinnedHistoryVideoId(item.videoId);
-              renderList();
-              announceLive(res.pinned ? `Pinned ${item.title}` : `Unpinned ${item.title}`);
-            }
-          },
-          iconPin(13, isPinned)
-        );
-        const reopenBtn = h(
-          'button',
-          {
-            className: 'yt-primary-btn yt-history-reopen-btn',
-            title: 'Re-open this summary in dock',
-            onclick: () => {
-              closeHistory({ skipRestoreFocus: true });
-              openForVideo({ videoId: item.videoId, title: item.title, mode: item.mode });
-            }
-          },
-          'Open Summary'
-        );
-
-        const openVideoBtn = safeHistoryWatchUrl
-          ? h(
-              'a',
-              {
-                className: 'yt-sec-btn yt-history-video-btn',
-                href: safeHistoryWatchUrl,
-                target: '_blank',
-                rel: 'noopener noreferrer',
-                title: 'Open video in new tab'
-              },
-              iconExternal(12),
-              h('span', {}, 'Watch video')
-            )
-          : h(
-              'span',
-              {
-                className: 'yt-sec-btn yt-history-video-btn yt-ext-link-disabled',
-                title: 'Video URL unavailable'
-              },
-              iconExternal(12),
-              h('span', {}, 'Unavailable')
-            );
-
-        const delBtn = h(
-          'button',
-          {
-            type: 'button',
-            className: 'yt-sec-btn yt-history-del-btn',
-            title: 'Remove from history',
-            'aria-label': `Remove ${item.title} from history`,
-            onclick: () => {
-              selectedIds.delete(item.videoId);
-              deleteCachedVideo(item.videoId);
-              updateDockHistoryTab();
-              renderList(searchInput.value);
-            }
-          },
-          iconClose(12)
-        );
-
-        actionsCol.appendChild(pinBtn);
-        actionsCol.appendChild(reopenBtn);
-        actionsCol.appendChild(openVideoBtn);
-        actionsCol.appendChild(delBtn);
-
-        card.appendChild(thumbWrap);
-        card.appendChild(infoCol);
-        card.appendChild(actionsCol);
-        renderedCards.push(card);
+        const card = buildHistoryDialogCard(ctx, filteredEntries[entryIdx], entryIdx, renderList);
+        listState.renderedCards.push(card);
         listContainer.appendChild(card);
       }
       syncActiveHistoryCardHighlight(false);
     }
 
-    scrim._ytaisRefresh = () => renderList(searchInput.value || '');
-    searchInput.addEventListener('input', (e) => {
-      renderList(e.target.value);
-    });
-
-    cleanupInteractions = attachFloatingWindowInteractions({
-      box,
-      headerEl: header,
-      initialBounds: initBounds,
-      minWidth: 360,
-      minHeight: 300,
-      onSaveBounds: (b) => setLastHistoryBounds(b),
-      onFocus: () => {
-        if (overlayReg) overlayReg.raise();
-      }
-    });
-    scrim._ytaisCleanup = cleanupInteractions;
-
-    overlayReg = registerOverlayDialog({
-      id: 'history',
-      tier: 'history',
-      kind: 'history',
-      scrimEl: scrim,
-      boxEl: box,
-      closeFn: closeHistory,
-      openerEl,
-      trapFocus: false
-    });
-
-    renderList();
-    scrim.appendChild(box);
-    modalsContainer.appendChild(scrim);
-    if (typeof searchInput.focus === 'function') {
-      try { searchInput.focus(); } catch (_) {}
-    }
+    return renderList;
   }
 
   // --- TOP-LEFT QUICK MENU, IMAGE LIGHTBOX & CONFIRM DIALOG ---
@@ -37271,6 +38153,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
   }
 
+
   async function applyAiTitleToCard(
     card,
     forceManual = false,
@@ -39000,6 +39883,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-win-drag-grip:active {
     cursor: grabbing;
   }
+
   .yt-live-region {
     position: fixed;
     width: 1px;
@@ -40486,6 +41370,18 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     opacity: 0.3;
     cursor: not-allowed;
   }
+  .yt-transcript-stats-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: #b7c0ce;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
   .yt-follow-along-btn {
     display: inline-flex;
     align-items: center;
@@ -40503,6 +41399,177 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-follow-along-btn.active {
     background: var(--yt-accent-tint, rgba(62, 166, 255, 0.18));
     border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.48));
+    color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-transcript-hide-sponsors-btn,
+  .yt-transcript-density-btn,
+  .yt-transcript-copy-btn,
+  .yt-transcript-export-srt-btn,
+  .yt-transcript-export-vtt-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #bbb;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+  }
+  .yt-transcript-hide-sponsors-btn:hover,
+  .yt-transcript-density-btn:hover,
+  .yt-transcript-copy-btn:hover,
+  .yt-transcript-export-srt-btn:hover,
+  .yt-transcript-export-vtt-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+  }
+  .yt-transcript-hide-sponsors-btn.active,
+  .yt-transcript-density-btn.active {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.18));
+    border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.48));
+    color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-transcript-switch-track {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 24px;
+    height: 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    transition: background 0.16s ease;
+    flex-shrink: 0;
+  }
+  .yt-transcript-switch-thumb {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: #fff;
+    transform: translateX(2px);
+    transition: transform 0.16s ease;
+  }
+  .yt-transcript-hide-sponsors-btn.active .yt-transcript-switch-track {
+    background: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-transcript-hide-sponsors-btn.active .yt-transcript-switch-thumb {
+    transform: translateX(12px);
+  }
+  .yt-transcript-sponsor-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: #c2cad6;
+    font-size: 11px;
+  }
+  .yt-transcript-sponsor-show-btn {
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-primary, #3ea6ff);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+  }
+  .yt-transcript-sponsor-show-btn:hover {
+    text-decoration: underline;
+  }
+  .yt-transcript-jump-form {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 3px 2px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(0, 0, 0, 0.25);
+  }
+  .yt-transcript-jump-form:focus-within {
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-transcript-jump-input {
+    width: 48px;
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-on-surface, #f1f1f1);
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+  }
+  .yt-transcript-jump-input::placeholder {
+    color: rgba(255, 255, 255, 0.45);
+  }
+  .yt-transcript-jump-btn {
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: none;
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.2));
+    color: var(--md-sys-color-primary, #3ea6ff);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .yt-transcript-jump-btn:hover {
+    background: rgba(62, 166, 255, 0.32);
+  }
+  .yt-transcript-jump-flash {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.2)) !important;
+    outline: 1px solid var(--md-sys-color-primary, #3ea6ff);
+    border-radius: 6px;
+  }
+  .yt-transcript-cue-jump-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 5px;
+    margin-right: 6px;
+    border-radius: 4px;
+    border: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.35));
+    background: rgba(62, 166, 255, 0.08);
+    color: var(--md-sys-color-primary, #3ea6ff);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: background 0.15s;
+  }
+  .yt-transcript-cue-jump-btn:hover {
+    background: rgba(62, 166, 255, 0.22);
+  }
+  .yt-transcript-cue-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 5px;
+    margin-right: 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--md-sys-color-on-surface-variant, #c3c6cf);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .yt-transcript-cue-copy-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+  }
+  .yt-transcript-cue-copy-btn.copied {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.2));
+    border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.45));
     color: var(--md-sys-color-primary, #3ea6ff);
   }
   .yt-player-seek-badge {
@@ -40684,6 +41751,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     .yt-chapter-scrubber-seg,
     .yt-chapter-btn,
     .yt-speaking-indicator,
+    .yt-playback-indicator,
     .yt-podcast-turn,
     .yt-podcast-export-btn,
     .yt-podcast-preset-btn,
@@ -40694,10 +41762,20 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
   }
   .yt-transcript-line {
-    padding: 4px 6px;
+    padding: 6px 8px;
+    margin-bottom: 3px;
+    border-radius: 6px;
+    line-height: 1.6;
+    transition: background 0.15s, padding 0.15s, line-height 0.15s;
+  }
+  .yt-transcript-container.yt-transcript-compact .yt-transcript-line {
+    padding: 1px 6px;
+    margin-bottom: 0;
+    line-height: 1.28;
     border-radius: 4px;
-    line-height: 1.5;
-    transition: background 0.15s;
+  }
+  .yt-transcript-container.yt-transcript-compact .yt-transcript-line.yt-transcript-line-speaking {
+    padding: 3px 8px !important;
   }
   .yt-transcript-line:hover {
     background: rgba(255, 255, 255, 0.04);
@@ -40717,13 +41795,26 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     color: var(--md-sys-color-on-primary-container) !important;
     font-weight: 500 !important;
   }
-  .yt-speaking-indicator {
+  .yt-speaking-indicator,
+  .yt-playback-indicator {
     display: inline-flex;
     align-items: center;
+    gap: 4px;
     vertical-align: middle;
     margin-right: 6px;
     color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-speaking-indicator {
     animation: yt-pulse-speaking 1.2s infinite ease-in-out;
+  }
+  .yt-playback-indicator {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container-highest, rgba(62, 166, 255, 0.16));
+    color: var(--md-sys-color-on-primary-container, #d3e4ff);
+    border: 1px solid var(--md-sys-color-primary, #3ea6ff);
   }
   @keyframes yt-pulse-speaking {
     0%, 100% { opacity: 0.7; transform: scale(0.95); }
@@ -43619,10 +44710,86 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     border-color: var(--md-sys-color-outline-variant);
   }
   :host(.yt-ui-light) .yt-history-mode-btn,
-  :host(.yt-ui-light) .yt-history-tag-btn {
+  :host(.yt-ui-light) .yt-history-tag-btn,
+  :host(.yt-ui-light) .yt-transcript-hide-sponsors-btn,
+  :host(.yt-ui-light) .yt-transcript-density-btn,
+  :host(.yt-ui-light) .yt-transcript-copy-btn,
+  :host(.yt-ui-light) .yt-transcript-export-srt-btn,
+  :host(.yt-ui-light) .yt-transcript-export-vtt-btn {
     background: var(--md-sys-color-surface);
     color: var(--md-sys-color-on-surface-variant);
     border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-stats-badge {
+    background: var(--md-sys-color-surface-container-low);
+    color: var(--md-sys-color-on-surface-variant);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-hide-sponsors-btn:hover,
+  :host(.yt-ui-light) .yt-transcript-density-btn:hover,
+  :host(.yt-ui-light) .yt-transcript-copy-btn:hover,
+  :host(.yt-ui-light) .yt-transcript-export-srt-btn:hover,
+  :host(.yt-ui-light) .yt-transcript-export-vtt-btn:hover {
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface);
+  }
+  :host(.yt-ui-light) .yt-transcript-hide-sponsors-btn.active,
+  :host(.yt-ui-light) .yt-transcript-density-btn.active {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-transcript-switch-track {
+    background: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-hide-sponsors-btn.active .yt-transcript-switch-track {
+    background: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-transcript-sponsor-banner {
+    background: var(--md-sys-color-surface-container-low);
+    color: var(--md-sys-color-on-surface-variant);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-playback-indicator {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-transcript-jump-form {
+    background: var(--md-sys-color-surface);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-jump-input {
+    color: var(--md-sys-color-on-surface);
+  }
+  :host(.yt-ui-light) .yt-transcript-jump-input::placeholder {
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-jump-btn {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+  :host(.yt-ui-light) .yt-transcript-cue-jump-btn {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-transcript-cue-jump-btn:hover {
+    background: color-mix(in srgb, var(--md-sys-color-primary) 22%, var(--md-sys-color-primary-container));
+  }
+  :host(.yt-ui-light) .yt-transcript-cue-copy-btn {
+    background: var(--md-sys-color-surface);
+    color: var(--md-sys-color-on-surface-variant);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-cue-copy-btn:hover {
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface);
+  }
+  :host(.yt-ui-light) .yt-transcript-cue-copy-btn.copied {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
   }
   :host(.yt-ui-light) .yt-history-mode-btn.active {
     background: var(--md-sys-color-primary-container);
@@ -43750,6 +44917,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: var(--md-sys-color-surface-container-low);
     border-color: var(--md-sys-color-outline-variant);
   }
+
   /* Command Palette & Keyboard Shortcuts Overlay */
   .yt-cmd-palette-scrim,
   .yt-shortcuts-scrim {
@@ -45006,6 +46174,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
 
   // Expose internal test harness strictly when bound via isolated test harness capability.
   if (hasGenuineHarnessBinding) {
+
     window.__yt_summariser_test = {
       openForVideo,
       activeWindows,
@@ -45023,6 +46192,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     findActiveCueByCharIndex,
     findActiveCueByTime,
     findTranscriptCueIndexForSeconds,
+    resolveTranscriptPlaybackCue,
     formatSecondsToTimestamp,
     openHistoryDialog,
     getAllCachedSummaries,
@@ -45318,6 +46488,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     FREE_TRANSCRIBE_MODELS,
     FREE_IMAGE_MODELS,
     IMAGE_MODEL_DISPLAY_NAMES,
+
     FREE_TTS_MODELS,
     FREE_TRANSLATE_MODELS,
     FREE_LIVE_MODELS,
@@ -45619,6 +46790,15 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       formatSettingsSearchSummary,
       openCommandPaletteDialog,
       openKeyboardShortcutsDialog,
+      formatSrtTimestamp,
+      formatVttTimestamp,
+      formatTranscriptAsSrt,
+      formatTranscriptAsVtt,
+      computeTranscriptStats,
+      getTranscriptHideSponsors,
+      setTranscriptHideSponsors,
+      getTranscriptCompactDensity,
+      setTranscriptCompactDensity,
       hasGenuineHarnessBinding: () => hasGenuineHarnessBinding,
       appliedTestConfig: Object.freeze({
         appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),

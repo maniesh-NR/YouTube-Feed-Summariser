@@ -5,7 +5,6 @@ import {
   SlidersHorizontal,
   GripVertical
 } from 'lucide-solid';
-import { copyTextWithFallback } from '../utils/clipboard';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   computeTieredOverlayZIndex,
@@ -14,28 +13,8 @@ import {
   normalizeAccentColorHex,
   hexToColorWheelPoint,
   colorWheelPointToHex,
-  FREE_TEXT_MODELS,
-  SETTINGS_CATEGORY_SEARCH_KEYWORDS,
-  evaluateSettingsSectionSearch,
   formatSettingsSearchSummary,
-  tokenizeSettingsSearch,
-  type AltTitleGenerationMode,
-  type AppThemeMode,
-  type ChannelTitleRule,
-  type CustomVoiceProfile,
-  type EffectiveTheme,
-  type GeneratedTextFormattingPrefs,
-  type HistoryPageScope,
-  type HistoryTabVisibility,
-  type PodcastHost,
-  type PodcastSynthesisMode,
-  type ResizeDirection,
-  type SummaryPersona,
-  type SummaryPromptTemplate,
-  type UiFormattingPrefs,
-  type VoiceInputEngine,
-  type WindowBounds,
-  type SettingsExportPayload
+  tokenizeSettingsSearch
 } from '../utils/userscript-helpers';
 import { AppearanceTabSection } from './settings/AppearanceTabSection';
 import { SummariesTabSection } from './settings/SummariesTabSection';
@@ -43,7 +22,19 @@ import { TitlesTabSection } from './settings/TitlesTabSection';
 import { PodcastTabSection } from './settings/PodcastTabSection';
 import { TranscriptTtsTabSection } from './settings/TranscriptTtsTabSection';
 import { HistoryTabSection } from './settings/HistoryTabSection';
+import { applySettingsRowDomFilter } from './settings/settings-row-filter';
 import { KeysModelsTabSection } from './settings/KeysModelsTabSection';
+import {
+  BUILTIN_SUMMARY_MODELS,
+  SETTINGS_RESIZE_HANDLES,
+  type SettingsModalProps
+} from './settings/settings-modal-types';
+import {
+  copySettingsPayload,
+  downloadSettingsPayload,
+  formatImportSettingsStatus,
+  type TransferStatus
+} from './settings/settings-transfer';
 import {
   AI_VOICE_OPTIONS,
   SETTINGS_CATEGORIES,
@@ -52,151 +43,8 @@ import {
   type SummaryDefaultOpts
 } from './settings/types';
 
-export type { SummaryDefaultOpts, StoredApiKeyEntry, SettingsCategory };
+export type { SummaryDefaultOpts, StoredApiKeyEntry, SettingsCategory, SettingsModalProps };
 export { AI_VOICE_OPTIONS, SETTINGS_CATEGORIES };
-
-interface SettingsModalProps {
-  open: boolean;
-  onClose: () => void;
-  bounds: WindowBounds;
-  zIndex: number;
-  onFocus: () => void;
-  onStartDrag: (e: MouseEvent) => void;
-  onStartResize: (dir: ResizeDirection) => (e: MouseEvent) => void;
-  onResizeKeyDown: (dir: ResizeDirection) => (e: KeyboardEvent) => void;
-  onGripKeyDown: (e: KeyboardEvent) => void;
-  // Appearance
-  appThemeMode: AppThemeMode;
-  effectiveTheme: EffectiveTheme;
-  onSetAppThemeMode: (mode: AppThemeMode) => void;
-  uiAccentColor: string;
-  onChangeUiAccentColor: (hex: string) => void;
-  uiFormatting: UiFormattingPrefs;
-  onChangeUiFormatting: (patch: Partial<UiFormattingPrefs>) => void;
-  genFormatting: GeneratedTextFormattingPrefs;
-  onChangeGenFormatting: (patch: Partial<GeneratedTextFormattingPrefs>) => void;
-  onResetFormattingDefaults: () => void;
-  defaultReadabilityTheme: 'system' | 'light' | 'sepia' | 'dark';
-  onSetDefaultReadabilityTheme: (theme: 'system' | 'light' | 'sepia' | 'dark') => void;
-  defaultSyncYouTubeTheme: boolean;
-  onSetDefaultSyncYouTubeTheme: (sync: boolean) => void;
-  // Video Summaries
-  defaultSummaryModel: string;
-  onSetDefaultSummaryModel: (model: string) => void;
-  defaultSummarySource: 'video' | 'text';
-  onSetDefaultSummarySource: (source: 'video' | 'text') => void;
-  summaryPersona: SummaryPersona;
-  onSetSummaryPersona: (persona: SummaryPersona) => void;
-  outputLanguage: string;
-  onSetOutputLanguage: (lang: string) => void;
-  autoStartSummary: boolean;
-  onSetAutoStartSummary: (enabled: boolean) => void;
-  summaryDefaults: SummaryDefaultOpts;
-  onChangeSummaryDefaults: (patch: Partial<SummaryDefaultOpts>) => void;
-  customPromptTemplates?: SummaryPromptTemplate[];
-  onSetCustomPromptTemplates?: (templates: SummaryPromptTemplate[]) => void;
-  activePromptTemplateId?: string;
-  onSetActivePromptTemplateId?: (id: string) => void;
-  // Video Titles
-  altTitleMode: AltTitleGenerationMode;
-  onSetAltTitleMode: (mode: AltTitleGenerationMode) => void;
-  channelTitleRules: Record<string, 'exempt' | 'force_ai'>;
-  onSetChannelTitleRule: (channelName: string, rule: ChannelTitleRule) => void;
-  onClearCachedTitles: () => void;
-  // Podcast
-  defaultPodcastHostCount: number;
-  onSetDefaultPodcastHostCount: (count: number) => void;
-  defaultPodcastHosts: PodcastHost[];
-  onUpdateDefaultPodcastHost: (idx: number, field: 'name' | 'voiceName', value: string) => void;
-  podcastSynthesisMode: PodcastSynthesisMode;
-  onSetPodcastSynthesisMode: (mode: PodcastSynthesisMode) => void;
-  defaultPodcastRate: number;
-  onSetDefaultPodcastRate: (rate: number) => void;
-  // Transcript & TTS
-  continueAudioOnMinimize: boolean;
-  onSetContinueAudioOnMinimize: (enabled: boolean) => void;
-  followAlong: boolean;
-  onToggleFollowAlong: () => void;
-  defaultSkipSilence: boolean;
-  onSetDefaultSkipSilence: (skip: boolean) => void;
-  voiceInputEngine: VoiceInputEngine;
-  onSetVoiceInputEngine: (engine: VoiceInputEngine) => void;
-  defaultTtsVoice: string;
-  onSetDefaultTtsVoice: (voiceId: string) => void;
-  browserVoices: SpeechSynthesisVoice[];
-  defaultTtsRate: number;
-  onSetDefaultTtsRate: (rate: number) => void;
-  defaultTtsPitch: number;
-  onSetDefaultTtsPitch: (pitch: number) => void;
-  defaultTtsVolume: number;
-  onSetDefaultTtsVolume: (volume: number) => void;
-  // History & Dock
-  showHistoryBottomTab: boolean;
-  onSetShowHistoryBottomTab: (show: boolean) => void;
-  historyPageScope: HistoryPageScope;
-  onSetHistoryPageScope: (scope: HistoryPageScope) => void;
-  historyTabVisibility: HistoryTabVisibility;
-  onSetHistoryTabVisibility: (vis: HistoryTabVisibility) => void;
-  currentSimPage: string;
-  onSetCurrentSimPage: (path: string) => void;
-  closedSummariesCount: number;
-  onClearAllHistory: (triggerEl?: HTMLElement | null) => void;
-  // Keys & Models
-  apiKeys: StoredApiKeyEntry[];
-  onAddApiKey: (name: string, key: string) => void;
-  onRenameApiKey: (id: string, name: string) => void;
-  onDeleteApiKey: (id: string) => void;
-  customModels: string[];
-  onAddCustomModel: (modelId: string) => void;
-  onRemoveCustomModel: (modelId: string) => void;
-  onRefreshModels: () => void;
-  onResetAllSettings: () => void;
-  // Free Models, Coordinator, Translate, Transcribe, Natural TTS & Voice Design, Live
-  decisionCoordinatorEnabled?: boolean;
-  onSetDecisionCoordinatorEnabled?: (enabled: boolean) => void;
-  decisionCoordinatorSessionUnavailable?: boolean;
-  onRestoreDecisionCoordinatorSession?: () => void;
-  transcribeModel?: string;
-  onSetTranscribeModel?: (model: string) => void;
-  translatedTranscriptEnabled?: boolean;
-  onSetTranslatedTranscriptEnabled?: (enabled: boolean) => void;
-  translateModel?: string;
-  onSetTranslateModel?: (model: string) => void;
-  translateTargetLang?: string;
-  onSetTranslateTargetLang?: (lang: string) => void;
-  selectedTtsModel?: string;
-  onSetSelectedTtsModel?: (model: string) => void;
-  liveFollowUpModel?: string;
-  onSetLiveFollowUpModel?: (model: string) => void;
-  customVoiceProfiles?: CustomVoiceProfile[];
-  onAddCustomVoiceProfile?: (profile: Omit<CustomVoiceProfile, 'id'>) => void;
-  onDeleteCustomVoiceProfile?: (id: string) => void;
-  onBuildExportPayload?: (includeApiKeys: boolean) => SettingsExportPayload;
-  onImportSettingsJson?: (rawInput: string) => {
-    ok: boolean;
-    error?: string;
-    importedCount?: number;
-    importedKeysCount?: number;
-  };
-}
-
-const SETTINGS_RESIZE_HANDLES: Array<{
-  dir: ResizeDirection;
-  orientation: 'horizontal' | 'vertical';
-  label: string;
-  cls: string;
-}> = [
-  { dir: 'n', orientation: 'horizontal', label: 'Resize settings top', cls: 'left-3 right-3 top-0 h-1.5 cursor-ns-resize z-30 yt-resize-n' },
-  { dir: 's', orientation: 'horizontal', label: 'Resize settings bottom', cls: 'left-3 right-3 bottom-0 h-1.5 cursor-ns-resize z-30 yt-resize-s' },
-  { dir: 'e', orientation: 'vertical', label: 'Resize settings right', cls: 'top-3 bottom-3 right-0 w-1.5 cursor-ew-resize z-30 yt-resize-e' },
-  { dir: 'w', orientation: 'vertical', label: 'Resize settings left', cls: 'top-3 bottom-3 left-0 w-1.5 cursor-ew-resize z-30 yt-resize-w' },
-  { dir: 'nw', orientation: 'horizontal', label: 'Resize settings top-left corner', cls: 'left-0 top-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-nw' },
-  { dir: 'ne', orientation: 'horizontal', label: 'Resize settings top-right corner', cls: 'right-0 top-0 w-3.5 h-3.5 cursor-nesw-resize z-40 yt-resize-ne' },
-  { dir: 'sw', orientation: 'horizontal', label: 'Resize settings bottom-left corner', cls: 'left-0 bottom-0 w-3.5 h-3.5 cursor-nesw-resize z-40 yt-resize-sw' },
-  { dir: 'se', orientation: 'horizontal', label: 'Resize settings bottom-right corner', cls: 'right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize z-40 yt-resize-se' }
-];
-
-const BUILTIN_SUMMARY_MODELS = [...FREE_TEXT_MODELS, 'Ask'];
 
 export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const [activeCategory, setActiveCategory] = createSignal<SettingsCategory>('all');
@@ -215,7 +63,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const [includeApiKeysInExport, setIncludeApiKeysInExport] = createSignal(false);
   const [showPasteImportBox, setShowPasteImportBox] = createSignal(false);
   const [pasteImportText, setPasteImportText] = createSignal('');
-  const [transferStatus, setTransferStatus] = createSignal<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [transferStatus, setTransferStatus] = createSignal<TransferStatus | null>(null);
   const wheelRef = ({ current: null } as { current: HTMLDivElement | null });
   const scrollBodyRef = ({ current: null } as { current: HTMLDivElement | null });
   const searchInputRef = ({ current: null } as { current: HTMLInputElement | null });
@@ -243,71 +91,21 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
 
   const triggerDownloadSettings = () => {
     if (!props.onBuildExportPayload) return;
-    const payload = props.onBuildExportPayload(includeApiKeysInExport());
-    const jsonText = JSON.stringify(payload, null, 2);
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    const filename = `youtube-feed-summariser-settings-${dateStamp}.json`;
-    try {
-      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      const keyMsg = payload.includesApiKeys
-        ? `${payload.apiKeys?.length || 0} API key(s) included`
-        : 'API keys excluded';
-      setTransferStatus({
-        kind: 'success',
-        message: `Exported settings to ${filename} (${keyMsg}).`
-      });
-    } catch (_) {
-      setTransferStatus({ kind: 'error', message: 'Could not trigger browser download.' });
-    }
+    setTransferStatus(downloadSettingsPayload(props.onBuildExportPayload(includeApiKeysInExport())));
   };
 
   const triggerCopyExportJson = async () => {
     if (!props.onBuildExportPayload) return;
-    const payload = props.onBuildExportPayload(includeApiKeysInExport());
-    const jsonText = JSON.stringify(payload, null, 2);
-    const res = await copyTextWithFallback(jsonText);
-    if (res.ok) {
-      const keyMsg = payload.includesApiKeys
-        ? `${payload.apiKeys?.length || 0} API key(s) included`
-        : 'API keys excluded';
-      setTransferStatus({
-        kind: 'success',
-        message: `Copied settings JSON to clipboard (${keyMsg}).`
-      });
-    } else {
-      setTransferStatus({
-        kind: 'error',
-        message: 'Clipboard unavailable; use Export (.json) download instead.'
-      });
-    }
+    setTransferStatus(await copySettingsPayload(props.onBuildExportPayload(includeApiKeysInExport())));
   };
 
   const handleApplyImportRaw = (rawText: string) => {
     if (!props.onImportSettingsJson) return;
     const result = props.onImportSettingsJson(rawText);
+    setTransferStatus(formatImportSettingsStatus(result));
     if (result.ok) {
-      const parts: string[] = [];
-      if (result.importedCount) parts.push(`${result.importedCount} setting(s)`);
-      if (result.importedKeysCount) parts.push(`${result.importedKeysCount} API key(s)`);
-      setTransferStatus({
-        kind: 'success',
-        message: `Imported ${parts.join(' and ') || 'settings'} successfully.`
-      });
       setPasteImportText('');
       setShowPasteImportBox(false);
-    } else {
-      setTransferStatus({
-        kind: 'error',
-        message: result.error || 'Could not import settings JSON.'
-      });
     }
   };
 
@@ -342,104 +140,11 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
     }
   }));
 
-  const extractElementSearchText = (el: HTMLElement): string => {
-    const attrs: string[] = [];
-    for (const key of ['placeholder', 'aria-label', 'title']) {
-      const v = el.getAttribute(key);
-      if (v) attrs.push(v);
-    }
-    const descendants = el.querySelectorAll('input[placeholder], input[aria-label], select[aria-label], button[aria-label], button[title]');
-    for (let i = 0; i < descendants.length; i++) {
-      const d = descendants[i];
-      for (const key of ['placeholder', 'aria-label', 'title']) {
-        const v = d.getAttribute(key);
-        if (v) attrs.push(v);
-      }
-    }
-    return `${el.textContent || ''} ${attrs.join(' ')}`;
-  };
-
   const applySettingsRowFilter = (rawQ: string) => {
-    const container = scrollBodyRef.current;
-    if (!container) return;
-    const tokens = tokenizeSettingsSearch(rawQ);
-    const sections = Array.from(container.querySelectorAll('[data-settings-cat]')) as HTMLElement[];
-
-    if (tokens.length === 0) {
-      for (const sec of sections) {
-        sec.style.display = '';
-        const hiddenNodes = sec.querySelectorAll('.yt-settings-row-hidden');
-        for (let i = 0; i < hiddenNodes.length; i++) {
-          hiddenNodes[i].classList.remove('yt-settings-row-hidden', 'hidden');
-        }
-      }
-      setMatchedSectionCount(sections.length);
-      setMatchedRowCount(0);
-      return;
-    }
-
-    let visibleSections = 0;
-    let totalMatchedRows = 0;
-
-    for (const sec of sections) {
-      const catId = sec.getAttribute('data-settings-cat') || '';
-      const children = Array.from(sec.children) as HTMLElement[];
-      let headerText = '';
-      const units: Array<{ el: HTMLElement; parentGrid: HTMLElement | null }> = [];
-      const grids = new Set<HTMLElement>();
-
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        const isHeader = i === 0 && (child.tagName === 'H3' || Boolean(child.querySelector('h3')));
-        if (isHeader) {
-          headerText = child.textContent || '';
-          continue;
-        }
-        if (child.classList.contains('grid') && child.children.length > 0) {
-          grids.add(child);
-          const cells = Array.from(child.children) as HTMLElement[];
-          for (const cell of cells) {
-            units.push({ el: cell, parentGrid: child });
-          }
-        } else {
-          units.push({ el: child, parentGrid: null });
-        }
-      }
-
-      const categoryText = `${SETTINGS_CATEGORY_SEARCH_KEYWORDS[catId] || ''} ${headerText}`;
-      const rowTexts = units.map((u) => extractElementSearchText(u.el));
-      const res = evaluateSettingsSectionSearch(categoryText, rowTexts, rawQ);
-
-      sec.style.display = res.showSection ? '' : 'none';
-      const visibleSet = new Set(res.visibleRowIndices);
-
-      const gridVisibleCounts = new Map<HTMLElement, number>();
-      for (const g of grids) gridVisibleCounts.set(g, 0);
-
-      for (let i = 0; i < units.length; i++) {
-        const unit = units[i];
-        const showUnit = res.showSection && visibleSet.has(i);
-        unit.el.classList.toggle('yt-settings-row-hidden', !showUnit);
-        unit.el.classList.toggle('hidden', !showUnit);
-        if (showUnit && unit.parentGrid) {
-          gridVisibleCounts.set(unit.parentGrid, (gridVisibleCounts.get(unit.parentGrid) || 0) + 1);
-        }
-      }
-
-      for (const [g, count] of gridVisibleCounts.entries()) {
-        const hideGrid = !res.showSection || count === 0;
-        g.classList.toggle('yt-settings-row-hidden', hideGrid);
-        g.classList.toggle('hidden', hideGrid);
-      }
-
-      if (res.showSection) {
-        visibleSections += 1;
-        totalMatchedRows += res.matchedRowCount;
-      }
-    }
-
-    setMatchedSectionCount(visibleSections);
-    setMatchedRowCount(totalMatchedRows);
+    const res = applySettingsRowDomFilter(scrollBodyRef.current, rawQ);
+    if (!res) return;
+    setMatchedSectionCount(res.matchedSectionCount);
+    setMatchedRowCount(res.matchedRowCount);
   };
 
   createEffect(() => {

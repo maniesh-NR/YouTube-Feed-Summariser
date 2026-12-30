@@ -1,6 +1,5 @@
 import { For, Show, createMemo, createSignal, type Component } from 'solid-js';
 import {
-  Headphones,
   Play,
   Pause,
   SkipBack,
@@ -9,76 +8,24 @@ import {
   Mic,
   MicOff,
   Send,
-  Sparkles,
   RefreshCw,
-  Clock,
-  Volume2,
   Copy,
   FileText,
-  Download,
-  Search,
-  X
+  Download
 } from 'lucide-solid';
 import {
   buildPodcastExportFilename,
   filterPodcastEpisodeTurns,
-  formatMathSymbolsInText,
   formatPodcastEpisodeJson,
   formatPodcastEpisodeMarkdown,
-  formatSecondsToTimestamp,
-  nearestPodcastVoicePitchPreset,
   resolveVoiceInputCapability,
-  PODCAST_HOST_ROLE_PRESETS,
-  PODCAST_VOICE_PITCH_PRESETS,
-  type AdaptiveWindowFlags,
-  type GeminiPrebuiltVoice,
-  type PodcastEpisode,
-  type PodcastHost,
-  type PodcastWaveformPreset,
   type VoiceInputEngine
 } from '../utils/userscript-helpers';
 import { PodcastWaveformVisualizer } from './PodcastWaveformVisualizer';
 import { copyTextWithFallback } from '../utils/clipboard';
-
-const GEMINI_VOICE_OPTIONS: Array<{ voiceName: GeminiPrebuiltVoice; label: string }> = [
-  { voiceName: 'Kore', label: 'Kore (Female)' },
-  { voiceName: 'Puck', label: 'Puck (Male)' },
-  { voiceName: 'Zephyr', label: 'Zephyr (Female)' },
-  { voiceName: 'Fenrir', label: 'Fenrir (Male)' },
-  { voiceName: 'Charon', label: 'Charon (Male)' }
-];
-
-interface PodcastStudioPanelProps {
-  videoId: string;
-  videoTitle: string;
-  adaptive: AdaptiveWindowFlags;
-  hostCount: number;
-  hosts: PodcastHost[];
-  episode: PodcastEpisode | null;
-  isGenerating: boolean;
-  isInteracting: boolean;
-  isListeningVoice: boolean;
-  playbackStatus: 'idle' | 'playing' | 'paused';
-  activeTurnIdx: number;
-  playbackRate: number;
-  waveformPreset?: PodcastWaveformPreset;
-  onChangeWaveformPreset?: (preset: PodcastWaveformPreset) => void;
-  qaDraft: string;
-  onChangeHostCount: (count: number) => void;
-  onUpdateHost: (index: number, field: 'name' | 'voiceName' | 'pitch' | 'role', value: string | number) => void;
-  onGenerateEpisode: () => void;
-  onTogglePlayback: () => void;
-  onStepTurn: (delta: number) => void;
-  onStopPlayback: () => void;
-  onChangeRate: (rate: number) => void;
-  onPlayFromTurn: (idx: number) => void;
-  onChangeQaDraft: (val: string) => void;
-  onSubmitInteraction: (query?: string, isVoice?: boolean) => void;
-  onToggleVoiceQuestion: () => void;
-  onSeekTimestamp: (tsStr: string, seconds: number) => void;
-  onShowToast?: (message: string) => void;
-  voiceInputEngine?: VoiceInputEngine;
-}
+import { PodcastSetupCard } from './podcast-studio/PodcastSetupCard';
+import { PodcastDialogueList } from './podcast-studio/PodcastDialogueList';
+import type { PodcastStudioPanelProps } from './podcast-studio/types';
 
 export const PodcastStudioPanel: Component<PodcastStudioPanelProps> = (props) => {
   const [turnSearchQuery, setTurnSearchQuery] = createSignal('');
@@ -171,211 +118,21 @@ export const PodcastStudioPanel: Component<PodcastStudioPanelProps> = (props) =>
     props.onShowToast?.('Exported podcast episode (.json)');
   };
 
-  const previewHostVoice = (host: PodcastHost) => {
-    if (typeof window === 'undefined' || !window.speechSynthesis) return;
-    try {
-      window.speechSynthesis.cancel();
-      const text = `Hi, I'm ${host.name}. Ready to discuss ${props.videoTitle ? props.videoTitle.slice(0, 36) : 'this video'}.`;
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.pitch = host.pitch || 1.0;
-      utter.rate = 1.0;
-      const voices = window.speechSynthesis.getVoices() || [];
-      const isFemale = host.voiceName === 'Kore' || host.voiceName === 'Zephyr';
-      const candidate =
-        voices.find((v) =>
-          isFemale
-            ? /female|zira|samantha|karen|victoria/i.test(v.name)
-            : /male|david|daniel|alex|george/i.test(v.name)
-        ) || voices[0];
-      if (candidate) utter.voice = candidate;
-      window.speechSynthesis.speak(utter);
-    } catch (_) {}
-  };
-
   return (
     <div class="space-y-3 min-w-0 yt-podcast-studio" data-podcast-video-id={props.videoId}>
       {/* Host Configuration & Generate Card */}
-      <div class="bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl p-3.5 space-y-3 yt-podcast-setup-card">
-        <div class="flex flex-wrap items-center justify-between gap-2.5 yt-podcast-setup-top">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2 text-xs font-semibold text-[var(--md-sys-color-on-surface)] yt-podcast-title">
-              <Headphones class="w-4 h-4 text-[var(--md-sys-color-primary)] flex-shrink-0" />
-              <span>Audio Overview &middot; Interactive Podcast</span>
-            </div>
-            <p class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] mt-0.5 yt-podcast-subtitle">
-              Multi-host discussion generated from the video summary — interrupt anytime by text or voice.
-            </p>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-1.5 yt-podcast-host-controls">
-            <label
-              for={`sim-pod-hosts-${props.videoId}`}
-              class="text-[11px] font-semibold text-[var(--md-sys-color-on-surface-variant)] yt-podcast-host-label"
-            >
-              Hosts:
-            </label>
-            <button
-              type="button"
-              onClick={() => props.onChangeHostCount(props.hostCount - 1)}
-              disabled={props.hostCount <= 2 || props.isGenerating}
-              aria-label="Decrease host count"
-              class="w-7 h-7 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-40 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] text-xs font-semibold cursor-pointer yt-podcast-count-btn yt-podcast-count-minus"
-            >
-              -
-            </button>
-            <select
-              id={`sim-pod-hosts-${props.videoId}`}
-              aria-label="Number of podcast hosts"
-              value={props.hostCount}
-              onChange={(e) => props.onChangeHostCount(parseInt(e.currentTarget.value, 10))}
-              disabled={props.isGenerating}
-              class="m3-select bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2.5 py-1 text-xs focus:outline-none cursor-pointer yt-podcast-host-count-select"
-            >
-              <For each={[2, 3, 4, 5, 6]}>
-                {(n) => (
-                  <option
-                    value={n}
-                    class="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
-                  >
-                    {n} Hosts
-                  </option>
-                )}
-              </For>
-            </select>
-            <button
-              type="button"
-              onClick={() => props.onChangeHostCount(props.hostCount + 1)}
-              disabled={props.hostCount >= 6 || props.isGenerating}
-              aria-label="Increase host count"
-              class="w-7 h-7 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-40 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] text-xs font-semibold cursor-pointer yt-podcast-count-btn yt-podcast-count-plus"
-            >
-              +
-            </button>
-
-            <button
-              type="button"
-              onClick={() => props.onGenerateEpisode()}
-              disabled={props.isGenerating}
-              class="px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-primary)] hover:opacity-90 disabled:opacity-50 text-[var(--md-sys-color-on-primary)] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-opacity yt-podcast-generate-btn"
-            >
-              <Show
-                when={props.isGenerating}
-                fallback={<Sparkles class="w-3.5 h-3.5" />}
-              >
-                <RefreshCw class="w-3.5 h-3.5 animate-spin" />
-              </Show>
-              <span>
-                {props.isGenerating
-                  ? 'Composing Show...'
-                  : props.episode
-                  ? 'Regenerate Podcast'
-                  : 'Generate Podcast'}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* Editable Host Roster with Role, Voice, Pitch & Preview */}
-        <div
-          class={`grid gap-2 yt-podcast-hosts-grid ${
-            props.adaptive.isCompact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
-          }`}
-        >
-          <For each={props.hosts}>
-            {(host, idx) => (
-              <div
-                data-host-index={idx()}
-                class="flex flex-col gap-2 p-2.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] min-w-0 yt-podcast-host-card"
-              >
-                <div class="flex items-center gap-2 min-w-0">
-                  <div
-                    style={{
-                      'border-color': host.color,
-                      color: host.color
-                    }}
-                    class="w-7 h-7 rounded-full border bg-[var(--md-sys-color-surface-container-high)] flex items-center justify-center text-xs font-bold flex-shrink-0 yt-podcast-host-avatar"
-                  >
-                    {(host.name || 'H').slice(0, 1).toUpperCase()}
-                  </div>
-                  <div class="flex-1 min-w-0 yt-podcast-host-meta">
-                    <input
-                      type="text"
-                      value={host.name}
-                      maxlength={28}
-                      aria-label={`Host ${idx() + 1} name`}
-                      onInput={(e) => props.onUpdateHost(idx(), 'name', e.currentTarget.value)}
-                      class="w-full bg-transparent text-xs font-semibold text-[var(--md-sys-color-on-surface)] border-b border-transparent focus:border-[var(--md-sys-color-primary)] focus:outline-none truncate yt-podcast-host-name-input"
-                    />
-                    <select
-                      aria-label={`Host ${idx() + 1} role`}
-                      value={host.role}
-                      onChange={(e) => props.onUpdateHost(idx(), 'role', e.currentTarget.value)}
-                      class="w-full bg-transparent text-[10.5px] text-[var(--md-sys-color-on-surface-variant)] focus:text-[var(--md-sys-color-on-surface)] cursor-pointer truncate yt-podcast-host-role-select border-none outline-none p-0"
-                    >
-                      <For each={PODCAST_HOST_ROLE_PRESETS}>
-                        {(r) => (
-                          <option value={r} class="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">
-                            {r}
-                          </option>
-                        )}
-                      </For>
-                    </select>
-                  </div>
-                </div>
-
-                <div class="flex items-center gap-1.5 flex-wrap pt-1 border-t border-[var(--md-sys-color-outline-variant)]/40 text-[11px]">
-                  <select
-                    aria-label={`Host ${idx() + 1} voice`}
-                    value={host.voiceName}
-                    onChange={(e) => props.onUpdateHost(idx(), 'voiceName', e.currentTarget.value)}
-                    class="m3-select bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2 py-0.5 text-[10.5px] focus:outline-none cursor-pointer flex-1 min-w-[100px] yt-podcast-host-voice-select"
-                  >
-                    <For each={GEMINI_VOICE_OPTIONS}>
-                      {(v) => (
-                        <option
-                          value={v.voiceName}
-                          class="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
-                        >
-                          {v.label}
-                        </option>
-                      )}
-                    </For>
-                  </select>
-
-                  <select
-                    aria-label={`Host ${idx() + 1} voice pitch`}
-                    value={String(nearestPodcastVoicePitchPreset(host.pitch).pitch)}
-                    onChange={(e) => props.onUpdateHost(idx(), 'pitch', parseFloat(e.currentTarget.value) || 1.0)}
-                    class="m3-select bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2 py-0.5 text-[10.5px] focus:outline-none cursor-pointer yt-podcast-host-pitch-select"
-                  >
-                    <For each={PODCAST_VOICE_PITCH_PRESETS}>
-                      {(p) => (
-                        <option
-                          value={String(p.pitch)}
-                          class="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
-                        >
-                          {p.label}
-                        </option>
-                      )}
-                    </For>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => previewHostVoice(host)}
-                    title={`Preview voice: ${host.name} (${host.voiceName})`}
-                    aria-label={`Preview voice for ${host.name}`}
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[10px] text-[var(--md-sys-color-primary)] font-medium cursor-pointer transition-colors yt-podcast-host-preview-btn"
-                  >
-                    <Volume2 class="w-3 h-3" />
-                    <span>Test</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </For>
-        </div>
-      </div>
+      <PodcastSetupCard
+        videoId={props.videoId}
+        videoTitle={props.videoTitle}
+        adaptive={props.adaptive}
+        hostCount={props.hostCount}
+        hosts={props.hosts}
+        episode={props.episode}
+        isGenerating={props.isGenerating}
+        onChangeHostCount={props.onChangeHostCount}
+        onUpdateHost={props.onUpdateHost}
+        onGenerateEpisode={props.onGenerateEpisode}
+      />
 
       <Show
         when={!props.isGenerating}
@@ -614,168 +371,19 @@ export const PodcastStudioPanel: Component<PodcastStudioPanelProps> = (props) =>
                 </button>
               </div>
 
-              {/* Dialogue Turn Search & Speaker Filter Bar */}
-              <div
-                class="bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl px-2.5 py-2 flex flex-wrap items-center gap-2 min-w-0 yt-podcast-search-bar"
-                role="search"
-                aria-label="Search podcast script"
-              >
-                <div class="relative flex-1 min-w-[150px] flex items-center">
-                  <Search class="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)] absolute left-2.5 pointer-events-none" />
-                  <input
-                    type="search"
-                    value={turnSearchQuery()}
-                    onInput={(e) => setTurnSearchQuery(e.currentTarget.value)}
-                    placeholder="Search dialogue turns, topics, or timestamps..."
-                    aria-label="Search podcast dialogue turns"
-                    class="w-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-full pl-8 pr-7 py-1 text-[11.5px] text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-podcast-search-input"
-                  />
-                  <Show when={turnSearchQuery()}>
-                    <button
-                      type="button"
-                      onClick={() => setTurnSearchQuery('')}
-                      aria-label="Clear dialogue search"
-                      class="absolute right-2 p-0.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] cursor-pointer yt-podcast-search-clear"
-                    >
-                      <X class="w-3 h-3" />
-                    </button>
-                  </Show>
-                </div>
-
-                <select
-                  aria-label="Filter dialogue by speaker"
-                  value={speakerFilter()}
-                  onChange={(e) => setSpeakerFilter(e.currentTarget.value)}
-                  class="m3-select bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-2.5 py-1 text-[11px] focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] cursor-pointer yt-podcast-speaker-filter"
-                >
-                  <option value="all" class="bg-[var(--md-sys-color-surface-container-high)]">All speakers</option>
-                  <For each={uniqueSpeakers()}>
-                    {(name) => (
-                      <option value={name} class="bg-[var(--md-sys-color-surface-container-high)]">
-                        {name}
-                      </option>
-                    )}
-                  </For>
-                  <Show when={hasUserQuestions()}>
-                    <option value="__user__" class="bg-[var(--md-sys-color-surface-container-high)]">
-                      Listener Q&amp;A only
-                    </option>
-                  </Show>
-                </select>
-
-                <span
-                  aria-live="polite"
-                  class="text-[10.5px] font-mono tabular-nums text-[var(--md-sys-color-on-surface-variant)] px-1 yt-podcast-search-count"
-                >
-                  {filteredTurns().hasActiveFilter
-                    ? `${filteredTurns().matchCount} of ${filteredTurns().totalCount} turns`
-                    : `${filteredTurns().totalCount} turns`}
-                </span>
-              </div>
-
-              {/* Multi-Host Dialogue Timeline */}
-              <div class="space-y-2 yt-podcast-dialogue-list">
-                <Show
-                  when={filteredTurns().matches.length > 0}
-                  fallback={
-                    <div class="bg-[var(--md-sys-color-surface-container-low)] border border-dashed border-[var(--md-sys-color-outline-variant)] rounded-2xl p-4 text-center space-y-2 yt-podcast-search-empty">
-                      <p class="text-xs text-[var(--md-sys-color-on-surface-variant)]">
-                        No podcast turns match your current search or speaker filter.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTurnSearchQuery('');
-                          setSpeakerFilter('all');
-                        }}
-                        class="px-3 py-1 rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-[11px] font-medium cursor-pointer"
-                      >
-                        Reset filters
-                      </button>
-                    </div>
-                  }
-                >
-                  <For each={filteredTurns().matches}>
-                    {(entry) => {
-                      const turn = () => entry.turn;
-                      const origIdx = () => entry.index;
-                      const matchedHost = () =>
-                        ep().hosts.find(
-                          (h) => h.name.toLowerCase() === turn().speaker.toLowerCase()
-                        );
-                      const accent = () =>
-                        turn().isUser
-                          ? 'var(--md-sys-color-primary)'
-                          : matchedHost()?.color || 'var(--md-sys-color-tertiary)';
-                      const isCurrent = () => origIdx() === safeIdx();
-                      return (
-                        <div
-                          role="button"
-                          tabindex={0}
-                          aria-current={isCurrent() ? 'true' : undefined}
-                          aria-label={`Turn ${origIdx() + 1} by ${turn().speaker} (${turn().isVoiceInput ? 'Voice Interruption' : turn().role}). Press Enter to play from here.`}
-                          data-turn-idx={origIdx()}
-                          onClick={() => props.onPlayFromTurn(origIdx())}
-                          onKeyDown={(e) => {
-                            if (e.target !== e.currentTarget) return;
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              props.onPlayFromTurn(origIdx());
-                            }
-                          }}
-                          class={`rounded-2xl p-3 border text-xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] yt-podcast-turn ${
-                            turn().isUser
-                              ? 'bg-[var(--md-sys-color-primary-container)]/50 border-[var(--md-sys-color-primary)]/40 yt-podcast-turn-user'
-                              : turn().isResponse
-                              ? 'bg-[var(--md-sys-color-tertiary-container)]/50 border-[var(--md-sys-color-tertiary)]/40 yt-podcast-turn-reply'
-                              : isCurrent()
-                              ? 'bg-[var(--md-sys-color-surface-container-high)] border-[var(--md-sys-color-primary)] shadow-xs'
-                              : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-outline)]'
-                          } ${isCurrent() ? 'active' : ''}`}
-                        >
-                          <div class="flex flex-wrap items-center justify-between gap-2 mb-1 yt-podcast-turn-head">
-                            <div class="flex items-center gap-2 min-w-0">
-                              <span
-                                style={{ color: accent() }}
-                                class="font-semibold text-xs yt-podcast-turn-speaker"
-                              >
-                                {turn().speaker}
-                              </span>
-                              <span class="text-[10px] px-2 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface-variant)] yt-podcast-turn-role">
-                                {turn().isVoiceInput ? 'Voice Interruption' : turn().role}
-                              </span>
-                            </div>
-                            <Show
-                              when={
-                                typeof turn().timestampSec === 'number' &&
-                                Number.isFinite(turn().timestampSec)
-                              }
-                            >
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  const sec = turn().timestampSec!;
-                                  const tsStr = `[${formatSecondsToTimestamp(sec)}]`;
-                                  props.onSeekTimestamp(tsStr, sec);
-                                }}
-                                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-primary-container)] hover:opacity-90 text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-primary)]/30 font-mono text-[10px] tabular-nums cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] yt-podcast-ts-jump"
-                                title={`Jump player to ${formatSecondsToTimestamp(turn().timestampSec!)}`}
-                              >
-                                <Clock class="w-2.5 h-2.5" />
-                                <span>{formatSecondsToTimestamp(turn().timestampSec!)}</span>
-                              </button>
-                            </Show>
-                          </div>
-                          <div class="text-[var(--md-sys-color-on-surface)] leading-relaxed yt-podcast-turn-text">
-                            {formatMathSymbolsInText(turn().text)}
-                          </div>
-                        </div>
-                      );
-                    }}
-                  </For>
-                </Show>
-              </div>
+              <PodcastDialogueList
+                episode={ep()}
+                safeIdx={safeIdx()}
+                turnSearchQuery={turnSearchQuery()}
+                onChangeSearchQuery={setTurnSearchQuery}
+                speakerFilter={speakerFilter()}
+                onChangeSpeakerFilter={setSpeakerFilter}
+                uniqueSpeakers={uniqueSpeakers()}
+                hasUserQuestions={hasUserQuestions()}
+                filteredTurns={filteredTurns()}
+                onPlayFromTurn={props.onPlayFromTurn}
+                onSeekTimestamp={props.onSeekTimestamp}
+              />
             </>
           )}
         </Show>

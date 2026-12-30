@@ -44,6 +44,7 @@ export interface SimViewBuilderContext {
   palette: ReturnType<typeof useSimCommandPalette>;
   winSizeResp: ReturnType<typeof useSimWindowSizeAndResponses>;
   handleSeekTimestamp: (videoId: string, tsStr: string, seconds: number) => void;
+  handleToggleSimPlayback: (videoId: string) => void;
 }
 
 export function buildFeedProps(c: SimViewBuilderContext): ComponentProps<typeof FeedSimulatorGrid> {
@@ -238,9 +239,11 @@ export function buildWindowsProps(c: SimViewBuilderContext): ComponentProps<type
     applyTtsVolume: c.audio.applyTtsVolume,
     applyTtsPitch: c.audio.applyTtsPitch,
     activeSeek: s.activeSeek,
+    simPlaybackPlaying: s.simPlaybackPlaying,
     followAlong: s.followAlong,
     handleToggleFollowAlong: s.handleToggleFollowAlong,
     handleSeekTimestamp: c.handleSeekTimestamp,
+    handleToggleSimPlayback: c.handleToggleSimPlayback,
     transcriptSearch: s.transcriptSearch,
     setTranscriptSearch: s.setTranscriptSearch,
     transcriptFilterOnly: s.transcriptFilterOnly,

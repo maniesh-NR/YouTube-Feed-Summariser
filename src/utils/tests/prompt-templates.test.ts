@@ -122,10 +122,10 @@ test('userscript VM prompt templates achieve zero-drift parity with TS helpers a
   );
 
   // Check buildSummaryPrompt() source includes template suffix injection and zero native confirm()/alert()
-  const winCore = fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/07a1-overlay-manager-and-window-core.js'), 'utf8');
+  const winCore = fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/07a1b-window-constructor-and-core-jobs.js'), 'utf8');
   assert.match(winCore, /resolvePromptTemplateSuffix\(getActivePromptTemplateId\(\),\s*getCustomPromptTemplates\(\)\)/);
 
-  const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/08a1b-settings-dialog-summaries-and-titles.js'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/08a1b1-settings-dialog-summaries-and-templates.js'), 'utf8');
   assert.match(settingsSrc, /yt-settings-template-select/);
   assert.match(settingsSrc, /yt-template-preset-chips/);
   assert.match(settingsSrc, /yt-template-export-btn/);

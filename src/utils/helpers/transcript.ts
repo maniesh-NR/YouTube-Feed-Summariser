@@ -188,6 +188,28 @@ export function findTranscriptCueIndexForSeconds(
   return bestIdx;
 }
 
+export interface ResolvedPlaybackCue {
+  cueIndex: number;
+  cue: TranscriptCue | null;
+  changed: boolean;
+}
+
+export function resolveTranscriptPlaybackCue(
+  cues: TranscriptCue[],
+  targetSec: number,
+  prevCueIndex = -1
+): ResolvedPlaybackCue {
+  const cueIndex = findTranscriptCueIndexForSeconds(cues, targetSec);
+  if (cueIndex < 0 || !cues[cueIndex]) {
+    return { cueIndex: -1, cue: null, changed: false };
+  }
+  return {
+    cueIndex,
+    cue: cues[cueIndex],
+    changed: cueIndex !== prevCueIndex
+  };
+}
+
 export interface CaptionTrackInfo {
   baseUrl: string;
   languageCode: string;
@@ -412,3 +434,120 @@ export function sampleTranscriptForOverview(transcriptText: string, maxChars = 1
   const joined = sections.join('\n\n').trim();
   return joined.length > cap ? joined.slice(0, cap).trim() : joined || normalized.slice(0, cap).trim();
 }
+
+export function formatSrtTimestamp(seconds: number): string {
+  const safeMs = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 1000));
+  const hrs = Math.floor(safeMs / 3600000);
+  const mins = Math.floor((safeMs % 3600000) / 60000);
+  const secs = Math.floor((safeMs % 60000) / 1000);
+  const ms = safeMs % 1000;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export function formatVttTimestamp(seconds: number): string {
+  return formatSrtTimestamp(seconds).replace(',', '.');
+}
+
+function parseSubtitleCuesFromTranscript(
+  transcriptText: string,
+  options: { defaultCueDurationSec?: number } = {}
+): Array<{ index: number; startSec: number; endSec: number; text: string }> {
+  const raw = String(transcriptText || '');
+  if (!raw.trim()) return [];
+  const defaultDur = Math.max(1, Number(options.defaultCueDurationSec) || 5);
+  const lines = raw.split('\n');
+  const parsed: Array<{ startSec: number; text: string }> = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const tsMatch = /^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*(.*)$/.exec(trimmed);
+    if (!tsMatch) continue;
+    const tsStr = trimmed.slice(1, trimmed.indexOf(']'));
+    const text = trimmed.slice(trimmed.indexOf(']') + 1).trim();
+    if (!text) continue;
+    const startSec = parseTimestampToSeconds(tsStr);
+    parsed.push({ startSec, text });
+  }
+
+  return parsed.map((cue, idx) => {
+    const next = parsed[idx + 1];
+    const endSec = next && next.startSec > cue.startSec
+      ? next.startSec
+      : cue.startSec + defaultDur;
+    return {
+      index: idx + 1,
+      startSec: cue.startSec,
+      endSec,
+      text: cue.text
+    };
+  });
+}
+
+export function formatTranscriptAsSrt(
+  transcriptText: string,
+  options: { defaultCueDurationSec?: number } = {}
+): string {
+  const cues = parseSubtitleCuesFromTranscript(transcriptText, options);
+  if (cues.length === 0) return '';
+  return cues
+    .map(
+      (cue) =>
+        `${cue.index}\n${formatSrtTimestamp(cue.startSec)} --> ${formatSrtTimestamp(cue.endSec)}\n${cue.text}`
+    )
+    .join('\n\n');
+}
+
+export function formatTranscriptAsVtt(
+  transcriptText: string,
+  options: { defaultCueDurationSec?: number } = {}
+): string {
+  const cues = parseSubtitleCuesFromTranscript(transcriptText, options);
+  if (cues.length === 0) return '';
+  const body = cues
+    .map(
+      (cue) =>
+        `${formatVttTimestamp(cue.startSec)} --> ${formatVttTimestamp(cue.endSec)}\n${cue.text}`
+    )
+    .join('\n\n');
+  return `WEBVTT\n\n${body}`;
+}
+
+export interface TranscriptStats {
+  wordCount: number;
+  readingMinutes: number;
+  label: string;
+}
+
+export function computeTranscriptStats(
+  transcriptText: string,
+  wordsPerMinute = 200
+): TranscriptStats {
+  const wpm = Number.isFinite(wordsPerMinute) && wordsPerMinute > 0 ? wordsPerMinute : 200;
+  const raw = String(transcriptText || '');
+  if (!raw.trim()) {
+    return { wordCount: 0, readingMinutes: 0, label: '0 words' };
+  }
+  const bodyLines: string[] = [];
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const t = rawLine.trim();
+    if (!t || t.startsWith('#')) continue;
+    const stripped = t.replace(/^\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]\s*/, '').trim();
+    if (stripped) bodyLines.push(stripped);
+  }
+  const joined = bodyLines.join(' ').trim();
+  const wordCount = joined ? joined.split(/\s+/).filter(Boolean).length : 0;
+  if (wordCount === 0) {
+    return { wordCount: 0, readingMinutes: 0, label: '0 words' };
+  }
+  const readingMinutes = Math.max(1, Math.round(wordCount / wpm));
+  const formattedWords = wordCount.toLocaleString('en-US');
+  const wordNoun = wordCount === 1 ? 'word' : 'words';
+  const timePart = wordCount < wpm ? '<1 min read' : `${readingMinutes} min read`;
+  return {
+    wordCount,
+    readingMinutes,
+    label: `${formattedWords} ${wordNoun} · ${timePart}`
+  };
+}
+

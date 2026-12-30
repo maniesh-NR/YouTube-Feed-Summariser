@@ -428,7 +428,9 @@ test('Settings quick search helpers match multi-token queries with userscript pa
   // Verify 09a split modules and key symbols exist in assembled bundle
   assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/09a-alt-titles-and-thumbnails.js')), false);
   assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/09a1-alt-titles-generation.js')), true);
-  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/09a2-dearrow-and-thumbnails.js')), true);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/09a2-dearrow-and-thumbnails.js')), false);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/09a2a-dearrow-formatting-and-thumbnails.js')), true);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/09a2b-dearrow-dom-inspection-and-sync.js')), true);
   for (const sym of [
     'function generateAlternativeTitle',
     'function getCardVideoId',
@@ -442,9 +444,13 @@ test('Settings quick search helpers match multi-token queries with userscript pa
   const settingsTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8');
   const tplTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/components/settings/PromptTemplatesManager.tsx'), 'utf8');
   const src08a1 =
-    fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/08a1a-settings-dialog-shell-and-appearance.js'), 'utf8') +
+    fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/08a1a1-settings-dialog-shell-and-search.js'), 'utf8') +
     '\n' +
-    fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/08a1b-settings-dialog-summaries-and-titles.js'), 'utf8');
+    fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/08a1a2-settings-dialog-appearance-and-accent.js'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/08a1b1-settings-dialog-summaries-and-templates.js'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'userscript/src/08a1b2-settings-dialog-language-and-titles.js'), 'utf8');
   const viteCfg = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf8');
 
   assert.ok(settingsTsx.includes('settings-search-input'));
@@ -520,10 +526,12 @@ test('Settings quick search helpers match multi-token queries with userscript pa
   // Verify 11a/11b and 10a2/10a3 module splits and assembled bundle integrity
   assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/11-events-sync-and-init.js')), false);
   assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/11a-events-sync-and-commands.js')), true);
-  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/11b-migration-init-and-tests.js')), true);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/11b1-migration-and-init.js')), true);
   assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/10a2-styles-podcast-and-transcript.js')), false);
   assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/10a2-styles-podcast-studio.js')), true);
-  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/10a3-styles-toolbar-tts-and-transcript.js')), true);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/10a3-styles-toolbar-tts-and-transcript.js')), false);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/10a3a-styles-toolbar-and-tts-controls.js')), true);
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'userscript/src/10a3b-styles-toast-and-transcript.js')), true);
   for (const needle of [
     'function setupKeyboardListeners',
     'function setupCrossTabSync',
@@ -539,18 +547,26 @@ test('Settings quick search helpers match multi-token queries with userscript pa
   // Verify 04b, 07d1, and 08a1 module splits and assembled bundle integrity
   for (const removed of [
     'userscript/src/04b-caches-ratings-and-window-bounds.js',
+    'userscript/src/04b1-window-bounds-and-history-prefs.js',
+    'userscript/src/04b2-summary-cache-and-invalidation.js',
     'userscript/src/07d1-window-body-render.js',
-    'userscript/src/08a1-settings-dialog-general.js'
+    'userscript/src/08a1-settings-dialog-general.js',
+    'userscript/src/08a1a-settings-dialog-shell-and-appearance.js'
   ]) {
     assert.equal(fs.existsSync(path.resolve(process.cwd(), removed)), false, `${removed} should be removed after split`);
   }
   for (const added of [
-    'userscript/src/04b1-window-bounds-and-history-prefs.js',
-    'userscript/src/04b2-summary-cache-and-invalidation.js',
+    'userscript/src/04b1a-alt-titles-drafts-and-history-prefs.js',
+    'userscript/src/04b1b-window-bounds-and-interactions.js',
+    'userscript/src/04b2a-cache-index-rw-and-clear.js',
+    'userscript/src/04b2b-dearrow-title-formatting-and-state.js',
     'userscript/src/07d1a-window-body-core-and-modes.js',
-    'userscript/src/07d1b-window-body-factcheck-and-followup.js',
-    'userscript/src/08a1a-settings-dialog-shell-and-appearance.js',
-    'userscript/src/08a1b-settings-dialog-summaries-and-titles.js'
+    'userscript/src/07d1b1-window-body-factcheck-and-thread-bar.js',
+    'userscript/src/07d1b2-window-body-turns-and-scroll.js',
+    'userscript/src/08a1a1-settings-dialog-shell-and-search.js',
+    'userscript/src/08a1a2-settings-dialog-appearance-and-accent.js',
+    'userscript/src/08a1b1-settings-dialog-summaries-and-templates.js',
+    'userscript/src/08a1b2-settings-dialog-language-and-titles.js'
   ]) {
     assert.equal(fs.existsSync(path.resolve(process.cwd(), added)), true, `${added} should exist after split`);
   }

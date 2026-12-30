@@ -117,6 +117,22 @@ export default function App() {
     viewport.announceLive(`Jumped to ${cleanTs}`);
   };
 
+  const handleToggleSimPlayback = (videoId: string) => {
+    const video = altTitles.effectiveVideos().find((v) => v.id === videoId);
+    if (!video) return;
+    const parsed = parseTranscriptCues(video.transcript, { skipSilence: false });
+    session.handleToggleSimPlayback(video, (sec) => {
+      const resolved = parsed.cues.length > 0
+        ? findTranscriptCueIndexForSeconds(parsed.cues, sec)
+        : -1;
+      const cue = resolved >= 0 ? parsed.cues[resolved] : null;
+      return {
+        tsStr: cue?.tsStr || `[${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}]`,
+        cueIndex: resolved >= 0 ? resolved : 0
+      };
+    });
+  };
+
   onMount(() => {
     const handleClick = () => {
       session.setActiveMenuId(null);
@@ -505,6 +521,7 @@ export default function App() {
     setConfirmDialog: confirm.setConfirmDialog,
     confirmTriggerElRef: confirm.confirmTriggerElRef,
     stopTts: audio.stopTts,
+    stopSimPlayback: session.stopSimPlayback,
     stopPodcastPlayback: audio.stopPodcastPlayback,
     stopVoiceRecognition: voicePodcast.stopVoiceRecognition,
     stopPodcastVoiceRecognition: voicePodcast.stopPodcastVoiceRecognition,
@@ -593,7 +610,8 @@ export default function App() {
     chatDrawer,
     palette,
     winSizeResp,
-    handleSeekTimestamp
+    handleSeekTimestamp,
+    handleToggleSimPlayback
   };
 
   return (

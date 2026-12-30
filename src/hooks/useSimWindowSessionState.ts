@@ -10,7 +10,7 @@ import {
   type SummaryWindowTitleMode,
   type WindowBounds
 } from '../utils/userscript-helpers';
-import type { ActiveSeekState, FactCheckData } from '../components/SimulatorTypes';
+import type { ActiveSeekState, FactCheckData, MockVideo } from '../components/SimulatorTypes';
 import {
   getBrowserLocalStorage,
   loadAllSimPodcasts,
@@ -46,12 +46,17 @@ export function useSimWindowSessionState(announceLive: (msg: string) => void) {
   const [windowZIndices, setWindowZIndices] = createSignal<Record<string, number>>({});
   const [focusedVideoId, setFocusedVideoId] = createSignal<string | null>(null);
   const [focusAnimatingVideoId, setFocusAnimatingVideoId] = createSignal<string | null>(null);
+  const simPlaybackTimersRef = { current: {} } as { current: Record<string, ReturnType<typeof setInterval>> };
   const focusAnimTimerRef = { current: null } as { current: number | null };
   onMount(() => {
     onCleanup(() => {
       if (focusAnimTimerRef.current !== null) {
         window.clearTimeout(focusAnimTimerRef.current);
       }
+      for (const timer of Object.values(simPlaybackTimersRef.current)) {
+        clearInterval(timer);
+      }
+      simPlaybackTimersRef.current = {};
     });
   });
 
@@ -106,6 +111,7 @@ export function useSimWindowSessionState(announceLive: (msg: string) => void) {
     })()
   );
   const [activeSeek, setActiveSeek] = createSignal<Record<string, ActiveSeekState | null>>({});
+  const [simPlaybackPlaying, setSimPlaybackPlaying] = createSignal<Record<string, boolean>>({});
 
   const [windowModels, setWindowModels] = createSignal<{ [id: string]: string }>({});
   const [windowFallbackNote, setWindowFallbackNote] = createSignal<{ [id: string]: string | null }>({});
@@ -172,6 +178,67 @@ export function useSimWindowSessionState(announceLive: (msg: string) => void) {
     });
   };
 
+  const stopSimPlayback = (videoId: string) => {
+    if (simPlaybackTimersRef.current[videoId]) {
+      clearInterval(simPlaybackTimersRef.current[videoId]);
+      delete simPlaybackTimersRef.current[videoId];
+    }
+    setSimPlaybackPlaying((prev) => (prev[videoId] ? { ...prev, [videoId]: false } : prev));
+  };
+
+  const handleToggleSimPlayback = (
+    video: MockVideo,
+    resolveCueAtSec: (sec: number) => { tsStr: string; cueIndex: number }
+  ) => {
+    const videoId = video.id;
+    if (simPlaybackPlaying()[videoId]) {
+      stopSimPlayback(videoId);
+      announceLive('Simulated video playback paused');
+      return;
+    }
+    const maxSec = Math.max(1, Number(video.durationSeconds) || 600);
+    const curSec = activeSeek()[videoId]?.seconds ?? 0;
+    const startSec = curSec >= maxSec ? 0 : Math.max(0, Math.floor(curSec));
+    const initCue = resolveCueAtSec(startSec);
+    setActiveSeek((prev) => ({
+      ...prev,
+      [videoId]: {
+        seconds: startSec,
+        tsStr: initCue.tsStr,
+        cueIndex: initCue.cueIndex,
+        updatedAt: Date.now()
+      }
+    }));
+    if (simPlaybackTimersRef.current[videoId]) {
+      clearInterval(simPlaybackTimersRef.current[videoId]);
+    }
+    setSimPlaybackPlaying((prev) => ({ ...prev, [videoId]: true }));
+    announceLive('Simulated video playback started');
+    simPlaybackTimersRef.current[videoId] = setInterval(() => {
+      if (!isMountedRef.current || !openWindowsRef.current[videoId]) {
+        stopSimPlayback(videoId);
+        return;
+      }
+      const prevSec = activeSeek()[videoId]?.seconds ?? 0;
+      const nextSec = prevSec + 1;
+      if (nextSec > maxSec) {
+        stopSimPlayback(videoId);
+        announceLive('Simulated video playback finished');
+        return;
+      }
+      const nextCue = resolveCueAtSec(nextSec);
+      setActiveSeek((prev) => ({
+        ...prev,
+        [videoId]: {
+          seconds: nextSec,
+          tsStr: nextCue.tsStr,
+          cueIndex: nextCue.cueIndex,
+          updatedAt: Date.now()
+        }
+      }));
+    }, 1000);
+  };
+
   const getPodcastHostsForVideo = (videoId: string): PodcastHost[] => {
     const count = normalizePodcastHostCount(podcastHostCount()[videoId] ?? 2);
     return buildDefaultPodcastHosts(count, podcastHostsMap()[videoId]);
@@ -226,6 +293,9 @@ export function useSimWindowSessionState(announceLive: (msg: string) => void) {
     setFollowAlong,
     activeSeek,
     setActiveSeek,
+    simPlaybackPlaying,
+    stopSimPlayback,
+    handleToggleSimPlayback,
     windowModels,
     setWindowModels,
     windowFallbackNote,

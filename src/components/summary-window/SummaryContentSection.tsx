@@ -1,29 +1,21 @@
-import { Suspense, lazy, type Component, type JSX, type Setter } from 'solid-js';
+import { Suspense, lazy, type Component, type Setter } from 'solid-js';
 import {
   BookOpen,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Download,
   ExternalLink,
   Languages,
-  Lock,
   Play,
   RefreshCw,
-  Search,
   Sparkles,
-  Terminal,
-  Unlock,
-  Volume2,
-  X
+  Terminal
 } from 'lucide-solid';
 import {
   DECISION_COORDINATOR_MODEL,
   TRANSLATE_TARGET_LANGUAGES,
   buildCommonsSearchUrl,
   ensureFallbackVisualMarkers,
-  formatMathSymbolsInText,
   safeExternalUrl,
   tokenizeSummaryTextWithVisuals,
   type AdaptiveWindowFlags,
@@ -44,6 +36,7 @@ import {
 import { ResponseRatingBar } from '../ResponseRatingBar';
 import { TimestampText } from '../TimestampText';
 import { ChapterScrubberBar } from './ChapterScrubberBar';
+import { TranscriptTabSection } from './TranscriptTabSection';
 
 const LazyPodcastStudioPanel = lazy(() =>
   import('../PodcastStudioPanel').then((mod) => ({ default: mod.PodcastStudioPanel }))
@@ -75,6 +68,7 @@ export interface SummaryContentSectionProps {
   isLongVideoChunked: boolean;
   chunkCount: number;
   activeSeek: ActiveSeekState | null;
+  simPlaybackPlaying?: boolean;
   followAlong: boolean;
   showVisuals: boolean;
   showFactCheck: boolean;
@@ -118,6 +112,7 @@ export interface SummaryContentSectionProps {
   onSetTranscriptMode: (mode: 'fast' | 'deep') => void;
   onSetAltTitlesEnabled: (enabled: boolean) => void;
   onSeekTimestamp: (tsStr: string, seconds: number) => void;
+  onToggleSimPlayback?: () => void;
   onJumpToChapter?: (ch: SummaryChapter) => void;
   onToggleSimFactCheckUnavailable?: (val: boolean) => void;
   onRerunFactCheck?: () => void;
@@ -706,271 +701,31 @@ export const SummaryContentSection: Component<SummaryContentSectionProps> = (pro
           />
         </div>
       ) : (
-        /* Transcript View with Search, Follow-Along Lock & Clickable Cues */
-        <div class="space-y-3">
-          {(() => {
-            const query = props.transcriptSearchQuery.trim();
-            const lines = formatMathSymbolsInText(props.activeTranscriptText).split('\n');
-            const matches: { lineIdx: number; start: number; end: number }[] = [];
-            if (query) {
-              const qLower = query.toLowerCase();
-              lines.forEach((line, lineIdx) => {
-                const lineLower = line.toLowerCase();
-                let pos = lineLower.indexOf(qLower);
-                while (pos !== -1) {
-                  matches.push({ lineIdx, start: pos, end: pos + qLower.length });
-                  pos = lineLower.indexOf(qLower, pos + 1);
-                }
-              });
-            }
-
-            const totalMatches = matches.length;
-            const curActive = totalMatches > 0 ? props.activeMatchIndex % totalMatches : -1;
-
-            const jumpMatch = (delta: number) => {
-              if (totalMatches === 0) return;
-              props.onSetActiveMatchIndex((curActive + delta + totalMatches) % totalMatches);
-            };
-
-            const displayedLines =
-              props.transcriptFilterOnly && query
-                ? lines
-                    .map((l, i) => ({ text: l, idx: i }))
-                    .filter((item) => item.text.toLowerCase().includes(query.toLowerCase()))
-                : lines.map((l, i) => ({ text: l, idx: i }));
-
-            return (
-              <>
-                <div class="bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl p-2.5 flex flex-wrap items-center gap-2 text-xs">
-                  <div class="relative flex-1 min-w-[160px] flex items-center">
-                    <Search class="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)] absolute left-3" />
-                    <input
-                      type="text"
-                      value={props.transcriptSearchQuery}
-                      onInput={(e) => {
-                        props.onChangeTranscriptSearch(e.currentTarget.value);
-                        props.onSetActiveMatchIndex(0);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          jumpMatch(e.shiftKey ? -1 : 1);
-                        }
-                      }}
-                      placeholder="Search transcript (press Enter for next)..."
-                      class="w-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-full pl-8 pr-7 py-1 text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-transcript-search-input"
-                    />
-                    {query && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          props.onChangeTranscriptSearch('');
-                          props.onSetActiveMatchIndex(0);
-                        }}
-                        class="absolute right-2.5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer"
-                        title="Clear search"
-                        aria-label="Clear transcript search"
-                      >
-                        <X class="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div class="flex items-center gap-1.5 text-[var(--md-sys-color-on-surface-variant)] font-mono tabular-nums text-[11px] px-1">
-                    {query ? (
-                      totalMatches > 0 ? (
-                        <span class="text-[var(--md-sys-color-on-surface)] font-medium">
-                          {curActive + 1} of {totalMatches}
-                        </span>
-                      ) : (
-                        <span>0 matches</span>
-                      )
-                    ) : (
-                      <span>Search keywords</span>
-                    )}
-                  </div>
-
-                  <div class="flex items-center gap-0.5 border-l border-[var(--md-sys-color-outline-variant)] pl-2">
-                    <button
-                      type="button"
-                      onClick={() => jumpMatch(-1)}
-                      disabled={totalMatches === 0}
-                      class="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] disabled:opacity-30 cursor-pointer"
-                      title="Previous match (Shift+Enter)"
-                      aria-label="Previous match"
-                    >
-                      <ChevronUp class="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => jumpMatch(1)}
-                      disabled={totalMatches === 0}
-                      class="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] disabled:opacity-30 cursor-pointer"
-                      title="Next match (Enter)"
-                      aria-label="Next match"
-                    >
-                      <ChevronDown class="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <label class="flex items-center gap-1.5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer border-l border-[var(--md-sys-color-outline-variant)] pl-2 select-none">
-                    <input
-                      type="checkbox"
-                      checked={props.transcriptFilterOnly}
-                      onChange={(e) => props.onChangeTranscriptFilterOnly(e.currentTarget.checked)}
-                      class="rounded accent-[var(--md-sys-color-primary)] focus:ring-0"
-                    />
-                    <span class="text-[11px]">Filter lines</span>
-                  </label>
-
-                  {/* FEAT-01 Follow-Along Auto-Scroll Lock */}
-                  <button
-                    type="button"
-                    onClick={props.onToggleFollowAlong}
-                    aria-pressed={props.followAlong}
-                    title={
-                      props.followAlong
-                        ? 'Follow-Along Lock ON: Auto-scrolls transcript to active TTS/seek cue'
-                        : 'Follow-Along Lock OFF: Manual scroll preserved without auto-jumping'
-                    }
-                    class={`yt-follow-along-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
-                      props.followAlong
-                        ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 active'
-                        : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                    }`}
-                  >
-                    {props.followAlong ? <Lock class="w-3 h-3" /> : <Unlock class="w-3 h-3" />}
-                    <span>{props.followAlong ? 'Follow-Along: ON' : 'Follow-Along: OFF'}</span>
-                  </button>
-                </div>
-
-                <div class="bg-[var(--md-sys-color-surface-container)] p-4 rounded-2xl border border-[var(--md-sys-color-outline-variant)] font-mono text-xs space-y-2 text-[var(--md-sys-color-on-surface)] max-h-96 overflow-y-auto yt-transcript-lines-container">
-                  {displayedLines.length === 0 ? (
-                    <div class="text-[var(--md-sys-color-on-surface-variant)] italic py-4 text-center font-sans">
-                      No transcript lines match &ldquo;{query}&rdquo;
-                    </div>
-                  ) : (
-                    displayedLines.map(({ text: line, idx: originalIdx }) => {
-                      const isTtsSpeaking =
-                        (props.ttsStatus === 'playing' || props.ttsStatus === 'paused') &&
-                        props.activeTtsLine === originalIdx;
-                      const isSeekTarget = props.activeSeek !== null && props.activeSeek.cueIndex === originalIdx;
-                      const isHighlighted = isTtsSpeaking || isSeekTarget;
-
-                      const attachScrollRef = (el: HTMLDivElement | null) => {
-                        if (el && isHighlighted && props.followAlong) {
-                          const reduced =
-                            typeof window !== 'undefined' &&
-                            window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-                          el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
-                        }
-                      };
-
-                      if (!query) {
-                        return (
-                          <div
-                            ref={isHighlighted ? attachScrollRef : undefined}
-                            data-line-idx={originalIdx}
-                            data-scroll-synced={isHighlighted ? (props.followAlong ? 'true' : 'paused') : 'false'}
-                            class={`yt-transcript-line flex items-start gap-2 py-1.5 px-2.5 rounded-xl transition-colors border ${
-                              isHighlighted
-                                ? 'yt-transcript-line-speaking bg-[var(--md-sys-color-primary-container)]/50 border-[var(--md-sys-color-primary)]/50 text-[var(--md-sys-color-on-surface)] font-semibold'
-                                : 'border-transparent hover:bg-[var(--md-sys-color-surface-container-high)]/60'
-                            }`}
-                          >
-                            {isTtsSpeaking && (
-                              <span class="yt-speaking-indicator inline-flex items-center gap-1 text-[10px] font-mono text-[var(--md-sys-color-on-primary-container)] bg-[var(--md-sys-color-primary-container)] px-2 py-0.5 rounded-full border border-[var(--md-sys-color-primary)]/40 flex-shrink-0">
-                                <Volume2 class="w-3 h-3" />
-                                <span>Speaking</span>
-                              </span>
-                            )}
-                            <span class="flex-1">
-                              <TimestampText
-                                text={line}
-                                onSeek={props.onSeekTimestamp}
-                                activeSeekSec={props.activeSeek?.seconds ?? null}
-                                compact
-                              />
-                            </span>
-                          </div>
-                        );
-                      }
-
-                      const lineLower = line.toLowerCase();
-                      const qLower = query.toLowerCase();
-                      const parts: JSX.Element[] = [];
-                      let lastIdx = 0;
-
-                      while (lastIdx < line.length) {
-                        const foundIdx = lineLower.indexOf(qLower, lastIdx);
-                        if (foundIdx === -1) {
-                          parts.push(line.slice(lastIdx));
-                          break;
-                        }
-                        if (foundIdx > lastIdx) {
-                          parts.push(line.slice(lastIdx, foundIdx));
-                        }
-                        const globalMatchIdx = matches.findIndex(
-                          (m) => m.lineIdx === originalIdx && m.start === foundIdx
-                        );
-                        const isActive = globalMatchIdx === curActive;
-
-                        parts.push(
-                          <mark
-                            class={`rounded px-1 py-0.5 transition-all ${
-                              isActive
-                                ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-bold ring-2 ring-[var(--md-sys-color-primary)]/40 shadow-xs'
-                                : 'bg-[var(--md-sys-color-warning-container)] text-[var(--md-sys-color-on-warning-container)] font-medium'
-                            }`}
-                          >
-                            {line.slice(foundIdx, foundIdx + qLower.length)}
-                          </mark>
-                        );
-                        lastIdx = foundIdx + qLower.length;
-                      }
-
-                      return (
-                        <div
-                          ref={isHighlighted ? attachScrollRef : undefined}
-                          data-line-idx={originalIdx}
-                          data-scroll-synced={isHighlighted ? (props.followAlong ? 'true' : 'paused') : 'false'}
-                          class={`yt-transcript-line flex items-start gap-2 py-1.5 px-2.5 rounded-xl transition-colors border ${
-                            isHighlighted
-                              ? 'yt-transcript-line-speaking bg-[var(--md-sys-color-primary-container)]/50 border-[var(--md-sys-color-primary)]/50 text-[var(--md-sys-color-on-surface)] font-semibold'
-                              : line.toLowerCase().includes(query.toLowerCase())
-                              ? 'border-transparent bg-[var(--md-sys-color-surface-container-high)]/60'
-                              : 'border-transparent hover:bg-[var(--md-sys-color-surface-container-high)]/50'
-                          }`}
-                        >
-                          {isTtsSpeaking && (
-                            <span class="yt-speaking-indicator inline-flex items-center gap-1 text-[10px] font-mono text-[var(--md-sys-color-on-primary-container)] bg-[var(--md-sys-color-primary-container)] px-2 py-0.5 rounded-full border border-[var(--md-sys-color-primary)]/40 flex-shrink-0">
-                              <Volume2 class="w-3 h-3" />
-                              <span>Speaking</span>
-                            </span>
-                          )}
-                          <span class="flex-1">{parts}</span>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            );
-          })()}
-
-          <ResponseRatingBar
-            videoId={props.videoId}
-            targetType="transcript"
-            targetId="main"
-            label="Rate this transcript"
-            compact={props.adaptive.isCompact}
-            responseRatings={props.responseRatings}
-            openRatingNoteKey={props.openRatingNoteKey}
-            setOpenRatingNoteKey={props.setOpenRatingNoteKey}
-            onRateResponse={props.onRateResponse}
-            onShowToast={props.onShowToast}
-          />
-        </div>
+        <TranscriptTabSection
+          videoId={props.videoId}
+          videoTitle={props.videoTitle}
+          isCompact={props.adaptive.isCompact}
+          activeTranscriptText={props.activeTranscriptText}
+          transcriptSearchQuery={props.transcriptSearchQuery}
+          transcriptFilterOnly={props.transcriptFilterOnly}
+          activeMatchIndex={props.activeMatchIndex}
+          followAlong={props.followAlong}
+          activeSeek={props.activeSeek}
+          simPlaybackPlaying={props.simPlaybackPlaying}
+          ttsStatus={props.ttsStatus}
+          activeTtsLine={props.activeTtsLine}
+          responseRatings={props.responseRatings}
+          openRatingNoteKey={props.openRatingNoteKey}
+          setOpenRatingNoteKey={props.setOpenRatingNoteKey}
+          onChangeTranscriptSearch={props.onChangeTranscriptSearch}
+          onChangeTranscriptFilterOnly={props.onChangeTranscriptFilterOnly}
+          onSetActiveMatchIndex={props.onSetActiveMatchIndex}
+          onToggleFollowAlong={props.onToggleFollowAlong}
+          onSeekTimestamp={props.onSeekTimestamp}
+          onToggleSimPlayback={props.onToggleSimPlayback}
+          onRateResponse={props.onRateResponse}
+          onShowToast={props.onShowToast}
+        />
       )}
     </>
   );

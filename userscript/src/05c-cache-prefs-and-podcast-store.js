@@ -184,6 +184,26 @@
     return GM_getValue('translated_transcript_enabled', false) === true;
   }
 
+  function getTranscriptHideSponsors() {
+    return GM_getValue('transcript_hide_sponsors', false) === true;
+  }
+
+  function setTranscriptHideSponsors(val) {
+    const enabled = Boolean(val);
+    safeGmSet('transcript_hide_sponsors', enabled, { retryWithEviction: false });
+    return enabled;
+  }
+
+  function getTranscriptCompactDensity() {
+    return GM_getValue('transcript_compact_density', false) === true;
+  }
+
+  function setTranscriptCompactDensity(val) {
+    const enabled = Boolean(val);
+    safeGmSet('transcript_compact_density', enabled, { retryWithEviction: false });
+    return enabled;
+  }
+
   function setTranslatedTranscriptEnabled(val) {
     const enabled = Boolean(val);
     safeGmSet('translated_transcript_enabled', enabled, { retryWithEviction: false });

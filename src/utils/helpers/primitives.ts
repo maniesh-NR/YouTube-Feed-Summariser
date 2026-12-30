@@ -21,6 +21,27 @@ export function parseTimestampToSeconds(tsStr: string): number {
   return 0;
 }
 
+export function parseJumpTimecodeInput(raw: string): number | null {
+  const cleaned = String(raw || '').replace(/[\[\]]/g, '').trim();
+  if (!cleaned) return null;
+  if (/^\d+s?$/i.test(cleaned)) {
+    const secs = Number(cleaned.replace(/s$/i, ''));
+    return Number.isFinite(secs) && secs >= 0 ? secs : null;
+  }
+  const parts = cleaned.split(':');
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  if (parts.some((p) => !/^\d{1,2}$/.test(p))) return null;
+  const nums = parts.map(Number);
+  if (parts.length === 2) {
+    const [m, s] = nums;
+    if (s >= 60) return null;
+    return m * 60 + s;
+  }
+  const [h, m, s] = nums;
+  if (m >= 60 || s >= 60) return null;
+  return h * 3600 + m * 60 + s;
+}
+
 /**
  * Validates and clamps voice pitch within [0.5, 2.0], defaulting to 1.0.
  */
