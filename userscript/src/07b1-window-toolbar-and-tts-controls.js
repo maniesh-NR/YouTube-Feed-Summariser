@@ -376,6 +376,30 @@
         );
         this.personaSelectEl = personaSelect;
         r2.appendChild(personaSelect);
+
+        // Custom Summary Prompt Template & Quick Preset selector
+        const tplSelect = h('select', {
+          className: 'yt-select yt-prompt-template-select',
+          'aria-label': 'Summary Prompt Template',
+          onchange: (e) => {
+            const nextId = setActivePromptTemplateId(e.target.value);
+            const activeTpl = resolveActivePromptTemplate(nextId, getCustomPromptTemplates());
+            announceLive(
+              activeTpl
+                ? `Prompt template switched to ${activeTpl.label}`
+                : 'Prompt template reset to Default'
+            );
+          }
+        });
+        const customTpls = getCustomPromptTemplates();
+        const activeTplId = getActivePromptTemplateId();
+        const activeTpl = resolveActivePromptTemplate(activeTplId, customTpls);
+        populatePromptTemplateSelectOptions(tplSelect, activeTplId, customTpls);
+        tplSelect.title = activeTpl
+          ? `Prompt Template: ${activeTpl.label}${activeTpl.description ? ' — ' + activeTpl.description : ''}`
+          : 'Apply a quick preset or custom summary prompt template';
+        this.promptTemplateSelectEl = tplSelect;
+        r2.appendChild(tplSelect);
       }
 
       const autoCheck = this.buildCheckbox('Auto-start', getAutoStart(), (v) => {

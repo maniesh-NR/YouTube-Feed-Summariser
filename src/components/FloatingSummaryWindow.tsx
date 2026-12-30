@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, on, onCleanup, type Component } from 'solid-js';
+import { Show, Suspense, createEffect, createMemo, createSignal, lazy, on, onCleanup, type Component } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { Play, ShieldAlert, X } from 'lucide-solid';
 import {
@@ -25,13 +25,21 @@ import {
   type SummaryChapter
 } from '../utils/userscript-helpers';
 import type { FactCheckData } from './SimulatorTypes';
-import { ReadabilityModal } from './ReadabilityModal';
+
 import { SummaryWindowHeader } from './summary-window/SummaryWindowHeader';
 import { SummaryWindowToolbar } from './summary-window/SummaryWindowToolbar';
 import { SummaryContentSection } from './summary-window/SummaryContentSection';
-import { FollowUpThreadSection } from './summary-window/FollowUpThreadSection';
 import { FollowUpComposer } from './summary-window/FollowUpComposer';
 import type { FloatingSummaryWindowProps } from './summary-window/types';
+
+const LazyReadabilityModal = lazy(() =>
+  import('./ReadabilityModal').then((m) => ({ default: m.ReadabilityModal }))
+);
+const LazyFollowUpThreadSection = lazy(() =>
+  import('./summary-window/FollowUpThreadSection').then((m) => ({
+    default: m.FollowUpThreadSection
+  }))
+);
 
 export type { FloatingSummaryWindowProps };
 
@@ -494,32 +502,40 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
       />
 
       {props.readabilityMode ? (
-        <ReadabilityModal
-          video={props.video}
-          mode={props.winState.mode}
-          persona={props.persona}
-          theme={props.readabilityTheme}
-          effectiveTheme={props.effectiveTheme ?? 'dark'}
-          font={props.readabilityFont}
-          fontSize={props.readabilitySize}
-          syncYouTubeTheme={props.syncYouTubeTheme}
-          simulatedYouTubeTheme={props.simulatedYouTubeTheme}
-          activeSeek={props.activeSeek}
-          showVisuals={props.showVisuals ?? true}
-          showFactCheck={props.showFactCheck ?? true}
-          showSources={props.showSources ?? true}
-          onExit={props.onExitReadability}
-          onToggleSyncYouTubeTheme={props.onToggleSyncYouTubeTheme}
-          onSelectTheme={props.onSelectReadabilityTheme}
-          onToggleFont={props.onToggleReadabilityFont}
-          onChangeFontSize={props.onChangeReadabilitySize}
-          onExportTxt={props.onExportTxt}
-          onExportPdf={props.onExportPdf}
-          onExportJson={props.onExportJson}
-          onExportMarkdown={props.onExportMarkdown}
-          onCopyMarkdown={props.onCopyMarkdown}
-          onSeekTimestamp={props.onSeekTimestamp}
-        />
+        <Suspense
+          fallback={
+            <div class="p-6 text-xs text-[var(--md-sys-color-on-surface-variant)]">
+              Loading reader view...
+            </div>
+          }
+        >
+          <LazyReadabilityModal
+            video={props.video}
+            mode={props.winState.mode}
+            persona={props.persona}
+            theme={props.readabilityTheme}
+            effectiveTheme={props.effectiveTheme ?? 'dark'}
+            font={props.readabilityFont}
+            fontSize={props.readabilitySize}
+            syncYouTubeTheme={props.syncYouTubeTheme}
+            simulatedYouTubeTheme={props.simulatedYouTubeTheme}
+            activeSeek={props.activeSeek}
+            showVisuals={props.showVisuals ?? true}
+            showFactCheck={props.showFactCheck ?? true}
+            showSources={props.showSources ?? true}
+            onExit={props.onExitReadability}
+            onToggleSyncYouTubeTheme={props.onToggleSyncYouTubeTheme}
+            onSelectTheme={props.onSelectReadabilityTheme}
+            onToggleFont={props.onToggleReadabilityFont}
+            onChangeFontSize={props.onChangeReadabilitySize}
+            onExportTxt={props.onExportTxt}
+            onExportPdf={props.onExportPdf}
+            onExportJson={props.onExportJson}
+            onExportMarkdown={props.onExportMarkdown}
+            onCopyMarkdown={props.onCopyMarkdown}
+            onSeekTimestamp={props.onSeekTimestamp}
+          />
+        </Suspense>
       ) : (
         <>
           <SummaryWindowToolbar
@@ -530,6 +546,9 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
             selectedModel={props.selectedModel}
             persona={props.persona}
             personaDescription={personaPreset().description}
+            customPromptTemplates={props.customPromptTemplates}
+            activePromptTemplateId={props.activePromptTemplateId}
+            onSelectPromptTemplate={props.onSelectPromptTemplate}
             showOptionsRow={props.showOptionsRow}
             simAskFailure={props.simAskFailure}
             transcriptMode={props.transcriptMode}
@@ -703,28 +722,32 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               onTogglePodcastVoiceQuestion={props.onTogglePodcastVoiceQuestion}
             />
 
-            <FollowUpThreadSection
-              videoId={props.video.id}
-              winMode={props.winState.mode}
-              turns={props.turns}
-              isAnsweringFollowUp={props.isAnsweringFollowUp}
-              regeneratingTurnIdx={props.regeneratingTurnIdx ?? null}
-              composerModel={props.composerModel}
-              activeSeek={props.activeSeek}
-              responseRatings={props.responseRatings}
-              openRatingNoteKey={props.openRatingNoteKey}
-              setOpenRatingNoteKey={props.setOpenRatingNoteKey}
-              renderFormattedText={renderFormattedText}
-              onRateResponse={props.onRateResponse}
-              onShowToast={props.onShowToast}
-              onSeekTimestamp={props.onSeekTimestamp}
-              onEditAndRegenerateTurn={props.onEditAndRegenerateTurn}
-              onRegenerateTurn={props.onRegenerateTurn}
-              onStepTurnVersion={props.onStepTurnVersion}
-              onDeleteTurn={props.onDeleteTurn}
-              onClearChatHistory={props.onClearChatHistory}
-              onOpenLightbox={openLightbox}
-            />
+            <Show when={props.winState.mode !== 'podcast' && props.turns.length > 0}>
+              <Suspense fallback={null}>
+                <LazyFollowUpThreadSection
+                  videoId={props.video.id}
+                  winMode={props.winState.mode}
+                  turns={props.turns}
+                  isAnsweringFollowUp={props.isAnsweringFollowUp}
+                  regeneratingTurnIdx={props.regeneratingTurnIdx ?? null}
+                  composerModel={props.composerModel}
+                  activeSeek={props.activeSeek}
+                  responseRatings={props.responseRatings}
+                  openRatingNoteKey={props.openRatingNoteKey}
+                  setOpenRatingNoteKey={props.setOpenRatingNoteKey}
+                  renderFormattedText={renderFormattedText}
+                  onRateResponse={props.onRateResponse}
+                  onShowToast={props.onShowToast}
+                  onSeekTimestamp={props.onSeekTimestamp}
+                  onEditAndRegenerateTurn={props.onEditAndRegenerateTurn}
+                  onRegenerateTurn={props.onRegenerateTurn}
+                  onStepTurnVersion={props.onStepTurnVersion}
+                  onDeleteTurn={props.onDeleteTurn}
+                  onClearChatHistory={props.onClearChatHistory}
+                  onOpenLightbox={openLightbox}
+                />
+              </Suspense>
+            </Show>
           </div>
 
           {props.winState.mode !== 'podcast' && (

@@ -2,8 +2,65 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
+interface CachedUserscriptFile {
+  stamp: string;
+  rawSource: string;
+}
+
+const USERSCRIPT_PATH = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
+let cachedUserscriptFile: CachedUserscriptFile | null = null;
+let cachedScriptsStamp = '';
+const compiledUserscriptScripts = new Map<string, vm.Script>();
+
+export function getCachedUserscriptSource(userscriptPath: string = USERSCRIPT_PATH): { rawSource: string; stamp: string } {
+  const st = fs.statSync(userscriptPath);
+  const stamp = `${userscriptPath}:${st.mtimeMs}:${st.size}`;
+  if (cachedUserscriptFile && cachedUserscriptFile.stamp === stamp) {
+    return { rawSource: cachedUserscriptFile.rawSource, stamp };
+  }
+  const rawSource = fs.readFileSync(userscriptPath, 'utf8');
+  cachedUserscriptFile = { stamp, rawSource };
+  if (cachedScriptsStamp !== stamp) {
+    compiledUserscriptScripts.clear();
+    cachedScriptsStamp = stamp;
+  }
+  return { rawSource, stamp };
+}
+
 export function wrapAuthorizedUserscriptSource(rawSource: string, bootstrapConfig: unknown = null): string {
   return `(function () {\nconst __YTAIS_TEST_HARNESS_CAPABILITY__ = Object.freeze({\n  authorized: true,\n  bootstrapConfig: ${JSON.stringify(bootstrapConfig)}\n});\n${rawSource}\n})();`;
+}
+
+export function getCompiledUserscriptScript(options: {
+  authorizeTestHarness?: boolean;
+  bootstrapConfig?: unknown;
+  userscriptPath?: string;
+} = {}): vm.Script {
+  const { rawSource } = getCachedUserscriptSource(options.userscriptPath);
+  const authorize = options.authorizeTestHarness !== false;
+  const bootstrapJson = authorize ? JSON.stringify(options.bootstrapConfig ?? null) : 'unauth';
+  const cacheKey = `${authorize ? '1' : '0'}:${bootstrapJson}`;
+  let script = compiledUserscriptScripts.get(cacheKey);
+  if (!script) {
+    const source = authorize
+      ? wrapAuthorizedUserscriptSource(rawSource, options.bootstrapConfig ?? null)
+      : rawSource;
+    script = new vm.Script(source, { filename: 'youtube-feed-summariser.user.js' });
+    compiledUserscriptScripts.set(cacheKey, script);
+  }
+  return script;
+}
+
+export function runUserscriptVmInContext(
+  ctx: vm.Context,
+  options: {
+    authorizeTestHarness?: boolean;
+    bootstrapConfig?: unknown;
+    userscriptPath?: string;
+  } = {}
+): void {
+  const script = getCompiledUserscriptScript(options);
+  script.runInContext(ctx);
 }
 
 export function loadUserscriptVmHarness(overrides: {
@@ -21,12 +78,6 @@ export function loadUserscriptVmHarness(overrides: {
   bootstrapConfig?: unknown;
   windowOverrides?: Record<string, any>;
 } = {}) {
-  const userscriptPath = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
-  const rawSource = fs.readFileSync(userscriptPath, 'utf8');
-  const source =
-    overrides.authorizeTestHarness === false
-      ? rawSource
-      : wrapAuthorizedUserscriptSource(rawSource, overrides.bootstrapConfig ?? null);
   const gmStore: Record<string, any> = Object.assign({}, overrides.gmValues || {});
   const gmSetCalls: Array<{ key: string; value: any }> = [];
   const consoleWarns: any[][] = [];
@@ -133,6 +184,7 @@ export function loadUserscriptVmHarness(overrides: {
         const str = String(v);
         this.attrs[k] = str;
         if (k === 'id') this.id = str;
+        if (k === 'type') this.type = str;
         if (k === 'href') this.href = str;
         if (k === 'src') this.src = str;
         if (k === 'alt') this.alt = str;
@@ -691,7 +743,10 @@ export function loadUserscriptVmHarness(overrides: {
   };
 
   vm.createContext(ctx);
-  vm.runInContext(source, ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx, {
+    authorizeTestHarness: overrides.authorizeTestHarness,
+    bootstrapConfig: overrides.bootstrapConfig
+  });
   return {
     u: win.__yt_summariser_test,
     win,

@@ -1,8 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-
-import path from 'node:path';
 import vm from 'node:vm';
 
 import {
@@ -30,7 +27,7 @@ import {
 } from '../userscript-helpers';
 
 import {
-  wrapAuthorizedUserscriptSource
+  runUserscriptVmInContext
 } from './vm-harness';
 
 test('66. Export/Import settings defaults exclude API keys, support optional key export, sanitize imports, and match userscript parity', () => {
@@ -145,8 +142,6 @@ test('66. Export/Import settings defaults exclude API keys, support optional key
   assert.equal(parseSettingsImportPayload(JSON.stringify({ format: SETTINGS_EXPORT_FORMAT, version: 99 })).ok, false);
 
   // AUD-08 VM parity check with youtube-feed-summariser.user.js
-  const userscriptPath = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
-  const source = fs.readFileSync(userscriptPath, 'utf8');
   const makeStub = (tag = 'div'): any => ({
     tagName: tag.toUpperCase(),
     style: {},
@@ -250,7 +245,7 @@ test('66. Export/Import settings defaults exclude API keys, support optional key
     GM_xmlhttpRequest: () => {}
   };
   vm.createContext(ctx);
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const u = win.__yt_summariser_test;
 
   const uExportNoKeys = JSON.parse(JSON.stringify(u.buildSettingsExportPayload(snapshotInput)));
@@ -370,8 +365,6 @@ test('67. gemini-decision-1 DeArrow vs Original title comparison detects formatt
   assert.equal(distinctDearrowYields.shouldAutoFetchAi, false);
 
   // AUD-08 VM parity check with youtube-feed-summariser.user.js
-  const userscriptPath = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
-  const source = fs.readFileSync(userscriptPath, 'utf8');
   const makeStub = (tag = 'div'): any => ({
     tagName: tag.toUpperCase(),
     style: {},
@@ -475,7 +468,7 @@ test('67. gemini-decision-1 DeArrow vs Original title comparison detects formatt
     GM_xmlhttpRequest: () => {}
   };
   vm.createContext(ctx);
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const u = win.__yt_summariser_test;
 
   assert.equal(
@@ -612,8 +605,6 @@ test('68. Representative video frame selection via gemini-decision-1 and YouTube
   assert.equal(noHeatmapFallback.source, 'candidate_fallback');
 
   // 7. AUD-08 VM Parity check against youtube-feed-summariser.user.js
-  const userscriptPath = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
-  const source = fs.readFileSync(userscriptPath, 'utf8');
   const makeStub = (tag = 'div'): any => ({
     tagName: tag.toUpperCase(),
     style: { setProperty: () => {}, removeProperty: () => {} },
@@ -717,7 +708,7 @@ test('68. Representative video frame selection via gemini-decision-1 and YouTube
     GM_xmlhttpRequest: () => {}
   };
   vm.createContext(ctx);
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const u = win.__yt_summariser_test;
 
   const uMarkers = JSON.parse(JSON.stringify(u.parseYouTubeHeatmapFromHtmlOrData(mockHtml)));

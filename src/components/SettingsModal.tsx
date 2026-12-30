@@ -1,6 +1,7 @@
-import { Show, createMemo, createSignal, type Component } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, type Component } from 'solid-js';
 import {
   X,
+  Search,
   SlidersHorizontal,
   GripVertical
 } from 'lucide-solid';
@@ -14,6 +15,10 @@ import {
   hexToColorWheelPoint,
   colorWheelPointToHex,
   FREE_TEXT_MODELS,
+  SETTINGS_CATEGORY_SEARCH_KEYWORDS,
+  evaluateSettingsSectionSearch,
+  formatSettingsSearchSummary,
+  tokenizeSettingsSearch,
   type AltTitleGenerationMode,
   type AppThemeMode,
   type ChannelTitleRule,
@@ -26,6 +31,7 @@ import {
   type PodcastSynthesisMode,
   type ResizeDirection,
   type SummaryPersona,
+  type SummaryPromptTemplate,
   type UiFormattingPrefs,
   type VoiceInputEngine,
   type WindowBounds,
@@ -87,6 +93,10 @@ interface SettingsModalProps {
   onSetAutoStartSummary: (enabled: boolean) => void;
   summaryDefaults: SummaryDefaultOpts;
   onChangeSummaryDefaults: (patch: Partial<SummaryDefaultOpts>) => void;
+  customPromptTemplates?: SummaryPromptTemplate[];
+  onSetCustomPromptTemplates?: (templates: SummaryPromptTemplate[]) => void;
+  activePromptTemplateId?: string;
+  onSetActivePromptTemplateId?: (id: string) => void;
   // Video Titles
   altTitleMode: AltTitleGenerationMode;
   onSetAltTitleMode: (mode: AltTitleGenerationMode) => void;
@@ -190,6 +200,9 @@ const BUILTIN_SUMMARY_MODELS = [...FREE_TEXT_MODELS, 'Ask'];
 
 export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const [activeCategory, setActiveCategory] = createSignal<SettingsCategory>('all');
+  const [searchQuery, setSearchQuery] = createSignal('');
+  const [matchedSectionCount, setMatchedSectionCount] = createSignal<number>(SETTINGS_CATEGORIES.length - 1);
+  const [matchedRowCount, setMatchedRowCount] = createSignal<number>(0);
   const [newRuleChannel, setNewRuleChannel] = createSignal('');
   const [newRuleAction, setNewRuleAction] = createSignal<'exempt' | 'force_ai'>('exempt');
   const [newKeyName, setNewKeyName] = createSignal('');
@@ -205,6 +218,8 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const [transferStatus, setTransferStatus] = createSignal<{ kind: 'success' | 'error'; message: string } | null>(null);
   const wheelRef = ({ current: null } as { current: HTMLDivElement | null });
   const scrollBodyRef = ({ current: null } as { current: HTMLDivElement | null });
+  const searchInputRef = ({ current: null } as { current: HTMLInputElement | null });
+  const tabsBarRef = ({ current: null } as { current: HTMLDivElement | null });
   const importFileInputRef = ({ current: null } as { current: HTMLInputElement | null });
   const transferCardRef = ({ current: null } as { current: HTMLDivElement | null });
   const modalBoxRef = ({ current: null } as { current: HTMLDivElement | null });
@@ -317,7 +332,164 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
     props.onChangeUiAccentColor(colorWheelPointToHex(nx, ny, 76));
   };
 
-  const showSection = (cat: SettingsCategory) => activeCategory() === 'all' || activeCategory() === cat;
+  const hasSearchQuery = createMemo(() => tokenizeSettingsSearch(searchQuery()).length > 0);
+  const showSection = (cat: SettingsCategory) =>
+    activeCategory() === 'all' || hasSearchQuery() || activeCategory() === cat;
+
+  createEffect(on(() => props.open, (isOpen) => {
+    if (isOpen) {
+      setSearchQuery('');
+    }
+  }));
+
+  const extractElementSearchText = (el: HTMLElement): string => {
+    const attrs: string[] = [];
+    for (const key of ['placeholder', 'aria-label', 'title']) {
+      const v = el.getAttribute(key);
+      if (v) attrs.push(v);
+    }
+    const descendants = el.querySelectorAll('input[placeholder], input[aria-label], select[aria-label], button[aria-label], button[title]');
+    for (let i = 0; i < descendants.length; i++) {
+      const d = descendants[i];
+      for (const key of ['placeholder', 'aria-label', 'title']) {
+        const v = d.getAttribute(key);
+        if (v) attrs.push(v);
+      }
+    }
+    return `${el.textContent || ''} ${attrs.join(' ')}`;
+  };
+
+  const applySettingsRowFilter = (rawQ: string) => {
+    const container = scrollBodyRef.current;
+    if (!container) return;
+    const tokens = tokenizeSettingsSearch(rawQ);
+    const sections = Array.from(container.querySelectorAll('[data-settings-cat]')) as HTMLElement[];
+
+    if (tokens.length === 0) {
+      for (const sec of sections) {
+        sec.style.display = '';
+        const hiddenNodes = sec.querySelectorAll('.yt-settings-row-hidden');
+        for (let i = 0; i < hiddenNodes.length; i++) {
+          hiddenNodes[i].classList.remove('yt-settings-row-hidden', 'hidden');
+        }
+      }
+      setMatchedSectionCount(sections.length);
+      setMatchedRowCount(0);
+      return;
+    }
+
+    let visibleSections = 0;
+    let totalMatchedRows = 0;
+
+    for (const sec of sections) {
+      const catId = sec.getAttribute('data-settings-cat') || '';
+      const children = Array.from(sec.children) as HTMLElement[];
+      let headerText = '';
+      const units: Array<{ el: HTMLElement; parentGrid: HTMLElement | null }> = [];
+      const grids = new Set<HTMLElement>();
+
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        const isHeader = i === 0 && (child.tagName === 'H3' || Boolean(child.querySelector('h3')));
+        if (isHeader) {
+          headerText = child.textContent || '';
+          continue;
+        }
+        if (child.classList.contains('grid') && child.children.length > 0) {
+          grids.add(child);
+          const cells = Array.from(child.children) as HTMLElement[];
+          for (const cell of cells) {
+            units.push({ el: cell, parentGrid: child });
+          }
+        } else {
+          units.push({ el: child, parentGrid: null });
+        }
+      }
+
+      const categoryText = `${SETTINGS_CATEGORY_SEARCH_KEYWORDS[catId] || ''} ${headerText}`;
+      const rowTexts = units.map((u) => extractElementSearchText(u.el));
+      const res = evaluateSettingsSectionSearch(categoryText, rowTexts, rawQ);
+
+      sec.style.display = res.showSection ? '' : 'none';
+      const visibleSet = new Set(res.visibleRowIndices);
+
+      const gridVisibleCounts = new Map<HTMLElement, number>();
+      for (const g of grids) gridVisibleCounts.set(g, 0);
+
+      for (let i = 0; i < units.length; i++) {
+        const unit = units[i];
+        const showUnit = res.showSection && visibleSet.has(i);
+        unit.el.classList.toggle('yt-settings-row-hidden', !showUnit);
+        unit.el.classList.toggle('hidden', !showUnit);
+        if (showUnit && unit.parentGrid) {
+          gridVisibleCounts.set(unit.parentGrid, (gridVisibleCounts.get(unit.parentGrid) || 0) + 1);
+        }
+      }
+
+      for (const [g, count] of gridVisibleCounts.entries()) {
+        const hideGrid = !res.showSection || count === 0;
+        g.classList.toggle('yt-settings-row-hidden', hideGrid);
+        g.classList.toggle('hidden', hideGrid);
+      }
+
+      if (res.showSection) {
+        visibleSections += 1;
+        totalMatchedRows += res.matchedRowCount;
+      }
+    }
+
+    setMatchedSectionCount(visibleSections);
+    setMatchedRowCount(totalMatchedRows);
+  };
+
+  createEffect(() => {
+    const isOpen = props.open;
+    const rawQ = searchQuery();
+    const activeCat = activeCategory();
+    if (!isOpen) return;
+    queueMicrotask(() => {
+      void activeCat;
+      applySettingsRowFilter(rawQ);
+    });
+    const container = scrollBodyRef.current;
+    if (!container || typeof MutationObserver === 'undefined' || !tokenizeSettingsSearch(rawQ).length) return;
+    let pending = false;
+    const observer = new MutationObserver(() => {
+      if (pending) return;
+      pending = true;
+      queueMicrotask(() => {
+        pending = false;
+        if (props.open && searchQuery() === rawQ) {
+          applySettingsRowFilter(rawQ);
+        }
+      });
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    onCleanup(() => observer.disconnect());
+  });
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+    searchInputRef.current?.focus();
+  };
+
+  const handleTabKeyDown = (e: KeyboardEvent, idx: number) => {
+    const total = SETTINGS_CATEGORIES.length;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % total;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + total) % total;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = total - 1;
+    if (nextIdx === -1) return;
+    e.preventDefault();
+    const nextCat = SETTINGS_CATEGORIES[nextIdx].id;
+    setActiveCategory(nextCat);
+    if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+    const btn = tabsBarRef.current?.querySelector(`[data-settings-tab="${nextCat}"]`) as HTMLButtonElement | null;
+    btn?.focus();
+  };
+
   const allSummaryModels = createMemo(() => (Array.from(new Set([...BUILTIN_SUMMARY_MODELS, ...props.customModels, props.defaultSummaryModel]))));
   const isVideoPage = createMemo(() => (props.currentSimPage.startsWith('/watch') || props.currentSimPage.startsWith('/shorts') || props.currentSimPage.startsWith('/live')));
 
@@ -427,26 +599,76 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
           </div>
         </div>
 
+        {/* Quick Search Bar */}
+        <div class="px-5 py-2 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center gap-2 yt-settings-search-row">
+          <Search class="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)] shrink-0" aria-hidden="true" />
+          <input
+            ref={(el) => { searchInputRef.current = el; }}
+            type="text"
+            value={searchQuery()}
+            onInput={(e) => {
+              setSearchQuery(e.currentTarget.value);
+              if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery()) {
+                e.preventDefault();
+                e.stopPropagation();
+                handleClearSearch();
+              }
+            }}
+            placeholder="Search settings (e.g. theme, template, dearrow, voice, api key)…"
+            aria-label="Search settings"
+            data-testid="settings-search-input"
+            class="flex-1 min-w-0 bg-transparent text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none yt-settings-search-input"
+          />
+          <Show when={searchQuery()}>
+            <button
+              type="button"
+              onClick={handleClearSearch}
+              aria-label="Clear settings search"
+              data-testid="settings-search-clear-btn"
+              class="p-1 rounded-md text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] yt-settings-search-clear-btn"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </Show>
+          <span
+            aria-live="polite"
+            data-testid="settings-search-count"
+            class="text-[10px] font-mono tabular-nums text-[var(--md-sys-color-on-surface-variant)] shrink-0 yt-settings-search-count"
+          >
+            {formatSettingsSearchSummary({
+              isSearching: hasSearchQuery(),
+              sectionCount: hasSearchQuery() ? matchedSectionCount() : SETTINGS_CATEGORIES.length - 1,
+              matchedRowCount: matchedRowCount()
+            })}
+          </span>
+        </div>
+
         {/* Category Filter Tabs */}
         <div
+          ref={(el) => { tabsBarRef.current = el; }}
           class="px-5 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center gap-1.5 flex-wrap yt-settings-tabs"
           role="tablist"
           aria-label="Settings categories"
         >
-          {SETTINGS_CATEGORIES.map((cat) => {
-            const active = activeCategory() === cat.id;
+          {SETTINGS_CATEGORIES.map((cat, idx) => {
+            const isActive = () => activeCategory() === cat.id;
             return (
               <button
                 type="button"
                 role="tab"
                 data-settings-tab={cat.id}
-                aria-selected={active}
+                aria-selected={isActive()}
+                tabindex={isActive() ? 0 : -1}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
                 onClick={() => {
                   setActiveCategory(cat.id);
                   if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
                 }}
                 class={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap yt-settings-tab ${
-                  active
+                  isActive()
                     ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold active'
                     : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)]'
                 }`}
@@ -459,6 +681,25 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
 
         {/* Scrollable Content */}
         <div ref={(el) => { scrollBodyRef.current = el; }} class="p-5 overflow-y-auto space-y-5 flex-1 yt-settings-scroll-body">
+          <Show when={hasSearchQuery() && matchedSectionCount() === 0}>
+            <div
+              role="status"
+              data-testid="settings-search-empty"
+              class="py-10 px-4 text-center space-y-3 rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] yt-settings-search-empty"
+            >
+              <p class="text-xs text-[var(--md-sys-color-on-surface-variant)]">
+                No settings sections match &ldquo;{searchQuery()}&rdquo;.
+              </p>
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                data-testid="settings-search-empty-clear-btn"
+                class="px-3.5 py-1.5 rounded-full text-xs font-medium border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)]"
+              >
+                Clear search
+              </button>
+            </div>
+          </Show>
           {/* 1. Appearance & Formatting */}
           {showSection('appearance') && (
             <AppearanceTabSection
@@ -511,6 +752,10 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
               onSetTranslateTargetLang={props.onSetTranslateTargetLang}
               liveFollowUpModel={props.liveFollowUpModel}
               onSetLiveFollowUpModel={props.onSetLiveFollowUpModel}
+              customPromptTemplates={props.customPromptTemplates}
+              onSetCustomPromptTemplates={props.onSetCustomPromptTemplates}
+              activePromptTemplateId={props.activePromptTemplateId}
+              onSetActivePromptTemplateId={props.onSetActivePromptTemplateId}
             />
           )}
 

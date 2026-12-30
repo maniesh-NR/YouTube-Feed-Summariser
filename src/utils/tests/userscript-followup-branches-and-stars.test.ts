@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 
-import path from 'node:path';
 import vm from 'node:vm';
 
 import {
@@ -22,11 +20,11 @@ import {
 } from '../userscript-helpers';
 
 import {
-  wrapAuthorizedUserscriptSource
+  getCachedUserscriptSource,
+  runUserscriptVmInContext
 } from './vm-harness';
 
 test('69. Userscript follow-up chat JSON backup exports, validates schema/prototype keys, and merges/replaces cleanly', () => {
-  const source = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const gmStore = new Map<string, any>();
   const win: any = {
     location: { href: 'https://www.youtube.com/', hostname: 'www.youtube.com', pathname: '/' },
@@ -69,7 +67,7 @@ test('69. Userscript follow-up chat JSON backup exports, validates schema/protot
     GM_registerMenuCommand: () => {},
     GM_addValueChangeListener: () => {}
   });
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const u = win.__yt_summariser_test;
 
   assert.equal(u.FOLLOWUP_BACKUP_FORMAT, 'yt-feed-summariser-chats');
@@ -157,7 +155,7 @@ test('70. Follow-up conversation branching helpers maintain AUD-08 VM parity, im
   assert.equal(list[MAX_FOLLOWUP_BRANCHES - 1].id, `br_${MAX_FOLLOWUP_BRANCHES + 2}`);
 
   // Userscript VM parity & persistence
-  const source = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
+  const source = getCachedUserscriptSource().rawSource;
   const gmStore = new Map<string, any>();
   const win: any = {
     location: { href: 'https://www.youtube.com/', hostname: 'www.youtube.com', pathname: '/' },
@@ -200,7 +198,7 @@ test('70. Follow-up conversation branching helpers maintain AUD-08 VM parity, im
     GM_registerMenuCommand: () => {},
     GM_addValueChangeListener: () => {}
   });
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const u = win.__yt_summariser_test;
 
   assert.equal(u.MAX_FOLLOWUP_BRANCHES, MAX_FOLLOWUP_BRANCHES);
@@ -263,7 +261,7 @@ test('71. Follow-up turn starring helpers, normalization preservation, and users
   assert.deepEqual(starredOnly.map((e) => e.index), [0, 1]);
 
   // Userscript VM parity
-  const source = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
+  const source = getCachedUserscriptSource().rawSource;
   const win: any = {
     location: { href: 'https://www.youtube.com/', hostname: 'www.youtube.com', pathname: '/' },
     navigator: { userAgent: 'Mozilla/5.0' },
@@ -305,7 +303,7 @@ test('71. Follow-up turn starring helpers, normalization preservation, and users
     GM_registerMenuCommand: () => {},
     GM_addValueChangeListener: () => {}
   });
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const u = win.__yt_summariser_test;
 
   const vmToggled = JSON.parse(JSON.stringify(u.toggleFollowUpTurnStarAtIndex(turns, 2)));
@@ -354,7 +352,6 @@ test('72. Cross-branch follow-up search helper and userscript VM parity', () => 
     ]
   );
 
-  const source = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const win: any = {
     location: { href: 'https://www.youtube.com/', hostname: 'www.youtube.com', pathname: '/' },
     navigator: { userAgent: 'Mozilla/5.0' },
@@ -396,7 +393,7 @@ test('72. Cross-branch follow-up search helper and userscript VM parity', () => 
     GM_registerMenuCommand: () => {},
     GM_addValueChangeListener: () => {}
   });
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const vmRes = JSON.parse(JSON.stringify(win.__yt_summariser_test.searchFollowUpBranches(branches, 'caching')));
   assert.deepEqual(vmRes, JSON.parse(JSON.stringify(res)));
 });
@@ -425,7 +422,6 @@ test('73. formatStarredFollowUpTurnsMarkdown and buildStarredFollowUpTurnsJson m
     [0, 2]
   );
 
-  const source = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const win: any = {
     location: { href: 'https://www.youtube.com/', hostname: 'www.youtube.com', pathname: '/' },
     navigator: { userAgent: 'Mozilla/5.0' },
@@ -467,7 +463,7 @@ test('73. formatStarredFollowUpTurnsMarkdown and buildStarredFollowUpTurnsJson m
     GM_registerMenuCommand: () => {},
     GM_addValueChangeListener: () => {}
   });
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const vmMd = win.__yt_summariser_test.formatStarredFollowUpTurnsMarkdown(turns, 'Systems "Talk"', tsIso);
   const vmJson = JSON.parse(
     JSON.stringify(win.__yt_summariser_test.buildStarredFollowUpTurnsJson(turns, 'Systems "Talk"', tsIso))
@@ -503,7 +499,6 @@ test('74. mergeStarredFollowUpTurnsFromJson validates schema, merges cleanly, an
   assert.equal(tsRes.turns[1].starred, true);
   assert.equal(tsRes.turns[2].starred, true);
 
-  const source = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
   const win: any = {
     location: { href: 'https://www.youtube.com/', hostname: 'www.youtube.com', pathname: '/' },
     navigator: { userAgent: 'Mozilla/5.0' },
@@ -545,7 +540,7 @@ test('74. mergeStarredFollowUpTurnsFromJson validates schema, merges cleanly, an
     GM_registerMenuCommand: () => {},
     GM_addValueChangeListener: () => {}
   });
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const vmRes = JSON.parse(
     JSON.stringify(win.__yt_summariser_test.mergeStarredFollowUpTurnsFromJson(existing, rawJson))
   );
@@ -565,7 +560,7 @@ test('75. formatStarredFollowUpImportSummary and userscript starred JSON export/
   assert.match(tsSummaries[2], /All 2 starred turns already bookmarked/);
   assert.match(tsSummaries[3], /No starred turns found in JSON/);
 
-  const source = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
+  const source = getCachedUserscriptSource().rawSource;
   assert.match(source, /yt-thread-star-export-json-btn/);
   assert.match(source, /yt-thread-star-import-btn/);
   assert.match(source, /yt-thread-empty-import-row/);
@@ -614,7 +609,7 @@ test('75. formatStarredFollowUpImportSummary and userscript starred JSON export/
     GM_registerMenuCommand: () => {},
     GM_addValueChangeListener: () => {}
   });
-  vm.runInContext(wrapAuthorizedUserscriptSource(source), ctx, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(ctx);
   const vmSummaries = cases.map((c) => win.__yt_summariser_test.formatStarredFollowUpImportSummary(c));
   assert.deepEqual(vmSummaries, tsSummaries);
   assert.equal(typeof win.__yt_summariser_test.downloadStarredTurnsJson, 'function');

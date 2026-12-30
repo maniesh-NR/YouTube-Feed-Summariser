@@ -26,12 +26,15 @@ import {
   type ResizeDirection,
   type SettingsExportPayload,
   type SummaryPersona,
+  type SummaryPromptTemplate,
   type UiFormattingPrefs,
   type WindowBounds
 } from '../utils/userscript-helpers';
-import { QuickMenuWindow } from './QuickMenuWindow';
 import type { StoredApiKeyEntry, SummaryDefaultOpts } from './SettingsModal';
 
+const LazyQuickMenuWindow = lazy(() =>
+  import('./QuickMenuWindow').then((mod) => ({ default: mod.QuickMenuWindow }))
+);
 const LazySettingsModal = lazy(() =>
   import('./SettingsModal').then((mod) => ({ default: mod.SettingsModal }))
 );
@@ -162,42 +165,54 @@ export interface SimulatorConfigOverlaysProps {
   setLiveFollowUpModel: Setter<string>;
   customVoiceProfiles: Accessor<CustomVoiceProfile[]>;
   setCustomVoiceProfiles: Setter<CustomVoiceProfile[]>;
+  customPromptTemplates: Accessor<SummaryPromptTemplate[]>;
+  setCustomPromptTemplates: Setter<SummaryPromptTemplate[]>;
+  activePromptTemplateId: Accessor<string>;
+  setActivePromptTemplateId: Setter<string>;
   handleBuildSettingsExportPayload: (includeApiKeys: boolean) => SettingsExportPayload;
   handleImportSettingsJson: (raw: string) => { ok: boolean; error?: string; importedKeys?: number };
   announceLive: (msg: string) => void;
 }
 
 export const SimulatorConfigOverlays: Component<SimulatorConfigOverlaysProps> = (props) => {
+  const [quickMenuEverOpened, setQuickMenuEverOpened] = createSignal(false);
   const [settingsEverOpened, setSettingsEverOpened] = createSignal(false);
+  createEffect(() => {
+    if (props.quickMenuOpen()) setQuickMenuEverOpened(true);
+  });
   createEffect(() => {
     if (props.settingsOpen()) setSettingsEverOpened(true);
   });
 
   return (
     <>
-      <QuickMenuWindow
-        open={props.quickMenuOpen()}
-        bounds={clampWindowBounds(props.quickMenuBounds(), props.viewportSize(), 240, 200)}
-        zIndex={props.quickMenuZIndex()}
-        closedSummariesCount={props.closedSummariesCount()}
-        onClose={() => props.setQuickMenuOpen(false)}
-        onFocus={props.bumpQuickMenuZIndex}
-        {...props.createOverlayHandlers('quickMenu', {
-          minWidth: 240,
-          minHeight: 200,
-          getBounds: () => props.quickMenuBounds(),
-          setBounds: props.setQuickMenuBounds,
-          onFocus: props.bumpQuickMenuZIndex
-        })}
-        onOpenHistory={() => {
-          props.bumpHistoryZIndex();
-          props.setHistoryOpen(true);
-        }}
-        onOpenSettings={() => {
-          props.bumpSettingsZIndex();
-          props.setSettingsOpen(true);
-        }}
-      />
+      <Show when={quickMenuEverOpened() || props.quickMenuOpen()}>
+        <Suspense fallback={null}>
+          <LazyQuickMenuWindow
+            open={props.quickMenuOpen()}
+            bounds={clampWindowBounds(props.quickMenuBounds(), props.viewportSize(), 240, 200)}
+            zIndex={props.quickMenuZIndex()}
+            closedSummariesCount={props.closedSummariesCount()}
+            onClose={() => props.setQuickMenuOpen(false)}
+            onFocus={props.bumpQuickMenuZIndex}
+            {...props.createOverlayHandlers('quickMenu', {
+              minWidth: 240,
+              minHeight: 200,
+              getBounds: () => props.quickMenuBounds(),
+              setBounds: props.setQuickMenuBounds,
+              onFocus: props.bumpQuickMenuZIndex
+            })}
+            onOpenHistory={() => {
+              props.bumpHistoryZIndex();
+              props.setHistoryOpen(true);
+            }}
+            onOpenSettings={() => {
+              props.bumpSettingsZIndex();
+              props.setSettingsOpen(true);
+            }}
+          />
+        </Suspense>
+      </Show>
 
       <Show when={settingsEverOpened() || props.settingsOpen()}>
         <Suspense fallback={null}>
@@ -369,6 +384,16 @@ export const SimulatorConfigOverlays: Component<SimulatorConfigOverlaysProps> = 
         onDeleteCustomVoiceProfile={(id) => {
           props.setCustomVoiceProfiles((prev) => prev.filter((vp) => vp.id !== id));
           if (props.defaultTtsVoice() === id) props.setDefaultTtsVoice('ai:Kore');
+        }}
+        customPromptTemplates={props.customPromptTemplates()}
+        onSetCustomPromptTemplates={(next) => {
+          props.setCustomPromptTemplates(next);
+          props.announceLive(`Saved ${next.length} custom prompt template${next.length === 1 ? '' : 's'}`);
+        }}
+        activePromptTemplateId={props.activePromptTemplateId()}
+        onSetActivePromptTemplateId={(id) => {
+          props.setActivePromptTemplateId(id);
+          props.announceLive(id ? `Active prompt template set to ${id}` : 'Prompt template reset to Default');
         }}
             onBuildExportPayload={props.handleBuildSettingsExportPayload}
             onImportSettingsJson={props.handleImportSettingsJson}

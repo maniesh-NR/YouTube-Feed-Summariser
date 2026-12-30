@@ -1010,6 +1010,7 @@
     scrollBody.appendChild(ttsSec);
     scrollBody.appendChild(histSec);
     scrollBody.appendChild(keysSec);
+    scrollBody.appendChild(searchEmptyEl);
     box.appendChild(scrollBody);
 
     cleanupInteractions = attachFloatingWindowInteractions({

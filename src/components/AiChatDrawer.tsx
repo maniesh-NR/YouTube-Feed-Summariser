@@ -1,14 +1,11 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Component } from 'solid-js';
-import { Archive, BookMarked, Bot, Check, ChevronDown, ChevronUp, Copy, Download, Keyboard, Search, Star, Trash2, X } from 'lucide-solid';
+import { Show, Suspense, createEffect, createMemo, createSignal, lazy, onCleanup, onMount, type Component } from 'solid-js';
+import { Archive, BookMarked, Bot, Check, Copy, Download, Keyboard, Search, Star, Trash2, X } from 'lucide-solid';
 import { copyTextWithFallback } from '../utils/clipboard';
 import { triggerTextFileDownload } from '../utils/simulator-exports';
 import {
-  CHAT_DRAWER_SHORTCUTS,
   DEFAULT_CHAT_DRAWER_WIDTH,
-  MAX_CHAT_SERVER_MESSAGE_CHARS,
   MIN_CHAT_DRAWER_WIDTH,
   applyPromptTemplate,
-  buildChatHistoryPayload,
   buildVideoChatContext,
   computeChatUsageMetrics,
   countBookmarkedMessages,
@@ -16,15 +13,9 @@ import {
   getChatModelOption,
   matchSlashCommandTemplates,
   parseSlashCommandQuery,
-  parseSseChunkBuffer,
-  appendChatMessageVersion,
-  prepareEditAndResendMessages,
-  prepareInPlaceRegeneratePlan,
-  replaceActiveChatMessageVersion,
   resolveChatDrawerShortcutAction,
   resolveSelectedChatVideoContext,
   sanitizeMarkdownFilename,
-  selectChatMessageVersion,
   type ChatBackupPayload,
   type ChatBackupRestoreMode,
   type ChatBackupRestoreResult,
@@ -40,14 +31,27 @@ import {
 import { useChatMessageTts } from '../hooks/chat-drawer/useChatMessageTts';
 import { useChatMessageSearch } from '../hooks/chat-drawer/useChatMessageSearch';
 import { useChatDrawerResize } from '../hooks/chat-drawer/useChatDrawerResize';
-import { ChatBackupPopover } from './chat-drawer/ChatBackupPopover';
-import { ChatBookmarksPopover } from './chat-drawer/ChatBookmarksPopover';
+import { useChatStream } from '../hooks/chat-drawer/useChatStream';
 import { ChatComposerBar } from './chat-drawer/ChatComposerBar';
-import { ChatCrossThreadSearchResults } from './chat-drawer/ChatCrossThreadSearchResults';
 import { ChatMessageList } from './chat-drawer/ChatMessageList';
 import { ChatRolePanel } from './chat-drawer/ChatRolePanel';
-import { ChatTemplatesPanel } from './chat-drawer/ChatTemplatesPanel';
 import { ChatThreadBar } from './chat-drawer/ChatThreadBar';
+
+const LazyChatBackupPopover = lazy(() =>
+  import('./chat-drawer/ChatBackupPopover').then((m) => ({ default: m.ChatBackupPopover }))
+);
+const LazyChatBookmarksPopover = lazy(() =>
+  import('./chat-drawer/ChatBookmarksPopover').then((m) => ({ default: m.ChatBookmarksPopover }))
+);
+const LazyChatTemplatesPanel = lazy(() =>
+  import('./chat-drawer/ChatTemplatesPanel').then((m) => ({ default: m.ChatTemplatesPanel }))
+);
+const LazyChatShortcutsPopover = lazy(() =>
+  import('./chat-drawer/ChatShortcutsPopover').then((m) => ({ default: m.ChatShortcutsPopover }))
+);
+const LazyChatMessageSearchBar = lazy(() =>
+  import('./chat-drawer/ChatMessageSearchBar').then((m) => ({ default: m.ChatMessageSearchBar }))
+);
 
 interface AiChatDrawerProps {
   open: boolean;
@@ -98,9 +102,6 @@ interface AiChatDrawerProps {
 
 export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   const [inputVal, setInputVal] = createSignal('');
-  const [streaming, setStreaming] = createSignal(false);
-  const [streamModelLabel, setStreamModelLabel] = createSignal<string>(props.selectedModel || 'gemini-helium');
-  const [streamFallbackFrom, setStreamFallbackFrom] = createSignal<string | null>(null);
   const [showRoleForm, setShowRoleForm] = createSignal(false);
   const [newRoleLabel, setNewRoleLabel] = createSignal('');
   const [newRoleInstruction, setNewRoleInstruction] = createSignal('');
@@ -119,8 +120,6 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   const [showTemplatesPanel, setShowTemplatesPanel] = createSignal(false);
   const [slashDismissed, setSlashDismissed] = createSignal(false);
   const [slashActiveIdx, setSlashActiveIdx] = createSignal(0);
-  const [streamingMsgId, setStreamingMsgId] = createSignal<string | null>(null);
-  const [streamingMsgIsRetry, setStreamingMsgIsRetry] = createSignal(false);
   const [highlightedMsgId, setHighlightedMsgId] = createSignal<string | null>(null);
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -131,6 +130,32 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   const { ttsMsgId, ttsStatus, stopChatTts, toggleMessageTts } = useChatMessageTts({
     isOpen: () => props.open,
     activeThreadId: () => props.activeThread?.id
+  });
+
+  const {
+    streaming,
+    streamModelLabel,
+    streamFallbackFrom,
+    streamingMsgId,
+    streamingMsgIsRetry,
+    handleStopStream,
+    sendPromptText,
+    handleSend,
+    handleRetryClean,
+    handleSelectMessageVersion,
+    handleSaveEditMessage
+  } = useChatStream({
+    messages: () => props.messages,
+    setMessages: props.setMessages,
+    activeRole: () => props.activeRole,
+    selectedModel: () => props.selectedModel,
+    includeVideoContext: () => props.includeVideoContext,
+    getResolvedVideoContext: () => resolvedVideoContext(),
+    getInputVal: inputVal,
+    clearInputVal: () => setInputVal(''),
+    getEditMsgDraft: editMsgDraft,
+    clearEditingMessage: () => cancelEditMessage(),
+    onScrollToBottom: () => scrollToBottom()
   });
 
   const slashQuery = createMemo(() => parseSlashCommandQuery(inputVal()));
@@ -174,7 +199,6 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   let renameInputRef: HTMLInputElement | undefined;
   let searchInputRef: HTMLInputElement | undefined;
   let editInputRef: HTMLTextAreaElement | undefined;
-  let activeAbortController: AbortController | null = null;
   let exportTimer: ReturnType<typeof setTimeout> | null = null;
 
   const {
@@ -476,7 +500,6 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
     window.addEventListener('keydown', onKeyDown, true);
     onCleanup(() => {
       window.removeEventListener('keydown', onKeyDown, true);
-      activeAbortController?.abort();
       if (exportTimer) clearTimeout(exportTimer);
       if (highlightTimer) clearTimeout(highlightTimer);
       stopChatTts();
@@ -519,12 +542,6 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
     flashExportStatus('copied');
   };
 
-  const handleStopStream = () => {
-    activeAbortController?.abort();
-    activeAbortController = null;
-    setStreaming(false);
-  };
-
   const handleSaveCustomRole = () => {
     const res = props.onCreateRole(newRoleLabel(), newRoleInstruction());
     if (!res.added) {
@@ -535,215 +552,6 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
     setNewRoleInstruction('');
     setRoleError(null);
     setShowRoleForm(false);
-  };
-
-  const executeChatTurn = async (
-    promptText: string,
-    displayMessages: ChatMessage[],
-    historyMessages: ChatMessage[],
-    clearInput: boolean,
-    replaceTarget?: { msgId: string; isRetry: boolean; previousContent: string }
-  ) => {
-    const text = promptText.trim();
-    if (!text || text.length > MAX_CHAT_SERVER_MESSAGE_CHARS || streaming()) return;
-
-    const historyPayload = buildChatHistoryPayload(historyMessages);
-    const role = props.activeRole;
-    const context = props.includeVideoContext ? resolvedVideoContext() : null;
-    const chosenModel = props.selectedModel || 'gemini-helium';
-
-    props.setMessages(displayMessages);
-    if (clearInput) {
-      setInputVal('');
-    }
-
-    const assistantId = replaceTarget ? replaceTarget.msgId : `mod_${Date.now() + 1}`;
-    let respondingModel: string = chosenModel;
-    let fallbackFrom: string | undefined;
-
-    setStreamModelLabel(chosenModel);
-    setStreamFallbackFrom(null);
-    setStreamingMsgId(replaceTarget ? replaceTarget.msgId : null);
-    setStreamingMsgIsRetry(Boolean(replaceTarget?.isRetry));
-    setStreaming(true);
-    if (!replaceTarget) {
-      queueMicrotask(scrollToBottom);
-    }
-
-    const controller = new AbortController();
-    activeAbortController = controller;
-    let assistantInserted = false;
-    let receivedDelta = false;
-    let versionAppended = false;
-
-    const upsertAssistantText = (content: string, isError = false, markDelta = false) => {
-      if (markDelta) receivedDelta = true;
-      const snapshot = {
-        content,
-        timestamp: Date.now(),
-        roleId: role.id,
-        model: respondingModel,
-        ...(fallbackFrom ? { fallbackFrom } : {}),
-        ...(isError ? { error: true } : {})
-      };
-      if (replaceTarget) {
-        assistantInserted = true;
-        const shouldAppend = !versionAppended;
-        versionAppended = true;
-        props.setMessages((prev) =>
-          prev.map((m) => {
-            if (m.id !== assistantId) return m;
-            const updated = shouldAppend
-              ? appendChatMessageVersion(m, snapshot)
-              : replaceActiveChatMessageVersion(m, snapshot);
-            return { ...updated, retryPrompt: text };
-          })
-        );
-      } else if (!assistantInserted) {
-        assistantInserted = true;
-        props.setMessages((prev) => [
-          ...prev,
-          {
-            id: assistantId,
-            role: 'model',
-            content: snapshot.content,
-            timestamp: snapshot.timestamp,
-            roleId: snapshot.roleId,
-            model: snapshot.model,
-            ...(snapshot.fallbackFrom ? { fallbackFrom: snapshot.fallbackFrom } : {}),
-            retryPrompt: text,
-            ...(isError ? { error: true } : {})
-          }
-        ]);
-      } else {
-        props.setMessages((prev) =>
-          prev.map((m) => {
-            if (m.id !== assistantId) return m;
-            const next: ChatMessage = {
-              ...m,
-              content: snapshot.content,
-              roleId: snapshot.roleId,
-              model: snapshot.model,
-              retryPrompt: text,
-              timestamp: snapshot.timestamp
-            };
-            if (snapshot.fallbackFrom) next.fallbackFrom = snapshot.fallbackFrom;
-            else delete next.fallbackFrom;
-            if (isError) next.error = true;
-            else delete next.error;
-            return next;
-          })
-        );
-      }
-      if (!replaceTarget) {
-        queueMicrotask(scrollToBottom);
-      }
-    };
-
-    try {
-      const res = await fetch('/api/gemini/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream'
-        },
-        body: JSON.stringify({
-          message: text,
-          model: chosenModel,
-          systemInstruction: role.instruction,
-          history: historyPayload,
-          context,
-          includeContext: Boolean(props.includeVideoContext && context),
-          stream: true
-        }),
-        signal: controller.signal
-      });
-
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok && !contentType.includes('text/event-stream')) {
-        const errData = (await res.json().catch(() => null)) as { error?: string; model?: string } | null;
-        if (errData?.model) respondingModel = errData.model;
-        throw new Error(errData?.error || `Request failed (${res.status}).`);
-      }
-
-      if (contentType.includes('text/event-stream') && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let accumulated = '';
-        let streamError: string | null = null;
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const parsed = parseSseChunkBuffer(buffer, decoder.decode(value, { stream: true }));
-          buffer = parsed.rest;
-          for (const evt of parsed.events) {
-            if (evt.type === 'start') {
-              if (evt.model) {
-                respondingModel = evt.model;
-                setStreamModelLabel(evt.model);
-              }
-              fallbackFrom = evt.fallbackFrom;
-              setStreamFallbackFrom(evt.fallbackFrom || null);
-            } else if (evt.type === 'delta' && evt.text) {
-              if (evt.model) {
-                respondingModel = evt.model;
-                setStreamModelLabel(evt.model);
-              }
-              accumulated += evt.text;
-              upsertAssistantText(accumulated, false, true);
-            } else if (evt.type === 'done') {
-              if (evt.model) respondingModel = evt.model;
-              if (evt.fallbackFrom) fallbackFrom = evt.fallbackFrom;
-              if (evt.reply && !accumulated) {
-                accumulated = evt.reply;
-                upsertAssistantText(accumulated, false, true);
-              }
-            } else if (evt.type === 'error') {
-              if (evt.model) respondingModel = evt.model;
-              streamError = evt.error;
-            }
-          }
-        }
-
-        if (streamError) {
-          throw new Error(streamError);
-        }
-        if (!accumulated.trim()) {
-          upsertAssistantText('No response text was returned by Gemini.', true);
-        } else {
-          upsertAssistantText(accumulated, false);
-        }
-      } else {
-        const data = (await res.json()) as { reply?: string; error?: string; model?: string; fallbackFrom?: string };
-        if (data.model) respondingModel = data.model;
-        if (data.fallbackFrom) fallbackFrom = data.fallbackFrom;
-        if (data.error) throw new Error(data.error);
-        upsertAssistantText(data.reply || 'No response text was returned.', false, true);
-      }
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        if (replaceTarget && !receivedDelta && !versionAppended) {
-          // Leave original message & versions untouched when aborted before first delta
-        } else if (!assistantInserted) {
-          upsertAssistantText('Generation stopped.', true);
-        }
-      } else {
-        const msg = err instanceof Error ? err.message : 'Could not reach Gemini chat server route.';
-        upsertAssistantText(msg, true);
-      }
-    } finally {
-      if (activeAbortController === controller) {
-        activeAbortController = null;
-      }
-      setStreaming(false);
-      setStreamingMsgId(null);
-      setStreamingMsgIsRetry(false);
-      if (!replaceTarget) {
-        queueMicrotask(scrollToBottom);
-      }
-    }
   };
 
   const usageMetrics = createMemo(() =>
@@ -758,60 +566,6 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
   );
 
   const activeModelSpec = createMemo(() => getChatModelOption(props.selectedModel));
-
-  const sendPromptText = (rawText: string, clearInput: boolean) => {
-    const text = rawText.trim();
-    if (!text || rawText.length > MAX_CHAT_SERVER_MESSAGE_CHARS || streaming()) return;
-    const baseMessages = props.messages;
-    const userMsg: ChatMessage = {
-      id: `usr_${Date.now()}`,
-      role: 'user',
-      content: text,
-      timestamp: Date.now(),
-      roleId: props.activeRole.id
-    };
-    void executeChatTurn(text, [...baseMessages, userMsg], baseMessages, clearInput);
-  };
-
-  const handleSend = () => sendPromptText(inputVal(), true);
-
-  const handleRetryClean = (targetMsgId: string) => {
-    if (streaming()) return;
-    const plan = prepareInPlaceRegeneratePlan(props.messages, targetMsgId);
-    if (!plan) return;
-    void executeChatTurn(
-      plan.prompt,
-      props.messages,
-      plan.historyBeforeUser,
-      false,
-      {
-        msgId: plan.targetMsgId,
-        isRetry: plan.isError,
-        previousContent: plan.previousContent
-      }
-    );
-  };
-
-  const handleSelectMessageVersion = (targetMsgId: string, nextIndex: number) => {
-    if (streaming()) return;
-    props.setMessages((prev) =>
-      prev.map((m) => (m.id === targetMsgId ? selectChatMessageVersion(m, nextIndex) : m))
-    );
-  };
-
-  const handleSaveEditMessage = (targetMsgId: string) => {
-    if (streaming()) return;
-    const prep = prepareEditAndResendMessages(
-      props.messages,
-      targetMsgId,
-      editMsgDraft(),
-      props.activeRole.id
-    );
-    if (!prep) return;
-    setEditingMsgId(null);
-    setEditMsgDraft('');
-    void executeChatTurn(prep.prompt, prep.updatedMessages, prep.historyBeforeEdited, false);
-  };
 
   return (
     <Show when={props.open}>
@@ -1020,58 +774,35 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
             </button>
           </div>
           <Show when={showBookmarksPopover()}>
-            <ChatBookmarksPopover
-              threads={props.threads}
-              activeThreadId={props.activeThread.id}
-              onJumpToBookmark={handleJumpToBookmark}
-              onUnstarMessage={(threadId, msgId) => props.onToggleStarMessage?.(msgId, threadId)}
-              onImportBookmarks={props.onImportBookmarks}
-              onClose={() => setShowBookmarksPopover(false)}
-            />
+            <Suspense fallback={null}>
+              <LazyChatBookmarksPopover
+                threads={props.threads}
+                activeThreadId={props.activeThread.id}
+                onJumpToBookmark={handleJumpToBookmark}
+                onUnstarMessage={(threadId, msgId) => props.onToggleStarMessage?.(msgId, threadId)}
+                onImportBookmarks={props.onImportBookmarks}
+                onClose={() => setShowBookmarksPopover(false)}
+              />
+            </Suspense>
           </Show>
           <Show when={showBackupPopover() && props.onImportBackup}>
-            <ChatBackupPopover
-              threads={props.threads}
-              customRoles={props.customRoles || []}
-              customPromptTemplates={props.customPromptTemplates || []}
-              activeThreadId={props.activeThread.id}
-              selectedModel={props.selectedModel}
-              streaming={streaming()}
-              onImportBackup={props.onImportBackup!}
-              onClose={() => setShowBackupPopover(false)}
-            />
+            <Suspense fallback={null}>
+              <LazyChatBackupPopover
+                threads={props.threads}
+                customRoles={props.customRoles || []}
+                customPromptTemplates={props.customPromptTemplates || []}
+                activeThreadId={props.activeThread.id}
+                selectedModel={props.selectedModel}
+                streaming={streaming()}
+                onImportBackup={props.onImportBackup!}
+                onClose={() => setShowBackupPopover(false)}
+              />
+            </Suspense>
           </Show>
           <Show when={showShortcuts()}>
-            <div
-              data-testid="chat-shortcuts-popover"
-              role="dialog"
-              aria-label="AI chat keyboard shortcuts"
-              class="absolute right-3 top-full mt-1 w-64 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] shadow-xl p-2.5 z-20 space-y-1.5"
-            >
-              <div class="flex items-center justify-between pb-1 border-b border-[var(--md-sys-color-outline-variant)]/60">
-                <span class="text-[11px] font-semibold text-[var(--md-sys-color-on-surface)]">
-                  Keyboard Shortcuts
-                </span>
-                <span class="text-[10px] font-mono text-[var(--md-sys-color-on-surface-variant)]">
-                  {effectiveDrawerWidth()}px
-                </span>
-              </div>
-              <div class="space-y-1">
-                {CHAT_DRAWER_SHORTCUTS.map((sc) => (
-                  <div class="flex items-center justify-between gap-2 text-[11px]">
-                    <span class="text-[var(--md-sys-color-on-surface-variant)] truncate">
-                      {sc.label}
-                    </span>
-                    <kbd class="px-1.5 py-0.5 rounded border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] text-[10px] font-mono text-[var(--md-sys-color-on-surface)] shrink-0">
-                      {sc.keys}
-                    </kbd>
-                  </div>
-                ))}
-              </div>
-              <p class="pt-1 border-t border-[var(--md-sys-color-outline-variant)]/60 text-[10px] text-[var(--md-sys-color-on-surface-variant)]">
-                Drag left border or use Arrow keys on handle to resize. Double-click to reset.
-              </p>
-            </div>
+            <Suspense fallback={null}>
+              <LazyChatShortcutsPopover drawerWidth={effectiveDrawerWidth()} />
+            </Suspense>
           </Show>
         </div>
 
@@ -1135,160 +866,27 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
         />
 
         <Show when={showMsgSearch()}>
-          <div
-            data-testid="chat-msg-search-bar"
-            class="px-3.5 py-2 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] space-y-1.5 text-xs"
-          >
-            <div class="flex items-center gap-1.5">
-              <div class="relative flex-1 min-w-0">
-                <Search class="w-3 h-3 text-[var(--md-sys-color-on-surface-variant)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  ref={(el) => {
-                    setMsgSearchInputRef(el);
-                  }}
-                  type="text"
-                  data-testid="chat-msg-search-input"
-                  value={msgSearchQuery()}
-                  onInput={(e) => setMsgSearchQuery(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      jumpToThreadSearchMatch(e.shiftKey ? -1 : 1);
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      if (msgSearchQuery().trim()) {
-                        setMsgSearchQuery('');
-                      } else {
-                        setShowMsgSearch(false);
-                        inputRef?.focus();
-                      }
-                    }
-                  }}
-                  aria-label={
-                    searchScope() === 'all'
-                      ? 'Search messages across all threads'
-                      : 'Find text in current conversation'
-                  }
-                  placeholder={
-                    searchScope() === 'all'
-                      ? 'Search all conversations...'
-                      : 'Find in conversation... (Enter next)'
-                  }
-                  class="w-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-lg pl-6 pr-2 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
-                />
-              </div>
-              <Show when={searchScope() === 'thread' && msgSearchSummary()}>
-                <span
-                  data-testid="chat-msg-search-count"
-                  class={`font-mono tabular-nums text-[10px] whitespace-nowrap shrink-0 px-1 ${
-                    threadSearchResults().totalMatches === 0
-                      ? 'text-[var(--md-sys-color-error)] font-medium'
-                      : 'text-[var(--md-sys-color-on-surface-variant)]'
-                  }`}
-                >
-                  {msgSearchSummary()}
-                </span>
-              </Show>
-              <Show when={searchScope() === 'all' && msgSearchQuery().trim()}>
-                <span
-                  data-testid="chat-msg-search-count"
-                  class={`font-mono tabular-nums text-[10px] whitespace-nowrap shrink-0 px-1 ${
-                    crossThreadResults().totalMatches === 0
-                      ? 'text-[var(--md-sys-color-error)] font-medium'
-                      : 'text-[var(--md-sys-color-on-surface-variant)]'
-                  }`}
-                >
-                  {crossThreadResults().totalMatches === 0
-                    ? '0 hits'
-                    : `${crossThreadResults().totalMatches} ${
-                        crossThreadResults().totalMatches === 1 ? 'hit' : 'hits'
-                      }`}
-                </span>
-              </Show>
-              <button
-                type="button"
-                data-testid="chat-msg-search-prev-btn"
-                onClick={() => jumpToThreadSearchMatch(-1)}
-                disabled={threadSearchResults().totalMatches === 0}
-                title="Previous match in active thread (Shift+Enter)"
-                aria-label="Previous matching message"
-                class="p-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-35 cursor-pointer shrink-0"
-              >
-                <ChevronUp class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                data-testid="chat-msg-search-next-btn"
-                onClick={() => jumpToThreadSearchMatch(1)}
-                disabled={threadSearchResults().totalMatches === 0}
-                title="Next match in active thread (Enter)"
-                aria-label="Next matching message"
-                class="p-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-35 cursor-pointer shrink-0"
-              >
-                <ChevronDown class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                data-testid="chat-msg-search-clear-btn"
-                onClick={() => clearOrCloseMsgSearch()}
-                title={msgSearchQuery().trim() ? 'Clear search text' : 'Close message search'}
-                aria-label={msgSearchQuery().trim() ? 'Clear message search' : 'Close message search'}
-                class="p-1 rounded-lg text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer shrink-0"
-              >
-                <X class="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <div
-                role="radiogroup"
-                aria-label="Message search scope"
-                class="inline-flex rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-0.5"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={searchScope() === 'thread'}
-                  data-testid="chat-msg-search-scope-thread"
-                  onClick={() => setSearchScope('thread')}
-                  class={`px-2 py-0.5 rounded-md text-[10px] font-medium whitespace-nowrap cursor-pointer ${
-                    searchScope() === 'thread'
-                      ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
-                      : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                  }`}
-                >
-                  This thread
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={searchScope() === 'all'}
-                  data-testid="chat-msg-search-scope-all"
-                  onClick={() => setSearchScope('all')}
-                  class={`px-2 py-0.5 rounded-md text-[10px] font-medium whitespace-nowrap cursor-pointer ${
-                    searchScope() === 'all'
-                      ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
-                      : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                  }`}
-                >
-                  All threads
-                </button>
-              </div>
-              <span class="font-mono tabular-nums text-[10px] text-[var(--md-sys-color-on-surface-variant)] whitespace-nowrap">
-                {searchScope() === 'all'
-                  ? `${props.threads.length} ${props.threads.length === 1 ? 'thread' : 'threads'}`
-                  : 'Alt+Shift+M'}
-              </span>
-            </div>
-          </div>
-          <Show when={searchScope() === 'all' && msgSearchQuery().trim()}>
-            <ChatCrossThreadSearchResults
-              results={crossThreadResults()}
+          <Suspense fallback={null}>
+            <LazyChatMessageSearchBar
+              query={msgSearchQuery()}
+              searchScope={searchScope()}
+              totalThreadMatches={threadSearchResults().totalMatches}
+              threadSearchSummary={msgSearchSummary()}
+              crossThreadResults={crossThreadResults()}
+              threadsCount={props.threads.length}
               activeThreadId={props.activeThread.id}
-              onJumpToHit={handleJumpToCrossThreadHit}
+              setInputRef={setMsgSearchInputRef}
+              onQueryChange={setMsgSearchQuery}
+              onScopeChange={setSearchScope}
+              onJumpMatch={jumpToThreadSearchMatch}
+              onClearOrClose={clearOrCloseMsgSearch}
+              onCloseAndFocusComposer={() => {
+                setShowMsgSearch(false);
+                inputRef?.focus();
+              }}
+              onJumpToCrossThreadHit={handleJumpToCrossThreadHit}
             />
-          </Show>
+          </Suspense>
         </Show>
 
         <ChatMessageList
@@ -1330,13 +928,15 @@ export const AiChatDrawer: Component<AiChatDrawerProps> = (props) => {
         />
 
         <Show when={showTemplatesPanel()}>
-          <ChatTemplatesPanel
-            templates={props.promptTemplates}
-            onInsertTemplate={insertPromptTemplate}
-            onCreateTemplate={props.onCreatePromptTemplate}
-            onDeleteTemplate={props.onDeletePromptTemplate}
-            onClose={() => setShowTemplatesPanel(false)}
-          />
+          <Suspense fallback={null}>
+            <LazyChatTemplatesPanel
+              templates={props.promptTemplates}
+              onInsertTemplate={insertPromptTemplate}
+              onCreateTemplate={props.onCreatePromptTemplate}
+              onDeleteTemplate={props.onDeletePromptTemplate}
+              onClose={() => setShowTemplatesPanel(false)}
+            />
+          </Suspense>
         </Show>
 
         <ChatComposerBar

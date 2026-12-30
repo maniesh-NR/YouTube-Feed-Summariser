@@ -395,7 +395,10 @@ test('125. M-01 zero native confirm() calls and Simulator/Userscript parity with
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
   const secondaryOverlaysSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AppSecondaryOverlays.tsx'), 'utf8');
   const confirmModalSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ConfirmDialogModal.tsx'), 'utf8');
-  const historyDock = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDock.tsx'), 'utf8');
+  const historyDock =
+    fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDock.tsx'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/components/HistoryDialogModal.tsx'), 'utf8');
   const settingsDir = path.resolve(process.cwd(), 'src/components/settings');
   const settingsFiles = fs.existsSync(settingsDir)
     ? fs.readdirSync(settingsDir).map((f) => fs.readFileSync(path.join(settingsDir, f), 'utf8')).join('\n')

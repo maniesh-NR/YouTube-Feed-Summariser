@@ -4,6 +4,7 @@
     window: 'Active Window',
     playback: 'Audio & Playback',
     export: 'Export & Copy',
+    templates: 'Prompt Templates',
     settings: 'Settings & Help'
   });
 
@@ -12,6 +13,7 @@
     Object.freeze({ id: 'open-shortcuts', keys: ['?'], action: 'Show Keyboard Shortcuts', scope: 'Global', platform: 'all' }),
     Object.freeze({ id: 'toggle-chat', keys: ['Alt', 'Shift', 'C'], action: 'Toggle AI Chat Drawer', scope: 'Global', platform: 'simulator' }),
     Object.freeze({ id: 'escape-dismiss', keys: ['Esc'], action: 'Close top dialog, popover, search, or minimize window', scope: 'Overlays & Dialogs', platform: 'all' }),
+    Object.freeze({ id: 'history-list-nav', keys: ['↑', '↓', 'Enter'], action: 'Navigate History list and reopen selected summary', scope: 'Overlays & Dialogs', platform: 'all' }),
     Object.freeze({ id: 'composer-send', keys: ['Enter'], action: 'Send follow-up question from composer', scope: 'Overlays & Dialogs', platform: 'all' }),
     Object.freeze({ id: 'tts-toggle', keys: ['Space'], action: 'Play / Pause summary TTS or podcast episode', scope: 'Window & TTS', platform: 'all' }),
     Object.freeze({ id: 'tts-step', keys: ['←', '→'], action: 'Rewind / Skip sentence or previous / next podcast turn', scope: 'Window & TTS', platform: 'all' }),
@@ -262,4 +264,152 @@
       flatItems: sections.flatMap((section) => section.items)
     };
   }
+
+  const PROMPT_TEMPLATE_COMMAND_PREFIX = 'apply-template:';
+
+  function buildPromptTemplateCommandItems(customTemplates, activeTemplateId) {
+    const custom = typeof normalizeCustomPromptTemplates === 'function'
+      ? normalizeCustomPromptTemplates(customTemplates)
+      : [];
+    const active = typeof resolveActivePromptTemplate === 'function'
+      ? resolveActivePromptTemplate(activeTemplateId || '', custom)
+      : null;
+    const activeId = active ? active.id : '';
+    const builtIns = Array.isArray(BUILTIN_PROMPT_TEMPLATES) ? BUILTIN_PROMPT_TEMPLATES : [];
+
+    const items = [
+      {
+        id: `${PROMPT_TEMPLATE_COMMAND_PREFIX}default`,
+        title: 'Reset Prompt Template to Default',
+        description: !activeId
+          ? '(Active) Use standard summary instructions with no extra template'
+          : 'Clear the active template and restore standard summary instructions',
+        category: 'templates',
+        keywords: ['template', 'prompt', 'preset', 'default', 'reset', 'clear', 'standard'],
+        platform: 'all'
+      }
+    ];
+
+    for (const tpl of builtIns) {
+      const isActive = activeId === tpl.id;
+      items.push({
+        id: `${PROMPT_TEMPLATE_COMMAND_PREFIX}${tpl.id}`,
+        title: `Use Template: ${tpl.label}`,
+        description: `${isActive ? '(Active) ' : ''}${tpl.description || 'Apply built-in quick preset template'}`,
+        category: 'templates',
+        keywords: ['template', 'prompt', 'preset', 'quick', tpl.id, tpl.label.toLowerCase()],
+        platform: 'all'
+      });
+    }
+
+    for (const tpl of custom) {
+      const isActive = activeId === tpl.id;
+      items.push({
+        id: `${PROMPT_TEMPLATE_COMMAND_PREFIX}${tpl.id}`,
+        title: `Use Template: ${tpl.label}`,
+        description: `${isActive ? '(Active) ' : ''}${tpl.description || 'Apply custom summary prompt template'}`,
+        category: 'templates',
+        keywords: ['template', 'prompt', 'custom', tpl.id, tpl.label.toLowerCase()],
+        platform: 'all'
+      });
+    }
+
+    return items;
+  }
+
+  function parsePromptTemplateCommandId(commandId) {
+    const raw = String(commandId || '').trim();
+    if (!raw.startsWith(PROMPT_TEMPLATE_COMMAND_PREFIX)) {
+      return { matched: false, templateId: '' };
+    }
+    const suffix = raw.slice(PROMPT_TEMPLATE_COMMAND_PREFIX.length).trim();
+    if (!suffix || suffix === 'default') {
+      return { matched: true, templateId: '' };
+    }
+    return { matched: true, templateId: suffix };
+  }
+
+  function buildCommandPaletteItemsWithTemplates(baseItems, customTemplates, activeTemplateId) {
+    const base = Array.isArray(baseItems) ? baseItems.slice() : [];
+    return [...base, ...buildPromptTemplateCommandItems(customTemplates, activeTemplateId)];
+  }
+
+  const SETTINGS_CATEGORY_SEARCH_KEYWORDS = Object.freeze({
+    appearance: 'appearance theme dark light system accent color wheel pastel hex typography font formatting readability reader sepia sync youtube',
+    summaries: 'summaries summary model source video text persona language output auto start prompt template preset custom instructions coordinator decision translate live follow-up',
+    titles: 'titles video title generation alt alternative ai clickbait dearrow channel rules exempt force cache clear',
+    podcast: 'podcast studio host hosts count voice synthesis mode rate speed audio background minimize',
+    transcript_tts: 'transcript tts speech voice engine microphone transcribe translate target language neural browser rate pitch volume skip silence follow along live voice profile',
+    history: 'history dock lower-right bottom tab visibility page scope home feed video closed summaries clear archive',
+    keys: 'api keys gemini key rename delete custom models refresh reset all export import json backup settings transfer chats'
+  });
+
+  function tokenizeSettingsSearch(rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    return q ? q.split(/\s+/).filter(Boolean) : [];
+  }
+
+  function matchesSettingsSearch(haystack, rawQuery) {
+    const tokens = tokenizeSettingsSearch(rawQuery);
+    if (tokens.length === 0) return true;
+    const normalized = String(haystack || '').toLowerCase();
+    return tokens.every((tok) => normalized.includes(tok));
+  }
+
+  function evaluateSettingsSectionSearch(categoryText, rowTexts, rawQuery) {
+    const tokens = tokenizeSettingsSearch(rawQuery);
+    const rows = Array.isArray(rowTexts) ? rowTexts : [];
+    if (tokens.length === 0) {
+      return {
+        showSection: true,
+        matchedRowCount: rows.length,
+        visibleRowIndices: rows.map((_, i) => i),
+        matchedByCategoryOnly: false
+      };
+    }
+    const matchedIndices = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (matchesSettingsSearch(rows[i], rawQuery)) {
+        matchedIndices.push(i);
+      }
+    }
+    if (matchedIndices.length > 0) {
+      return {
+        showSection: true,
+        matchedRowCount: matchedIndices.length,
+        visibleRowIndices: matchedIndices,
+        matchedByCategoryOnly: false
+      };
+    }
+    if (matchesSettingsSearch(categoryText, rawQuery)) {
+      return {
+        showSection: true,
+        matchedRowCount: 0,
+        visibleRowIndices: rows.map((_, i) => i),
+        matchedByCategoryOnly: true
+      };
+    }
+    return {
+      showSection: false,
+      matchedRowCount: 0,
+      visibleRowIndices: [],
+      matchedByCategoryOnly: false
+    };
+  }
+
+  function formatSettingsSearchSummary(opts) {
+    const secs = Math.max(0, Math.floor(opts?.sectionCount || 0));
+    const rows = Math.max(0, Math.floor(opts?.matchedRowCount || 0));
+    if (!opts?.isSearching) {
+      return `${secs} ${secs === 1 ? 'section' : 'sections'}`;
+    }
+    if (secs === 0) {
+      return '0 matches';
+    }
+    if (rows > 0) {
+      return `${rows} ${rows === 1 ? 'match' : 'matches'} · ${secs} ${secs === 1 ? 'section' : 'sections'}`;
+    }
+    return `${secs} ${secs === 1 ? 'section' : 'sections'}`;
+  }
+
 

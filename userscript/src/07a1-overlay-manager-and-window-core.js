@@ -606,6 +606,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           '\nAI images: "[[GEN image prompt | caption]]" (max 3). You are only DESIGNING the prompt for an image model (Nano Banana) which draws it afterwards; each prompt must be self-contained (subject, layout, clean flat educational style, short English labels, aspect ratio); no real people\'s likenesses, logos or copyrighted characters.';
       }
       prompt += resolveSummaryPersonaPromptSuffix(this.getSummaryPersona());
+      prompt += resolvePromptTemplateSuffix(getActivePromptTemplateId(), getCustomPromptTemplates());
       prompt += '\nIf the video is mostly music or has little speech, describe what happens instead.';
       return prompt;
     }

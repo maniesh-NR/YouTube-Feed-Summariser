@@ -1,4 +1,4 @@
-import { onCleanup, onMount, type Setter } from 'solid-js';
+import type { Setter } from 'solid-js';
 import { copyTextWithFallback } from '../utils/clipboard';
 
 export interface UseSimUserscriptCopyParams {
@@ -12,19 +12,6 @@ export interface UseSimUserscriptCopyParams {
 
 export function useSimUserscriptCopy(params: UseSimUserscriptCopyParams) {
   const userscriptSourceRef: { current: string | null } = { current: null };
-
-  onMount(() => {
-    let active = true;
-    fetch('/youtube-feed-summariser.user.js')
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((txt) => {
-        if (active && txt) userscriptSourceRef.current = txt;
-      })
-      .catch(() => {});
-    onCleanup(() => {
-      active = false;
-    });
-  });
 
   const copyUserscriptCode = async () => {
     try {

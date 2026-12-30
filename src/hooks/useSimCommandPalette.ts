@@ -1,24 +1,32 @@
-import { createSignal, type Accessor, type Setter } from 'solid-js';
+import { createMemo, createSignal, type Accessor, type Setter } from 'solid-js';
 import {
   DEFAULT_COMMAND_PALETTE_ITEMS,
+  buildCommandPaletteItemsWithTemplates,
   normalizeCommandPalettePrefs,
+  parsePromptTemplateCommandId,
   recordRecentCommandAction,
+  resolveActivePromptTemplate,
   togglePinnedCommandAction,
   type AppThemeMode,
   type CommandPalettePrefs,
   type EffectiveTheme,
-  type PodcastEpisode
+  type PodcastEpisode,
+  type SummaryPromptTemplate
 } from '../utils/userscript-helpers';
 import { getBrowserLocalStorage, safeSimSetString } from '../utils/simulator-storage';
 import type { MockVideo } from '../components/SimulatorTypes';
 
 export const SIM_COMMAND_PALETTE_PREFS_KEY = 'yt_command_palette_prefs';
 
-function loadInitialPrefs(): CommandPalettePrefs {
+function loadInitialPrefs(customTemplates: SummaryPromptTemplate[] = []): CommandPalettePrefs {
   try {
     const raw = getBrowserLocalStorage()?.getItem(SIM_COMMAND_PALETTE_PREFS_KEY);
     if (!raw) return { pinnedIds: [], recentIds: [] };
-    const validIds = DEFAULT_COMMAND_PALETTE_ITEMS.map((i) => i.id);
+    const validIds = buildCommandPaletteItemsWithTemplates(
+      DEFAULT_COMMAND_PALETTE_ITEMS,
+      customTemplates,
+      ''
+    ).map((i) => i.id);
     return normalizeCommandPalettePrefs(JSON.parse(raw), validIds);
   } catch {
     return { pinnedIds: [], recentIds: [] };
@@ -53,13 +61,26 @@ export interface UseSimCommandPaletteOptions {
   toggleTts: (videoId: string, text: string) => void;
   handleExportMarkdown: (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => void;
   handleExportJson: (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => void;
+  customPromptTemplates: Accessor<SummaryPromptTemplate[]>;
+  activePromptTemplateId: Accessor<string>;
+  setActivePromptTemplateId: Setter<string>;
+  announceLive?: (msg: string) => void;
   showTtsToast: (msg: string, videoId?: string) => void;
 }
 
 export function useSimCommandPalette(opts: UseSimCommandPaletteOptions) {
   const [commandPaletteOpen, setCommandPaletteOpen] = createSignal(false);
   const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
-  const [commandPalettePrefs, setCommandPalettePrefs] = createSignal<CommandPalettePrefs>(loadInitialPrefs());
+  const [commandPalettePrefs, setCommandPalettePrefs] = createSignal<CommandPalettePrefs>(
+    loadInitialPrefs(opts.customPromptTemplates())
+  );
+  const paletteItems = createMemo(() =>
+    buildCommandPaletteItemsWithTemplates(
+      DEFAULT_COMMAND_PALETTE_ITEMS,
+      opts.customPromptTemplates(),
+      opts.activePromptTemplateId()
+    )
+  );
 
   const persistPrefs = (next: CommandPalettePrefs) => {
     setCommandPalettePrefs(next);
@@ -190,8 +211,23 @@ export function useSimCommandPalette(opts: UseSimCommandPaletteOptions) {
         }
         opts.handleExportJson(activeVideo, activeWinState.mode);
         return;
-      default:
+      default: {
+        const parsedTpl = parsePromptTemplateCommandId(commandId);
+        if (parsedTpl.matched) {
+          const activeTpl = resolveActivePromptTemplate(
+            parsedTpl.templateId,
+            opts.customPromptTemplates()
+          );
+          const nextId = activeTpl ? activeTpl.id : '';
+          opts.setActivePromptTemplateId(nextId);
+          const msg = activeTpl
+            ? `Prompt template switched to ${activeTpl.label}`
+            : 'Prompt template reset to Default';
+          opts.showTtsToast(msg, activeVideoId ?? undefined);
+          opts.announceLive?.(msg);
+        }
         return;
+      }
     }
   };
 
@@ -201,6 +237,7 @@ export function useSimCommandPalette(opts: UseSimCommandPaletteOptions) {
     shortcutsOpen,
     setShortcutsOpen,
     commandPalettePrefs,
+    paletteItems,
     togglePinCommand,
     clearRecentCommands,
     executeCommandPaletteAction

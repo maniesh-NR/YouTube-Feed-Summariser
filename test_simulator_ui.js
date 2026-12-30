@@ -254,6 +254,7 @@ export async function runSimulatorUiTests() {
     assert.ok(await page.locator('[data-ytais-live-region="true"]').textContent() === 'Exported Obsidian Markdown bundle', 'FEAT-06: Clicking Export .md announces export completion');
 
     await winLong.locator('.yt-win-readability-btn').click();
+    await winLong.locator('.yt-readability-export-md-btn').waitFor({ state: 'visible', timeout: 5000 });
     assert.ok(await winLong.locator('.yt-readability-export-md-btn').isVisible(), 'FEAT-06: Readability mode exposes Export .md button');
     assert.ok(await winLong.locator('.yt-readability-copy-md-btn').isVisible(), 'Quick Action: Readability mode exposes Copy .md button');
     await winLong.locator('.yt-readability-exit-btn').click();
@@ -1403,6 +1404,7 @@ export async function runSimulatorUiTests() {
     await page.locator('span:text-is("Summarize")').first().click();
     const simWin18Reopened = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
     await simWin18Reopened.waitFor({ state: 'visible' });
+    await simWin18Reopened.locator('.yt-turn-block[data-turn-idx="2"]').waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await simWin18Reopened.locator('.yt-turn-block').count(), 3, 'Sim Section 18: Follow-up chat history persists across window close and page reload');
 
     // Single turn delete & Clear entire chat history
@@ -2124,6 +2126,7 @@ export async function runSimulatorUiTests() {
     await page.locator('span:text-is("Summarize")').first().click();
     const win24Reopened = page.locator('.yt-window-box[data-video-id="D_clickbait_chip"]');
     await win24Reopened.waitFor({ state: 'visible' });
+    await win24Reopened.locator('.yt-turn-block').first().waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(
       await win24Reopened.locator('.yt-turn-block').count(),
       initialTurns24 + 3,

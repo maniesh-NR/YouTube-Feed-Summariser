@@ -1,12 +1,15 @@
 import { type Component } from 'solid-js';
 import {
+  BUILTIN_PROMPT_TEMPLATES,
   FREE_TEXT_MODELS,
   SUMMARY_PERSONA_PRESETS,
   normalizeSummaryPersona,
+  resolveActivePromptTemplate,
   type AdaptiveWindowFlags,
   type CustomVoiceProfile,
   type EffectiveTheme,
-  type SummaryPersona
+  type SummaryPersona,
+  type SummaryPromptTemplate
 } from '../../utils/userscript-helpers';
 import { TtsControlBar } from '../TtsControlBar';
 
@@ -18,6 +21,9 @@ export interface SummaryWindowToolbarProps {
   selectedModel: string;
   persona: SummaryPersona;
   personaDescription: string;
+  customPromptTemplates?: SummaryPromptTemplate[];
+  activePromptTemplateId?: string;
+  onSelectPromptTemplate?: (templateId: string) => void;
   showOptionsRow: boolean;
   simAskFailure: boolean;
   transcriptMode: 'fast' | 'deep';
@@ -175,6 +181,58 @@ export const SummaryWindowToolbar: Component<SummaryWindowToolbarProps> = (props
             {SUMMARY_PERSONA_PRESETS[key].label}
           </option>
         ))}
+      </select>
+
+      {/* Custom Summary Prompt Template & Quick Preset Selector */}
+      <select
+        aria-label="Summary Prompt Template"
+        class="m3-select bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] rounded-full px-3 py-1 text-xs focus:outline-none cursor-pointer max-w-[170px] min-w-0 yt-prompt-template-select"
+        value={props.activePromptTemplateId || ''}
+        onChange={(e) => props.onSelectPromptTemplate?.(e.currentTarget.value)}
+        title={(() => {
+          const active = resolveActivePromptTemplate(
+            props.activePromptTemplateId || '',
+            props.customPromptTemplates || []
+          );
+          return active
+            ? `Prompt Template: ${active.label}${active.description ? ' — ' + active.description : ''}`
+            : 'Apply a quick preset or custom summary prompt template';
+        })()}
+      >
+        <option
+          value=""
+          class="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
+        >
+          Template: Default
+        </option>
+        <optgroup
+          label="Quick Presets"
+          class="bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-primary)] font-semibold"
+        >
+          {BUILTIN_PROMPT_TEMPLATES.map((tpl) => (
+            <option
+              value={tpl.id}
+              class="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
+            >
+              {tpl.label}
+            </option>
+          ))}
+        </optgroup>
+        {(props.customPromptTemplates || []).length > 0 && (
+          <optgroup
+            label="My Templates"
+            class="bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-primary)] font-semibold"
+          >
+            {(props.customPromptTemplates || []).map((tpl) => (
+              <option
+                value={tpl.id}
+                class="bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
+              >
+                {tpl.label}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
 
       {props.adaptive.collapseOptionsRow && (

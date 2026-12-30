@@ -39,8 +39,15 @@ export interface SimulatorHistoryLayerProps {
   historySearch: Accessor<string>;
   setHistorySearch: Setter<string>;
   closedSummaries: Accessor<HistoryItem[]>;
+  pinnedHistoryIds?: Accessor<string[]>;
+  togglePinHistoryId?: (id: string) => void;
   reopenSummary: (item: HistoryItem) => void;
   deleteFromHistory: (id: string) => void;
+  bulkDeleteFromHistory?: (
+    ids: string[],
+    triggerEl?: HTMLElement | null,
+    onDeleted?: (deletedIds: string[]) => void
+  ) => void;
   clearAllHistory: () => void;
   historyTabVisibility: Accessor<HistoryTabVisibility>;
   showHistoryBottomTab: Accessor<boolean>;
@@ -65,7 +72,12 @@ export interface SimulatorHistoryLayerProps {
   maximizeWindow: (videoId: string) => void;
   closeWindow: (videoId: string) => void;
   tileOpenWindows: (layout: WindowTilingLayout) => void;
-  handleBatchExportHistory: (fmt: 'md' | 'json' | 'copy_md', items: HistoryItem[], query: string) => Promise<void> | void;
+  handleBatchExportHistory: (
+    fmt: 'md' | 'json' | 'copy_md',
+    items: HistoryItem[],
+    query: string,
+    mode?: 'selected' | 'all_filtered'
+  ) => Promise<void> | void;
 }
 
 export const SimulatorHistoryLayer: Component<SimulatorHistoryLayerProps> = (props) => {
@@ -96,8 +108,11 @@ export const SimulatorHistoryLayer: Component<SimulatorHistoryLayerProps> = (pro
       historySearch={props.historySearch()}
       setHistorySearch={props.setHistorySearch}
       closedSummaries={props.closedSummaries()}
+      pinnedHistoryIds={props.pinnedHistoryIds?.()}
+      onTogglePinHistory={props.togglePinHistoryId}
       onReopenSummary={props.reopenSummary}
       onDeleteFromHistory={props.deleteFromHistory}
+      onBulkDeleteFromHistory={props.bulkDeleteFromHistory}
       onClearAllHistory={props.clearAllHistory}
       historyTabVisibility={props.historyTabVisibility()}
       showHistoryBottomTab={props.showHistoryBottomTab()}
@@ -126,8 +141,8 @@ export const SimulatorHistoryLayer: Component<SimulatorHistoryLayerProps> = (pro
       onMaximizeWindow={props.maximizeWindow}
       onCloseWindow={props.closeWindow}
       onTileWindows={props.tileOpenWindows}
-      onBatchExportHistory={(fmt, items, query) => {
-        void props.handleBatchExportHistory(fmt, items, query);
+      onBatchExportHistory={(fmt, items, query, mode) => {
+        void props.handleBatchExportHistory(fmt, items, query, mode);
       }}
     />
   );

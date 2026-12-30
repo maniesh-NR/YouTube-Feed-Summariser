@@ -10,6 +10,7 @@ import type {
   ResizeDirection,
   ResponseRatingRecord,
   SummaryPersona,
+  SummaryPromptTemplate,
   SummaryWindowTitleMode,
   VoiceInputEngine,
   WindowBounds,
@@ -93,6 +94,9 @@ export interface FloatingSummaryWindowProps {
   onSetTranscriptMode: (mode: 'fast' | 'deep') => void;
   persona: SummaryPersona;
   onSelectPersona: (persona: SummaryPersona) => void;
+  customPromptTemplates?: SummaryPromptTemplate[];
+  activePromptTemplateId?: string;
+  onSelectPromptTemplate?: (templateId: string) => void;
   altTitlesEnabled: boolean;
   onSetAltTitlesEnabled: (enabled: boolean) => void;
   headerTitleMode?: SummaryWindowTitleMode;

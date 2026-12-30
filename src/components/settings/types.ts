@@ -11,6 +11,7 @@ import type {
   PodcastHost,
   PodcastSynthesisMode,
   SummaryPersona,
+  SummaryPromptTemplate,
   UiFormattingPrefs,
   VoiceInputEngine,
   SettingsExportPayload
@@ -119,6 +120,10 @@ export interface SummariesTabSectionProps {
   onSetTranslateTargetLang?: (lang: string) => void;
   liveFollowUpModel?: string;
   onSetLiveFollowUpModel?: (model: string) => void;
+  customPromptTemplates?: SummaryPromptTemplate[];
+  onSetCustomPromptTemplates?: (templates: SummaryPromptTemplate[]) => void;
+  activePromptTemplateId?: string;
+  onSetActivePromptTemplateId?: (id: string) => void;
 }
 
 export interface TitlesTabSectionProps {

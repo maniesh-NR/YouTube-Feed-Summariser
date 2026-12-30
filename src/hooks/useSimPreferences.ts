@@ -7,14 +7,17 @@ import {
   buildDefaultPodcastHosts,
   clampPitch,
   normalizeAutoFactCheckSetting,
+  normalizeCustomPromptTemplates,
   normalizeCustomVoiceProfiles,
   normalizeOutputLanguage,
   normalizePodcastHostCount,
   normalizePodcastSynthesisMode,
   normalizeVoiceInputEngine,
+  resolveActivePromptTemplate,
   type CustomVoiceProfile,
   type PodcastHost,
   type PodcastSynthesisMode,
+  type SummaryPromptTemplate,
   type VoiceInputEngine
 } from '../utils/userscript-helpers';
 import { getBrowserLocalStorage, safeSimSetString } from '../utils/simulator-storage';
@@ -325,6 +328,36 @@ export function useSimPreferences(defaultSummaryOpts: SummaryDefaultOpts) {
     );
   }));
 
+  const [customPromptTemplates, setCustomPromptTemplates] = createSignal<SummaryPromptTemplate[]>((() => {
+    try {
+      const raw = localStorage.getItem('yt_custom_prompt_templates');
+      return raw ? normalizeCustomPromptTemplates(JSON.parse(raw)) : [];
+    } catch {
+      return [];
+    }
+  })());
+  createEffect(on(() => [customPromptTemplates()], () => {
+    safeSimSetString(
+      getBrowserLocalStorage(),
+      'yt_custom_prompt_templates',
+      JSON.stringify(normalizeCustomPromptTemplates(customPromptTemplates()))
+    );
+  }));
+
+  const [activePromptTemplateId, setActivePromptTemplateId] = createSignal<string>((() => {
+    try {
+      const rawId = localStorage.getItem('yt_active_prompt_template_id') || '';
+      const active = resolveActivePromptTemplate(rawId, customPromptTemplates());
+      return active ? active.id : '';
+    } catch {
+      return '';
+    }
+  })());
+  createEffect(on(() => [activePromptTemplateId(), customPromptTemplates()], () => {
+    const active = resolveActivePromptTemplate(activePromptTemplateId(), customPromptTemplates());
+    safeSimSetString(getBrowserLocalStorage(), 'yt_active_prompt_template_id', active ? active.id : '');
+  }));
+
   return {
     defaultSummaryModel,
     setDefaultSummaryModel,
@@ -381,6 +414,10 @@ export function useSimPreferences(defaultSummaryOpts: SummaryDefaultOpts) {
     liveFollowUpModel,
     setLiveFollowUpModel,
     customVoiceProfiles,
-    setCustomVoiceProfiles
+    setCustomVoiceProfiles,
+    customPromptTemplates,
+    setCustomPromptTemplates,
+    activePromptTemplateId,
+    setActivePromptTemplateId
   };
 }

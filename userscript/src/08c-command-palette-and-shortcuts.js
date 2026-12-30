@@ -1,8 +1,17 @@
   // --- COMMAND PALETTE & KEYBOARD SHORTCUTS OVERLAY (Trusted-Types-Safe DOM) ---
   const COMMAND_PALETTE_PREFS_STORAGE_KEY = 'yt_command_palette_prefs';
 
+  function getUserscriptCommandPaletteItems() {
+    const custom = typeof getCustomPromptTemplates === 'function' ? getCustomPromptTemplates() : [];
+    const activeId = typeof getActivePromptTemplateId === 'function' ? getActivePromptTemplateId() : '';
+    if (typeof buildCommandPaletteItemsWithTemplates === 'function') {
+      return buildCommandPaletteItemsWithTemplates(DEFAULT_COMMAND_PALETTE_ITEMS, custom, activeId);
+    }
+    return DEFAULT_COMMAND_PALETTE_ITEMS.slice();
+  }
+
   function loadUserscriptCommandPalettePrefs() {
-    const validIds = DEFAULT_COMMAND_PALETTE_ITEMS.map((i) => i.id);
+    const validIds = getUserscriptCommandPaletteItems().map((i) => i.id);
     try {
       const raw = typeof safeGmGet === 'function' ? safeGmGet(COMMAND_PALETTE_PREFS_STORAGE_KEY, null) : null;
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -13,7 +22,7 @@
   }
 
   function saveUserscriptCommandPalettePrefs(nextPrefs) {
-    const validIds = DEFAULT_COMMAND_PALETTE_ITEMS.map((i) => i.id);
+    const validIds = getUserscriptCommandPaletteItems().map((i) => i.id);
     const normalized = normalizeCommandPalettePrefs(nextPrefs, validIds);
     try {
       if (typeof safeGmSet === 'function') {
@@ -107,8 +116,27 @@
         }
         win.exportAsJson();
         return;
-      default:
+      default: {
+        if (typeof parsePromptTemplateCommandId === 'function') {
+          const parsedTpl = parsePromptTemplateCommandId(commandId);
+          if (parsedTpl.matched) {
+            const nextId = typeof setActivePromptTemplateId === 'function'
+              ? setActivePromptTemplateId(parsedTpl.templateId)
+              : '';
+            const activeTpl = typeof resolveActivePromptTemplate === 'function'
+              ? resolveActivePromptTemplate(nextId, typeof getCustomPromptTemplates === 'function' ? getCustomPromptTemplates() : [])
+              : null;
+            if (typeof announceLive === 'function') {
+              announceLive(
+                activeTpl
+                  ? `Prompt template switched to ${activeTpl.label}`
+                  : 'Prompt template reset to Default'
+              );
+            }
+          }
+        }
         return;
+      }
     }
   }
 
@@ -258,7 +286,7 @@
 
     const renderList = () => {
       const sectioned = buildCommandPaletteSections(
-        DEFAULT_COMMAND_PALETTE_ITEMS,
+        getUserscriptCommandPaletteItems(),
         query,
         prefs,
         { platform: 'userscript' }

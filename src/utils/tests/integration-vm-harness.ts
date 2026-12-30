@@ -1,6 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import vm from 'node:vm';
+import { runUserscriptVmInContext } from './vm-harness.ts';
 
 export function loadUserscriptVm(options: {
   bootstrapConfig?: unknown;
@@ -15,12 +14,7 @@ export function loadUserscriptVm(options: {
   onGmGet?: (key: string) => void;
   onGmSet?: (key: string, val: any, store: Map<string, any>) => void;
 } = {}) {
-  const userscriptPath = path.resolve(process.cwd(), 'youtube-feed-summariser.user.js');
-  const rawSource = fs.readFileSync(userscriptPath, 'utf8');
   const authorizeTestHarness = options.authorizeTestHarness !== false;
-  const source = authorizeTestHarness
-    ? `(function () {\nconst __YTAIS_TEST_HARNESS_CAPABILITY__ = Object.freeze({\n  authorized: true,\n  bootstrapConfig: ${JSON.stringify(options.bootstrapConfig ?? null)}\n});\n${rawSource}\n})();`
-    : rawSource;
 
   const gmStore = new Map<string, any>(Object.entries(options.initialGmData || {}));
   const gmValueListeners = new Map<string, Array<(name: string, oldVal: any, newVal: any, remote: boolean) => void>>();
@@ -375,7 +369,10 @@ export function loadUserscriptVm(options: {
   }
 
   vm.createContext(context);
-  vm.runInContext(source, context, { filename: 'youtube-feed-summariser.user.js' });
+  runUserscriptVmInContext(context, {
+    authorizeTestHarness,
+    bootstrapConfig: options.bootstrapConfig ?? null
+  });
   return {
     u: mockWindow.__yt_summariser_test,
     mockWindow,

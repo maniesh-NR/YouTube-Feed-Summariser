@@ -3,10 +3,17 @@ import { normalizeSummaryPersona, type SummaryPersona } from './summary-personas
 
 export type HistoryTagId = 'starred' | 'has_qa' | 'fact_checked' | 'has_visuals';
 export type HistoryModeFilter = 'all' | 'summary' | 'transcript' | 'podcast';
+export type HistorySortOrder = 'newest' | 'oldest' | 'title_asc' | 'most_qa';
 export type HistoryMatchSource = 'title' | 'channel' | 'content' | 'qa' | 'model';
 
 export interface HistoryFilterTagDef {
   id: HistoryTagId;
+  label: string;
+  shortLabel: string;
+}
+
+export interface HistorySortOptionDef {
+  id: HistorySortOrder;
   label: string;
   shortLabel: string;
 }
@@ -16,6 +23,13 @@ export const HISTORY_FILTER_TAGS: readonly HistoryFilterTagDef[] = [
   { id: 'has_qa', label: 'Has Q&A', shortLabel: 'Q&A' },
   { id: 'fact_checked', label: 'Fact-Checked', shortLabel: 'Fact-Checked' },
   { id: 'has_visuals', label: 'Visuals', shortLabel: 'Visuals' }
+] as const;
+
+export const HISTORY_SORT_OPTIONS: readonly HistorySortOptionDef[] = [
+  { id: 'newest', label: 'Sort: Newest', shortLabel: 'Newest' },
+  { id: 'oldest', label: 'Sort: Oldest', shortLabel: 'Oldest' },
+  { id: 'title_asc', label: 'Sort: Title A–Z', shortLabel: 'Title A–Z' },
+  { id: 'most_qa', label: 'Sort: Most Q&A', shortLabel: 'Most Q&A' }
 ] as const;
 
 export interface HistorySearchableTurn {
@@ -50,6 +64,9 @@ export interface HistorySearchableItem {
   hasStarred?: boolean;
   hasQa?: boolean;
   tags?: unknown[];
+  timestamp?: number;
+  ts?: number;
+  updatedAt?: number;
 }
 
 export interface HistoryFilterOptions {
@@ -57,6 +74,13 @@ export interface HistoryFilterOptions {
   mode?: HistoryModeFilter | string;
   persona?: SummaryPersona | 'all' | string;
   tags?: HistoryTagId[];
+  sortBy?: HistorySortOrder | string;
+}
+
+export interface HistorySortOptions {
+  sortBy?: HistorySortOrder | string;
+  sortOrder?: HistorySortOrder | string;
+  hasQuery?: boolean;
 }
 
 export interface HistoryFacetCounts {
@@ -76,6 +100,14 @@ export interface FilteredHistoryEntry<T extends HistorySearchableItem = HistoryS
 
 const VALID_TAG_IDS: readonly HistoryTagId[] = ['starred', 'has_qa', 'fact_checked', 'has_visuals'];
 const VISUAL_MARKER_RE = /\[\[(?:FRAME|IMG|GEN|IMAGE)\s+/i;
+
+export function normalizeHistorySortOrder(rawSort: unknown): HistorySortOrder {
+  const clean = String(rawSort || '').trim().toLowerCase();
+  if (clean === 'oldest') return 'oldest';
+  if (clean === 'title_asc' || clean === 'title') return 'title_asc';
+  if (clean === 'most_qa' || clean === 'qa') return 'most_qa';
+  return 'newest';
+}
 
 export function normalizeHistoryModeValue(rawMode: unknown): 'summary' | 'transcript' | 'podcast' {
   const clean = String(rawMode || '').trim().toLowerCase();
@@ -232,6 +264,7 @@ export function hasActiveHistoryFilters(options?: HistoryFilterOptions | null): 
   const persona = String(options.persona || 'all').trim().toLowerCase();
   if (persona && persona !== 'all') return true;
   if (normalizeHistoryFilterTags(options.tags).length > 0) return true;
+  if (options.sortBy && normalizeHistorySortOrder(options.sortBy) !== 'newest') return true;
   return false;
 }
 
@@ -384,3 +417,203 @@ export function filterHistoryItems<T extends HistorySearchableItem>(
 
   return out.map(({ _origIdx: _, ...rest }) => rest);
 }
+
+export const MAX_PINNED_HISTORY_IDS = 200;
+
+export function normalizePinnedHistoryIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const clean = typeof entry === 'string' ? entry.trim() : '';
+    if (!clean || clean === '__proto__' || clean === 'constructor' || clean === 'prototype') continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+      if (out.length >= MAX_PINNED_HISTORY_IDS) break;
+    }
+  }
+  return out;
+}
+
+export function togglePinnedHistoryId(
+  pinnedIds: readonly string[] | null | undefined,
+  videoId: unknown
+): { pinnedIds: string[]; pinned: boolean } {
+  const current = normalizePinnedHistoryIds(pinnedIds);
+  const id = typeof videoId === 'string' ? videoId.trim() : '';
+  if (!id) return { pinnedIds: current, pinned: false };
+  if (current.includes(id)) {
+    return {
+      pinnedIds: current.filter((x) => x !== id),
+      pinned: false
+    };
+  }
+  return {
+    pinnedIds: [id, ...current].slice(0, MAX_PINNED_HISTORY_IDS),
+    pinned: true
+  };
+}
+
+function resolveHistoryItemTimestamp(item: HistorySearchableItem | null | undefined): number {
+  if (!item || typeof item !== 'object') return 0;
+  const candidates = [item.timestamp, item.ts, item.updatedAt];
+  for (const cand of candidates) {
+    if (typeof cand === 'number' && Number.isFinite(cand) && cand > 0) {
+      return cand;
+    }
+  }
+  return 0;
+}
+
+function resolveHistoryItemQaCount(item: HistorySearchableItem | null | undefined): number {
+  if (!item || typeof item !== 'object') return 0;
+  return collectNormalizedTurns(item).length;
+}
+
+export function sortHistoryEntriesWithPins<T extends HistorySearchableItem>(
+  entries: readonly FilteredHistoryEntry<T>[] | null | undefined,
+  pinnedIds: readonly string[] | null | undefined,
+  options?: HistorySortOptions | null
+): Array<FilteredHistoryEntry<T> & { pinned: boolean }> {
+  const list = Array.isArray(entries) ? entries : [];
+  const pinSet = new Set(normalizePinnedHistoryIds(pinnedIds));
+  const pinned: Array<FilteredHistoryEntry<T> & { pinned: boolean }> = [];
+  const unpinned: Array<FilteredHistoryEntry<T> & { pinned: boolean }> = [];
+  for (const entry of list) {
+    if (!entry || !entry.item) continue;
+    const itemId = String(entry.item.id || entry.item.videoId || '').trim();
+    const isPinned = Boolean(itemId && pinSet.has(itemId));
+    const withPin = { ...entry, pinned: isPinned };
+    if (isPinned) pinned.push(withPin);
+    else unpinned.push(withPin);
+  }
+  const hasExplicitSort = Boolean(options && (options.sortBy !== undefined || options.sortOrder !== undefined));
+  if (hasExplicitSort) {
+    const sortMode = normalizeHistorySortOrder(options?.sortBy ?? options?.sortOrder);
+    const hasQuery = Boolean(options?.hasQuery);
+    const compareEntries = (
+      a: FilteredHistoryEntry<T> & { pinned: boolean },
+      b: FilteredHistoryEntry<T> & { pinned: boolean }
+    ): number => {
+      const tsA = resolveHistoryItemTimestamp(a.item);
+      const tsB = resolveHistoryItemTimestamp(b.item);
+      const titleA = String(a.item?.title || '');
+      const titleB = String(b.item?.title || '');
+      const titleCmp = titleA.localeCompare(titleB, undefined, { sensitivity: 'base' });
+      if (sortMode === 'oldest') {
+        return tsA - tsB || titleCmp;
+      }
+      if (sortMode === 'title_asc') {
+        return titleCmp || tsB - tsA;
+      }
+      if (sortMode === 'most_qa') {
+        const qaDiff = resolveHistoryItemQaCount(b.item) - resolveHistoryItemQaCount(a.item);
+        return qaDiff || b.matchScore - a.matchScore || tsB - tsA || titleCmp;
+      }
+      if (hasQuery) {
+        return b.matchScore - a.matchScore || tsB - tsA || titleCmp;
+      }
+      return tsB - tsA || titleCmp;
+    };
+    pinned.sort(compareEntries);
+    unpinned.sort(compareEntries);
+  }
+  return [...pinned, ...unpinned];
+}
+
+export function resolveHistoryBulkTargets<T extends HistorySearchableItem>(
+  items: readonly T[] | null | undefined,
+  selectedIds: readonly string[] | null | undefined
+): { targets: T[]; mode: 'selected' | 'all_filtered'; selectedCount: number } {
+  const list = Array.isArray(items) ? items : [];
+  const selectedSet = new Set(normalizePinnedHistoryIds(selectedIds));
+  if (selectedSet.size === 0) {
+    return { targets: list.slice(), mode: 'all_filtered', selectedCount: 0 };
+  }
+  const selectedItems = list.filter((item) => {
+    const itemId = String(item?.id || item?.videoId || '').trim();
+    return Boolean(itemId && selectedSet.has(itemId));
+  });
+  if (selectedItems.length > 0) {
+    return {
+      targets: selectedItems,
+      mode: 'selected',
+      selectedCount: selectedItems.length
+    };
+  }
+  return { targets: list.slice(), mode: 'all_filtered', selectedCount: 0 };
+}
+
+export interface HistoryKeyboardNavEventLike {
+  key?: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  isComposing?: boolean;
+  defaultPrevented?: boolean;
+  targetTagName?: string;
+  targetInputType?: string;
+  isGripOrResizeTarget?: boolean;
+}
+
+export type HistoryKeyboardNavAction =
+  | { action: 'move'; delta: number }
+  | { action: 'activate' }
+  | { action: 'none' };
+
+export function stepHistorySelectionIndex(
+  currentIndex: number,
+  itemCount: number,
+  delta: number
+): number {
+  const count = Math.max(0, Math.floor(Number(itemCount) || 0));
+  if (count <= 0) return -1;
+  const step = Math.trunc(Number(delta) || 0);
+  const cur = Number.isFinite(currentIndex) ? Math.trunc(currentIndex) : -1;
+  if (step === 0) {
+    return cur >= 0 && cur < count ? cur : 0;
+  }
+  if (cur < 0 || cur >= count) {
+    return step > 0 ? 0 : count - 1;
+  }
+  return (((cur + step) % count) + count) % count;
+}
+
+export function resolveHistoryKeyboardNavAction(
+  ev: HistoryKeyboardNavEventLike | null | undefined
+): HistoryKeyboardNavAction {
+  if (
+    !ev ||
+    ev.defaultPrevented ||
+    ev.isComposing ||
+    ev.ctrlKey ||
+    ev.metaKey ||
+    ev.altKey ||
+    ev.isGripOrResizeTarget
+  ) {
+    return { action: 'none' };
+  }
+  const key = String(ev.key || '');
+  const tag = String(ev.targetTagName || '').toLowerCase();
+  const inputType = String(ev.targetInputType || '').toLowerCase();
+
+  if (tag === 'select') {
+    return { action: 'none' };
+  }
+  if (key === 'ArrowDown') {
+    return { action: 'move', delta: 1 };
+  }
+  if (key === 'ArrowUp') {
+    return { action: 'move', delta: -1 };
+  }
+  if (key === 'Enter') {
+    if (tag === 'button' || tag === 'a') return { action: 'none' };
+    if (tag === 'input' && inputType === 'checkbox') return { action: 'none' };
+    return { action: 'activate' };
+  }
+  return { action: 'none' };
+}
+
+

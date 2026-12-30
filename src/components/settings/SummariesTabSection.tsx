@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'solid-js';
 import { Sparkles } from 'lucide-solid';
 import {
   DECISION_COORDINATOR_MODEL,
@@ -11,6 +12,10 @@ import {
   type SummaryPersona
 } from '../../utils/userscript-helpers';
 import type { SummariesTabSectionProps, SummaryDefaultOpts } from './types';
+
+const LazyPromptTemplatesManager = lazy(() =>
+  import('./PromptTemplatesManager').then((mod) => ({ default: mod.PromptTemplatesManager }))
+);
 
 export function SummariesTabSection(props: SummariesTabSectionProps) {
   return (
@@ -118,6 +123,23 @@ export function SummariesTabSection(props: SummariesTabSectionProps) {
           </select>
         </label>
       </div>
+
+      {props.onSetCustomPromptTemplates && props.onSetActivePromptTemplateId && (
+        <Suspense
+          fallback={
+            <div class="p-3 text-xs text-[var(--md-sys-color-on-surface-variant)] rounded-xl border border-[var(--md-sys-color-outline-variant)]">
+              Loading prompt templates&hellip;
+            </div>
+          }
+        >
+          <LazyPromptTemplatesManager
+            customPromptTemplates={props.customPromptTemplates ?? []}
+            onSetCustomPromptTemplates={props.onSetCustomPromptTemplates}
+            activePromptTemplateId={props.activePromptTemplateId ?? ''}
+            onSetActivePromptTemplateId={props.onSetActivePromptTemplateId}
+          />
+        </Suspense>
+      )}
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <label class="flex flex-col gap-1 text-xs">

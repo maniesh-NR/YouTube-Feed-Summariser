@@ -1,4 +1,4 @@
-import { type Component, type JSX, type Setter } from 'solid-js';
+import { Suspense, lazy, type Component, type JSX, type Setter } from 'solid-js';
 import {
   BookOpen,
   CheckCircle2,
@@ -41,10 +41,13 @@ import {
   type FactCheckData,
   type TranslationCacheEntry
 } from '../SimulatorTypes';
-import { PodcastStudioPanel } from '../PodcastStudioPanel';
 import { ResponseRatingBar } from '../ResponseRatingBar';
 import { TimestampText } from '../TimestampText';
 import { ChapterScrubberBar } from './ChapterScrubberBar';
+
+const LazyPodcastStudioPanel = lazy(() =>
+  import('../PodcastStudioPanel').then((mod) => ({ default: mod.PodcastStudioPanel }))
+);
 
 export interface SummaryContentSectionProps {
   videoId: string;
@@ -397,37 +400,45 @@ export const SummaryContentSection: Component<SummaryContentSectionProps> = (pro
       )}
 
       {props.winMode === 'podcast' ? (
-        <PodcastStudioPanel
-          videoId={props.videoId}
-          videoTitle={props.videoTitle}
-          adaptive={props.adaptive}
-          hostCount={props.podcastHostCount}
-          hosts={props.podcastHosts}
-          episode={props.podcastEpisode}
-          isGenerating={props.podcastGenerating}
-          isInteracting={props.podcastInteracting}
-          isListeningVoice={props.podcastListeningVoice}
-          playbackStatus={props.podcastPlaybackStatus}
-          activeTurnIdx={props.podcastActiveTurnIdx}
-          playbackRate={props.podcastRate}
-          waveformPreset={props.podcastWaveformPreset}
-          onChangeWaveformPreset={props.onChangePodcastWaveformPreset}
-          qaDraft={props.podcastQaDraft}
-          onChangeHostCount={props.onChangePodcastHostCount}
-          onUpdateHost={props.onUpdatePodcastHost}
-          onGenerateEpisode={props.onGeneratePodcast}
-          onTogglePlayback={props.onTogglePodcastPlayback}
-          onStepTurn={props.onStepPodcastTurn}
-          onStopPlayback={props.onStopPodcastPlayback}
-          onChangeRate={props.onChangePodcastRate}
-          onPlayFromTurn={props.onPlayPodcastFromTurn}
-          onChangeQaDraft={props.onChangePodcastQaDraft}
-          onSubmitInteraction={props.onSubmitPodcastInteraction}
-          onToggleVoiceQuestion={props.onTogglePodcastVoiceQuestion}
-          onSeekTimestamp={props.onSeekTimestamp}
-          onShowToast={props.onShowToast}
-          voiceInputEngine={props.voiceInputEngine}
-        />
+        <Suspense
+          fallback={
+            <div class="p-6 text-center text-xs text-[var(--md-sys-color-on-surface-variant)]">
+              Loading Podcast Studio&hellip;
+            </div>
+          }
+        >
+          <LazyPodcastStudioPanel
+            videoId={props.videoId}
+            videoTitle={props.videoTitle}
+            adaptive={props.adaptive}
+            hostCount={props.podcastHostCount}
+            hosts={props.podcastHosts}
+            episode={props.podcastEpisode}
+            isGenerating={props.podcastGenerating}
+            isInteracting={props.podcastInteracting}
+            isListeningVoice={props.podcastListeningVoice}
+            playbackStatus={props.podcastPlaybackStatus}
+            activeTurnIdx={props.podcastActiveTurnIdx}
+            playbackRate={props.podcastRate}
+            waveformPreset={props.podcastWaveformPreset}
+            onChangeWaveformPreset={props.onChangePodcastWaveformPreset}
+            qaDraft={props.podcastQaDraft}
+            onChangeHostCount={props.onChangePodcastHostCount}
+            onUpdateHost={props.onUpdatePodcastHost}
+            onGenerateEpisode={props.onGeneratePodcast}
+            onTogglePlayback={props.onTogglePodcastPlayback}
+            onStepTurn={props.onStepPodcastTurn}
+            onStopPlayback={props.onStopPodcastPlayback}
+            onChangeRate={props.onChangePodcastRate}
+            onPlayFromTurn={props.onPlayPodcastFromTurn}
+            onChangeQaDraft={props.onChangePodcastQaDraft}
+            onSubmitInteraction={props.onSubmitPodcastInteraction}
+            onToggleVoiceQuestion={props.onTogglePodcastVoiceQuestion}
+            onSeekTimestamp={props.onSeekTimestamp}
+            onShowToast={props.onShowToast}
+            voiceInputEngine={props.voiceInputEngine}
+          />
+        </Suspense>
       ) : props.winMode === 'summary' ? (
         <div class="space-y-4 max-w-none">
           <div class="bg-[var(--md-sys-color-surface-container)] p-4 rounded-2xl border border-[var(--md-sys-color-outline-variant)]">

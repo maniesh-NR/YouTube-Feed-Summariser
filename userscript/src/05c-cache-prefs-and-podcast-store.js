@@ -42,6 +42,12 @@
     meta.videoInvalidatedAt = nextVidInv;
     safeGmSet('cache_index', index, { retryWithEviction: false });
     safeGmSet('cache_meta', meta, { retryWithEviction: false });
+    if (typeof getPinnedHistoryIds === 'function' && typeof setPinnedHistoryIds === 'function') {
+      const pinned = getPinnedHistoryIds();
+      if (pinned.includes(videoId)) {
+        setPinnedHistoryIds(pinned.filter((id) => id !== videoId));
+      }
+    }
     return true;
   }
 

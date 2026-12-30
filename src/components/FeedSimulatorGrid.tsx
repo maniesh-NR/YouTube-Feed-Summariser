@@ -30,9 +30,12 @@ import {
   type MockVideo
 } from './SimulatorTypes';
 import { FeedControlsToolbar } from './feed-simulator/FeedControlsToolbar';
-import { FeedWatchPreview } from './feed-simulator/FeedWatchPreview';
 import { FeedVideoCard } from './feed-simulator/FeedVideoCard';
 import type { FeedSimulatorGridProps, ResolvedCardState } from './feed-simulator/types';
+
+const LazyFeedWatchPreview = lazy(() =>
+  import('./feed-simulator/FeedWatchPreview').then((mod) => ({ default: mod.FeedWatchPreview }))
+);
 
 function loadInitialFeedPrefs(): FeedSearchPrefs {
   try {
@@ -222,16 +225,18 @@ export const FeedSimulatorGrid: Component<FeedSimulatorGridProps> = (props) => {
 
       <Show when={isVideoPage() && activeWatchVideo()}>
         {(watchVid) => (
-          <FeedWatchPreview
-            videos={props.videos}
-            watchVideo={watchVid()}
-            resolveCardState={resolveCardState}
-            dearrowToggledOriginal={props.dearrowToggledOriginal}
-            onSetCurrentSimPage={props.onSetCurrentSimPage}
-            onClickDearrowButton={props.onClickDearrowButton}
-            onToggleCardTitle={props.onToggleCardTitle}
-            onRegenerateCardTitle={props.onRegenerateCardTitle}
-          />
+          <Suspense fallback={null}>
+            <LazyFeedWatchPreview
+              videos={props.videos}
+              watchVideo={watchVid()}
+              resolveCardState={resolveCardState}
+              dearrowToggledOriginal={props.dearrowToggledOriginal}
+              onSetCurrentSimPage={props.onSetCurrentSimPage}
+              onClickDearrowButton={props.onClickDearrowButton}
+              onToggleCardTitle={props.onToggleCardTitle}
+              onRegenerateCardTitle={props.onRegenerateCardTitle}
+            />
+          </Suspense>
         )}
       </Show>
 

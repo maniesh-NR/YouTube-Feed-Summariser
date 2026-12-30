@@ -608,3 +608,19 @@
       '--yt-accent-border-strong': palette.borderStrong
     };
   }
+
+  function getPinnedHistoryIds() {
+    return normalizePinnedHistoryIds(safeGmGet('history_pinned_ids', []));
+  }
+
+  function setPinnedHistoryIds(ids) {
+    const normalized = normalizePinnedHistoryIds(ids);
+    safeGmSet('history_pinned_ids', normalized, { retryWithEviction: false });
+    return normalized;
+  }
+
+  function togglePinnedHistoryVideoId(videoId) {
+    const res = togglePinnedHistoryId(getPinnedHistoryIds(), videoId);
+    setPinnedHistoryIds(res.pinnedIds);
+    return res;
+  }

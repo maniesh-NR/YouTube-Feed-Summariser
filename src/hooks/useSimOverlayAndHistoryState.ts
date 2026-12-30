@@ -7,6 +7,8 @@ import {
   computeTieredOverlayZIndex,
   normalizeHistoryPageScope,
   normalizeHistoryTabVisibility,
+  normalizePinnedHistoryIds,
+  togglePinnedHistoryId,
   type HistoryPageScope,
   type HistoryTabVisibility,
   type ResponseRatingRecord,
@@ -137,6 +139,30 @@ export function useSimOverlayAndHistoryState(params: UseSimOverlayAndHistoryStat
     }
   }));
   const [historySearch, setHistorySearch] = createSignal('');
+  const [pinnedHistoryIds, setPinnedHistoryIds] = createSignal<string[]>((() => {
+    try {
+      const raw = getBrowserLocalStorage()?.getItem('yt_history_pinned_ids');
+      return raw ? normalizePinnedHistoryIds(JSON.parse(raw)) : [];
+    } catch {
+      return [];
+    }
+  })());
+  createEffect(on(() => [pinnedHistoryIds()], () => {
+    safeSimSetString(
+      getBrowserLocalStorage(),
+      'yt_history_pinned_ids',
+      JSON.stringify(normalizePinnedHistoryIds(pinnedHistoryIds()))
+    );
+  }));
+  const togglePinHistoryId = (videoId: string): boolean => {
+    let nextPinned = false;
+    setPinnedHistoryIds((prev) => {
+      const res = togglePinnedHistoryId(prev, videoId);
+      nextPinned = res.pinned;
+      return res.pinnedIds;
+    });
+    return nextPinned;
+  };
 
   const storageBootResultRef = { current: null } as { current: ReturnType<typeof runSimStorageMigration> | null };
   if (storageBootResultRef.current === null) {
@@ -243,6 +269,9 @@ export function useSimOverlayAndHistoryState(params: UseSimOverlayAndHistoryStat
     setHistoryOpen,
     historySearch,
     setHistorySearch,
+    pinnedHistoryIds,
+    setPinnedHistoryIds,
+    togglePinHistoryId,
     storageBootResultRef,
     closedSummaries,
     setClosedSummaries,

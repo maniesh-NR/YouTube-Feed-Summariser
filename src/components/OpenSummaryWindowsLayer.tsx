@@ -1,4 +1,4 @@
-import { For, Show, type Accessor, type Component, type Setter } from 'solid-js';
+import { For, Show, Suspense, lazy, type Accessor, type Component, type Setter } from 'solid-js';
 import {
   buildDefaultPodcastHosts,
   clampWindowBounds,
@@ -8,6 +8,7 @@ import {
   getAdaptiveWindowFlags,
   normalizePodcastHostCount,
   resolveAskFallbackPlan,
+  resolveActivePromptTemplate,
   type CustomVoiceProfile,
   type GeneratedTextFormattingPrefs,
   type PodcastEpisode,
@@ -15,6 +16,7 @@ import {
   type ResizeDirection,
   type ResponseRatingRecord,
   type SummaryPersona,
+  type SummaryPromptTemplate,
   type SummaryWindowTitleMode,
   type WindowBounds,
   type WindowSnapPreset,
@@ -28,7 +30,10 @@ import type {
   MockVideo
 } from './SimulatorTypes';
 import type { SummaryDefaultOpts } from './SettingsModal';
-import { FloatingSummaryWindow } from './FloatingSummaryWindow';
+
+const LazyFloatingSummaryWindow = lazy(() =>
+  import('./FloatingSummaryWindow').then((mod) => ({ default: mod.FloatingSummaryWindow }))
+);
 
 export interface OpenSummaryWindowsLayerProps {
   openWindows: Accessor<Record<string, { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' }>>;
@@ -44,6 +49,9 @@ export interface OpenSummaryWindowsLayerProps {
   focusAnimatingVideoId: Accessor<string | null>;
   windowPersonas: Accessor<Record<string, SummaryPersona>>;
   summaryPersona: Accessor<SummaryPersona>;
+  customPromptTemplates: Accessor<SummaryPromptTemplate[]>;
+  activePromptTemplateId: Accessor<string>;
+  onSelectPromptTemplate: (id: string) => void;
   windowContainerRefs: { current: Record<string, HTMLDivElement | null> };
   focusWindow: (videoId: string) => void;
   startVideoDrag: (videoId: string, bounds: WindowBounds, focusFn: () => void) => (e: MouseEvent) => void;
@@ -272,8 +280,9 @@ export const OpenSummaryWindowsLayer: Component<OpenSummaryWindowsLayerProps> = 
 
         return (
           <Show when={winState() && !winState()!.minimized && video()}>
-            <FloatingSummaryWindow
-              video={video()!}
+            <Suspense fallback={null}>
+              <LazyFloatingSummaryWindow
+                video={video()!}
               winState={winState()!}
               bounds={bounds()}
               zIndex={zIndex()}
@@ -434,7 +443,14 @@ export const OpenSummaryWindowsLayer: Component<OpenSummaryWindowsLayerProps> = 
                 }
                 props.setWindowFallbackNote((prev) => ({ ...prev, [videoId]: null }));
                 props.setRegeneratedTitleSeqMap((prev) => ({ ...prev, [videoId]: (prev[videoId] || 0) + 1 }));
-                props.showTtsToast(`Regenerated with ${selectedModel} (${persona()})`, videoId);
+                const activeTpl = resolveActivePromptTemplate(
+                  props.activePromptTemplateId(),
+                  props.customPromptTemplates()
+                );
+                props.showTtsToast(
+                  `Regenerated with ${selectedModel} (${persona()}${activeTpl ? ` · ${activeTpl.label}` : ''})`,
+                  videoId
+                );
               }}
               onToggleCompactOptions={() =>
                 props.setCompactOptionsExpanded((prev) => ({ ...prev, [videoId]: !prev[videoId] }))
@@ -443,6 +459,21 @@ export const OpenSummaryWindowsLayer: Component<OpenSummaryWindowsLayerProps> = 
               onSetTranscriptMode={(m) => props.setTranscriptModes((prev) => ({ ...prev, [videoId]: m }))}
               persona={persona()}
               onSelectPersona={(p) => props.handleSelectWindowPersona(videoId, p)}
+              customPromptTemplates={props.customPromptTemplates()}
+              activePromptTemplateId={props.activePromptTemplateId()}
+              onSelectPromptTemplate={(id) => {
+                props.onSelectPromptTemplate(id);
+                const activeTpl = resolveActivePromptTemplate(id, props.customPromptTemplates());
+                props.showTtsToast(
+                  activeTpl ? `Template: ${activeTpl.label}` : 'Template: Default',
+                  videoId
+                );
+                props.announceLive(
+                  activeTpl
+                    ? `Prompt template switched to ${activeTpl.label}`
+                    : 'Prompt template reset to Default'
+                );
+              }}
               altTitlesEnabled={props.altTitlesEnabled()}
               onSetAltTitlesEnabled={props.handleSetAltTitlesEnabled}
               headerTitleMode={props.headerTitleModes()[videoId] || 'ai'}
@@ -701,8 +732,9 @@ export const OpenSummaryWindowsLayer: Component<OpenSummaryWindowsLayerProps> = 
               onSubmitPodcastInteraction={(q, isVoice) =>
                 props.handleSubmitPodcastInteraction(video()!, q || '', Boolean(isVoice))
               }
-              onTogglePodcastVoiceQuestion={() => props.handleTogglePodcastVoiceQuestion(video()!)}
-            />
+                onTogglePodcastVoiceQuestion={() => props.handleTogglePodcastVoiceQuestion(video()!)}
+              />
+            </Suspense>
           </Show>
         );
       }}

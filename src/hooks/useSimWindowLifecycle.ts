@@ -154,6 +154,7 @@ export interface UseSimWindowLifecycleParams {
   setClosedSummaries: (
     updater: HistoryItem[] | ((prev: HistoryItem[]) => HistoryItem[])
   ) => void;
+  setPinnedHistoryIds?: (updater: string[] | ((prev: string[]) => string[])) => void;
   setHistoryOpen: (val: boolean) => void;
   confirmDialog: () => SimConfirmDialogSpec | null;
   setConfirmDialog: (val: SimConfirmDialogSpec | null) => void;
@@ -411,6 +412,7 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
   const deleteFromHistory = (id: string) => {
     deleteSimCachedVideo(getBrowserLocalStorage(), id);
     params.setClosedSummaries((prev) => prev.filter((item) => item.id !== id));
+    params.setPinnedHistoryIds?.((prev) => prev.filter((x) => x !== id));
     if (!params.openWindowsRef.current[id]) {
       params.setPodcastEpisodes((prev) => {
         if (!prev[id]) return prev;
@@ -433,6 +435,77 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
     }
   };
 
+  const bulkDeleteFromHistory = (
+    ids: string[],
+    triggerEl?: HTMLElement | null,
+    onDeleted?: (deletedIds: string[]) => void
+  ) => {
+    const cleanIds = Array.from(
+      new Set((Array.isArray(ids) ? ids : []).map((id) => String(id || '').trim()).filter(Boolean))
+    );
+    if (params.confirmDialog() || cleanIds.length === 0) return;
+    const existingSet = new Set(params.closedSummaries().map((item) => item.id));
+    const targets = cleanIds.filter((id) => existingSet.has(id));
+    if (targets.length === 0) return;
+    params.confirmTriggerElRef.current =
+      triggerEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    params.setConfirmDialog({
+      title: `Delete ${targets.length} Selected Summar${targets.length === 1 ? 'y' : 'ies'}?`,
+      message: `Remove ${targets.length} selected cached summar${targets.length === 1 ? 'y' : 'ies'} from history? Open windows will remain.`,
+      confirmLabel: `Delete (${targets.length})`,
+      cancelLabel: 'Cancel',
+      danger: true,
+      onConfirm: () => {
+        const storage = getBrowserLocalStorage();
+        const targetSet = new Set(targets);
+        batch(() => {
+          for (const id of targets) {
+            deleteSimCachedVideo(storage, id);
+          }
+          params.setClosedSummaries((prev) => prev.filter((item) => !targetSet.has(item.id)));
+          params.setPinnedHistoryIds?.((prev) => prev.filter((id) => !targetSet.has(id)));
+          params.setPodcastEpisodes((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const id of targets) {
+              if (!params.openWindowsRef.current[id] && next[id]) {
+                delete next[id];
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+          params.setConversationTurns((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const id of targets) {
+              if (!params.openWindowsRef.current[id] && next[id]) {
+                delete next[id];
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+          params.setComposerText((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const id of targets) {
+              if (!params.openWindowsRef.current[id] && next[id]) {
+                delete next[id];
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        });
+        onDeleted?.(targets);
+        params.announceLive(
+          `Deleted ${targets.length} selected summar${targets.length === 1 ? 'y' : 'ies'} from history`
+        );
+      }
+    });
+  };
+
   const clearAllHistory = (triggerEl?: HTMLElement | null) => {
     if (params.confirmDialog() || params.closedSummaries().length === 0) return;
     params.confirmTriggerElRef.current =
@@ -447,6 +520,7 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
         const openIds = Object.keys(params.openWindowsRef.current);
         const clearRes = clearSimHistoryCache(getBrowserLocalStorage(), openIds);
         params.setClosedSummaries([]);
+        params.setPinnedHistoryIds?.([]);
         params.setPodcastEpisodes((prev) => {
           const next: Record<string, PodcastEpisode | null> = {};
           for (const [vid, ep] of Object.entries(prev)) {
@@ -573,6 +647,7 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
     closeWindow,
     reopenSummary,
     deleteFromHistory,
+    bulkDeleteFromHistory,
     clearAllHistory,
     minimizeWindow,
     maximizeWindow,

@@ -1,7 +1,10 @@
 import tailwindcss from '@tailwindcss/vite';
 import solidPlugin from 'vite-plugin-solid';
-import path from 'path';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {defineConfig} from 'vite';
+
+const configDir = path.dirname(fileURLToPath(import.meta.url));
 
 export function resolveDefaultDevHost(env: Record<string, string | undefined> = process.env): string {
   const override = String(env.VITE_DEV_HOST || '').trim();
@@ -15,7 +18,21 @@ export default defineConfig(() => {
     plugins: [solidPlugin(), tailwindcss()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(configDir, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            const normalized = id.replace(/\\/g, '/');
+            if (normalized.includes('/node_modules/solid-js/')) return 'vendor-solid';
+            if (normalized.includes('/node_modules/lucide-solid/')) return 'vendor-icons';
+            if (normalized.includes('/node_modules/motion/')) return 'vendor-motion';
+            if (normalized.includes('/src/utils/helpers/')) return 'shared-helpers';
+            if (normalized.includes('/src/data/mock-videos')) return 'mock-data';
+          },
+        },
       },
     },
     server: {

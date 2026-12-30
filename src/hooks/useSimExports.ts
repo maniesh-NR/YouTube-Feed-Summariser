@@ -1,17 +1,6 @@
 import { type Accessor, type Setter } from 'solid-js';
 import { copyTextWithFallback } from '../utils/clipboard';
 import {
-  buildSimulatorBatchJsonExport,
-  buildSimulatorBatchMarkdownExport,
-  buildSimulatorJsonExport,
-  buildSimulatorMarkdownExport,
-  buildSimulatorPrintableDocument,
-  buildSimulatorTxtExport,
-  historyItemsToBatchInputs,
-  sanitizeExportFilenameBase,
-  triggerTextFileDownload
-} from '../utils/simulator-exports';
-import {
   formatMathSymbolsInText,
   getActiveFollowUpVersion,
   safeWatchUrl,
@@ -46,22 +35,32 @@ export interface UseSimExportsOptions {
   announceLive: (msg: string) => void;
 }
 
+let exportModPromise: Promise<typeof import('../utils/simulator-exports')> | null = null;
+function loadSimulatorExports() {
+  if (!exportModPromise) {
+    exportModPromise = import('../utils/simulator-exports');
+  }
+  return exportModPromise;
+}
+
 export function useSimExports(opts: UseSimExportsOptions) {
-  const handleExportTxt = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const out = buildSimulatorTxtExport(
+  const handleExportTxt = async (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
+    const exp = await loadSimulatorExports();
+    const out = exp.buildSimulatorTxtExport(
       video,
       mode,
       opts.windowPersonas()[video.id] || opts.summaryPersona()
     );
-    triggerTextFileDownload(
+    exp.triggerTextFileDownload(
       out,
-      `${sanitizeExportFilenameBase(video.title)}-${mode}.txt`,
+      `${exp.sanitizeExportFilenameBase(video.title)}-${mode}.txt`,
       'text/plain;charset=utf-8'
     );
   };
 
-  const handleExportJson = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const jsonStr = buildSimulatorJsonExport({
+  const handleExportJson = async (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
+    const exp = await loadSimulatorExports();
+    const jsonStr = exp.buildSimulatorJsonExport({
       video,
       mode,
       persona: opts.windowPersonas()[video.id] || opts.summaryPersona(),
@@ -74,18 +73,19 @@ export function useSimExports(opts: UseSimExportsOptions) {
       ttsPitch: opts.ttsPitch()[video.id] ?? 1.0,
       ttsVoice: opts.selectedVoice()[video.id] || 'ai:Kore'
     });
-    triggerTextFileDownload(
+    exp.triggerTextFileDownload(
       jsonStr,
-      `${sanitizeExportFilenameBase(video.title)}-${mode}.json`,
+      `${exp.sanitizeExportFilenameBase(video.title)}-${mode}.json`,
       'application/json;charset=utf-8'
     );
   };
 
-  const buildVideoMarkdownBundle = (
+  const buildVideoMarkdownBundle = async (
     video: MockVideo,
     mode: 'summary' | 'transcript' | 'podcast'
-  ): string =>
-    buildSimulatorMarkdownExport({
+  ): Promise<string> => {
+    const exp = await loadSimulatorExports();
+    return exp.buildSimulatorMarkdownExport({
       video,
       mode,
       source: opts.openWindows()[video.id]?.source || 'video',
@@ -95,12 +95,14 @@ export function useSimExports(opts: UseSimExportsOptions) {
       turns: opts.conversationTurns()[video.id] || [],
       responseRatings: opts.responseRatings()
     });
+  };
 
-  const handleExportMarkdown = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const mdStr = buildVideoMarkdownBundle(video, mode);
-    triggerTextFileDownload(
+  const handleExportMarkdown = async (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
+    const exp = await loadSimulatorExports();
+    const mdStr = await buildVideoMarkdownBundle(video, mode);
+    exp.triggerTextFileDownload(
       mdStr,
-      `${sanitizeExportFilenameBase(video.title)}-${mode}.md`,
+      `${exp.sanitizeExportFilenameBase(video.title)}-${mode}.md`,
       'text/markdown;charset=utf-8'
     );
     opts.showTtsToast('Exported Obsidian Markdown (.md)', video.id);
@@ -108,7 +110,7 @@ export function useSimExports(opts: UseSimExportsOptions) {
   };
 
   const handleCopyMarkdown = async (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
-    const mdStr = buildVideoMarkdownBundle(video, mode);
+    const mdStr = await buildVideoMarkdownBundle(video, mode);
     const res = await copyTextWithFallback(mdStr);
     if (res.ok) {
       opts.showTtsToast('Copied Markdown bundle to clipboard', video.id);
@@ -122,19 +124,26 @@ export function useSimExports(opts: UseSimExportsOptions) {
   const handleBatchExportHistory = async (
     format: 'md' | 'json' | 'copy_md',
     items: HistoryItem[],
-    filterQuery = ''
+    filterQuery = '',
+    selectionMode: 'selected' | 'all_filtered' = 'all_filtered'
   ) => {
     if (!items || items.length === 0) return;
-    const inputs = historyItemsToBatchInputs(items, opts.conversationTurns());
-    const batchOpts = {
-      filterQuery: filterQuery.trim() || undefined,
-      scopeLabel: filterQuery.trim()
+    const exp = await loadSimulatorExports();
+    const inputs = exp.historyItemsToBatchInputs(items, opts.conversationTurns());
+    const cleanFilter = filterQuery.trim();
+    const scopeLabel =
+      selectionMode === 'selected'
+        ? `Selected History (${items.length})`
+        : cleanFilter
         ? `Filtered History (${items.length})`
-        : `Saved History (${items.length})`
+        : `Saved History (${items.length})`;
+    const batchOpts = {
+      filterQuery: cleanFilter || undefined,
+      scopeLabel
     };
     if (format === 'json') {
-      const jsonStr = buildSimulatorBatchJsonExport(inputs, batchOpts);
-      triggerTextFileDownload(
+      const jsonStr = exp.buildSimulatorBatchJsonExport(inputs, batchOpts);
+      exp.triggerTextFileDownload(
         jsonStr,
         `youtube-summaries-batch-${items.length}.json`,
         'application/json;charset=utf-8'
@@ -142,9 +151,9 @@ export function useSimExports(opts: UseSimExportsOptions) {
       opts.announceLive(`Exported ${items.length} summaries as JSON`);
       return;
     }
-    const mdStr = buildSimulatorBatchMarkdownExport(inputs, batchOpts);
+    const mdStr = exp.buildSimulatorBatchMarkdownExport(inputs, batchOpts);
     if (format === 'md') {
-      triggerTextFileDownload(
+      exp.triggerTextFileDownload(
         mdStr,
         `youtube-summaries-batch-${items.length}.md`,
         'text/markdown;charset=utf-8'
@@ -164,6 +173,7 @@ export function useSimExports(opts: UseSimExportsOptions) {
     const windows = opts.openWindows();
     const openIds = Object.keys(windows);
     if (openIds.length === 0) return;
+    const exp = await loadSimulatorExports();
     const videos = opts.effectiveVideos();
     const turns = opts.conversationTurns();
     const personas = opts.windowPersonas();
@@ -214,8 +224,8 @@ export function useSimExports(opts: UseSimExportsOptions) {
     opts.setExportMenuOpen({});
 
     if (format === 'json') {
-      triggerTextFileDownload(
-        buildSimulatorBatchJsonExport(items, batchOpts),
+      exp.triggerTextFileDownload(
+        exp.buildSimulatorBatchJsonExport(items, batchOpts),
         `youtube-open-windows-${items.length}.json`,
         'application/json;charset=utf-8'
       );
@@ -224,9 +234,9 @@ export function useSimExports(opts: UseSimExportsOptions) {
       return;
     }
 
-    const mdStr = buildSimulatorBatchMarkdownExport(items, batchOpts);
+    const mdStr = exp.buildSimulatorBatchMarkdownExport(items, batchOpts);
     if (format === 'md') {
-      triggerTextFileDownload(
+      exp.triggerTextFileDownload(
         mdStr,
         `youtube-open-windows-${items.length}.md`,
         'text/markdown;charset=utf-8'
@@ -246,7 +256,8 @@ export function useSimExports(opts: UseSimExportsOptions) {
     }
   };
 
-  const handleExportPdf = (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
+  const handleExportPdf = async (video: MockVideo, mode: 'summary' | 'transcript' | 'podcast') => {
+    const exp = await loadSimulatorExports();
     const isTx = mode === 'transcript';
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
@@ -293,7 +304,7 @@ export function useSimExports(opts: UseSimExportsOptions) {
         return;
       }
 
-      if (!buildSimulatorPrintableDocument(doc, video, isTx)) {
+      if (!exp.buildSimulatorPrintableDocument(doc, video, isTx)) {
         cleanupIframe();
         return;
       }
