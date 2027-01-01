@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Lock,
+  LocateFixed,
   Pause,
   Play,
   Search,
@@ -27,8 +28,13 @@ export interface TranscriptToolbarProps {
   sponsorCount: number;
   compactDensity: boolean;
   followAlong: boolean;
+  showSyncCue: boolean;
+  pausedByScroll: boolean;
+  activeCueTs: string;
   simPlaybackPlaying?: boolean;
   hasPlaybackToggle: boolean;
+  playbackSpeed?: number;
+  onSelectPlaybackSpeed?: (speed: number) => void;
   onChangeTranscriptSearch: (q: string) => void;
   onSetActiveMatchIndex: (idx: number) => void;
   onJumpMatch: (delta: number) => void;
@@ -37,6 +43,7 @@ export interface TranscriptToolbarProps {
   onToggleCompactDensity: () => void;
   onToggleSimPlayback?: () => void;
   onToggleFollowAlong: () => void;
+  onSyncToActiveCue: () => void;
   onCopyTranscript: () => void;
   onExportSrt: () => void;
   onExportVtt: () => void;
@@ -131,6 +138,34 @@ export const TranscriptToolbar: Component<TranscriptToolbarProps> = (props) => {
           Go
         </button>
       </form>
+
+      <div
+        class="yt-transcript-speed-group inline-flex items-center rounded-md bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden"
+        role="group"
+        aria-label="Transcript playback speed presets"
+      >
+        {[1, 1.25, 1.5, 2].map((spd) => {
+          const isActive = () => Math.abs((props.playbackSpeed ?? 1) - spd) < 0.01;
+          return (
+            <button
+              type="button"
+              data-testid={`transcript-speed-${spd}x`}
+              data-speed={String(spd)}
+              aria-pressed={isActive()}
+              aria-label={`${spd}x speed`}
+              title={`Set playback speed to ${spd}x`}
+              onClick={() => props.onSelectPlaybackSpeed?.(spd)}
+              class={`yt-transcript-speed-btn px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer select-none border-r last:border-r-0 border-[var(--md-sys-color-outline-variant)]/60 ${
+                isActive()
+                  ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-semibold active'
+                  : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
+              }`}
+            >
+              {spd}x
+            </button>
+          );
+        })}
+      </div>
 
       <div class="flex items-center gap-0.5 border-l border-[var(--md-sys-color-outline-variant)] pl-2">
         <button
@@ -259,17 +294,38 @@ export const TranscriptToolbar: Component<TranscriptToolbarProps> = (props) => {
         title={
           props.followAlong
             ? 'Follow-Along Lock ON: Auto-scrolls transcript to active TTS/seek cue'
+            : props.pausedByScroll
+            ? 'Follow-Along Paused by manual scroll (click Sync to cue or here to resume)'
             : 'Follow-Along Lock OFF: Manual scroll preserved without auto-jumping'
         }
-        class={`yt-follow-along-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+        class={`yt-follow-along-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
           props.followAlong
             ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 active'
             : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
         }`}
       >
         {props.followAlong ? <Lock class="w-3 h-3" /> : <Unlock class="w-3 h-3" />}
-        <span>{props.followAlong ? 'Follow-Along: ON' : 'Follow-Along: OFF'}</span>
+        <span>{props.followAlong ? 'Follow-Along: ON' : props.pausedByScroll ? 'Follow-Along: Paused' : 'Follow-Along: OFF'}</span>
       </button>
+
+      {props.showSyncCue && (
+        <button
+          type="button"
+          data-testid="transcript-sync-cue-btn"
+          data-paused-by-scroll={props.pausedByScroll ? 'true' : 'false'}
+          onClick={props.onSyncToActiveCue}
+          aria-label="Sync transcript to active cue"
+          title={
+            props.pausedByScroll
+              ? `Manual scroll paused auto-scroll — click to sync to active cue${props.activeCueTs ? ` (${props.activeCueTs})` : ''}`
+              : `Sync transcript to active cue${props.activeCueTs ? ` (${props.activeCueTs})` : ''} and resume follow-along`
+          }
+          class="yt-transcript-sync-cue-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--md-sys-color-primary)]/50 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-[11px] font-semibold hover:opacity-90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <LocateFixed class="w-3 h-3" />
+          <span>Sync to cue</span>
+        </button>
+      )}
 
       <button
         type="button"

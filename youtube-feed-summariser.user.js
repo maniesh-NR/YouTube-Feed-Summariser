@@ -4256,143 +4256,38 @@
         (h) => cleaned.includes(h.name.toLowerCase()) || h.name.toLowerCase().includes(cleaned)
       );
       if (partial) return partial;
-      const hostNumMatch = /^host\s*#?\s*(\d+)$/i.exec(cleaned);
-      if (hostNumMatch) {
-        const idx = parseInt(hostNumMatch[1], 10) - 1;
-        if (idx >= 0 && idx < hosts.length) return hosts[idx];
-      }
     }
-    return hosts[fallbackIdx % hosts.length];
+    const idx = typeof fallbackIdx === 'number' ? Math.abs(fallbackIdx) % hosts.length : 0;
+    return hosts[idx] || hosts[0];
   }
 
   function extractTimestampSecFromText(text) {
-    const m = /\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]/.exec(String(text || ''));
+    const m = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/.exec(String(text || ''));
     if (!m) return null;
-    const sec = parseTimestampToSeconds(m[1]);
-    return Number.isFinite(sec) ? sec : null;
+    const parts = m.slice(1).filter((v) => v !== undefined).map(Number);
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return null;
   }
 
-  function escapeRegexLiteral(str) {
-    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  function sanitizeSpokenTurnText(raw, hostNames) {
-    let cleaned = formatMathSymbolsInText(String(raw || ''))
-      .replace(/\[\[(?:FRAME|IMG|GEN|IMAGE)[^\]]*\]\]/gi, '')
-      .replace(/^\s*\[?\s*(?:\*{1,2})?[A-Za-z][A-Za-z0-9 _.-]{0,28}(?:\*{1,2})?\s*\]?\s*:\s*/, '')
+  function stripInlineMarkdown(text) {
+    return String(text || '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\*([^*]+)\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+      .replace(/\[(?:(?:\d{1,2}):)?(?:\d{1,2}):(?:\d{2})\]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
-
-    const names = Array.isArray(hostNames)
-      ? hostNames.map((n) => String(n || '').trim()).filter(Boolean)
-      : [];
-    const escapedNames = names.map(escapeRegexLiteral).filter(Boolean);
-    if (escapedNames.length > 0) {
-      const alt = escapedNames.join('|');
-      const selfIntroRe = new RegExp(
-        `^(?:(?:hey|hi|hello|okay|ok|well|so|yeah|yes|right),?\\s+)?(?:(?:this\\s+is|i['’]?m|it['’]?s|i\\s+am|speaking\\s+as)\\s+(?:${alt})|(?:${alt})\\s+(?:here|speaking))[,:;!—–\\-.\\s]+`,
-        'i'
-      );
-      for (let pass = 0; pass < 2; pass++) {
-        const next = cleaned.replace(selfIntroRe, '').trim();
-        if (!next || next === cleaned) break;
-        cleaned = next;
-      }
-      const repeatedLabelRe = new RegExp(`^\\s*\\[?(?:${alt})\\]?\\s*[:\\-—]+\\s*`, 'i');
-      cleaned = cleaned.replace(repeatedLabelRe, '').trim();
-    }
-
-    return cleaned.replace(/\s+/g, ' ').trim();
-  }
-
-  function parsePodcastScriptResponse(rawText, hosts, options = {}) {
-    const safeHosts =
-      Array.isArray(hosts) && hosts.length >= 2 ? hosts : buildDefaultPodcastHosts(2);
-    const hostNames = safeHosts.map((h) => h.name);
-    const raw = String(rawText || '').trim();
-    const defaultTitle = options.episodeTitle || 'Audio Deep Dive';
-
-    if (!raw) {
-      return { title: defaultTitle, turns: [] };
-    }
-
-    let jsonCandidate = raw;
-    const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
-    if (fenced) {
-      jsonCandidate = fenced[1].trim();
-    } else {
-      const firstBrace = raw.indexOf('{');
-      const lastBrace = raw.lastIndexOf('}');
-      if (firstBrace !== -1 && lastBrace > firstBrace) {
-        jsonCandidate = raw.slice(firstBrace, lastBrace + 1);
-      }
-    }
-
-    try {
-      const parsed = JSON.parse(jsonCandidate);
-      const rawTurns = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.turns) ? parsed.turns : null;
-      if (rawTurns && rawTurns.length > 0) {
-        const turns = [];
-        rawTurns.forEach((item, idx) => {
-          const text = sanitizeSpokenTurnText(item?.text || item?.line || item?.content || '', hostNames);
-          if (!text) return;
-          const host = matchPodcastHost(item?.speaker || item?.host || '', safeHosts, idx);
-          const tsSec =
-            typeof item?.timestampSec === 'number' && Number.isFinite(item.timestampSec)
-              ? Math.max(0, Math.floor(item.timestampSec))
-              : extractTimestampSecFromText(item?.text || '');
-          turns.push({
-            id: `pod_turn_${idx + 1}_${Date.now().toString(36)}`,
-            speaker: host.name,
-            role: host.role,
-            voiceName: host.voiceName,
-            pitch: host.pitch,
-            text,
-            isResponse: Boolean(options.markAsResponse),
-            timestampSec: tsSec
-          });
-        });
-        if (turns.length > 0) {
-          return {
-            title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : defaultTitle,
-            turns
-          };
-        }
-      }
-    } catch (_) {}
-
-    const turns = [];
-    const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
-    for (const line of lines) {
-      if (line.startsWith('{') || line.startsWith('}') || line.startsWith('```')) continue;
-      const m = /^\[?([A-Za-z][A-Za-z0-9 _.-]{0,28})\]?\s*:\s*(.+)$/.exec(line.replace(/\*\*/g, ''));
-      const rawSpeaker = m ? m[1] : '';
-      const rawSpeech = m ? m[2] : line;
-      const cleanSpeech = sanitizeSpokenTurnText(rawSpeech, hostNames);
-      if (!cleanSpeech || cleanSpeech.length < 4) continue;
-      const host = matchPodcastHost(rawSpeaker, safeHosts, turns.length);
-      turns.push({
-        id: `pod_turn_${turns.length + 1}`,
-        speaker: host.name,
-        role: host.role,
-        voiceName: host.voiceName,
-        pitch: host.pitch,
-        text: cleanSpeech,
-        isResponse: Boolean(options.markAsResponse),
-        timestampSec: extractTimestampSecFromText(cleanSpeech)
-      });
-    }
-
-    return { title: defaultTitle, turns };
   }
 
   function extractSummaryKeyInsights(summaryText) {
-    const formatted = formatMathSymbolsInText(String(summaryText || ''))
-      .replace(/\[\[(?:FRAME|IMG|GEN|IMAGE)[^\]]*\]\]/gi, '');
-    const lines = formatted.split('\n').map((l) => l.trim()).filter(Boolean);
+    const formatted = formatMathSymbolsInText(String(summaryText || ''));
+    const lines = formatted.split('\n');
     const insights = [];
-    for (const line of lines) {
-      if (/^#{1,6}\s*(?:TL;?DR|Key takeaways|Detailed summary|Concise summary|Notable details|Worth your time\??)$/i.test(line)) {
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('## TL;DR') || line.startsWith('## Worth your time')) {
         continue;
       }
       const clean = stripInlineMarkdown(line.replace(/^[-*•]\s+/, '').replace(/^#{1,6}\s+/, '')).trim();
@@ -4729,7 +4624,6 @@
     };
   }
 
-
   function resolveSummaryWindowDisplayTitle(options = {}) {
     const aiTitle = String(options?.aiTitle || '').trim();
     const originalTitle = String(options?.originalTitle || '').trim();
@@ -4890,8 +4784,7 @@
         voiceName: lead.voiceName,
         pitch: lead.pitch,
         text: `Great question! Pausing right here to address what you asked about "${query.slice(0, 80)}${query.length > 80 ? '…' : ''}". Based on the video summary: ${bestInsight.text}`,
-        isResponse: true,
-        timestampSec: bestInsight.timestampSec
+        timestampSec: bestInsight.timestampSec ?? null
       },
       {
         id: `pod_resp_2_${uid}`,
@@ -4899,9 +4792,8 @@
         role: partner.role,
         voiceName: partner.voiceName,
         pitch: partner.pitch,
-        text: `To add to ${lead.name}'s point on that: it connects directly back to the video's main argument around ${insights[Math.min(1, insights.length - 1)]?.text || 'practical real-world trade-offs'}.`,
-        isResponse: true,
-        timestampSec: insights[Math.min(1, insights.length - 1)]?.timestampSec ?? null
+        text: `Adding to that from the analytical side — this connects directly back to why this benchmark matters for the bigger picture.`,
+        timestampSec: null
       }
     ];
 
@@ -4912,74 +4804,24 @@
         role: third.role,
         voiceName: third.voiceName,
         pitch: third.pitch,
-        text: 'And one caveat to watch for: keep testing those assumptions against your own workload before jumping back into the rest of the episode!',
-        isResponse: true,
+        text: `And keep in mind the practical tradeoff here: always measure these claims against your specific workflow constraints.`,
         timestampSec: null
       });
     }
 
-    return { userTurn, responseTurns };
-  }
-
-  function splicePodcastInteractionTurns(turns, insertAfterIndex, userTurn, responseTurns) {
-    const safeTurns = Array.isArray(turns) ? turns.slice() : [];
-    const validIdx =
-      Number.isFinite(insertAfterIndex) && insertAfterIndex >= 0 && insertAfterIndex < safeTurns.length
-        ? Math.floor(insertAfterIndex)
-        : safeTurns.length - 1;
-    const insertAt = validIdx + 1;
-    const inserted = [userTurn, ...(Array.isArray(responseTurns) ? responseTurns : [])];
-    safeTurns.splice(insertAt, 0, ...inserted);
-    return {
-      nextTurns: safeTurns,
-      firstResponseIndex: responseTurns.length > 0 ? insertAt + 1 : insertAt
-    };
-  }
-
-  function buildGeminiMultiSpeakerTtsBody(turns, hosts) {
-    const safeHosts =
-      Array.isArray(hosts) && hosts.length >= 2 ? hosts : buildDefaultPodcastHosts(2);
-    const primaryTwo = safeHosts.slice(0, 2);
-    const parts = (turns || []).slice(0, 6).map((t, i) => {
-      const matched = matchPodcastHost(t.speaker, safeHosts, i);
-      const assigned = primaryTwo.find((h) => h.name === matched.name) || primaryTwo[i % 2];
-      return {
-        text: `${assigned.name}: ${String(t.text || '').trim()}`,
-        speechMetadata: {
-          speaker: assigned.name,
-          style: matched.style || assigned.style
-        }
-      };
-    });
-    return {
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          multiSpeakerVoiceConfig: {
-            speakerVoiceConfigs: primaryTwo.map((h) => ({
-              speaker: h.name,
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: h.voiceName }
-              }
-            }))
-          }
-        }
-      }
-    };
+    return [userTurn, ...responseTurns];
   }
 
   function computeMultiSpeakerWaveformAmplitudes(options = {}) {
     const speakers = Array.isArray(options.speakers) ? options.speakers : [];
+    const activeSpeakerId = String(options.activeSpeakerId || '');
     const isPlaying = Boolean(options.isPlaying);
-    const rate = options.playbackRate !== undefined ? Math.max(0.5, Math.min(2.5, options.playbackRate)) : 1.0;
-    const barCount = Math.max(4, Math.min(32, options.barCount || 14));
-    const t = (options.timestamp !== undefined ? options.timestamp : Date.now()) / 1000;
-    const pulse = Math.max(0, Math.min(1, options.boundaryPulse || 0));
+    const barCount = Math.max(6, Math.min(32, Math.floor(options.barCount || 16)));
+    const timestampMs = typeof options.timestampMs === 'number' ? options.timestampMs : Date.now();
+    const t = timestampMs / 1000;
 
     return speakers.map((spk, spkIdx) => {
-      const isSpeaking = spk.isSpeaking && isPlaying;
-      const pitch = spk.pitch !== undefined ? clampPitch(spk.pitch) : 1.0;
+      const isSpeaking = isPlaying && spk.speakerId === activeSpeakerId;
       const amplitudes = [];
 
       if (!isPlaying) {
@@ -4994,26 +4836,22 @@
         };
       }
 
+      const seedPhase = (spkIdx * 1.37) % (Math.PI * 2);
+      const speakerPitch = typeof spk.pitch === 'number' ? Math.max(0.6, Math.min(1.8, spk.pitch)) : 1.0;
+
       if (isSpeaking) {
-        const baseFreq = 3.4 * rate * pitch;
-        const formantCenter = 0.38 * Math.sqrt(pitch);
-        const formantWidth = 0.26;
-
+        const primaryFreq = 3.6 * speakerPitch;
+        const shimmerFreq = 7.4 * speakerPitch;
         for (let i = 0; i < barCount; i++) {
-          const norm = i / (barCount - 1);
-          const dist = Math.abs(norm - formantCenter);
-          const formantWeight = Math.exp(-Math.pow(dist / formantWidth, 2));
-
-          const h1 = Math.sin(t * baseFreq * 2.2 + i * 0.75 + spkIdx * 1.3) * 0.45 + 0.55;
-          const h2 = Math.cos(t * baseFreq * 4.1 - i * 1.1) * 0.3 + 0.35;
-          const h3 = Math.sin(t * baseFreq * 1.3 + i * 0.45) * 0.2 + 0.25;
-          const attack = pulse * (0.25 + 0.75 * Math.sin(i * 0.6));
-
-          let amp = (formantWeight * 0.55 + 0.25) * (h1 * 0.45 + h2 * 0.35 + h3 * 0.2) + attack;
-          amp = Math.max(0.12, Math.min(1.0, Math.round(amp * 100) / 100));
+          const barRatio = i / Math.max(1, barCount - 1);
+          const centerDist = Math.abs(barRatio - 0.5) * 2;
+          const envelope = Math.max(0.2, 1 - centerDist * 0.45);
+          const wave1 = Math.sin(t * primaryFreq + i * 0.42 + seedPhase);
+          const wave2 = Math.cos(t * shimmerFreq - i * 0.28);
+          const raw = 0.5 + 0.32 * wave1 + 0.18 * wave2;
+          const amp = Math.max(0.12, Math.min(1.0, Math.round(raw * envelope * 100) / 100));
           amplitudes.push(amp);
         }
-
         return {
           speakerId: spk.speakerId,
           name: spk.name,
@@ -5025,10 +4863,9 @@
         };
       }
 
-      // Co-host listening track
-      const ambientFreq = 1.4 * rate;
+      const ambientFreq = 1.2;
       for (let i = 0; i < barCount; i++) {
-        const ripple = Math.sin(t * ambientFreq + i * 0.4 + spkIdx * 0.9) * 0.06 + 0.12;
+        const ripple = 0.08 + 0.06 * Math.sin(t * ambientFreq + i * 0.25 + seedPhase);
         const amp = Math.max(0.08, Math.min(0.24, Math.round(ripple * 100) / 100));
         amplitudes.push(amp);
       }
@@ -5357,8 +5194,6 @@
     return JSON.stringify(payload, null, 2);
   }
 
-
-
   // --- STORAGE & PERSISTENCE HELPERS ---
   function getStoredKeys() {
     let keys = GM_getValue('keys', null);
@@ -5487,6 +5322,45 @@
     safeGmSet('lastTtsRate', rate, { retryWithEviction: false });
   }
 
+  const TRANSCRIPT_SPEED_PRESETS = [1, 1.25, 1.5, 2];
+
+  function getTranscriptSpeedRate(defaultRate = 1.0) {
+    const val = GM_getValue('transcriptSpeedRate', defaultRate);
+    const num = typeof val === 'number' && !isNaN(val) ? val : parseFloat(val);
+    return isFinite(num) && num > 0 ? num : 1.0;
+  }
+
+  function setTranscriptSpeedRate(r) {
+    const num = typeof r === 'number' && !isNaN(r) ? r : parseFloat(r);
+    const rate = isFinite(num) && num > 0 ? Math.max(0.25, Math.min(4.0, num)) : 1.0;
+    safeGmSet('transcriptSpeedRate', rate, { retryWithEviction: false });
+    return rate;
+  }
+
+  function getLastReadabilityTheme() {
+    const val = GM_getValue('lastReadabilityTheme', CONFIG.defaultReadabilityTheme || 'system');
+    const s = String(val || '').trim().toLowerCase();
+    return ['system', 'clean', 'sepia', 'dark', 'midnight', 'cyberpunk', 'nordic'].includes(s) ? s : 'system';
+  }
+
+  function setLastReadabilityTheme(theme) {
+    const s = String(theme || '').trim().toLowerCase();
+    const clean = ['system', 'clean', 'sepia', 'dark', 'midnight', 'cyberpunk', 'nordic'].includes(s) ? s : 'system';
+    safeGmSet('lastReadabilityTheme', clean, { retryWithEviction: false });
+    return clean;
+  }
+
+  function getLastSyncYouTubeTheme() {
+    const val = GM_getValue('syncYouTubeTheme', true);
+    return val !== false && val !== 'false' && val !== 0;
+  }
+
+  function setLastSyncYouTubeTheme(enable) {
+    const flag = Boolean(enable);
+    safeGmSet('syncYouTubeTheme', flag, { retryWithEviction: false });
+    return flag;
+  }
+
   function clampPitch(val) {
     const num = typeof val === 'number' ? val : parseFloat(val);
     if (!isFinite(num)) return 1.0;
@@ -5519,89 +5393,22 @@
     const baseFreq = 3.2 * rate;
 
     for (let i = 0; i < barCount; i++) {
-      const normIdx = i / (barCount - 1);
-      const formantCenter = 0.35 * Math.sqrt(pitch);
-      const formantWidth = 0.28;
-      const formantDist = Math.abs(normIdx - formantCenter);
-      const formantWeight = Math.exp(-Math.pow(formantDist / formantWidth, 2));
+      const barRatio = i / Math.max(1, barCount - 1);
+      const centerDist = Math.abs(barRatio - 0.5) * 2;
+      const centerEnvelope = Math.max(0.3, 1 - centerDist * 0.35);
 
-      const harmonic1 = Math.sin(t * baseFreq * 2.1 + i * 0.8) * 0.5 + 0.5;
-      const harmonic2 = Math.sin(t * baseFreq * 4.3 - i * 1.2) * 0.3 + 0.3;
-      const harmonic3 = Math.cos(t * baseFreq * 1.1 + i * 0.4) * 0.2 + 0.2;
-      const attackBoost = pulse * (0.3 + 0.7 * Math.sin(i * 0.5));
+      const wave1 = Math.sin(t * baseFreq + i * 0.45);
+      const wave2 = Math.cos(t * (baseFreq * 1.8) - i * 0.3);
+      const pitchShift = Math.sin(t * (pitch * 4.5) + i * 0.6) * 0.15;
 
-      let amp = (formantWeight * 0.5 + 0.25) * (harmonic1 * 0.45 + harmonic2 * 0.35 + harmonic3 * 0.2) + attackBoost;
-      amp = Math.max(0.08, Math.min(1.0, amp * volume));
+      const combined = 0.5 + 0.3 * wave1 + 0.15 * wave2 + pitchShift;
+      const pulsed = combined * (1 - pulse * 0.35);
+
+      const amp = Math.max(0.08, Math.min(1.0, pulsed * volume * centerEnvelope));
       bars.push(Math.round(amp * 100) / 100);
     }
+
     return bars;
-  }
-
-  function getLastReadabilityTheme() {
-    return GM_getValue('lastReadabilityTheme', CONFIG.defaultReadabilityTheme || 'system');
-  }
-
-  function setLastReadabilityTheme(theme) {
-    safeGmSet('lastReadabilityTheme', theme, { retryWithEviction: false });
-  }
-
-  function detectYouTubeTheme(doc) {
-    const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
-    if (!targetDoc) return 'dark';
-
-    const docEl = targetDoc.documentElement;
-    if (docEl) {
-      if (typeof docEl.hasAttribute === 'function' && docEl.hasAttribute('dark')) return 'dark';
-      if (typeof docEl.getAttribute === 'function') {
-        const darkAttr = docEl.getAttribute('dark');
-        if (darkAttr !== null && darkAttr !== 'false') return 'dark';
-        const themeAttr = docEl.getAttribute('theme');
-        if (themeAttr === 'dark') return 'dark';
-      }
-      if (docEl.classList && docEl.classList.contains && (docEl.classList.contains('dark') || docEl.classList.contains('yt-dark'))) {
-        return 'dark';
-      }
-    }
-
-    if (typeof targetDoc.querySelector === 'function') {
-      if (targetDoc.querySelector('html[dark]')) return 'dark';
-      if (targetDoc.querySelector('ytd-app[dark]')) return 'dark';
-      const ytdApp = targetDoc.querySelector('ytd-app');
-      if (ytdApp && typeof ytdApp.hasAttribute === 'function' && ytdApp.hasAttribute('dark')) return 'dark';
-      if (targetDoc.body && typeof targetDoc.body.hasAttribute === 'function' && targetDoc.body.hasAttribute('dark')) return 'dark';
-    }
-
-    return 'light';
-  }
-
-  function getLastSyncYouTubeTheme() {
-    return Boolean(GM_getValue('sync_yt_theme', true));
-  }
-
-  function setLastSyncYouTubeTheme(val) {
-    safeGmSet('sync_yt_theme', Boolean(val), { retryWithEviction: false });
-  }
-
-  function normalizeAppThemeMode(val) {
-    const normalized = String(val || '').trim().toLowerCase();
-    if (normalized === 'light' || normalized === 'dark' || normalized === 'system') {
-      return normalized;
-    }
-    return 'system';
-  }
-
-  function resolveEffectiveAppTheme(mode, systemPrefersDark) {
-    const m = normalizeAppThemeMode(mode);
-    if (m === 'light') return 'light';
-    if (m === 'dark') return 'dark';
-    return systemPrefersDark ? 'dark' : 'light';
-  }
-
-  function getSystemPrefersDark() {
-    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      return Boolean(window.matchMedia('(prefers-color-scheme: dark)').matches);
-    }
-    return true;
   }
 
   const DEFAULT_UI_FORMATTING_PREFS = {
@@ -5612,52 +5419,44 @@
 
   const DEFAULT_GENERATED_TEXT_PREFS = {
     fontFamily: 'sans',
-    fontSizePx: 14,
+    fontSizePx: 15,
     lineHeight: 1.6,
     paragraphSpacing: 'normal',
     richFormatting: true
   };
 
   function normalizeUiFormattingPrefs(raw) {
-    const src = raw && typeof raw === 'object' ? raw : {};
-    const fontFamily = ['system', 'dm-sans', 'serif', 'mono'].includes(src.fontFamily)
-      ? src.fontFamily
-      : DEFAULT_UI_FORMATTING_PREFS.fontFamily;
-    const rawSize = Number(src.fontSizePx);
-    const fontSizePx = Number.isFinite(rawSize)
-      ? Math.max(11, Math.min(18, Math.round(rawSize)))
-      : DEFAULT_UI_FORMATTING_PREFS.fontSizePx;
-    const density = ['compact', 'comfortable', 'relaxed'].includes(src.density)
-      ? src.density
-      : DEFAULT_UI_FORMATTING_PREFS.density;
-    return { fontFamily, fontSizePx, density };
+    const safeFamily = ['system', 'dm-sans', 'serif', 'mono'].includes(raw?.fontFamily) ? raw.fontFamily : 'system';
+    const size = typeof raw?.fontSizePx === 'number' ? raw.fontSizePx : parseInt(String(raw?.fontSizePx || ''), 10);
+    const safeSize = Number.isFinite(size) ? Math.max(11, Math.min(22, size)) : 14;
+    const safeDensity = ['compact', 'comfortable', 'relaxed'].includes(raw?.density) ? raw.density : 'comfortable';
+    return {
+      fontFamily: safeFamily,
+      fontSizePx: safeSize,
+      density: safeDensity
+    };
   }
 
   function normalizeGeneratedTextPrefs(raw) {
-    const src = raw && typeof raw === 'object' ? raw : {};
-    const fontFamily = ['sans', 'serif', 'mono'].includes(src.fontFamily)
-      ? src.fontFamily
-      : DEFAULT_GENERATED_TEXT_PREFS.fontFamily;
-    const rawSize = Number(src.fontSizePx);
-    const fontSizePx = Number.isFinite(rawSize)
-      ? Math.max(12, Math.min(22, Math.round(rawSize)))
-      : DEFAULT_GENERATED_TEXT_PREFS.fontSizePx;
-    const rawLh = Number(src.lineHeight);
-    const lineHeight = Number.isFinite(rawLh)
-      ? Math.max(1.3, Math.min(2.0, Math.round(rawLh * 100) / 100))
-      : DEFAULT_GENERATED_TEXT_PREFS.lineHeight;
-    const paragraphSpacing = ['compact', 'normal', 'relaxed'].includes(src.paragraphSpacing)
-      ? src.paragraphSpacing
-      : DEFAULT_GENERATED_TEXT_PREFS.paragraphSpacing;
-    const richFormatting = src.richFormatting === false || src.richFormatting === 'false'
-      ? false
-      : DEFAULT_GENERATED_TEXT_PREFS.richFormatting;
-    return { fontFamily, fontSizePx, lineHeight, paragraphSpacing, richFormatting };
+    const safeFamily = ['sans', 'serif', 'mono'].includes(raw?.fontFamily) ? raw.fontFamily : 'sans';
+    const size = typeof raw?.fontSizePx === 'number' ? raw.fontSizePx : parseInt(String(raw?.fontSizePx || ''), 10);
+    const safeSize = Number.isFinite(size) ? Math.max(12, Math.min(26, size)) : 15;
+    const lh = typeof raw?.lineHeight === 'number' ? raw.lineHeight : parseFloat(String(raw?.lineHeight || ''));
+    const safeLh = Number.isFinite(lh) ? Math.max(1.2, Math.min(2.4, Math.round(lh * 10) / 10)) : 1.6;
+    const safeGap = ['compact', 'normal', 'relaxed'].includes(raw?.paragraphSpacing) ? raw.paragraphSpacing : 'normal';
+    const rich = raw?.richFormatting !== false;
+    return {
+      fontFamily: safeFamily,
+      fontSizePx: safeSize,
+      lineHeight: safeLh,
+      paragraphSpacing: safeGap,
+      richFormatting: rich
+    };
   }
 
-  function resolveFormattingCssVars(uiRaw, genRaw) {
-    const ui = normalizeUiFormattingPrefs(uiRaw);
-    const gen = normalizeGeneratedTextPrefs(genRaw);
+  function resolveFormattingCssVars(uiPrefs, genPrefs) {
+    const ui = normalizeUiFormattingPrefs(uiPrefs);
+    const gen = normalizeGeneratedTextPrefs(genPrefs);
     const uiFontMap = {
       system: '"DM Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       'dm-sans': '"DM Sans", "Plus Jakarta Sans", system-ui, sans-serif',
@@ -5752,6 +5551,47 @@
     '--yt-accent-border',
     '--yt-accent-border-strong'
   ];
+
+  function normalizeAppThemeMode(val) {
+    const s = String(val || '').trim().toLowerCase();
+    if (s === 'light' || s === 'dark' || s === 'system') {
+      return s;
+    }
+    return 'system';
+  }
+
+  function resolveEffectiveAppTheme(mode, systemPrefersDark) {
+    const normalized = normalizeAppThemeMode(mode);
+    if (normalized === 'light') return 'light';
+    if (normalized === 'dark') return 'dark';
+    return Boolean(systemPrefersDark) ? 'dark' : 'light';
+  }
+
+  function detectYouTubeTheme(doc) {
+    const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
+    if (!targetDoc) return 'dark';
+    const docEl = targetDoc.documentElement;
+    if (docEl) {
+      if (typeof docEl.hasAttribute === 'function' && docEl.hasAttribute('dark')) return 'dark';
+      if (typeof docEl.getAttribute === 'function') {
+        const darkAttr = docEl.getAttribute('dark');
+        if (darkAttr !== null && darkAttr !== 'false') return 'dark';
+        const themeAttr = docEl.getAttribute('theme');
+        if (themeAttr === 'dark') return 'dark';
+      }
+      if (docEl.classList && docEl.classList.contains && (docEl.classList.contains('dark') || docEl.classList.contains('yt-dark'))) {
+        return 'dark';
+      }
+    }
+    if (typeof targetDoc.querySelector === 'function') {
+      if (targetDoc.querySelector('html[dark]')) return 'dark';
+      if (targetDoc.querySelector('ytd-app[dark]')) return 'dark';
+      const ytdApp = targetDoc.querySelector('ytd-app');
+      if (ytdApp && typeof ytdApp.hasAttribute === 'function' && ytdApp.hasAttribute('dark')) return 'dark';
+      if (targetDoc.body && typeof targetDoc.body.hasAttribute === 'function' && targetDoc.body.hasAttribute('dark')) return 'dark';
+    }
+    return 'light';
+  }
 
   function normalizeContinueAudioOnMinimize(val) {
     if (val === false || val === 0) return false;
@@ -7395,6 +7235,15 @@ ${clipped}
   function getAppThemeMode() {
     const raw = GM_getValue('app_theme_mode', 'dark');
     return normalizeAppThemeMode(raw);
+  }
+
+  function getSystemPrefersDark() {
+    try {
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        return Boolean(window.matchMedia('(prefers-color-scheme: dark)').matches);
+      }
+    } catch (_) {}
+    return true;
   }
 
   function getEffectiveAppTheme() {
@@ -12484,47 +12333,56 @@ ${clipped}
     const isAiGenerated = Boolean(
       vd.containsSyntheticMedia === true ||
         mf.containsSyntheticMedia === true ||
-        vd.isAiGenerated === true ||
-        mf.isAiGenerated === true
+        isWatchHtmlTaggedAiGenerated(JSON.stringify(vd)) ||
+        isWatchHtmlTaggedAiGenerated(JSON.stringify(mf))
     );
-    return { title, shortDescription, author, lengthSeconds, keywords, isAiGenerated };
+    return {
+      title,
+      shortDescription,
+      author,
+      lengthSeconds,
+      keywords,
+      isAiGenerated
+    };
   }
 
-  function extractWatchMetadataFromHtml(html) {
+  function extractInnertubeApiKey(html) {
     const src = String(html || '');
-    const empty = {
-      title: '',
-      shortDescription: '',
-      author: '',
-      lengthSeconds: 0,
-      keywords: [],
-      visitorData: '',
-      innertubeApiKey: '',
-      clientVersion: '',
-      isAiGenerated: false
+    if (!src) return '';
+    const m = /"INNERTUBE_API_KEY"\s*:\s*"([a-zA-Z0-9_-]+)"/.exec(src) || /"innertubeApiKey"\s*:\s*"([a-zA-Z0-9_-]+)"/.exec(src);
+    return m ? m[1] : '';
+  }
+
+  function extractInnertubeContext(html) {
+    const src = String(html || '');
+    if (!src) return null;
+    const clientVer = (/"clientVersion"\s*:\s*"([^"]+)"/.exec(src) || [])[1] || '2.20250101.00.00';
+    const clientName = (/"clientName"\s*:\s*"([^"]+)"/.exec(src) || [])[1] || 'WEB';
+    const visitorData = (/"visitorData"\s*:\s*"([^"]+)"/.exec(src) || [])[1] || '';
+    return {
+      client: {
+        hl: 'en',
+        gl: 'US',
+        clientName,
+        clientVersion: clientVer,
+        visitorData
+      }
     };
-    if (!src) return empty;
+  }
 
-    const visitorData = /"VISITOR_DATA"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
-    const innertubeApiKey = /"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
-    const clientVersion = /"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
-    let isAiGenerated = isWatchHtmlTaggedAiGenerated(src);
-
-    let title = '';
-    let shortDescription = '';
-    let author = '';
-    let lengthSeconds = 0;
-    let keywords = [];
-
-    const vdMarker = /"videoDetails"\s*:\s*\{/g;
-    let vdMatch;
-    while ((vdMatch = vdMarker.exec(src)) !== null) {
-      const startBrace = vdMatch.index + vdMatch[0].length - 1;
+  function extractWatchPageBootstrapData(html) {
+    const src = String(html || '');
+    if (!src) return null;
+    let initialPlayerResponse = null;
+    const prMarker = 'ytInitialPlayerResponse = ';
+    const prIdx = src.indexOf(prMarker);
+    if (prIdx !== -1) {
+      const start = prIdx + prMarker.length;
       let depth = 0;
+      let end = -1;
       let inString = false;
       let escaped = false;
-      let endBrace = -1;
-      for (let i = startBrace; i < src.length && i < startBrace + 150000; i++) {
+      for (let i = start; i < src.length && i < start + 500000; i++) {
         const ch = src[i];
         if (inString) {
           if (escaped) escaped = false;
@@ -12537,77 +12395,57 @@ ${clipped}
         else if (ch === '}') {
           depth--;
           if (depth === 0) {
-            endBrace = i;
+            end = i;
             break;
           }
         }
       }
-      if (endBrace !== -1) {
+      if (end !== -1) {
         try {
-          const parsed = JSON.parse(src.slice(startBrace, endBrace + 1));
-          if (parsed && typeof parsed === 'object') {
-            title = decodeBasicEntities(String(parsed.title || '').trim());
-            shortDescription = decodeBasicEntities(String(parsed.shortDescription || '').trim());
-            author = decodeBasicEntities(String(parsed.author || '').trim());
-            lengthSeconds = Math.max(0, Number(parsed.lengthSeconds) || 0);
-            keywords = Array.isArray(parsed.keywords)
-              ? parsed.keywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 15)
-              : [];
-            if (parsed.containsSyntheticMedia === true || parsed.isAiGenerated === true) {
-              isAiGenerated = true;
-            }
-            if (title || shortDescription || author) break;
-          }
-        } catch (_) {
-          continue;
-        }
+          initialPlayerResponse = JSON.parse(src.slice(start, end + 1));
+        } catch (_) {}
       }
     }
-
-    if (!shortDescription) {
-      const metaDesc =
-        /<meta[^>]+(?:name|property)=["'](?:og:description|description)["'][^>]+content=["']([^"']*)["']/i.exec(src)?.[1] ||
-        /<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["'](?:og:description|description)["']/i.exec(src)?.[1] ||
-        '';
-      shortDescription = decodeBasicEntities(metaDesc.trim());
+    const apiKey = extractInnertubeApiKey(src);
+    const innertubeContext = extractInnertubeContext(src);
+    const meta = extractWatchMetadataFromPlayerData(initialPlayerResponse);
+    if (isWatchHtmlTaggedAiGenerated(src)) {
+      meta.isAiGenerated = true;
     }
-
-    if (!title) {
-      const metaTitle =
-        /<meta[^>]+(?:name|property)=["'](?:og:title|title)["'][^>]+content=["']([^"']*)["']/i.exec(src)?.[1] ||
-        /<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["'](?:og:title|title)["']/i.exec(src)?.[1] ||
-        '';
-      title = decodeBasicEntities(metaTitle.trim());
-    }
-
     return {
-      title,
-      shortDescription,
-      author,
-      lengthSeconds,
-      keywords,
-      visitorData,
-      innertubeApiKey,
-      clientVersion,
-      isAiGenerated
+      initialPlayerResponse,
+      apiKey,
+      innertubeContext,
+      metadata: meta
     };
   }
 
-  function extractGeminiNonThoughtText(parts) {
-    if (!Array.isArray(parts)) return '';
-    return parts
-      .filter((p) => p && !p.thought && typeof p.text === 'string')
-      .map((p) => p.text)
-      .join('')
-      .trim();
+  function extractWatchMetadataFromInitialData(data) {
+    if (!data || typeof data !== 'object') return {};
+    const out = {};
+    const vid =
+      data.currentVideoEndpoint?.watchEndpoint?.videoId ||
+      data.engagementPanels?.find?.((p) => p?.engagementPanelSectionListRenderer?.targetId === 'engagement-panel-structured-description')
+        ?.engagementPanelSectionListRenderer?.content?.structuredDescriptionContentRenderer?.items?.[0]
+        ?.videoDescriptionHeaderRenderer?.title?.runs?.[0]?.text;
+    const title =
+      data.overlay?.playerOverlayRenderer?.videoDetails?.playerOverlayVideoDetailsRenderer?.title?.simpleText ||
+      data.videoDetails?.title;
+    if (title) out.title = decodeBasicEntities(String(title).trim());
+    return out;
   }
 
   function buildFactCheckModelCandidates(options) {
     const opts = options || {};
+    const explicit = String(opts.explicitModel || '').trim();
+    const factModel = String(opts.factModel || '').trim();
+    const primary = String(opts.primaryModel || '').trim();
+    const fallbackDefault = String(opts.defaultModel || 'gemini-3.8-flash').trim();
+
     const isFactEligible = (m) => {
       const lower = String(m || '').trim().toLowerCase();
       if (!lower) return false;
-      return !/(?:ask|transcribe|translate|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm|decision-)/.test(lower);
+      return !/(?:ask|transcribe|tts|image|nano-banana|embed|aqa|imagen|veo|audio|live|robotics|computer-use|deep-research|learnlm)/.test(lower);
     };
 
     const orderedBase = [];
@@ -12618,11 +12456,11 @@ ${clipped}
       }
     };
 
-    if (opts.explicitModel) pushUnique(orderedBase, opts.explicitModel);
-    if (opts.factModel) pushUnique(orderedBase, opts.factModel);
+    if (explicit) pushUnique(orderedBase, explicit);
+    if (factModel) pushUnique(orderedBase, factModel);
     for (const m of Array.isArray(opts.factPreferred) ? opts.factPreferred : []) pushUnique(orderedBase, m);
-    if (opts.primaryModel) pushUnique(orderedBase, opts.primaryModel);
-    if (opts.defaultModel) pushUnique(orderedBase, opts.defaultModel);
+    if (primary) pushUnique(orderedBase, primary);
+    if (fallbackDefault) pushUnique(orderedBase, fallbackDefault);
     for (const m of Array.isArray(opts.fallbackLadder) ? opts.fallbackLadder : []) pushUnique(orderedBase, m);
     for (const m of Array.isArray(opts.textModels) ? opts.textModels : []) pushUnique(orderedBase, m);
 
@@ -19630,6 +19468,8 @@ Return JSON with exact placement instructions:
       this.transcriptFilterOnly = false;
       this.followAlong = initialMeta.followAlong !== undefined ? Boolean(initialMeta.followAlong) : getFollowAlongLock();
       this.transcriptFollowBtn = null;
+      this.transcriptSpeedRate = typeof initialMeta.transcriptSpeedRate === 'number' ? initialMeta.transcriptSpeedRate : getTranscriptSpeedRate();
+      this.transcriptSpeedBtns = [];
       this.currentPlaybackCue = null;
       this._activePlaybackLineEl = null;
       this._videoSyncCleanup = null;
@@ -22301,8 +22141,9 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
         this._activePlaybackLineEl = targetEl || null;
         if (targetEl) {
+          const isFollowActive = this.followAlong !== false && !this._followAlongPausedByScroll;
           targetEl.classList.add('yt-transcript-line-playing', 'yt-transcript-line-speaking');
-          targetEl.setAttribute('data-scroll-synced', this.followAlong !== false ? 'true' : 'paused');
+          targetEl.setAttribute('data-scroll-synced', isFollowActive ? 'true' : 'paused');
           if (!targetEl.querySelector('.yt-speaking-indicator') && !targetEl.querySelector('.yt-playback-indicator')) {
             const badge = h(
               'span',
@@ -22316,7 +22157,8 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             !prevCue ||
             prevCue.startSec !== cue.startSec ||
             (prevCue.rawIndex ?? prevCue.lineIndex) !== (cue.rawIndex ?? cue.lineIndex);
-          if (this.followAlong !== false && this.mode === 'transcript' && this.ttsState !== 'playing' && (cueChanged || forceScroll)) {
+          if (isFollowActive && this.mode === 'transcript' && this.ttsState !== 'playing' && (cueChanged || forceScroll)) {
+            this._lastAutoScrollAt = Date.now();
             const reduced =
               typeof window !== 'undefined' &&
               window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
@@ -22325,6 +22167,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
             } catch (_) {}
           }
         }
+        this.updateTranscriptSyncCueBtn?.();
         return;
       }
 
@@ -22337,6 +22180,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           this._clearActiveSpeakingLineEl(this._activeSpeakingLineEl);
           this._activeSpeakingLineEl = null;
         }
+        this.updateTranscriptSyncCueBtn?.();
         return;
       }
 
@@ -22364,16 +22208,18 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       this._activeSpeakingLineEl = targetEl || null;
       if (targetEl) {
+        const isFollowActive = this.followAlong !== false && !this._followAlongPausedByScroll;
         const existingPlaybackBadge = targetEl.querySelector('.yt-playback-indicator');
         if (existingPlaybackBadge) existingPlaybackBadge.remove();
         targetEl.classList.add('yt-transcript-line-speaking');
-        targetEl.setAttribute('data-scroll-synced', this.followAlong !== false ? 'true' : 'paused');
+        targetEl.setAttribute('data-scroll-synced', isFollowActive ? 'true' : 'paused');
         if (!targetEl.querySelector('.yt-speaking-indicator')) {
           const badge = h('span', { className: 'yt-speaking-indicator', title: `Speaking ${cue.tsStr}` });
           badge.appendChild(iconSpeaker(12));
           targetEl.insertBefore(badge, targetEl.firstChild);
         }
-        if (this.followAlong !== false) {
+        if (isFollowActive) {
+          this._lastAutoScrollAt = Date.now();
           const reduced =
             typeof window !== 'undefined' &&
             window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
@@ -22382,6 +22228,90 @@ Only report what is actually said or shown. Never invent details, quotes, timest
           } catch (_) {}
         }
       }
+      this.updateTranscriptSyncCueBtn?.();
+    }
+
+    hasActiveTranscriptCue() {
+      if ((this.ttsState === 'playing' || this.ttsState === 'paused') && this.currentSpeakingCue) {
+        return true;
+      }
+      return Boolean(this.currentPlaybackCue);
+    }
+
+    updateTranscriptSyncCueBtn() {
+      const btn = this.transcriptSyncCueBtn;
+      if (!btn) return;
+      const hasCue = this.hasActiveTranscriptCue();
+      const isPaused = this.followAlong === false || Boolean(this._followAlongPausedByScroll);
+      const show = this.mode === 'transcript' && hasCue && isPaused;
+      btn.style.display = show ? 'inline-flex' : 'none';
+      btn.setAttribute('data-paused-by-scroll', this._followAlongPausedByScroll ? 'true' : 'false');
+      const activeCue =
+        (this.ttsState === 'playing' || this.ttsState === 'paused') && this.currentSpeakingCue
+          ? this.currentSpeakingCue
+          : this.currentPlaybackCue;
+      const tsHint = activeCue?.tsStr ? ` (${activeCue.tsStr})` : '';
+      btn.title = this._followAlongPausedByScroll
+        ? `Manual scroll paused auto-scroll — click to sync to active cue${tsHint}`
+        : `Sync transcript to active cue${tsHint} and resume follow-along`;
+    }
+
+    pauseFollowAlongOnManualScroll() {
+      if (this.closed || this.mode !== 'transcript') return false;
+      if (!this.hasActiveTranscriptCue()) return false;
+      if (this.followAlong === false && this._followAlongPausedByScroll) return false;
+      this._followAlongPausedByScroll = true;
+      this.followAlong = false;
+      if (this.transcriptFollowBtn) {
+        this.transcriptFollowBtn.classList.remove('active');
+        this.transcriptFollowBtn.setAttribute('aria-pressed', 'false');
+        this.transcriptFollowBtn.title = 'Follow-Along Lock: Paused by manual scroll';
+        clearEl(this.transcriptFollowBtn);
+        this.transcriptFollowBtn.appendChild(iconSync(12));
+        this.transcriptFollowBtn.appendChild(h('span', {}, 'Follow-Along: Paused'));
+      }
+      if (this.bodyEl) {
+        for (const line of this.bodyEl.querySelectorAll('.yt-transcript-line[data-scroll-synced="true"]')) {
+          line.setAttribute('data-scroll-synced', 'paused');
+        }
+      }
+      this.updateTranscriptSyncCueBtn();
+      announceLive('Follow-along auto-scroll paused after manual scroll');
+      return true;
+    }
+
+    syncToActiveTranscriptCue() {
+      if (this.closed || this.mode !== 'transcript') return false;
+      this._followAlongPausedByScroll = false;
+      this.followAlong = true;
+      if (this.transcriptFollowBtn) {
+        this.transcriptFollowBtn.classList.add('active');
+        this.transcriptFollowBtn.setAttribute('aria-pressed', 'true');
+        this.transcriptFollowBtn.title = 'Follow-Along Lock: ON (Auto-scrolls transcript to active cue)';
+        clearEl(this.transcriptFollowBtn);
+        this.transcriptFollowBtn.appendChild(iconSync(12));
+        this.transcriptFollowBtn.appendChild(h('span', {}, 'Follow-Along: On'));
+      }
+      this.commit(true);
+      const isTts = (this.ttsState === 'playing' || this.ttsState === 'paused') && Boolean(this.currentSpeakingCue);
+      const targetCue = isTts ? this.currentSpeakingCue : this.currentPlaybackCue;
+      if (targetCue) {
+        this.highlightActiveTranscriptLine(targetCue, {
+          kind: isTts ? 'tts' : 'playback',
+          forceScroll: true
+        });
+        const lineEl =
+          (targetCue.lineEl && targetCue.lineEl.isConnected ? targetCue.lineEl : null) ||
+          this.bodyEl?.querySelector(`.yt-transcript-line[data-start-sec="${targetCue.startSec}"]`);
+        if (lineEl) {
+          lineEl.classList?.add('yt-transcript-jump-flash');
+          setTimeout(() => lineEl.classList?.remove('yt-transcript-jump-flash'), 1200);
+        }
+      }
+      this.updateTranscriptSyncCueBtn();
+      showGlobalToast('Synced to active cue');
+      announceLive('Synced to active cue');
+      return true;
     }
 
     clearTranscriptHighlight(options = {}) {
@@ -22421,6 +22351,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       } else if (options && options.keepPlayback && this.currentPlaybackCue) {
         this.highlightActiveTranscriptLine(this.currentPlaybackCue, { kind: 'playback', forceScroll: false });
       }
+      this.updateTranscriptSyncCueBtn?.();
     }
 
     _detachTtsAudioHandlers(audio) {
@@ -27179,6 +27110,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             ? 'Follow-Along Lock: ON (Auto-scrolls transcript to active cue)'
             : 'Follow-Along Lock: Paused (Manual scroll locked)',
           onclick: () => {
+            this._followAlongPausedByScroll = false;
             this.followAlong = !this.followAlong;
             followBtn.classList.toggle('active', this.followAlong);
             followBtn.setAttribute('aria-pressed', this.followAlong ? 'true' : 'false');
@@ -27200,6 +27132,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                 line.setAttribute('data-scroll-synced', 'paused');
               }
             }
+            this.updateTranscriptSyncCueBtn?.();
             announceLive(this.followAlong ? 'Follow-along auto-scroll enabled' : 'Follow-along auto-scroll paused');
           }
         },
@@ -27207,6 +27140,24 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         h('span', {}, this.followAlong ? 'Follow-Along: On' : 'Follow-Along: Paused')
       );
       this.transcriptFollowBtn = followBtn;
+
+      const syncCueBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-transcript-sync-cue-btn',
+          'data-testid': 'transcript-sync-cue-btn',
+          'data-paused-by-scroll': this._followAlongPausedByScroll ? 'true' : 'false',
+          'aria-label': 'Sync transcript to active cue',
+          title: 'Sync transcript to active cue and resume follow-along',
+          style: 'display:none;',
+          onclick: () => this.syncToActiveTranscriptCue?.()
+        },
+        iconSync(12),
+        h('span', {}, 'Sync to cue')
+      );
+      this.transcriptSyncCueBtn = syncCueBtn;
+      this.updateTranscriptSyncCueBtn?.();
 
       if (typeof this.transcriptHideSponsors !== 'boolean') {
         this.transcriptHideSponsors = getTranscriptHideSponsors();
@@ -27482,21 +27433,88 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         jumpBtn
       );
 
+      const speedGroup = h('div', {
+        className: 'yt-transcript-speed-group',
+        role: 'group',
+        'aria-label': 'Transcript playback speed presets'
+      });
+      this.transcriptSpeedBtns = [];
+      const speedPresets = [1, 1.25, 1.5, 2];
+      const activeSpeed = typeof this.transcriptSpeedRate === 'number' ? this.transcriptSpeedRate : getTranscriptSpeedRate();
+      for (const spd of speedPresets) {
+        const isActive = Math.abs(activeSpeed - spd) < 0.01;
+        const spdBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: `yt-transcript-speed-btn ${isActive ? 'active' : ''}`,
+            'data-speed': String(spd),
+            'data-testid': `transcript-speed-${spd}x`,
+            'aria-label': `${spd}x speed`,
+            'aria-pressed': isActive ? 'true' : 'false',
+            title: `Set playback speed to ${spd}x`,
+            onclick: () => this.setTranscriptSpeedRate(spd)
+          },
+          `${spd}x`
+        );
+        this.transcriptSpeedBtns.push(spdBtn);
+        speedGroup.appendChild(spdBtn);
+      }
+      this.transcriptSpeedGroup = speedGroup;
+
       bar.appendChild(inputWrap);
       bar.appendChild(countBadge);
       bar.appendChild(statsBadge);
       bar.appendChild(jumpForm);
+      bar.appendChild(speedGroup);
       bar.appendChild(prevBtn);
       bar.appendChild(nextBtn);
       bar.appendChild(filterToggle);
       bar.appendChild(hideSponsorsBtn);
       bar.appendChild(densityBtn);
       bar.appendChild(followBtn);
+      bar.appendChild(syncCueBtn);
       bar.appendChild(copyBtn);
       bar.appendChild(exportSrtBtn);
       bar.appendChild(exportVttBtn);
 
       return bar;
+    }
+
+    setTranscriptSpeedRate(speed) {
+      const num = typeof speed === 'number' ? speed : parseFloat(speed);
+      const safe = isFinite(num) && num > 0 ? num : 1.0;
+      this.transcriptSpeedRate = safe;
+      setTranscriptSpeedRate(safe);
+      this.ttsRate = safe;
+      setLastTtsRate(safe);
+
+      try {
+        const video = document.querySelector('video.html5-main-video') || document.querySelector('video');
+        if (video && typeof video.playbackRate === 'number') {
+          video.playbackRate = safe;
+        }
+      } catch (_) {}
+
+      try {
+        if (this.ttsAudioEl && typeof this.ttsAudioEl.playbackRate === 'number') {
+          this.ttsAudioEl.playbackRate = safe;
+        }
+      } catch (_) {}
+
+      if (Array.isArray(this.transcriptSpeedBtns)) {
+        for (const btn of this.transcriptSpeedBtns) {
+          if (!btn) continue;
+          const btnSpeed = parseFloat(btn.getAttribute('data-speed') || '1');
+          const isActive = Math.abs(btnSpeed - safe) < 0.01;
+          btn.classList.toggle('active', isActive);
+          btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        }
+      }
+
+      showGlobalToast(`Playback speed: ${safe}x`);
+      announceLive(`Playback speed set to ${safe}x`);
+      return safe;
     }
 
 
@@ -27526,6 +27544,21 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.transcriptMarks = [];
       this.transcriptCues = [];
       this._activePlaybackLineEl = null;
+
+      const onManualScroll = () => {
+        if (this.closed || this.mode !== 'transcript') return;
+        if (this.followAlong === false || this._followAlongPausedByScroll) return;
+        if (!this.hasActiveTranscriptCue?.()) return;
+        if (Date.now() - (this._lastAutoScrollAt || 0) < 350) return;
+        this.pauseFollowAlongOnManualScroll?.();
+      };
+      if (this.bodyEl && !this.bodyEl.__ytTxScrollBound && typeof this.bodyEl.addEventListener === 'function') {
+        this.bodyEl.__ytTxScrollBound = true;
+        this.bodyEl.addEventListener('scroll', onManualScroll, { passive: true });
+      }
+      if (typeof container.addEventListener === 'function') {
+        container.addEventListener('scroll', onManualScroll, { passive: true });
+      }
 
       const query = (this.transcriptSearchQuery || '').trim();
       const queryLower = query.toLowerCase();
@@ -27600,7 +27633,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             'data-start-sec': String(sec),
             'data-ts': tsStr,
             'data-line-idx': String(i),
-            'data-scroll-synced': isHighlighted ? (this.followAlong !== false ? 'true' : 'paused') : 'false'
+            'data-scroll-synced': isHighlighted
+              ? this.followAlong !== false && !this._followAlongPausedByScroll
+                ? 'true'
+                : 'paused'
+              : 'false'
           });
           if (isCurrentlyPlaying) {
             this._activePlaybackLineEl = lineEl;
@@ -27759,6 +27796,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         this.transcriptMarks[this.transcriptMatchIdx]?.classList.add('active');
       }
 
+      this.updateTranscriptSyncCueBtn?.();
       return container;
     }
 
@@ -28644,6 +28682,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
     }
 
+
     stopPodcastPlayback(options = {}) {
       this.podcastPlaybackToken += 1;
       this.abortPendingPodcastAudioRequests();
@@ -29282,7 +29321,6 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         }
       }
     }
-
 
     buildPodcastStudioView() {
       const wrap = h('div', { className: 'yt-podcast-studio' });
@@ -35697,24 +35735,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
   }
 
-  function toggleCommandPaletteDialog() {
-    if (modalsContainer?.querySelector('.yt-cmd-palette-scrim')) {
-      closeCommandPaletteDialog();
-      return;
-    }
-    openCommandPaletteDialog();
-  }
-
   function openCommandPaletteDialog() {
     if (!ensureHostAndShadow() || !modalsContainer) return;
-    closeKeyboardShortcutsDialog();
     closeCommandPaletteDialog();
+    closeKeyboardShortcutsDialog();
 
     const prevFocus = typeof getDeepActiveElement === 'function' ? getDeepActiveElement() : null;
-    let query = '';
-    let activeIndex = 0;
-    let prefs = loadUserscriptCommandPalettePrefs();
-    let filtered = [];
     let overlayReg = null;
 
     const scrim = h('div', {
@@ -35722,7 +35748,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       role: 'dialog',
       'aria-modal': 'true',
       'aria-label': 'Command Palette',
-      style: `z-index:${computeTieredOverlayZIndex('settings_modal', 15, 'userscript')};`
+      style: `z-index:${computeTieredOverlayZIndex('settings_modal', 16, 'userscript')};`
     });
 
     const close = (opts = {}) => {
@@ -35743,93 +35769,61 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     });
 
     const dialog = h('div', { className: 'yt-cmd-palette-dialog', tabindex: -1 });
-    const searchRow = h('div', { className: 'yt-cmd-palette-search-row' });
     const searchInput = h('input', {
       type: 'text',
       className: 'yt-cmd-palette-input',
-      placeholder: 'Type a command or search actions…',
+      placeholder: 'Type a command, action, mode, or prompt template…',
       'aria-label': 'Search commands',
-      'aria-controls': 'yt-us-cmd-listbox'
+      autocomplete: 'off',
+      autocorrect: 'off',
+      autocapitalize: 'off',
+      spellcheck: 'false'
     });
-    const countEl = h('span', { className: 'yt-cmd-palette-count', 'aria-live': 'polite' });
-    const clearBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'yt-cmd-palette-icon-btn',
-        'aria-label': 'Clear command search',
-        style: 'display:none;',
-        onclick: () => {
-          query = '';
-          searchInput.value = '';
-          activeIndex = 0;
-          renderList();
-          searchInput.focus();
-        }
-      },
-      '×'
-    );
-    const closeBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'yt-cmd-palette-icon-btn',
-        'aria-label': 'Close command palette',
-        onclick: close
-      },
-      '×'
-    );
+    const countEl = h('span', { className: 'yt-cmd-palette-count' }, '');
+    const searchRow = h('div', { className: 'yt-cmd-palette-search' }, searchInput, countEl);
+    const listEl = h('div', { className: 'yt-cmd-palette-list', role: 'listbox' });
 
-    searchRow.appendChild(searchInput);
-    searchRow.appendChild(clearBtn);
-    searchRow.appendChild(countEl);
-    searchRow.appendChild(closeBtn);
-
-    const listEl = h('div', {
-      id: 'yt-us-cmd-listbox',
-      className: 'yt-cmd-palette-list',
-      role: 'listbox',
-      'aria-label': 'Available commands'
-    });
+    let query = '';
+    let activeIndex = 0;
+    let filtered = [];
+    let prefs = loadUserscriptCommandPalettePrefs();
 
     const runItem = (item) => {
       if (!item) return;
       prefs = saveUserscriptCommandPalettePrefs(recordRecentCommandAction(prefs, item.id));
-      close({ skipRestoreFocus: true });
-      executeUserscriptCommandPaletteAction(item.id);
+      close();
+      setTimeout(() => {
+        executeUserscriptCommandPaletteAction(item.id);
+      }, 0);
     };
 
     const syncSelection = () => {
-      const buttons = Array.from(listEl.querySelectorAll('.yt-cmd-palette-item'));
-      buttons.forEach((btn, idx) => {
+      const rows = listEl.querySelectorAll('.yt-cmd-palette-row');
+      rows.forEach((r, idx) => {
         const isSel = idx === activeIndex;
-        btn.classList.toggle('active', isSel);
-        btn.setAttribute('aria-selected', isSel ? 'true' : 'false');
-        const rowEl = btn.closest('.yt-cmd-palette-row');
-        if (rowEl) rowEl.classList.toggle('active', isSel);
+        r.classList.toggle('active', isSel);
+        const optBtn = r.querySelector('.yt-cmd-palette-item');
+        if (optBtn) optBtn.setAttribute('aria-selected', isSel ? 'true' : 'false');
         if (isSel) {
-          searchInput.setAttribute('aria-activedescendant', btn.id);
-          try { btn.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+          try {
+            r.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          } catch (_) {}
         }
       });
-      if (buttons.length === 0) {
+      if (filtered[activeIndex]) {
+        searchInput.setAttribute('aria-activedescendant', `yt-us-cmd-opt-${filtered[activeIndex].id}`);
+      } else {
         searchInput.removeAttribute('aria-activedescendant');
       }
     };
 
     const renderList = () => {
-      const sectioned = buildCommandPaletteSections(
-        getUserscriptCommandPaletteItems(),
-        query,
-        prefs,
-        { platform: 'userscript' }
-      );
-      filtered = sectioned.flatItems;
-      const pinnedSet = new Set(prefs.pinnedIds);
-      if (filtered.length === 0) activeIndex = -1;
-      else if (activeIndex < 0 || activeIndex >= filtered.length) activeIndex = 0;
+      const allItems = getUserscriptCommandPaletteItems();
+      const sectioned = sectionCommandPaletteItems(allItems, prefs, query);
+      filtered = sectioned.flatList;
+      const pinnedSet = new Set(prefs.pinnedIds || []);
+      if (activeIndex >= filtered.length) activeIndex = Math.max(0, filtered.length - 1);
 
-      clearBtn.style.display = query ? 'inline-flex' : 'none';
       countEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'action' : 'actions'}`;
       clearEl(listEl);
 
@@ -41401,6 +41395,60 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.48));
     color: var(--md-sys-color-primary, #3ea6ff);
   }
+  .yt-transcript-sync-cue-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.55));
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.2));
+    color: var(--md-sys-color-primary, #3ea6ff);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .yt-transcript-sync-cue-btn:hover {
+    background: rgba(62, 166, 255, 0.3);
+  }
+  .yt-transcript-speed-group {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+  }
+  .yt-transcript-speed-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 6px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    color: #a0aab8;
+    background: transparent;
+    border: none;
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+    user-select: none;
+  }
+  .yt-transcript-speed-btn:last-child {
+    border-right: none;
+  }
+  .yt-transcript-speed-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .yt-transcript-speed-btn.active {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.22));
+    color: var(--md-sys-color-primary, #3ea6ff);
+    font-weight: 600;
+  }
   .yt-transcript-hide-sponsors-btn,
   .yt-transcript-density-btn,
   .yt-transcript-copy-btn,
@@ -44739,6 +44787,27 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     color: var(--md-sys-color-on-primary-container);
     border-color: var(--md-sys-color-primary);
   }
+  :host(.yt-ui-light) .yt-transcript-sync-cue-btn {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-transcript-speed-group {
+    background: var(--md-sys-color-surface-container);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-speed-btn {
+    color: var(--md-sys-color-on-surface-variant);
+    border-right-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-speed-btn:hover {
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface);
+  }
+  :host(.yt-ui-light) .yt-transcript-speed-btn.active {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
   :host(.yt-ui-light) .yt-transcript-switch-track {
     background: var(--md-sys-color-outline-variant);
   }
@@ -46228,6 +46297,9 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     stripInlineMarkdown,
     getLastTtsRate,
     setLastTtsRate,
+    TRANSCRIPT_SPEED_PRESETS,
+    getTranscriptSpeedRate,
+    setTranscriptSpeedRate,
     clampPitch,
     createBoundedMap,
     computeWaveformAmplitudes,

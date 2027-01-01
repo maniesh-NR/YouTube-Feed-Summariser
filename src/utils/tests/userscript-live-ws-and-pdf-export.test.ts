@@ -586,7 +586,12 @@ test('84. F-05: exportAsPdf builds printable document via safe DOM nodes without
   // 4) Simulator src/App.tsx + src/hooks/useSimExports.ts handleExportPdf parity check
   const appPath = path.resolve(process.cwd(), 'src/App.tsx');
   const exportHookPath = path.resolve(process.cwd(), 'src/hooks/useSimExports.ts');
-  const appSrc = fs.readFileSync(appPath, 'utf8');
+  const appSrc =
+    fs.readFileSync(appPath, 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimController.ts'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimControllerCore.ts'), 'utf8');
   const exportHookSrc = fs.readFileSync(exportHookPath, 'utf8');
   assert.match(appSrc, /useSimExports\(/);
   assert.match(exportHookSrc, /const handleExportPdf =/);

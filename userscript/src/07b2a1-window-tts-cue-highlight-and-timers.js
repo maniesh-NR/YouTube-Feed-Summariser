@@ -60,8 +60,9 @@
 
         this._activePlaybackLineEl = targetEl || null;
         if (targetEl) {
+          const isFollowActive = this.followAlong !== false && !this._followAlongPausedByScroll;
           targetEl.classList.add('yt-transcript-line-playing', 'yt-transcript-line-speaking');
-          targetEl.setAttribute('data-scroll-synced', this.followAlong !== false ? 'true' : 'paused');
+          targetEl.setAttribute('data-scroll-synced', isFollowActive ? 'true' : 'paused');
           if (!targetEl.querySelector('.yt-speaking-indicator') && !targetEl.querySelector('.yt-playback-indicator')) {
             const badge = h(
               'span',
@@ -75,7 +76,8 @@
             !prevCue ||
             prevCue.startSec !== cue.startSec ||
             (prevCue.rawIndex ?? prevCue.lineIndex) !== (cue.rawIndex ?? cue.lineIndex);
-          if (this.followAlong !== false && this.mode === 'transcript' && this.ttsState !== 'playing' && (cueChanged || forceScroll)) {
+          if (isFollowActive && this.mode === 'transcript' && this.ttsState !== 'playing' && (cueChanged || forceScroll)) {
+            this._lastAutoScrollAt = Date.now();
             const reduced =
               typeof window !== 'undefined' &&
               window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
@@ -84,6 +86,7 @@
             } catch (_) {}
           }
         }
+        this.updateTranscriptSyncCueBtn?.();
         return;
       }
 
@@ -96,6 +99,7 @@
           this._clearActiveSpeakingLineEl(this._activeSpeakingLineEl);
           this._activeSpeakingLineEl = null;
         }
+        this.updateTranscriptSyncCueBtn?.();
         return;
       }
 
@@ -123,16 +127,18 @@
 
       this._activeSpeakingLineEl = targetEl || null;
       if (targetEl) {
+        const isFollowActive = this.followAlong !== false && !this._followAlongPausedByScroll;
         const existingPlaybackBadge = targetEl.querySelector('.yt-playback-indicator');
         if (existingPlaybackBadge) existingPlaybackBadge.remove();
         targetEl.classList.add('yt-transcript-line-speaking');
-        targetEl.setAttribute('data-scroll-synced', this.followAlong !== false ? 'true' : 'paused');
+        targetEl.setAttribute('data-scroll-synced', isFollowActive ? 'true' : 'paused');
         if (!targetEl.querySelector('.yt-speaking-indicator')) {
           const badge = h('span', { className: 'yt-speaking-indicator', title: `Speaking ${cue.tsStr}` });
           badge.appendChild(iconSpeaker(12));
           targetEl.insertBefore(badge, targetEl.firstChild);
         }
-        if (this.followAlong !== false) {
+        if (isFollowActive) {
+          this._lastAutoScrollAt = Date.now();
           const reduced =
             typeof window !== 'undefined' &&
             window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
@@ -141,6 +147,90 @@
           } catch (_) {}
         }
       }
+      this.updateTranscriptSyncCueBtn?.();
+    }
+
+    hasActiveTranscriptCue() {
+      if ((this.ttsState === 'playing' || this.ttsState === 'paused') && this.currentSpeakingCue) {
+        return true;
+      }
+      return Boolean(this.currentPlaybackCue);
+    }
+
+    updateTranscriptSyncCueBtn() {
+      const btn = this.transcriptSyncCueBtn;
+      if (!btn) return;
+      const hasCue = this.hasActiveTranscriptCue();
+      const isPaused = this.followAlong === false || Boolean(this._followAlongPausedByScroll);
+      const show = this.mode === 'transcript' && hasCue && isPaused;
+      btn.style.display = show ? 'inline-flex' : 'none';
+      btn.setAttribute('data-paused-by-scroll', this._followAlongPausedByScroll ? 'true' : 'false');
+      const activeCue =
+        (this.ttsState === 'playing' || this.ttsState === 'paused') && this.currentSpeakingCue
+          ? this.currentSpeakingCue
+          : this.currentPlaybackCue;
+      const tsHint = activeCue?.tsStr ? ` (${activeCue.tsStr})` : '';
+      btn.title = this._followAlongPausedByScroll
+        ? `Manual scroll paused auto-scroll — click to sync to active cue${tsHint}`
+        : `Sync transcript to active cue${tsHint} and resume follow-along`;
+    }
+
+    pauseFollowAlongOnManualScroll() {
+      if (this.closed || this.mode !== 'transcript') return false;
+      if (!this.hasActiveTranscriptCue()) return false;
+      if (this.followAlong === false && this._followAlongPausedByScroll) return false;
+      this._followAlongPausedByScroll = true;
+      this.followAlong = false;
+      if (this.transcriptFollowBtn) {
+        this.transcriptFollowBtn.classList.remove('active');
+        this.transcriptFollowBtn.setAttribute('aria-pressed', 'false');
+        this.transcriptFollowBtn.title = 'Follow-Along Lock: Paused by manual scroll';
+        clearEl(this.transcriptFollowBtn);
+        this.transcriptFollowBtn.appendChild(iconSync(12));
+        this.transcriptFollowBtn.appendChild(h('span', {}, 'Follow-Along: Paused'));
+      }
+      if (this.bodyEl) {
+        for (const line of this.bodyEl.querySelectorAll('.yt-transcript-line[data-scroll-synced="true"]')) {
+          line.setAttribute('data-scroll-synced', 'paused');
+        }
+      }
+      this.updateTranscriptSyncCueBtn();
+      announceLive('Follow-along auto-scroll paused after manual scroll');
+      return true;
+    }
+
+    syncToActiveTranscriptCue() {
+      if (this.closed || this.mode !== 'transcript') return false;
+      this._followAlongPausedByScroll = false;
+      this.followAlong = true;
+      if (this.transcriptFollowBtn) {
+        this.transcriptFollowBtn.classList.add('active');
+        this.transcriptFollowBtn.setAttribute('aria-pressed', 'true');
+        this.transcriptFollowBtn.title = 'Follow-Along Lock: ON (Auto-scrolls transcript to active cue)';
+        clearEl(this.transcriptFollowBtn);
+        this.transcriptFollowBtn.appendChild(iconSync(12));
+        this.transcriptFollowBtn.appendChild(h('span', {}, 'Follow-Along: On'));
+      }
+      this.commit(true);
+      const isTts = (this.ttsState === 'playing' || this.ttsState === 'paused') && Boolean(this.currentSpeakingCue);
+      const targetCue = isTts ? this.currentSpeakingCue : this.currentPlaybackCue;
+      if (targetCue) {
+        this.highlightActiveTranscriptLine(targetCue, {
+          kind: isTts ? 'tts' : 'playback',
+          forceScroll: true
+        });
+        const lineEl =
+          (targetCue.lineEl && targetCue.lineEl.isConnected ? targetCue.lineEl : null) ||
+          this.bodyEl?.querySelector(`.yt-transcript-line[data-start-sec="${targetCue.startSec}"]`);
+        if (lineEl) {
+          lineEl.classList?.add('yt-transcript-jump-flash');
+          setTimeout(() => lineEl.classList?.remove('yt-transcript-jump-flash'), 1200);
+        }
+      }
+      this.updateTranscriptSyncCueBtn();
+      showGlobalToast('Synced to active cue');
+      announceLive('Synced to active cue');
+      return true;
     }
 
     clearTranscriptHighlight(options = {}) {
@@ -180,6 +270,7 @@
       } else if (options && options.keepPlayback && this.currentPlaybackCue) {
         this.highlightActiveTranscriptLine(this.currentPlaybackCue, { kind: 'playback', forceScroll: false });
       }
+      this.updateTranscriptSyncCueBtn?.();
     }
 
     _detachTtsAudioHandlers(audio) {

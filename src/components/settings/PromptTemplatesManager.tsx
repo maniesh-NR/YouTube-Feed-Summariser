@@ -5,14 +5,11 @@ import {
   MAX_PROMPT_TEMPLATE_INSTRUCTION_CHARS,
   MAX_PROMPT_TEMPLATE_LABEL_CHARS,
   deleteCustomPromptTemplate,
-  exportCustomPromptTemplatesBackup,
-  parseCustomPromptTemplatesImport,
   resolveActivePromptTemplate,
   upsertCustomPromptTemplate,
-  type PromptTemplatesImportMode,
   type SummaryPromptTemplate
 } from '../../utils/userscript-helpers';
-import { copyTextWithFallback } from '../../utils/clipboard';
+import { PromptTemplateTransferSection } from './PromptTemplateTransferSection';
 
 export interface PromptTemplatesManagerProps {
   customPromptTemplates: SummaryPromptTemplate[];
@@ -28,11 +25,7 @@ export function PromptTemplatesManager(props: PromptTemplatesManagerProps) {
   const [instructionDraft, setInstructionDraft] = createSignal('');
   const [status, setStatus] = createSignal<{ kind: 'ok' | 'error'; message: string } | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = createSignal('');
-  const [importMode, setImportMode] = createSignal<PromptTemplatesImportMode>('merge');
-  const [showPasteImport, setShowPasteImport] = createSignal(false);
-  const [pasteDraft, setPasteDraft] = createSignal('');
   let nameInputRef: HTMLInputElement | undefined;
-  let fileInputRef: HTMLInputElement | undefined;
   const deleteBtnRefs = new Map<string, HTMLButtonElement>();
 
   const resetForm = () => {
@@ -104,95 +97,6 @@ export function PromptTemplatesManager(props: PromptTemplatesManagerProps) {
     queueMicrotask(() => {
       deleteBtnRefs.get(id)?.focus();
     });
-  };
-
-  const applyImportJson = (rawText: string) => {
-    const res = parseCustomPromptTemplatesImport(
-      rawText,
-      props.customPromptTemplates,
-      importMode()
-    );
-    if (!res.ok) {
-      setStatus({ kind: 'error', message: res.error || 'Failed to import prompt templates.' });
-      return;
-    }
-    props.onSetCustomPromptTemplates(res.templates);
-    if (
-      props.activePromptTemplateId &&
-      !resolveActivePromptTemplate(props.activePromptTemplateId, res.templates)
-    ) {
-      props.onSetActivePromptTemplateId('');
-    }
-    const parts: string[] = [];
-    if (res.mode === 'replace') {
-      parts.push(`Replaced list with ${res.importedCount} template(s)`);
-    } else {
-      if (res.importedCount > 0) parts.push(`imported ${res.importedCount}`);
-      if (res.replacedCount > 0) parts.push(`updated ${res.replacedCount}`);
-    }
-    if (res.skippedCount > 0) parts.push(`skipped ${res.skippedCount}`);
-    const summary = parts.length > 0 ? parts.join(', ') : 'Done';
-    setStatus({
-      kind: 'ok',
-      message: `${summary.charAt(0).toUpperCase() + summary.slice(1)}.`
-    });
-    setPasteDraft('');
-    setShowPasteImport(false);
-  };
-
-  const handleExportJsonFile = () => {
-    if (props.customPromptTemplates.length === 0) {
-      setStatus({ kind: 'error', message: 'No custom prompt templates to export yet.' });
-      return;
-    }
-    try {
-      const payload = exportCustomPromptTemplatesBackup(props.customPromptTemplates);
-      const jsonText = JSON.stringify(payload, null, 2);
-      const dateStamp = new Date().toISOString().slice(0, 10);
-      const filename = `prompt-templates-${dateStamp}.json`;
-      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setStatus({ kind: 'ok', message: `Exported ${payload.count} template(s) to ${filename}.` });
-    } catch {
-      setStatus({ kind: 'error', message: 'Failed to export prompt templates file.' });
-    }
-  };
-
-  const handleCopyJson = async () => {
-    if (props.customPromptTemplates.length === 0) {
-      setStatus({ kind: 'error', message: 'No custom prompt templates to copy yet.' });
-      return;
-    }
-    const payload = exportCustomPromptTemplatesBackup(props.customPromptTemplates);
-    const result = await copyTextWithFallback(JSON.stringify(payload, null, 2));
-    if (result.ok) {
-      setStatus({ kind: 'ok', message: `Copied ${payload.count} template(s) as JSON.` });
-    } else {
-      setStatus({ kind: 'error', message: 'Clipboard copy unavailable. Use Export .json instead.' });
-    }
-  };
-
-  const handleFileImport = (e: Event) => {
-    const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-    if (file.size > 512 * 1024) {
-      setStatus({ kind: 'error', message: 'Template JSON file is too large (max 512 KB).' });
-      return;
-    }
-    file
-      .text()
-      .then((text) => applyImportJson(text))
-      .catch(() => setStatus({ kind: 'error', message: 'Could not read selected file.' }));
   };
 
   return (
@@ -424,95 +328,13 @@ export function PromptTemplatesManager(props: PromptTemplatesManagerProps) {
         </div>
       </div>
 
-      {/* Export & Import JSON Controls */}
-      <div class="pt-2 border-t border-[var(--md-sys-color-outline-variant)] space-y-2 yt-template-transfer">
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="prompt-templates-export-btn"
-            onClick={handleExportJsonFile}
-            class="px-2.5 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[11px] font-medium cursor-pointer"
-          >
-            Export .json
-          </button>
-          <button
-            type="button"
-            data-testid="prompt-templates-copy-btn"
-            onClick={handleCopyJson}
-            class="px-2.5 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[11px] font-medium cursor-pointer"
-          >
-            Copy JSON
-          </button>
-          <button
-            type="button"
-            data-testid="prompt-templates-import-file-btn"
-            onClick={() => fileInputRef?.click()}
-            class="px-2.5 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[11px] font-medium cursor-pointer"
-          >
-            Import .json
-          </button>
-          <button
-            type="button"
-            data-testid="prompt-templates-paste-toggle-btn"
-            aria-expanded={showPasteImport()}
-            onClick={() => setShowPasteImport((v) => !v)}
-            class="px-2.5 py-1 rounded-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[11px] font-medium cursor-pointer"
-          >
-            {showPasteImport() ? 'Hide Paste' : 'Paste JSON'}
-          </button>
-          <select
-            aria-label="Prompt template import mode"
-            data-testid="prompt-templates-import-mode"
-            value={importMode()}
-            onChange={(e) => setImportMode(e.currentTarget.value === 'replace' ? 'replace' : 'merge')}
-            class="m3-select ml-auto bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2 py-1 text-[11px] text-[var(--md-sys-color-on-surface)]"
-          >
-            <option value="merge">Import: Merge</option>
-            <option value="replace">Import: Replace</option>
-          </select>
-          <input
-            ref={(el) => { fileInputRef = el; }}
-            type="file"
-            accept=".json,application/json"
-            class="hidden"
-            data-testid="prompt-templates-file-input"
-            onChange={handleFileImport}
-          />
-        </div>
-        <Show when={showPasteImport()}>
-          <div class="space-y-1.5" data-testid="prompt-templates-paste-panel">
-            <textarea
-              rows={3}
-              aria-label="Paste prompt templates JSON"
-              data-testid="prompt-templates-paste-input"
-              value={pasteDraft()}
-              onInput={(e) => setPasteDraft(e.currentTarget.value)}
-              placeholder='Paste exported JSON backup or [{"id":"brief","label":"Brief","instruction":"..."}]'
-              class="w-full resize-y font-mono bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-xl px-2.5 py-1.5 text-[11px] text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
-            />
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="prompt-templates-paste-apply-btn"
-                onClick={() => applyImportJson(pasteDraft())}
-                class="px-2.5 py-1 rounded-full bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] text-[11px] font-semibold cursor-pointer"
-              >
-                Apply JSON
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPasteDraft('');
-                  setShowPasteImport(false);
-                }}
-                class="px-2.5 py-1 rounded-full border border-[var(--md-sys-color-outline-variant)] text-[11px] font-medium cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </Show>
-      </div>
+      <PromptTemplateTransferSection
+        customPromptTemplates={props.customPromptTemplates}
+        activePromptTemplateId={props.activePromptTemplateId}
+        onSetCustomPromptTemplates={props.onSetCustomPromptTemplates}
+        onSetActivePromptTemplateId={props.onSetActivePromptTemplateId}
+        onSetStatus={setStatus}
+      />
     </div>
   );
 }

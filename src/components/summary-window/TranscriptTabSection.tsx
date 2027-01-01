@@ -3,6 +3,8 @@ import {
   computeTranscriptStats,
   formatMathSymbolsInText,
   formatSecondsToTimestamp,
+  getTranscriptSpeedRate,
+  setTranscriptSpeedRate,
   isSponsorOrPromoLine,
   parseJumpTimecodeInput,
   parseTranscriptCues,
@@ -56,13 +58,28 @@ export interface TranscriptTabSectionProps {
 export const TranscriptTabSection: Component<TranscriptTabSectionProps> = (props) => {
   const hideSponsors = useHideSponsorsPref();
   const compactDensity = useCompactDensityPref();
+  const [transcriptSpeed, setTranscriptSpeed] = createSignal(getTranscriptSpeedRate());
   const [jumpInput, setJumpInput] = createSignal('');
   const [flashLineIdx, setFlashLineIdx] = createSignal<number | null>(null);
   const [copiedLineIdx, setCopiedLineIdx] = createSignal<number | null>(null);
+  const [manualScrollPaused, setManualScrollPaused] = createSignal(false);
+
+  const handleSelectPlaybackSpeed = (speed: number) => {
+    setTranscriptSpeedRate(speed);
+    setTranscriptSpeed(speed);
+    try {
+      const video = document.querySelector('video');
+      if (video && typeof video.playbackRate === 'number') {
+        video.playbackRate = speed;
+      }
+    } catch (_) {}
+    props.onShowToast(`Playback speed: ${speed}x`);
+  };
   let linesContainerRef: HTMLDivElement | undefined;
   let flashTimer: ReturnType<typeof setTimeout> | null = null;
   let copiedCueTimer: ReturnType<typeof setTimeout> | null = null;
   let lastAutoScrolledSig = '';
+  let lastAutoScrollAt = 0;
 
   const parsedPlaybackCues = createMemo(() =>
     parseTranscriptCues(formatMathSymbolsInText(props.activeTranscriptText), { skipSilence: false }).cues
@@ -83,9 +100,38 @@ export const TranscriptTabSection: Component<TranscriptTabSectionProps> = (props
     return activePlaybackLineIdx();
   });
 
+  const activeCueTs = createMemo<string>(() => {
+    const lineIdx = activeHighlightedLineIdx();
+    if (lineIdx === null) return '';
+    const match = parsedPlaybackCues().find((c) => c.lineIndex === lineIdx);
+    if (match?.tsStr) return match.tsStr;
+    if (props.activeSeek) return `[${formatSecondsToTimestamp(props.activeSeek.seconds)}]`;
+    return '';
+  });
+
+  const isFollowAlongActive = () => props.followAlong && !manualScrollPaused();
+
+  const scrollToActiveCueElement = (lineIdx: number, flashCue = false) => {
+    if (!linesContainerRef) return;
+    const el = linesContainerRef.querySelector<HTMLElement>(`[data-line-idx="${lineIdx}"]`);
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+    lastAutoScrollAt = Date.now();
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    try {
+      el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: flashCue ? 'center' : 'nearest' });
+    } catch {}
+    if (flashCue) {
+      setFlashLineIdx(lineIdx);
+      if (flashTimer) clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => setFlashLineIdx(null), 1200);
+    }
+  };
+
   createEffect(() => {
     const lineIdx = activeHighlightedLineIdx();
-    const follow = props.followAlong;
+    const follow = isFollowAlongActive();
     const seekUpdated = props.activeSeek?.updatedAt ?? 0;
     if (lineIdx === null || !follow) {
       lastAutoScrolledSig = '';
@@ -94,18 +140,27 @@ export const TranscriptTabSection: Component<TranscriptTabSectionProps> = (props
     const sig = `${lineIdx}|${seekUpdated}`;
     if (sig === lastAutoScrolledSig) return;
     lastAutoScrolledSig = sig;
-    queueMicrotask(() => {
-      if (!linesContainerRef) return;
-      const el = linesContainerRef.querySelector<HTMLElement>(`[data-line-idx="${lineIdx}"]`);
-      if (!el || typeof el.scrollIntoView !== 'function') return;
-      const reduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-      try {
-        el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
-      } catch {}
-    });
+    queueMicrotask(() => scrollToActiveCueElement(lineIdx, false));
   });
+
+  const handleContainerScroll = () => {
+    if (Date.now() - lastAutoScrollAt < 350) return;
+    if (isFollowAlongActive() && activeHighlightedLineIdx() !== null) {
+      setManualScrollPaused(true);
+    }
+  };
+
+  const handleSyncToActiveCue = () => {
+    setManualScrollPaused(false);
+    if (!props.followAlong) {
+      props.onToggleFollowAlong();
+    }
+    const lineIdx = activeHighlightedLineIdx();
+    if (lineIdx !== null) {
+      queueMicrotask(() => scrollToActiveCueElement(lineIdx, true));
+    }
+    props.onShowToast('Synced to active cue');
+  };
 
   const copyCueLine = async (lineIdx: number, cueText: string) => {
     try {
@@ -220,9 +275,14 @@ export const TranscriptTabSection: Component<TranscriptTabSectionProps> = (props
               hidePromos={hidePromos}
               sponsorCount={sponsorCount}
               compactDensity={isCompactDensity}
-              followAlong={props.followAlong}
+              followAlong={isFollowAlongActive()}
+              showSyncCue={activeHighlightedLineIdx() !== null && !isFollowAlongActive()}
+              pausedByScroll={manualScrollPaused()}
+              activeCueTs={activeCueTs()}
               simPlaybackPlaying={props.simPlaybackPlaying}
               hasPlaybackToggle={Boolean(props.onToggleSimPlayback)}
+              playbackSpeed={transcriptSpeed()}
+              onSelectPlaybackSpeed={handleSelectPlaybackSpeed}
               onChangeTranscriptSearch={props.onChangeTranscriptSearch}
               onSetActiveMatchIndex={props.onSetActiveMatchIndex}
               onJumpMatch={jumpMatch}
@@ -247,7 +307,14 @@ export const TranscriptTabSection: Component<TranscriptTabSectionProps> = (props
                 );
               }}
               onToggleSimPlayback={props.onToggleSimPlayback}
-              onToggleFollowAlong={props.onToggleFollowAlong}
+              onToggleFollowAlong={() => {
+                if (manualScrollPaused()) {
+                  handleSyncToActiveCue();
+                } else {
+                  props.onToggleFollowAlong();
+                }
+              }}
+              onSyncToActiveCue={handleSyncToActiveCue}
               onCopyTranscript={async () => {
                 const textToCopy = getActiveSourceText();
                 try {
@@ -267,6 +334,7 @@ export const TranscriptTabSection: Component<TranscriptTabSectionProps> = (props
 
             <div
               ref={linesContainerRef}
+              onScroll={handleContainerScroll}
               data-density={isCompactDensity ? 'compact' : 'comfortable'}
               class={`bg-[var(--md-sys-color-surface-container)] rounded-2xl border border-[var(--md-sys-color-outline-variant)] font-mono text-xs text-[var(--md-sys-color-on-surface)] max-h-96 overflow-y-auto yt-transcript-lines-container ${
                 isCompactDensity ? 'yt-transcript-compact p-2.5 space-y-0.5' : 'p-4 space-y-2'
@@ -325,7 +393,7 @@ export const TranscriptTabSection: Component<TranscriptTabSectionProps> = (props
                       isSeekTarget={isSeekTarget}
                       simPlaybackPlaying={props.simPlaybackPlaying}
                       isFlashed={flashLineIdx() === originalIdx}
-                      followAlong={props.followAlong}
+                      followAlong={isFollowAlongActive()}
                       compactDensity={isCompactDensity}
                       copied={copiedLineIdx() === originalIdx}
                       activeSeekSec={props.activeSeek?.seconds ?? null}

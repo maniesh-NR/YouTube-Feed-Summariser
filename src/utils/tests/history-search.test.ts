@@ -571,19 +571,27 @@ test('Modular splits for App.tsx, userscript-helpers.ts, 07e1, and 10c remain in
   const files: Array<{ path: string; lineCount: number }> = manifest.modules || [];
   const names = files.map((m) => m.path);
 
-  assert.equal(names.includes('userscript/src/07e1a-window-podcast-generation.js'), true);
-  assert.equal(names.includes('userscript/src/07e1b-window-podcast-playback.js'), true);
+  assert.equal(names.includes('userscript/src/07e1a1-window-podcast-hosts-and-prefetch.js'), true);
+  assert.equal(names.includes('userscript/src/07e1a2-window-podcast-script-and-turns.js'), true);
+  assert.equal(names.includes('userscript/src/07e1b1-window-podcast-audio-player.js'), true);
+  assert.equal(names.includes('userscript/src/07e1b2-window-podcast-waveform-and-voice.js'), true);
   assert.equal(names.includes('userscript/src/10c1-styles-readability-and-exports.js'), true);
   assert.equal(names.includes('userscript/src/10c2a-styles-light-theme-palette.js'), true);
   assert.equal(names.includes('userscript/src/10c2b-styles-command-palette-and-shadow.js'), true);
   assert.equal(names.includes('userscript/src/07e1-window-podcast-engine.js'), false);
+  assert.equal(names.includes('userscript/src/07e1a-window-podcast-generation.js'), false);
+  assert.equal(names.includes('userscript/src/07e1b-window-podcast-playback.js'), false);
   assert.equal(names.includes('userscript/src/10c-styles-readability-themes-and-shadow.js'), false);
 
   const countLines = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8').split('\n').length;
-  assert.ok(countLines('src/App.tsx') < 750, 'App.tsx modularized below 750 lines');
+  assert.ok(countLines('src/App.tsx') < 160, 'App.tsx slimmed via useSimController');
+  assert.ok(countLines('src/hooks/useSimController.ts') < 280);
+  assert.ok(countLines('src/hooks/useSimControllerCore.ts') < 450);
   assert.ok(countLines('src/utils/userscript-helpers.ts') < 100, 'userscript-helpers.ts is a slim barrel');
-  assert.ok(countLines('userscript/src/07e1a-window-podcast-generation.js') < 800);
-  assert.ok(countLines('userscript/src/07e1b-window-podcast-playback.js') < 800);
+  assert.ok(countLines('userscript/src/07e1a1-window-podcast-hosts-and-prefetch.js') < 500);
+  assert.ok(countLines('userscript/src/07e1a2-window-podcast-script-and-turns.js') < 500);
+  assert.ok(countLines('userscript/src/07e1b1-window-podcast-audio-player.js') < 500);
+  assert.ok(countLines('userscript/src/07e1b2-window-podcast-waveform-and-voice.js') < 500);
   assert.ok(countLines('userscript/src/10c1-styles-readability-and-exports.js') < 800);
   assert.ok(countLines('userscript/src/10c2a-styles-light-theme-palette.js') < 450);
   assert.ok(countLines('userscript/src/10c2b-styles-command-palette-and-shadow.js') < 450);

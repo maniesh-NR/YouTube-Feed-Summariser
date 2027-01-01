@@ -170,6 +170,31 @@ export function findActiveCueByTime(
   return findActiveCueByCharIndex(cues, targetChar);
 }
 
+// --- FEAT: Transcript Playback Speed Presets ---
+export const TRANSCRIPT_SPEED_PRESETS = [1, 1.25, 1.5, 2] as const;
+
+export function getTranscriptSpeedRate(defaultRate = 1.0): number {
+  if (typeof window === 'undefined') return defaultRate;
+  try {
+    const saved = localStorage.getItem('ytais_transcript_speed_rate');
+    if (saved) {
+      const num = parseFloat(saved);
+      if (Number.isFinite(num) && num > 0) return num;
+    }
+  } catch (_) {}
+  return defaultRate;
+}
+
+export function setTranscriptSpeedRate(rate: number): number {
+  const safeRate = Number.isFinite(rate) && rate > 0 ? Math.max(0.25, Math.min(4.0, rate)) : 1.0;
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem('ytais_transcript_speed_rate', String(safeRate));
+    } catch (_) {}
+  }
+  return safeRate;
+}
+
 // --- FEAT-01: Interactive Timestamp Cue Sync Lookup ---
 export function findTranscriptCueIndexForSeconds(
   cues: Array<{ startSec: number }>,

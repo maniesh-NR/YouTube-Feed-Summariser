@@ -230,12 +230,14 @@ test('Modular splits for 03a, 07a2, 07c2, and simulator-storage.ts remain in syn
   assert.equal(names.includes('userscript/src/07a2a1-window-dock-bounds-and-lifecycle.js'), true);
   assert.equal(names.includes('userscript/src/07a2a2-window-player-seek-and-modal.js'), true);
   assert.equal(names.includes('userscript/src/07a2b-window-header-and-title-controls.js'), true);
-  assert.equal(names.includes('userscript/src/07c2a-window-followup-live-voice-and-query.js'), true);
+  assert.equal(names.includes('userscript/src/07c2a1-window-live-session-and-voice.js'), true);
+  assert.equal(names.includes('userscript/src/07c2a2-window-followup-query-execution.js'), true);
   assert.equal(names.includes('userscript/src/07c2b-window-followup-turns-branches-and-translate.js'), true);
 
   assert.equal(names.includes('userscript/src/03a-podcast-core.js'), false);
   assert.equal(names.includes('userscript/src/07a2-window-dock-bounds-and-header.js'), false);
   assert.equal(names.includes('userscript/src/07c2-window-followup-engine.js'), false);
+  assert.equal(names.includes('userscript/src/07c2a-window-followup-live-voice-and-query.js'), false);
 
   const countLines = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8').split('\n').length;
   assert.ok(countLines('userscript/src/03a1-podcast-script-and-prompts.js') < 700);
@@ -243,7 +245,8 @@ test('Modular splits for 03a, 07a2, 07c2, and simulator-storage.ts remain in syn
   assert.ok(countLines('userscript/src/07a2a1-window-dock-bounds-and-lifecycle.js') < 500);
   assert.ok(countLines('userscript/src/07a2a2-window-player-seek-and-modal.js') < 450);
   assert.ok(countLines('userscript/src/07a2b-window-header-and-title-controls.js') < 550);
-  assert.ok(countLines('userscript/src/07c2a-window-followup-live-voice-and-query.js') < 750);
+  assert.ok(countLines('userscript/src/07c2a1-window-live-session-and-voice.js') < 500);
+  assert.ok(countLines('userscript/src/07c2a2-window-followup-query-execution.js') < 500);
   assert.ok(countLines('userscript/src/07c2b-window-followup-turns-branches-and-translate.js') < 600);
 
   assert.ok(countLines('src/utils/simulator-storage.ts') < 20, 'simulator-storage.ts is a slim barrel');

@@ -700,7 +700,12 @@ test('127. H-03 / M-02 shared helpers, disjoint z-index tiers, Escape ladder, fo
 
 test('128. H-03 / M-02 architectural wiring across userscript and Simulator components', () => {
   const userscript = fs.readFileSync(path.resolve(process.cwd(), 'youtube-feed-summariser.user.js'), 'utf8');
-  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const appSrc =
+    fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimController.ts'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimControllerCore.ts'), 'utf8');
   const winSrc =
     fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8') +
     '\n' +

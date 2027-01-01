@@ -25,6 +25,21 @@
       this.transcriptCues = [];
       this._activePlaybackLineEl = null;
 
+      const onManualScroll = () => {
+        if (this.closed || this.mode !== 'transcript') return;
+        if (this.followAlong === false || this._followAlongPausedByScroll) return;
+        if (!this.hasActiveTranscriptCue?.()) return;
+        if (Date.now() - (this._lastAutoScrollAt || 0) < 350) return;
+        this.pauseFollowAlongOnManualScroll?.();
+      };
+      if (this.bodyEl && !this.bodyEl.__ytTxScrollBound && typeof this.bodyEl.addEventListener === 'function') {
+        this.bodyEl.__ytTxScrollBound = true;
+        this.bodyEl.addEventListener('scroll', onManualScroll, { passive: true });
+      }
+      if (typeof container.addEventListener === 'function') {
+        container.addEventListener('scroll', onManualScroll, { passive: true });
+      }
+
       const query = (this.transcriptSearchQuery || '').trim();
       const queryLower = query.toLowerCase();
       const activeTxText = (this.translationActive && this.translatedText) ? this.translatedText : (this.text || '');
@@ -98,7 +113,11 @@
             'data-start-sec': String(sec),
             'data-ts': tsStr,
             'data-line-idx': String(i),
-            'data-scroll-synced': isHighlighted ? (this.followAlong !== false ? 'true' : 'paused') : 'false'
+            'data-scroll-synced': isHighlighted
+              ? this.followAlong !== false && !this._followAlongPausedByScroll
+                ? 'true'
+                : 'paused'
+              : 'false'
           });
           if (isCurrentlyPlaying) {
             this._activePlaybackLineEl = lineEl;
@@ -257,6 +276,7 @@
         this.transcriptMarks[this.transcriptMatchIdx]?.classList.add('active');
       }
 
+      this.updateTranscriptSyncCueBtn?.();
       return container;
     }
 

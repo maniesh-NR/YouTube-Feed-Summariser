@@ -177,6 +177,8 @@
       this.transcriptFilterOnly = false;
       this.followAlong = initialMeta.followAlong !== undefined ? Boolean(initialMeta.followAlong) : getFollowAlongLock();
       this.transcriptFollowBtn = null;
+      this.transcriptSpeedRate = typeof initialMeta.transcriptSpeedRate === 'number' ? initialMeta.transcriptSpeedRate : getTranscriptSpeedRate();
+      this.transcriptSpeedBtns = [];
       this.currentPlaybackCue = null;
       this._activePlaybackLineEl = null;
       this._videoSyncCleanup = null;

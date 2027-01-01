@@ -259,6 +259,10 @@ test('113. 3C-R1-AUD-02 & 3C-R1-AUD-03: Simulator App.tsx integrates idle podcas
   const appSrc =
     fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8') +
     '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimController.ts'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimControllerCore.ts'), 'utf8') +
+    '\n' +
     fs.readFileSync(path.resolve(process.cwd(), 'src/hooks/useSimTtsAndPodcastAudio.ts'), 'utf8') +
     '\n' +
     simAudioFiles +

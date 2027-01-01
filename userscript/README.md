@@ -1,20 +1,25 @@
 # Modular Userscript Source (`userscript/src/`)
 
-This directory splits `youtube-feed-summariser.user.js` into 98 cohesive domain modules ordered by `userscript/manifest.json`:
+This directory splits `youtube-feed-summariser.user.js` into 108 cohesive domain modules ordered by `userscript/manifest.json`:
 
 | Module | Domain |
 |---|---|
-| `00-core-bootstrap-and-overlay.js` | Metadata header, test bootstrap allowlist, safe diagnostics, overlay stacking/ARIA/Escape/focus-trap core |
+| `00a-config-and-telemetry-redaction.js` | Metadata header, test bootstrap allowlist, `CONFIG`, telemetry redaction & async workflow guards |
+| `00b-overlay-tiers-and-runtime-caches.js` | Overlay tier priority/ARIA/Escape/focus-trap core, defaults & bounded LRU runtime caches |
 | `01a-storage-taxonomy-and-eviction.js` | Storage namespace classification, retention taxonomy, podcast retention & bounded eviction |
 | `01b-storage-reconcile-and-gm-wrappers.js` | Cache index reconciliation, cache clear, model cache pruning, migration eval & safe `GM_*` wrappers |
 | `02a1-dom-helpers-and-icons.js` | Trusted-Types DOM builders & SVG icon helpers |
 | `02a2-math-formatting-and-editorial.js` | Math/LaTeX formatting, editorial blocks & chapter chunking helpers |
-| `02b1-chapters-and-markdown-export.js` | Chapter parsing/chunking, map-reduce, timeline scrubber & Markdown/Obsidian/starred exports |
+| `02b1a-chapters-and-chunking.js` | Chapter parsing/chunking, map-reduce, timeline scrubber & chapter jump helpers |
+| `02b1b-markdown-and-obsidian-export.js` | Markdown/Obsidian bundle formatting & starred-turn Markdown/JSON exports |
 | `02b2a-pdf-speech-and-subtitles.js` | PDF/JSON/text exports, speech prep, transcript cues, SRT/VTT & transcript word/reading-time stats |
 | `02b2b-followup-metrics-and-batch-export.js` | Follow-up token metrics, search helpers & batch export |
-| `03a1-podcast-script-and-prompts.js` | Multi-host Podcast Studio core, prompt builders, script parsing, chunking & continuation turns |
-| `03a2-podcast-turns-waveforms-and-exports.js` | Header display-title helpers, podcast Q&A splicing, waveform rendering, turn filtering & Markdown/JSON exports |
-| `03b1-persistence-and-themes.js` | Storage/persistence helpers, TTS & theme/formatting prefs, waveform math & Material You accent math |
+| `03a1a-podcast-script-generation.js` | Multi-host Podcast Studio core, host pool, roster prompt & turn generation |
+| `03a1b-podcast-host-prompts.js` | Multi-part podcast generation, chunked continuation prompts & turn reconciliation |
+| `03a2a-podcast-turns-and-waveforms.js` | Header display titles, turn versions, deterministic Q&A & multi-speaker waveform math |
+| `03a2b-podcast-audio-export.js` | Multi-speaker waveform canvas presets, pitch nearest match, turn filtering & Markdown/JSON exports |
+| `03b1a-storage-persistence-and-keys.js` | Storage/persistence helpers, API keys, global options & UI/Gen formatting presets |
+| `03b1b-theme-customization-and-palettes.js` | Material You pastel accent palettes, color wheel math, continue audio minimize & history pinning |
 | `03b2a-models-tts-and-voice-profiles.js` | Model catalogs, Gemini error classification, WAV/TTS builders & custom voice profile helpers |
 | `03b2b-followup-branches-stars-and-search.js` | Follow-up turn deletion/branching/starring, branch search & Decisions helpers |
 | `04a1-frames-and-themes.js` | Heatmap/most-replayed parsing, representative frame extraction, app theme mode & Material You accent tokens |
@@ -29,7 +34,8 @@ This directory splits `youtube-feed-summariser.user.js` into 98 cohesive domain 
 | `04e-prompt-templates.js` | Custom summary prompt templates, built-in quick presets & cross-tab sync helpers |
 | `05a-settings-export-and-sanitization.js` | Settings export/import schema validation, API key normalization & prototype-safe sanitization |
 | `05b1-transcript-extract-and-title-heuristics.js` | Caption track extraction, sponsor/promo stripping & descriptive alt-title heuristics |
-| `05b2-alt-title-models-metadata-and-visuals.js` | Alt-title/fact-check model selection, watch metadata extraction, storyboards & visual markers |
+| `05b2a-alt-title-models-and-metadata.js` | Alt-title & fact-check model candidates, watch metadata extraction & synthetic media detection |
+| `05b2b-alt-title-visual-context.js` | Storyboards, storyboard frame geometry, visual marker tokenization & fallback injection |
 | `05c-cache-prefs-and-podcast-store.js` | Chat cache index, model/translate/TTS/podcast preferences & episode persistence |
 | `05d1-tts-playback-and-voice-helpers.js` | TTS playback validation, rate/sentence helpers, voice input capability & window keyboard shortcuts |
 | `05d2-url-security-media-and-settings-io.js` | URL/image security (`H-01`), exclusive media arbitration & settings JSON export/import |
@@ -54,15 +60,18 @@ This directory splits `youtube-feed-summariser.user.js` into 98 cohesive domain 
 | `07b2b-window-tts-seek-waveform-and-ui.js` | TTS sentence rewind/skip stepping, rate/mute controls, waveform animation & TTS toolbar UI sync |
 | `07c1a-window-advanced-panel-and-selects.js` | Checkbox/select helpers, advanced panel & follow-up model select populator |
 | `07c1b-window-composer-and-incremental-sync.js` | Follow-up composer layout, recovery/live bars, usage meters & incremental UI sync |
-| `07c2a-window-followup-live-voice-and-query.js` | Follow-up Gemini live WebSocket sessions, voice mic input & REST query dispatch |
+| `07c2a1-window-live-session-and-voice.js` | Follow-up Gemini live WebSocket sessions, cancellation & voice mic input |
+| `07c2a2-window-followup-query-execution.js` | Follow-up REST query dispatch, YouTube Ask fallback & decision coordinator |
 | `07c2b-window-followup-turns-branches-and-translate.js` | Follow-up send/regenerate/delete/branch/star workflows, version stepping & translation |
 | `07d1a-window-body-core-and-modes.js` | Body render signature, podcast/transcript/summary body layout & main response rating bar |
 | `07d1b1-window-body-factcheck-and-thread-bar.js` | Fact-check verification box, sources, visual gallery & follow-up thread header bar |
 | `07d1b2-window-body-turns-and-scroll.js` | Follow-up Q&A turn rendering, copy/branch/star actions & thread scroll helper |
 | `07d2a-window-ratings-and-transcript-search.js` | Response rating bar, transcript search/stats/jump toolbar & subtitle exports |
 | `07d2b-window-transcript-body-and-speech.js` | Transcript body rendering, cue jump/copy actions, follow-up highlights & per-turn speech |
-| `07e1a-window-podcast-generation.js` | Multi-host Podcast Studio mode switching, script generation, continuation & Markdown/JSON exports |
-| `07e1b-window-podcast-playback.js` | Multi-host Podcast Studio playback, audio prefetch, Q&A interactions, voice input & cancellation |
+| `07e1a1-window-podcast-hosts-and-prefetch.js` | Podcast mode switching, host customization, cancellation & lookahead audio prefetch |
+| `07e1a2-window-podcast-script-and-turns.js` | Multi-host Podcast script generation, continuation, turn filtering & script exports |
+| `07e1b1-window-podcast-audio-player.js` | Multi-host Podcast neural/WebSpeech audio playback loop & transport controls |
+| `07e1b2-window-podcast-waveform-and-voice.js` | Podcast waveform DOM sync, listener voice input & Q&A host interaction |
 | `07e2-window-podcast-ui.js` | Multi-host Podcast Studio UI, host roster customization, waveform visualizer & turn cards |
 | `07f1-window-mode-and-theme-sync.js` | Mode/cache sync, Readability toggle & YouTube theme observer |
 | `07f2-window-readability-view.js` | Clean Readability reader view layout & controls |
@@ -78,6 +87,8 @@ This directory splits `youtube-feed-summariser.user.js` into 98 cohesive domain 
 | `08b1b-history-dialog-list-and-cards.js` | History dialog card builder & list renderer with pinning, multi-select, snippets & actions |
 | `08b2-menus-lightbox-and-confirm.js` | Quick Menu floating window, image lightbox modal & custom Shadow DOM confirm dialog |
 | `08b3-launcher-and-feed-menu.js` | Topbar launcher button, `openForVideo` entrypoint & YouTube 3-dot feed menu integration |
+| `08c1-command-palette-modal.js` | Command palette modal, action execution, pinning & recent history persistence |
+| `08c2-keyboard-shortcuts-dialog.js` | Keyboard shortcuts cheat sheet dialog & overlay integration |
 | `09a1-alt-titles-generation.js` | Alt-title generation, model cooldown jitter, concurrency limiter & key ordering |
 | `09a2a-dearrow-formatting-and-thumbnails.js` | DeArrow title formatting, comparison/DOM element helpers & paired thumbnail helpers |
 | `09a2b-dearrow-dom-inspection-and-sync.js` | DeArrow DOM/SVG detection & syncing, paired AI thumbnail frames & card state resets |

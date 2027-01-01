@@ -206,6 +206,7 @@
             ? 'Follow-Along Lock: ON (Auto-scrolls transcript to active cue)'
             : 'Follow-Along Lock: Paused (Manual scroll locked)',
           onclick: () => {
+            this._followAlongPausedByScroll = false;
             this.followAlong = !this.followAlong;
             followBtn.classList.toggle('active', this.followAlong);
             followBtn.setAttribute('aria-pressed', this.followAlong ? 'true' : 'false');
@@ -227,6 +228,7 @@
                 line.setAttribute('data-scroll-synced', 'paused');
               }
             }
+            this.updateTranscriptSyncCueBtn?.();
             announceLive(this.followAlong ? 'Follow-along auto-scroll enabled' : 'Follow-along auto-scroll paused');
           }
         },
@@ -234,6 +236,24 @@
         h('span', {}, this.followAlong ? 'Follow-Along: On' : 'Follow-Along: Paused')
       );
       this.transcriptFollowBtn = followBtn;
+
+      const syncCueBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-transcript-sync-cue-btn',
+          'data-testid': 'transcript-sync-cue-btn',
+          'data-paused-by-scroll': this._followAlongPausedByScroll ? 'true' : 'false',
+          'aria-label': 'Sync transcript to active cue',
+          title: 'Sync transcript to active cue and resume follow-along',
+          style: 'display:none;',
+          onclick: () => this.syncToActiveTranscriptCue?.()
+        },
+        iconSync(12),
+        h('span', {}, 'Sync to cue')
+      );
+      this.transcriptSyncCueBtn = syncCueBtn;
+      this.updateTranscriptSyncCueBtn?.();
 
       if (typeof this.transcriptHideSponsors !== 'boolean') {
         this.transcriptHideSponsors = getTranscriptHideSponsors();
@@ -509,20 +529,87 @@
         jumpBtn
       );
 
+      const speedGroup = h('div', {
+        className: 'yt-transcript-speed-group',
+        role: 'group',
+        'aria-label': 'Transcript playback speed presets'
+      });
+      this.transcriptSpeedBtns = [];
+      const speedPresets = [1, 1.25, 1.5, 2];
+      const activeSpeed = typeof this.transcriptSpeedRate === 'number' ? this.transcriptSpeedRate : getTranscriptSpeedRate();
+      for (const spd of speedPresets) {
+        const isActive = Math.abs(activeSpeed - spd) < 0.01;
+        const spdBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: `yt-transcript-speed-btn ${isActive ? 'active' : ''}`,
+            'data-speed': String(spd),
+            'data-testid': `transcript-speed-${spd}x`,
+            'aria-label': `${spd}x speed`,
+            'aria-pressed': isActive ? 'true' : 'false',
+            title: `Set playback speed to ${spd}x`,
+            onclick: () => this.setTranscriptSpeedRate(spd)
+          },
+          `${spd}x`
+        );
+        this.transcriptSpeedBtns.push(spdBtn);
+        speedGroup.appendChild(spdBtn);
+      }
+      this.transcriptSpeedGroup = speedGroup;
+
       bar.appendChild(inputWrap);
       bar.appendChild(countBadge);
       bar.appendChild(statsBadge);
       bar.appendChild(jumpForm);
+      bar.appendChild(speedGroup);
       bar.appendChild(prevBtn);
       bar.appendChild(nextBtn);
       bar.appendChild(filterToggle);
       bar.appendChild(hideSponsorsBtn);
       bar.appendChild(densityBtn);
       bar.appendChild(followBtn);
+      bar.appendChild(syncCueBtn);
       bar.appendChild(copyBtn);
       bar.appendChild(exportSrtBtn);
       bar.appendChild(exportVttBtn);
 
       return bar;
+    }
+
+    setTranscriptSpeedRate(speed) {
+      const num = typeof speed === 'number' ? speed : parseFloat(speed);
+      const safe = isFinite(num) && num > 0 ? num : 1.0;
+      this.transcriptSpeedRate = safe;
+      setTranscriptSpeedRate(safe);
+      this.ttsRate = safe;
+      setLastTtsRate(safe);
+
+      try {
+        const video = document.querySelector('video.html5-main-video') || document.querySelector('video');
+        if (video && typeof video.playbackRate === 'number') {
+          video.playbackRate = safe;
+        }
+      } catch (_) {}
+
+      try {
+        if (this.ttsAudioEl && typeof this.ttsAudioEl.playbackRate === 'number') {
+          this.ttsAudioEl.playbackRate = safe;
+        }
+      } catch (_) {}
+
+      if (Array.isArray(this.transcriptSpeedBtns)) {
+        for (const btn of this.transcriptSpeedBtns) {
+          if (!btn) continue;
+          const btnSpeed = parseFloat(btn.getAttribute('data-speed') || '1');
+          const isActive = Math.abs(btnSpeed - safe) < 0.01;
+          btn.classList.toggle('active', isActive);
+          btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        }
+      }
+
+      showGlobalToast(`Playback speed: ${safe}x`);
+      announceLive(`Playback speed set to ${safe}x`);
+      return safe;
     }
 

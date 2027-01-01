@@ -4,8 +4,12 @@
   "version": "2.13.0",
   "modules": [
     {
-      "path": "userscript/src/00-core-bootstrap-and-overlay.js",
-      "lineCount": 678
+      "path": "userscript/src/00a-config-and-telemetry-redaction.js",
+      "lineCount": 356
+    },
+    {
+      "path": "userscript/src/00b-overlay-tiers-and-runtime-caches.js",
+      "lineCount": 322
     },
     {
       "path": "userscript/src/01a-storage-taxonomy-and-eviction.js",
@@ -24,8 +28,12 @@
       "lineCount": 410
     },
     {
-      "path": "userscript/src/02b1-chapters-and-markdown-export.js",
-      "lineCount": 694
+      "path": "userscript/src/02b1a-chapters-and-chunking.js",
+      "lineCount": 366
+    },
+    {
+      "path": "userscript/src/02b1b-markdown-and-obsidian-export.js",
+      "lineCount": 328
     },
     {
       "path": "userscript/src/02b2a-pdf-speech-and-subtitles.js",
@@ -36,16 +44,28 @@
       "lineCount": 445
     },
     {
-      "path": "userscript/src/03a1-podcast-script-and-prompts.js",
-      "lineCount": 636
+      "path": "userscript/src/03a1a-podcast-script-generation.js",
+      "lineCount": 208
     },
     {
-      "path": "userscript/src/03a2-podcast-turns-waveforms-and-exports.js",
-      "lineCount": 629
+      "path": "userscript/src/03a1b-podcast-host-prompts.js",
+      "lineCount": 320
     },
     {
-      "path": "userscript/src/03b1-persistence-and-themes.js",
-      "lineCount": 627
+      "path": "userscript/src/03a2a-podcast-turns-and-waveforms.js",
+      "lineCount": 291
+    },
+    {
+      "path": "userscript/src/03a2b-podcast-audio-export.js",
+      "lineCount": 277
+    },
+    {
+      "path": "userscript/src/03b1a-storage-persistence-and-keys.js",
+      "lineCount": 288
+    },
+    {
+      "path": "userscript/src/03b1b-theme-customization-and-palettes.js",
+      "lineCount": 262
     },
     {
       "path": "userscript/src/03b2a-models-tts-and-voice-profiles.js",
@@ -104,8 +124,12 @@
       "lineCount": 542
     },
     {
-      "path": "userscript/src/05b2-alt-title-models-metadata-and-visuals.js",
-      "lineCount": 638
+      "path": "userscript/src/05b2a-alt-title-models-and-metadata.js",
+      "lineCount": 326
+    },
+    {
+      "path": "userscript/src/05b2b-alt-title-visual-context.js",
+      "lineCount": 299
     },
     {
       "path": "userscript/src/05c-cache-prefs-and-podcast-store.js",
@@ -204,8 +228,12 @@
       "lineCount": 519
     },
     {
-      "path": "userscript/src/07c2a-window-followup-live-voice-and-query.js",
-      "lineCount": 676
+      "path": "userscript/src/07c2a1-window-live-session-and-voice.js",
+      "lineCount": 428
+    },
+    {
+      "path": "userscript/src/07c2a2-window-followup-query-execution.js",
+      "lineCount": 248
     },
     {
       "path": "userscript/src/07c2b-window-followup-turns-branches-and-translate.js",
@@ -232,12 +260,20 @@
       "lineCount": 464
     },
     {
-      "path": "userscript/src/07e1a-window-podcast-generation.js",
-      "lineCount": 672
+      "path": "userscript/src/07e1a1-window-podcast-hosts-and-prefetch.js",
+      "lineCount": 207
     },
     {
-      "path": "userscript/src/07e1b-window-podcast-playback.js",
-      "lineCount": 641
+      "path": "userscript/src/07e1a2-window-podcast-script-and-turns.js",
+      "lineCount": 465
+    },
+    {
+      "path": "userscript/src/07e1b1-window-podcast-audio-player.js",
+      "lineCount": 274
+    },
+    {
+      "path": "userscript/src/07e1b2-window-podcast-waveform-and-voice.js",
+      "lineCount": 367
     },
     {
       "path": "userscript/src/07e2-window-podcast-ui.js",
@@ -300,8 +336,12 @@
       "lineCount": 375
     },
     {
-      "path": "userscript/src/08c-command-palette-and-shortcuts.js",
-      "lineCount": 634
+      "path": "userscript/src/08c1-command-palette-modal.js",
+      "lineCount": 453
+    },
+    {
+      "path": "userscript/src/08c2-keyboard-shortcuts-dialog.js",
+      "lineCount": 135
     },
     {
       "path": "userscript/src/09a1-alt-titles-generation.js",

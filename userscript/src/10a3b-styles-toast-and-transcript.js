@@ -126,6 +126,60 @@
     border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.48));
     color: var(--md-sys-color-primary, #3ea6ff);
   }
+  .yt-transcript-sync-cue-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--yt-accent-border, rgba(62, 166, 255, 0.55));
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.2));
+    color: var(--md-sys-color-primary, #3ea6ff);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .yt-transcript-sync-cue-btn:hover {
+    background: rgba(62, 166, 255, 0.3);
+  }
+  .yt-transcript-speed-group {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+  }
+  .yt-transcript-speed-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 6px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    color: #a0aab8;
+    background: transparent;
+    border: none;
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+    user-select: none;
+  }
+  .yt-transcript-speed-btn:last-child {
+    border-right: none;
+  }
+  .yt-transcript-speed-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .yt-transcript-speed-btn.active {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.22));
+    color: var(--md-sys-color-primary, #3ea6ff);
+    font-weight: 600;
+  }
   .yt-transcript-hide-sponsors-btn,
   .yt-transcript-density-btn,
   .yt-transcript-copy-btn,

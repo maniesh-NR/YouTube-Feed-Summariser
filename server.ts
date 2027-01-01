@@ -16,10 +16,35 @@ import {
   validateChatRequestBody
 } from './server/gemini-chat.ts';
 
-const PORT = Number(process.env.PORT || 3000);
+function readCliArg(flag: string): string {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === flag && args[i + 1]) return String(args[i + 1]).trim();
+    if (arg.startsWith(`${flag}=`)) return arg.slice(flag.length + 1).trim();
+  }
+  return '';
+}
+
+function resolvePort(): number {
+  const cliPort = Number(readCliArg('--port'));
+  if (Number.isInteger(cliPort) && cliPort > 0 && cliPort <= 65535) return cliPort;
+  const envPort = String(process.env.PORT || '').trim();
+  const nginxPort = String(process.env.NGINX_PORT || '').trim();
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT || 3000);
+  if (envPort && (!nginxPort || envPort !== nginxPort)) {
+    const parsed = Number(envPort);
+    if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) return parsed;
+  }
+  return Number.isInteger(defaultAppPort) && defaultAppPort > 0 ? defaultAppPort : 3000;
+}
+
+const PORT = resolvePort();
 const isProduction = process.env.NODE_ENV === 'production';
 
 function resolveHost(): string {
+  const cliHost = readCliArg('--host');
+  if (cliHost) return cliHost;
   const override = String(process.env.VITE_DEV_HOST || '').trim();
   if (override) return override;
   const isManagedSandbox = Boolean(
@@ -222,11 +247,14 @@ async function startServer() {
   });
 
   if (!isProduction) {
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true'
+        allowedHosts: true,
+        hmr: !disableHmr,
+        ...(disableHmr ? { watch: null } : {})
       },
       appType: 'spa'
     });

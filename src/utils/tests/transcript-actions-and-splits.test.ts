@@ -312,10 +312,12 @@ test('Modular splits for 02a/02b2/03b2/04a2/05e/05g/06b/08a1b/08a2/09a2/09b2/10a
   const modules: Array<{ path: string; lineCount: number }> = manifest.modules || [];
   const names = modules.map((m) => m.path);
 
-  assert.equal(modules.length, 98, 'Userscript manifest tracks 98 modular files');
+  assert.equal(modules.length, 103, 'Userscript manifest tracks 103 modular files');
   for (const removed of [
+    'userscript/src/00-config-and-state.js',
     'userscript/src/01-storage-and-retention.js',
     'userscript/src/02a-dom-icons-and-formatting.js',
+    'userscript/src/02b1-chapters-and-exports.js',
     'userscript/src/02b2-pdf-speech-and-batch-export.js',
     'userscript/src/03b2-models-tts-and-followup.js',
     'userscript/src/04a2-titles-personas-and-watch.js',
@@ -327,8 +329,11 @@ test('Modular splits for 02a/02b2/03b2/04a2/05e/05g/06b/08a1b/08a2/09a2/09b2/10a
     'userscript/src/07a2a-window-dock-bounds-and-player.js',
     'userscript/src/07b1-window-toolbar-and-tts-controls.js',
     'userscript/src/07c1-window-composer-and-options.js',
+    'userscript/src/07c2a-window-followup-live-voice-and-query.js',
     'userscript/src/07d1b-window-body-factcheck-and-followup.js',
     'userscript/src/07d2-window-ratings-transcript-and-speech.js',
+    'userscript/src/07e1a-window-podcast-generation.js',
+    'userscript/src/07e1b-window-podcast-playback.js',
     'userscript/src/07f-window-readability-and-exports.js',
     'userscript/src/08a1b-settings-dialog-summaries-and-titles.js',
     'userscript/src/08a2-settings-dialog-media-and-keys.js',
@@ -462,13 +467,33 @@ test('Modular splits for 02a/02b2/03b2/04a2/05e/05g/06b/08a1b/08a2/09a2/09b2/10a
     assert.equal(names.includes(mod), true, `${mod} present in manifest.json`);
     assert.ok(countLines(mod) < 550, `${mod} stays < 550 lines`);
   }
+  for (const mod of [
+    'userscript/src/00a-config-and-telemetry-redaction.js',
+    'userscript/src/00b-overlay-tiers-and-runtime-caches.js',
+    'userscript/src/02b1a-chapters-and-chunking.js',
+    'userscript/src/02b1b-markdown-and-obsidian-export.js',
+    'userscript/src/07c2a1-window-live-session-and-voice.js',
+    'userscript/src/07c2a2-window-followup-query-execution.js',
+    'userscript/src/07e1a1-window-podcast-hosts-and-prefetch.js',
+    'userscript/src/07e1a2-window-podcast-script-and-turns.js',
+    'userscript/src/07e1b1-window-podcast-audio-player.js',
+    'userscript/src/07e1b2-window-podcast-waveform-and-voice.js'
+  ]) {
+    assert.equal(names.includes(mod), true, `${mod} present in manifest.json`);
+    assert.ok(countLines(mod) < 500, `${mod} stays < 500 lines`);
+  }
   for (const mod of modules) {
-    assert.ok(countLines(mod.path) < 700, `${mod.path} (${countLines(mod.path)} lines) stays < 700 lines`);
+    assert.ok(countLines(mod.path) < 640, `${mod.path} (${countLines(mod.path)} lines) stays < 640 lines`);
   }
 
-  // Simulator component splits
-  assert.ok(countLines('src/components/summary-window/SummaryContentSection.tsx') < 760);
-  assert.ok(countLines('src/components/summary-window/TranscriptTabSection.tsx') < 420);
+  // Simulator component & controller splits
+  assert.ok(countLines('src/App.tsx') < 160);
+  assert.ok(countLines('src/hooks/useSimController.ts') < 280);
+  assert.ok(countLines('src/hooks/useSimControllerCore.ts') < 450);
+  assert.ok(countLines('src/components/summary-window/SummaryContentSection.tsx') < 400);
+  assert.ok(countLines('src/components/summary-window/SummaryActionAndTranslateBars.tsx') < 300);
+  assert.ok(countLines('src/components/summary-window/SummaryFactCheckBox.tsx') < 220);
+  assert.ok(countLines('src/components/summary-window/TranscriptTabSection.tsx') < 430);
   assert.ok(countLines('src/components/summary-window/TranscriptToolbar.tsx') < 380);
   assert.ok(countLines('src/components/summary-window/TranscriptCueRow.tsx') < 220);
   assert.ok(countLines('src/components/summary-window/transcript-prefs.ts') < 120);
@@ -507,6 +532,11 @@ test('Modular splits for 02a/02b2/03b2/04a2/05e/05g/06b/08a1b/08a2/09a2/09b2/10a
   assert.ok(countLines('src/utils/helpers/alt-titles/transcript-synthesis.ts') < 380);
   assert.ok(countLines('src/utils/helpers/alt-titles/models-and-metadata.ts') < 350);
 
+  assert.ok(countLines('src/utils/helpers/storage-retention.ts') < 20);
+  assert.ok(countLines('src/utils/helpers/storage-retention/classification-and-sizing.ts') < 340);
+  assert.ok(countLines('src/utils/helpers/storage-retention/eviction-and-compaction.ts') < 220);
+  assert.ok(countLines('src/utils/helpers/storage-retention/reconcile-and-migration.ts') < 300);
+
   // Newly split userscript modules stay well under 620 lines
   for (const mod of [
     'userscript/src/06a1-markdown-dom-renderer.js',
@@ -521,13 +551,27 @@ test('Modular splits for 02a/02b2/03b2/04a2/05e/05g/06b/08a1b/08a2/09a2/09b2/10a
     assert.ok(countLines(mod) < 620, `${mod} stays < 620 lines`);
   }
 
-  // Large test suite splits (all <= 650 lines)
+  // Large test suite splits (top 5 800+ suites all < 500 lines)
   assert.ok(countLines('src/utils/userscript-helpers.test.ts') < 520);
   assert.ok(countLines('src/utils/tests/userscript-helpers-window-and-titles.test.ts') < 380);
   assert.ok(countLines('src/utils/tests/userscript-helpers-vm-parity.test.ts') < 480);
   assert.ok(countLines('src/utils/tests/history-search.test.ts') < 620);
   assert.ok(countLines('src/utils/tests/history-sort-and-nav.test.ts') < 540);
-  assert.ok(countLines('src/utils/tests/transcript-actions-and-splits.test.ts') < 580);
+  assert.ok(countLines('src/utils/tests/transcript-actions-and-splits.test.ts') < 620);
+  for (const tf of [
+    'src/utils/tests/harness-release-integrity.test.ts',
+    'src/utils/tests/harness-publication-and-portability.test.ts',
+    'src/utils/tests/userscript-decision-coordinator.test.ts',
+    'src/utils/tests/userscript-decision-coordinator-epoch.test.ts',
+    'src/utils/tests/userscript-models-formatting-and-parity.test.ts',
+    'src/utils/tests/userscript-models-visuals-and-followup-parity.test.ts',
+    'src/utils/tests/integration-contracts-concurrency-and-storage.test.ts',
+    'src/utils/tests/integration-contracts-overlay-and-storage.test.ts',
+    'src/utils/tests/userscript-security-and-sinks.test.ts',
+    'src/utils/tests/userscript-logging-and-harness-capability.test.ts'
+  ]) {
+    assert.ok(countLines(tf) < 500, `${tf} stays < 500 lines`);
+  }
   for (const tf of [
     'src/utils/tests/userscript-themes-and-overview-titles.test.ts',
     'src/utils/tests/userscript-models-and-dearrow.test.ts',

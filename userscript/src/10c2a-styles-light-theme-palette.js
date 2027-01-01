@@ -199,6 +199,27 @@
     color: var(--md-sys-color-on-primary-container);
     border-color: var(--md-sys-color-primary);
   }
+  :host(.yt-ui-light) .yt-transcript-sync-cue-btn {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-primary);
+  }
+  :host(.yt-ui-light) .yt-transcript-speed-group {
+    background: var(--md-sys-color-surface-container);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-speed-btn {
+    color: var(--md-sys-color-on-surface-variant);
+    border-right-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-speed-btn:hover {
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface);
+  }
+  :host(.yt-ui-light) .yt-transcript-speed-btn.active {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
   :host(.yt-ui-light) .yt-transcript-switch-track {
     background: var(--md-sys-color-outline-variant);
   }

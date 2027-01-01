@@ -440,6 +440,15 @@
     return normalizeAppThemeMode(raw);
   }
 
+  function getSystemPrefersDark() {
+    try {
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        return Boolean(window.matchMedia('(prefers-color-scheme: dark)').matches);
+      }
+    } catch (_) {}
+    return true;
+  }
+
   function getEffectiveAppTheme() {
     return resolveEffectiveAppTheme(getAppThemeMode(), getSystemPrefersDark());
   }
