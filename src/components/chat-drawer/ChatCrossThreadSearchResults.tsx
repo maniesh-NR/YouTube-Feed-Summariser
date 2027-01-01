@@ -4,6 +4,7 @@ import {
   formatChatMessageTimestamp,
   type CrossThreadSearchResult
 } from '../../utils/chat-drawer';
+import { splitTextByHighlightTokens } from '../../utils/userscript-helpers';
 
 interface ChatCrossThreadSearchResultsProps {
   results: CrossThreadSearchResult;
@@ -47,7 +48,20 @@ export const ChatCrossThreadSearchResults: Component<ChatCrossThreadSearchResult
               >
                 <div class="flex items-center justify-between gap-2 px-0.5 text-[10.5px]">
                   <span class="font-semibold text-[var(--md-sys-color-on-surface)] truncate">
-                    {group.threadTitle}
+                    <For each={splitTextByHighlightTokens(group.threadTitle, props.results.query)}>
+                      {(seg) =>
+                        seg.match ? (
+                          <mark
+                            data-testid="chat-thread-search-highlight"
+                            class="bg-amber-300/60 dark:bg-amber-500/35 text-[var(--md-sys-color-on-surface)] rounded-[2px] px-0.5 font-semibold"
+                          >
+                            {seg.text}
+                          </mark>
+                        ) : (
+                          <>{seg.text}</>
+                        )
+                      }
+                    </For>
                     <Show when={group.threadId === props.activeThreadId}>
                       <span class="ml-1.5 font-normal text-[10px] text-[var(--md-sys-color-primary)]">
                         (current)

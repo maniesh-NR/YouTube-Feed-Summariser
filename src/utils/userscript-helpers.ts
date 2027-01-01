@@ -30,3 +30,10 @@ export * from './helpers/cache-and-youtube-pages';
 export * from './helpers/gemini-models-and-errors';
 export * from './helpers/live-and-decisions';
 export * from './helpers/followup-search-and-budget';
+export {
+  buildReadabilitySectionCopyText,
+  computeReadabilityScrollProgress,
+  extractReadabilitySections,
+  type EditorialCopyBlock,
+  type ReadabilitySectionItem
+} from '../components/readability/readability-theme';

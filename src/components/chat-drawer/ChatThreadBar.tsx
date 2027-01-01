@@ -5,6 +5,7 @@ import {
   filterChatThreads,
   type ChatThread
 } from '../../utils/chat-drawer';
+import { ChatThreadMatchList } from './ChatThreadMatchList';
 
 interface ChatThreadBarProps {
   threads: ChatThread[];
@@ -35,6 +36,7 @@ interface ChatThreadBarProps {
 export const ChatThreadBar: Component<ChatThreadBarProps> = (props) => {
   const [cleanupFeedback, setCleanupFeedback] = createSignal<string | null>(null);
   let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let localSearchEl: HTMLInputElement | undefined;
   onCleanup(() => {
     if (feedbackTimer) clearTimeout(feedbackTimer);
   });
@@ -207,7 +209,10 @@ export const ChatThreadBar: Component<ChatThreadBarProps> = (props) => {
           <div class="relative flex-1 min-w-0">
             <Search class="w-3 h-3 text-[var(--md-sys-color-on-surface-variant)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
-              ref={(el) => props.setSearchInputRef?.(el)}
+              ref={(el) => {
+                localSearchEl = el;
+                props.setSearchInputRef?.(el);
+              }}
               type="text"
               data-testid="chat-thread-search-input"
               value={props.threadSearchQuery}
@@ -221,18 +226,23 @@ export const ChatThreadBar: Component<ChatThreadBarProps> = (props) => {
               }}
               aria-label="Search chat threads"
               placeholder="Search threads by title or message..."
-              class="w-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg pl-6 pr-6 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
+              class="w-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] rounded-lg pl-6 pr-12 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)]"
             />
             <Show when={hasSearchQuery()}>
               <button
                 type="button"
                 data-testid="chat-thread-search-clear-btn"
-                onClick={() => props.onThreadSearchChange('')}
-                title="Clear thread search"
+                aria-keyshortcuts="Escape"
+                onClick={() => {
+                  props.onThreadSearchChange('');
+                  localSearchEl?.focus();
+                }}
+                title="Clear search (Esc)"
                 aria-label="Clear thread search"
-                class="p-0.5 rounded text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
               >
                 <X class="w-3 h-3" />
+                <kbd class="hidden sm:inline font-mono text-[9px] opacity-80">Esc</kbd>
               </button>
             </Show>
           </div>
@@ -281,6 +291,15 @@ export const ChatThreadBar: Component<ChatThreadBarProps> = (props) => {
             </span>
           </Show>
         </div>
+        <Show when={hasSearchQuery()}>
+          <ChatThreadMatchList
+            threads={filteredThreads()}
+            activeThreadId={props.activeThread.id}
+            query={props.threadSearchQuery}
+            pinnedOnly={props.pinnedOnly}
+            onSelectThread={props.onSelectThread}
+          />
+        </Show>
         <Show when={props.cleanupOpen}>
           <div
             data-testid="chat-thread-cleanup-popover"

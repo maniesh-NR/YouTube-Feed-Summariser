@@ -137,6 +137,8 @@
     const {
       searchBar,
       searchInput,
+      searchClearBtn,
+      searchCountEl,
       filterBar,
       modeBtns,
       tagBtns,
@@ -375,6 +377,8 @@
       dateFormatter,
       HISTORY_MODE_TABS,
       searchInput,
+      searchClearBtn,
+      searchCountEl,
       listContainer,
       modeBtns,
       tagBtns,

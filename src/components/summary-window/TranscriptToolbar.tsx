@@ -1,18 +1,14 @@
-import { type Accessor, type Component } from 'solid-js';
+import { Show, type Accessor, type Component } from 'solid-js';
 import {
   AlignJustify,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
-  Lock,
-  LocateFixed,
-  Pause,
-  Play,
   Search,
-  Unlock,
   X
 } from 'lucide-solid';
+import { TranscriptFollowAlongControls } from './TranscriptFollowAlongControls';
 
 export interface TranscriptToolbarProps {
   query: string;
@@ -27,6 +23,10 @@ export interface TranscriptToolbarProps {
   hidePromos: boolean;
   sponsorCount: number;
   compactDensity: boolean;
+  fontSize?: number;
+  fontSizeChanging?: boolean;
+  fontSizeDir?: 'dec' | 'inc' | null;
+  onStepFontSize?: (delta: number) => void;
   followAlong: boolean;
   showSyncCue: boolean;
   pausedByScroll: boolean;
@@ -44,7 +44,10 @@ export interface TranscriptToolbarProps {
   onToggleSimPlayback?: () => void;
   onToggleFollowAlong: () => void;
   onSyncToActiveCue: () => void;
+  hasFilteredCopy?: boolean;
+  filteredLineCount?: number;
   onCopyTranscript: () => void;
+  onCopyFilteredTranscript?: () => void;
   onExportSrt: () => void;
   onExportVtt: () => void;
 }
@@ -65,6 +68,11 @@ export const TranscriptToolbar: Component<TranscriptToolbarProps> = (props) => {
             if (e.key === 'Enter') {
               e.preventDefault();
               props.onJumpMatch(e.shiftKey ? -1 : 1);
+            } else if (e.key === 'Escape' && props.transcriptSearchQuery) {
+              e.preventDefault();
+              e.stopPropagation();
+              props.onChangeTranscriptSearch('');
+              props.onSetActiveMatchIndex(0);
             }
           }}
           placeholder="Search transcript (press Enter for next)..."
@@ -73,12 +81,14 @@ export const TranscriptToolbar: Component<TranscriptToolbarProps> = (props) => {
         {props.query && (
           <button
             type="button"
+            data-testid="transcript-search-clear-btn"
+            aria-keyshortcuts="Escape"
             onClick={() => {
               props.onChangeTranscriptSearch('');
               props.onSetActiveMatchIndex(0);
             }}
             class="absolute right-2.5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer"
-            title="Clear search"
+            title="Clear search (Esc)"
             aria-label="Clear transcript search"
           >
             <X class="w-3.5 h-3.5" />
@@ -265,67 +275,58 @@ export const TranscriptToolbar: Component<TranscriptToolbarProps> = (props) => {
         <span>{props.compactDensity ? 'Spacing: Compact' : 'Spacing: Comfort'}</span>
       </button>
 
-      {props.hasPlaybackToggle && (
-        <button
-          type="button"
-          data-testid="transcript-playback-toggle"
-          onClick={() => props.onToggleSimPlayback?.()}
-          aria-pressed={Boolean(props.simPlaybackPlaying)}
-          title={
-            props.simPlaybackPlaying
-              ? 'Pause video playback sync'
-              : 'Play simulated video playback and highlight active transcript cue'
-          }
-          class={`yt-transcript-playback-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
-            props.simPlaybackPlaying
-              ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 active'
-              : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-          }`}
-        >
-          {props.simPlaybackPlaying ? <Pause class="w-3 h-3" /> : <Play class="w-3 h-3 fill-current" />}
-          <span>{props.simPlaybackPlaying ? 'Playing' : 'Play sync'}</span>
-        </button>
-      )}
-
-      <button
-        type="button"
-        onClick={props.onToggleFollowAlong}
-        aria-pressed={props.followAlong}
-        title={
-          props.followAlong
-            ? 'Follow-Along Lock ON: Auto-scrolls transcript to active TTS/seek cue'
-            : props.pausedByScroll
-            ? 'Follow-Along Paused by manual scroll (click Sync to cue or here to resume)'
-            : 'Follow-Along Lock OFF: Manual scroll preserved without auto-jumping'
-        }
-        class={`yt-follow-along-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-          props.followAlong
-            ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 active'
-            : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-        }`}
+      <div
+        class="yt-transcript-font-group inline-flex items-center rounded-lg overflow-hidden"
+        role="group"
+        aria-label="Transcript font size"
+        data-contrast="high"
+        data-changing={props.fontSizeChanging ? 'true' : 'false'}
+        data-last-dir={props.fontSizeDir || undefined}
       >
-        {props.followAlong ? <Lock class="w-3 h-3" /> : <Unlock class="w-3 h-3" />}
-        <span>{props.followAlong ? 'Follow-Along: ON' : props.pausedByScroll ? 'Follow-Along: Paused' : 'Follow-Along: OFF'}</span>
-      </button>
-
-      {props.showSyncCue && (
         <button
           type="button"
-          data-testid="transcript-sync-cue-btn"
-          data-paused-by-scroll={props.pausedByScroll ? 'true' : 'false'}
-          onClick={props.onSyncToActiveCue}
-          aria-label="Sync transcript to active cue"
-          title={
-            props.pausedByScroll
-              ? `Manual scroll paused auto-scroll — click to sync to active cue${props.activeCueTs ? ` (${props.activeCueTs})` : ''}`
-              : `Sync transcript to active cue${props.activeCueTs ? ` (${props.activeCueTs})` : ''} and resume follow-along`
-          }
-          class="yt-transcript-sync-cue-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--md-sys-color-primary)]/50 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-[11px] font-semibold hover:opacity-90 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          data-testid="transcript-font-dec"
+          aria-label="Decrease transcript font size"
+          title={(props.fontSize ?? 12) <= 11 ? 'Minimum font size reached (11px)' : 'Decrease transcript font size (A- or - key; 0 resets)'}
+          disabled={(props.fontSize ?? 12) <= 11}
+          onClick={() => props.onStepFontSize?.(-1)}
+          class="yt-transcript-font-btn yt-transcript-font-dec-btn px-2 py-1 text-[11px] font-bold disabled:cursor-not-allowed cursor-pointer border-r border-[var(--md-sys-color-outline)]/60"
+        >A-</button>
+        <div
+          class="yt-transcript-font-readout inline-flex flex-col items-center justify-center gap-0.5 px-2 py-0.5 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] select-none"
+          data-changing={props.fontSizeChanging ? 'true' : 'false'}
         >
-          <LocateFixed class="w-3 h-3" />
-          <span>Sync to cue</span>
-        </button>
-      )}
+          <span
+            data-testid="transcript-font-size-label"
+            aria-live="polite"
+            class="yt-transcript-font-size-label text-[10px] font-mono font-bold tabular-nums leading-none"
+          >{props.fontSize ?? 12}px</span>
+          <span class="yt-transcript-font-scale inline-flex items-end gap-[2px] h-[7px]" data-testid="transcript-font-scale" data-step={String(Math.max(1, [11, 12, 13, 14, 16].indexOf(props.fontSize ?? 12) + 1))} role="meter" aria-label="Transcript text size scale" aria-valuemin={11} aria-valuemax={16} aria-valuenow={props.fontSize ?? 12}>
+            {[11, 12, 13, 14, 16].map((step, i) => <span class={`yt-transcript-font-scale-dot ${step <= (props.fontSize ?? 12) ? 'filled' : ''} ${step === (props.fontSize ?? 12) ? 'current' : ''}`} style={{ height: `${3 + i}px` }} />)}
+          </span>
+        </div>
+        <button
+          type="button"
+          data-testid="transcript-font-inc"
+          aria-label="Increase transcript font size"
+          title={(props.fontSize ?? 12) >= 16 ? 'Maximum font size reached (16px)' : 'Increase transcript font size (A+ or + key; 0 resets)'}
+          disabled={(props.fontSize ?? 12) >= 16}
+          onClick={() => props.onStepFontSize?.(1)}
+          class="yt-transcript-font-btn yt-transcript-font-inc-btn px-2 py-1 text-[11px] font-bold disabled:cursor-not-allowed cursor-pointer border-l border-[var(--md-sys-color-outline)]/60"
+        >A+</button>
+      </div>
+
+      <TranscriptFollowAlongControls
+        hasPlaybackToggle={props.hasPlaybackToggle}
+        simPlaybackPlaying={props.simPlaybackPlaying}
+        followAlong={props.followAlong}
+        showSyncCue={props.showSyncCue}
+        pausedByScroll={props.pausedByScroll}
+        activeCueTs={props.activeCueTs}
+        onToggleSimPlayback={props.onToggleSimPlayback}
+        onToggleFollowAlong={props.onToggleFollowAlong}
+        onSyncToActiveCue={props.onSyncToActiveCue}
+      />
 
       <button
         type="button"
@@ -337,6 +338,21 @@ export const TranscriptToolbar: Component<TranscriptToolbarProps> = (props) => {
         <Copy class="w-3 h-3" />
         <span>Copy</span>
       </button>
+
+      <Show when={props.hasFilteredCopy && props.onCopyFilteredTranscript}>
+        <button
+          type="button"
+          data-testid="transcript-copy-filtered-btn"
+          disabled={(props.filteredLineCount ?? 0) === 0}
+          onClick={() => props.onCopyFilteredTranscript?.()}
+          class="yt-transcript-copy-filtered-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+          title={`Copy ${props.filteredLineCount ?? 0} filtered transcript line${(props.filteredLineCount ?? 0) === 1 ? '' : 's'} to clipboard`}
+          aria-label={`Copy ${props.filteredLineCount ?? 0} filtered transcript lines to clipboard`}
+        >
+          <Copy class="w-3 h-3" />
+          <span>{`Copy filtered (${props.filteredLineCount ?? 0})`}</span>
+        </button>
+      </Show>
 
       <button
         type="button"

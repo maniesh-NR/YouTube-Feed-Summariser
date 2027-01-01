@@ -4,170 +4,25 @@ import {
   buildDefaultPodcastHosts,
   clampPitch,
   computeDefaultWindowBounds,
-  computeSnapWindowBounds,
   computeTieredOverlayZIndex,
-  computeTiledWindowLayouts,
-  hasPodcastUserInteractions,
-  shouldStopPlaybackOnMinimize,
-  type PodcastEpisode,
-  type PodcastHost,
-  type SummaryPersona,
-  type WindowBounds,
-  type WindowSnapPreset,
-  type WindowTilingLayout
+  shouldStopPlaybackOnMinimize
 } from '../utils/userscript-helpers';
-import type { ChatTurn, HistoryItem, MockVideo } from '../components/SimulatorTypes';
-import type { SummaryDefaultOpts } from '../components/SettingsModal';
+import type { HistoryItem, MockVideo } from '../components/SimulatorTypes';
 import {
-  clearSimHistoryCache,
-  deleteSimCachedVideo,
   getBrowserLocalStorage,
   loadSimClosedSummaries,
   loadSimPodcastEpisode,
   saveSimClosedSummary
 } from '../utils/simulator-storage';
+import { createSimHistoryActions } from './sim-history-actions';
+import { createSimWindowLayoutActions } from './sim-window-layout';
+import type {
+  SimConfirmDialogSpec,
+  UseSimWindowLifecycleParams
+} from './sim-window-lifecycle-types';
 
-export interface SimConfirmDialogSpec {
-  title: string;
-  message: string;
-  confirmLabel: string;
-  cancelLabel: string;
-  danger?: boolean;
-  onConfirm: () => void;
-}
+export type { SimConfirmDialogSpec, UseSimWindowLifecycleParams };
 
-export interface UseSimWindowLifecycleParams {
-  openWindows: () => Record<
-    string,
-    { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' }
-  >;
-  setOpenWindows: (
-    updater:
-      | Record<string, { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' }>
-      | ((
-          prev: Record<
-            string,
-            { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' }
-          >
-        ) => Record<
-          string,
-          { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' }
-        >)
-  ) => void;
-  openWindowsRef: {
-    current: Record<
-      string,
-      { minimized: boolean; mode: 'summary' | 'transcript' | 'podcast'; source: 'video' | 'text' }
-    >;
-  };
-  focusedVideoId: () => string | null;
-  setFocusedVideoId: (val: string | null) => void;
-  setFocusAnimatingVideoId: (
-    updater: string | null | ((cur: string | null) => string | null)
-  ) => void;
-  focusAnimTimerRef: { current: number | null };
-  windowZIndices: () => Record<string, number>;
-  setWindowZIndices: (
-    updater:
-      | Record<string, number>
-      | ((prev: Record<string, number>) => Record<string, number>)
-  ) => void;
-  windowZOffsetRef: { current: number };
-  setWindowBounds: (
-    updater:
-      | Record<string, WindowBounds>
-      | ((prev: Record<string, WindowBounds>) => Record<string, WindowBounds>)
-  ) => void;
-  setWindowSizeMap: (
-    updater:
-      | Record<string, { width: number; height: number }>
-      | ((prev: Record<string, { width: number; height: number }>) => Record<string, { width: number; height: number }>)
-  ) => void;
-  viewportSize: () => { width: number; height: number };
-  effectiveVideos: () => MockVideo[];
-  defaultSummaryModel: () => string;
-  defaultSummarySource: () => 'video' | 'text';
-  summaryDefaults: () => SummaryDefaultOpts;
-  defaultTtsVoice: () => string;
-  defaultTtsRate: () => number;
-  defaultTtsVolume: () => number;
-  defaultTtsPitch: () => number;
-  defaultSkipSilence: () => boolean;
-  defaultSyncYouTubeTheme: () => boolean;
-  defaultReadabilityTheme: () => 'system' | 'light' | 'sepia' | 'dark';
-  simulatedYouTubeTheme: () => 'dark' | 'light';
-  defaultPodcastHostCount: () => number;
-  defaultPodcastHosts: () => PodcastHost[];
-  defaultPodcastRate: () => number;
-  continueAudioOnMinimize: () => boolean;
-  windowModels: () => { [id: string]: string };
-  windowPersonas: () => Record<string, SummaryPersona>;
-  summaryPersona: () => SummaryPersona;
-  composerText: () => { [id: string]: string };
-  conversationTurns?: () => Record<string, ChatTurn[]>;
-  factCheckResults?: () => Record<string, unknown>;
-  podcastEpisodesRef: { current: Record<string, PodcastEpisode | null> };
-  ttsToastTimersRef: { current: Record<string, ReturnType<typeof setTimeout>> };
-  setWindowModels: (updater: (prev: { [id: string]: string }) => { [id: string]: string }) => void;
-  setComposerModel: (updater: (prev: { [id: string]: string }) => { [id: string]: string }) => void;
-  setTranscriptModes: (updater: (prev: { [id: string]: 'fast' | 'deep' }) => { [id: string]: 'fast' | 'deep' }) => void;
-  setSelectedVoice: (updater: (prev: { [id: string]: string }) => { [id: string]: string }) => void;
-  setTtsState: (
-    updater: (prev: { [id: string]: { status: 'idle' | 'playing' | 'paused'; rate: number } }) => {
-      [id: string]: { status: 'idle' | 'playing' | 'paused'; rate: number };
-    }
-  ) => void;
-  setTtsVolume: (updater: (prev: { [id: string]: number }) => { [id: string]: number }) => void;
-  setTtsPitch: (updater: (prev: { [id: string]: number }) => { [id: string]: number }) => void;
-  setSkipSilence: (updater: (prev: { [id: string]: boolean }) => { [id: string]: boolean }) => void;
-  setSyncYouTubeTheme: (updater: (prev: { [id: string]: boolean }) => { [id: string]: boolean }) => void;
-  setReadabilityTheme: (
-    updater: (prev: { [id: string]: 'system' | 'light' | 'sepia' | 'dark' }) => {
-      [id: string]: 'system' | 'light' | 'sepia' | 'dark';
-    }
-  ) => void;
-  setPodcastHostCount: (updater: (prev: Record<string, number>) => Record<string, number>) => void;
-  setPodcastHostsMap: (updater: (prev: Record<string, PodcastHost[]>) => Record<string, PodcastHost[]>) => void;
-  setPodcastRate: (updater: (prev: Record<string, number>) => Record<string, number>) => void;
-  setActiveMenuId: (val: string | null) => void;
-  setComposerText: (
-    updater:
-      | { [id: string]: string }
-      | ((prev: { [id: string]: string }) => { [id: string]: string })
-  ) => void;
-  setConversationTurns: (
-    updater:
-      | { [id: string]: ChatTurn[] }
-      | ((prev: { [id: string]: ChatTurn[] }) => { [id: string]: ChatTurn[] })
-  ) => void;
-  setPodcastEpisodes: (
-    updater:
-      | Record<string, PodcastEpisode | null>
-      | ((prev: Record<string, PodcastEpisode | null>) => Record<string, PodcastEpisode | null>)
-  ) => void;
-  setTtsToasts: (
-    updater:
-      | Record<string, { message: string; visible: boolean }>
-      | ((prev: Record<string, { message: string; visible: boolean }>) => Record<string, { message: string; visible: boolean }>)
-  ) => void;
-  closedSummaries: () => HistoryItem[];
-  setClosedSummaries: (
-    updater: HistoryItem[] | ((prev: HistoryItem[]) => HistoryItem[])
-  ) => void;
-  setPinnedHistoryIds?: (updater: string[] | ((prev: string[]) => string[])) => void;
-  setHistoryOpen: (val: boolean) => void;
-  confirmDialog: () => SimConfirmDialogSpec | null;
-  setConfirmDialog: (val: SimConfirmDialogSpec | null) => void;
-  confirmTriggerElRef: { current: HTMLElement | null };
-  stopTts: (id: string) => void;
-  stopSimPlayback?: (id: string) => void;
-  stopPodcastPlayback: (id: string) => void;
-  stopVoiceRecognition: (id: string) => void;
-  stopPodcastVoiceRecognition: (id: string) => void;
-  cancelAllWindowAsyncWorkflows: (videoId: string, clearTranslationResults?: boolean) => void;
-  showTtsToast: (msg: string, targetVideoId?: string | null) => void;
-  announceLive: (msg: string) => void;
-}
 
 export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
   const focusWindow = (id: string) => {
@@ -411,138 +266,8 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
     });
   };
 
-  const deleteFromHistory = (id: string) => {
-    deleteSimCachedVideo(getBrowserLocalStorage(), id);
-    params.setClosedSummaries((prev) => prev.filter((item) => item.id !== id));
-    params.setPinnedHistoryIds?.((prev) => prev.filter((x) => x !== id));
-    if (!params.openWindowsRef.current[id]) {
-      params.setPodcastEpisodes((prev) => {
-        if (!prev[id]) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      params.setConversationTurns((prev) => {
-        if (!prev[id]) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      params.setComposerText((prev) => {
-        if (!prev[id]) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-    }
-  };
-
-  const bulkDeleteFromHistory = (
-    ids: string[],
-    triggerEl?: HTMLElement | null,
-    onDeleted?: (deletedIds: string[]) => void
-  ) => {
-    const cleanIds = Array.from(
-      new Set((Array.isArray(ids) ? ids : []).map((id) => String(id || '').trim()).filter(Boolean))
-    );
-    if (params.confirmDialog() || cleanIds.length === 0) return;
-    const existingSet = new Set(params.closedSummaries().map((item) => item.id));
-    const targets = cleanIds.filter((id) => existingSet.has(id));
-    if (targets.length === 0) return;
-    params.confirmTriggerElRef.current =
-      triggerEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    params.setConfirmDialog({
-      title: `Delete ${targets.length} Selected Summar${targets.length === 1 ? 'y' : 'ies'}?`,
-      message: `Remove ${targets.length} selected cached summar${targets.length === 1 ? 'y' : 'ies'} from history? Open windows will remain.`,
-      confirmLabel: `Delete (${targets.length})`,
-      cancelLabel: 'Cancel',
-      danger: true,
-      onConfirm: () => {
-        const storage = getBrowserLocalStorage();
-        const targetSet = new Set(targets);
-        batch(() => {
-          for (const id of targets) {
-            deleteSimCachedVideo(storage, id);
-          }
-          params.setClosedSummaries((prev) => prev.filter((item) => !targetSet.has(item.id)));
-          params.setPinnedHistoryIds?.((prev) => prev.filter((id) => !targetSet.has(id)));
-          params.setPodcastEpisodes((prev) => {
-            let changed = false;
-            const next = { ...prev };
-            for (const id of targets) {
-              if (!params.openWindowsRef.current[id] && next[id]) {
-                delete next[id];
-                changed = true;
-              }
-            }
-            return changed ? next : prev;
-          });
-          params.setConversationTurns((prev) => {
-            let changed = false;
-            const next = { ...prev };
-            for (const id of targets) {
-              if (!params.openWindowsRef.current[id] && next[id]) {
-                delete next[id];
-                changed = true;
-              }
-            }
-            return changed ? next : prev;
-          });
-          params.setComposerText((prev) => {
-            let changed = false;
-            const next = { ...prev };
-            for (const id of targets) {
-              if (!params.openWindowsRef.current[id] && next[id]) {
-                delete next[id];
-                changed = true;
-              }
-            }
-            return changed ? next : prev;
-          });
-        });
-        onDeleted?.(targets);
-        params.announceLive(
-          `Deleted ${targets.length} selected summar${targets.length === 1 ? 'y' : 'ies'} from history`
-        );
-      }
-    });
-  };
-
-  const clearAllHistory = (triggerEl?: HTMLElement | null) => {
-    if (params.confirmDialog() || params.closedSummaries().length === 0) return;
-    params.confirmTriggerElRef.current =
-      triggerEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    params.setConfirmDialog({
-      title: 'Clear All History?',
-      message: 'Clear all cached summaries? Open windows will remain.',
-      confirmLabel: 'Clear All History',
-      cancelLabel: 'Cancel',
-      danger: true,
-      onConfirm: () => {
-        const openIds = Object.keys(params.openWindowsRef.current);
-        const clearRes = clearSimHistoryCache(getBrowserLocalStorage(), openIds);
-        params.setClosedSummaries([]);
-        params.setPinnedHistoryIds?.([]);
-        params.setPodcastEpisodes((prev) => {
-          const next: Record<string, PodcastEpisode | null> = {};
-          for (const [vid, ep] of Object.entries(prev)) {
-            if (!ep) continue;
-            if (params.openWindowsRef.current[vid] || hasPodcastUserInteractions(ep)) {
-              next[vid] = ep;
-            }
-          }
-          return next;
-        });
-        if (clearRes.preservedProtectedPodCount > 0 || clearRes.preservedOpenCount > 0) {
-          params.announceLive(
-            `Cleared closed cached summaries (kept ${clearRes.preservedOpenCount} open window item(s) and ${clearRes.preservedProtectedPodCount} Q&A podcast(s))`
-          );
-        } else {
-          params.announceLive('Cleared all cached summaries');
-        }
-      }
-    });
-  };
+  const { deleteFromHistory, bulkDeleteFromHistory, clearAllHistory } =
+    createSimHistoryActions(params);
 
   const minimizeWindow = (id: string) => {
     batch(() => {
@@ -578,69 +303,18 @@ export function useSimWindowLifecycle(params: UseSimWindowLifecycleParams) {
     });
   };
 
-  const snapSingleWindow = (id: string, preset: WindowSnapPreset) => {
-    batch(() => {
-      const vp = params.viewportSize();
-      const snapped = computeSnapWindowBounds(preset, vp);
-      params.setOpenWindows((prev) =>
-        prev[id] ? { ...prev, [id]: { ...prev[id], minimized: false } } : prev
-      );
-      params.setWindowBounds((prev) => ({ ...prev, [id]: snapped }));
-      params.setWindowSizeMap((prev) => ({
-        ...prev,
-        [id]: { width: snapped.width, height: snapped.height }
-      }));
-      focusWindow(id);
-      params.showTtsToast(`Snapped window (${preset})`, id);
-      params.announceLive(`Snapped summary window ${preset}`);
-    });
-  };
-
-  const tileOpenWindows = (layout: WindowTilingLayout) => {
-    batch(() => {
-      const entries = Object.entries(params.openWindows());
-      if (entries.length === 0) return;
-      const visibleIds = entries.filter(([, w]) => !w.minimized).map(([id]) => id);
-      const targetIds = visibleIds.length >= 2 ? visibleIds : entries.map(([id]) => id);
-      const zMap = params.windowZIndices();
-      const focused = params.focusedVideoId();
-      targetIds.sort((a, b) => {
-        if (a === focused) return -1;
-        if (b === focused) return 1;
-        return (zMap[b] || 0) - (zMap[a] || 0);
-      });
-
-      const vp = params.viewportSize();
-      const tiled = computeTiledWindowLayouts(targetIds, layout, vp);
-      params.setOpenWindows((prev) => {
-        const next = { ...prev };
-        for (const id of targetIds) {
-          if (next[id]) next[id] = { ...next[id], minimized: false };
-        }
-        return next;
-      });
-      params.setWindowBounds((prev) => ({ ...prev, ...tiled }));
-      params.setWindowSizeMap((prev) => {
-        const next = { ...prev };
-        for (const [id, b] of Object.entries(tiled)) {
-          next[id] = { width: b.width, height: b.height };
-        }
-        return next;
-      });
-      const primaryId = targetIds[0];
-      if (primaryId) {
-        focusWindow(primaryId);
-        const labelMap: Record<WindowTilingLayout, string> = {
-          split_2: 'Side-by-Side',
-          grid_2x2: '2×2 Grid',
-          focus_stack: 'Focus + Stack',
-          cascade: 'Cascade Deck'
-        };
-        params.showTtsToast(`Tiled ${targetIds.length} windows (${labelMap[layout]})`, primaryId);
-        params.announceLive(`Tiled ${targetIds.length} windows in ${labelMap[layout]} layout`);
-      }
-    });
-  };
+  const { snapSingleWindow, tileOpenWindows } = createSimWindowLayoutActions({
+    openWindows: params.openWindows,
+    setOpenWindows: params.setOpenWindows,
+    focusedVideoId: params.focusedVideoId,
+    windowZIndices: params.windowZIndices,
+    setWindowBounds: params.setWindowBounds,
+    setWindowSizeMap: params.setWindowSizeMap,
+    viewportSize: params.viewportSize,
+    focusWindow,
+    showTtsToast: params.showTtsToast,
+    announceLive: params.announceLive
+  });
 
   return {
     focusWindow,

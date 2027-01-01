@@ -289,3 +289,51 @@
     if (norm === 'minimal' || norm === 'dots') return 'minimal';
     return 'bars';
   }
+
+  function splicePodcastInteractionTurns(turns, insertAfterIndex, userTurn, responseTurns) {
+    const safeTurns = Array.isArray(turns) ? turns.slice() : [];
+    const validIdx =
+      Number.isFinite(insertAfterIndex) && insertAfterIndex >= 0 && insertAfterIndex < safeTurns.length
+        ? Math.floor(insertAfterIndex)
+        : safeTurns.length - 1;
+    const insertAt = validIdx + 1;
+    const inserted = [userTurn, ...(Array.isArray(responseTurns) ? responseTurns : [])];
+    safeTurns.splice(insertAt, 0, ...inserted);
+    return {
+      nextTurns: safeTurns,
+      firstResponseIndex: Array.isArray(responseTurns) && responseTurns.length > 0 ? insertAt + 1 : insertAt
+    };
+  }
+
+  function buildGeminiMultiSpeakerTtsBody(turns, hosts) {
+    const safeHosts = Array.isArray(hosts) && hosts.length >= 2 ? hosts : buildDefaultPodcastHosts(2);
+    const primaryTwo = safeHosts.slice(0, 2);
+    const parts = (turns || []).slice(0, 6).map((t, i) => {
+      const matched = matchPodcastHost(t.speaker, safeHosts, i);
+      const assigned = primaryTwo.find((h) => h.name === matched.name) || primaryTwo[i % 2];
+      return {
+        text: `${assigned.name}: ${String(t.text || '').trim()}`,
+        speechMetadata: {
+          speaker: assigned.name,
+          style: matched.style || assigned.style
+        }
+      };
+    });
+
+    return {
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          multiSpeakerVoiceConfig: {
+            speakerVoiceConfigs: primaryTwo.map((h) => ({
+              speaker: h.name,
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: h.voiceName }
+              }
+            }))
+          }
+        }
+      }
+    };
+  }

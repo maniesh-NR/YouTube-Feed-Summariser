@@ -1,11 +1,14 @@
 import { For, Show } from 'solid-js';
 import { parseTimestampStringToSeconds } from './SimulatorTypes';
+import { splitTextByHighlightTokens } from '../utils/userscript-helpers';
 
 interface TimestampTextProps {
   text: string;
   onSeek: (tsStr: string, seconds: number) => void;
   activeSeekSec?: number | null;
   compact?: boolean;
+  highlightQuery?: string;
+  highlightTestId?: string;
 }
 
 const TS_SPLIT_REGEX = /(\[(?:\d{1,2}:)?\d{1,2}:\d{2}\])/g;
@@ -48,6 +51,24 @@ export function TimestampText(props: TimestampTextProps) {
                 </button>
               );
             }
+          }
+          if (props.highlightQuery && props.highlightQuery.trim()) {
+            return (
+              <For each={splitTextByHighlightTokens(part, props.highlightQuery)}>
+                {(seg) =>
+                  seg.match ? (
+                    <mark
+                      data-testid={props.highlightTestId || 'text-search-highlight'}
+                      class="yt-thread-highlight bg-[var(--md-sys-color-warning-container)] text-[var(--md-sys-color-on-warning-container)] rounded-xs px-0.5 font-semibold"
+                    >
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <>{seg.text}</>
+                  )
+                }
+              </For>
+            );
           }
           return part;
         }}

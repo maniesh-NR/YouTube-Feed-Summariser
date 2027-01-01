@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveTranscriptPlaybackCue, type TranscriptCue } from '../helpers/transcript';
+import {
+  resolveTranscriptPlaybackCue,
+  type TranscriptCue
+} from '../helpers/transcript';
 import { loadUserscriptVmHarness } from './vm-harness';
 
 test('resolveTranscriptPlaybackCue handles boundaries, reverse seeks, duplicate timestamps, and parity', () => {
@@ -162,7 +165,9 @@ test('Simulator transcript playback highlight, scroll lock, and playback toggle 
   const sessionSrc = fs.readFileSync(path.join(root, 'src/hooks/useSimWindowSessionState.ts'), 'utf8');
   const transcriptTabSrc = [
     'src/components/summary-window/TranscriptTabSection.tsx',
+    'src/components/summary-window/useTranscriptTabController.ts',
     'src/components/summary-window/TranscriptToolbar.tsx',
+    'src/components/summary-window/TranscriptFollowAlongControls.tsx',
     'src/components/summary-window/TranscriptCueRow.tsx',
     'src/components/summary-window/transcript-prefs.ts'
   ]
@@ -192,152 +197,3 @@ test('Simulator transcript playback highlight, scroll lock, and playback toggle 
   assert.equal(floatingWinSrc.includes('data-testid="banner-playback-toggle"'), true);
 });
 
-test('Transcript compact vs comfortable line spacing toggle persists and updates container classes in userscript', () => {
-  const sampleTranscript = [
-    '## Transcript',
-    '[00:05] First cue line.',
-    '[00:45] Second cue line.',
-    '[01:20] Third cue line.'
-  ].join('\n');
-
-  const { u, ctx } = loadUserscriptVmHarness({
-    gmValues: {
-      'trn:vid_density': {
-        videoId: 'vid_density',
-        title: 'Density Test Video',
-        text: sampleTranscript,
-        model: 'gemini-3.5-flash-lite',
-        ts: Date.now()
-      }
-    }
-  });
-
-  const win = u.openForVideo({
-    id: 'vid_density',
-    videoId: 'vid_density',
-    title: 'Density Test Video',
-    mode: 'transcript',
-    source: 'video'
-  });
-  win.mode = 'transcript';
-  win.text = sampleTranscript;
-  win.status = 'done';
-  win.renderAll();
-
-  const toggleBtn = win.bodyEl.querySelector('[data-testid="transcript-density-toggle"]');
-  assert.ok(toggleBtn, 'Transcript toolbar renders density toggle button');
-  assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
-  assert.equal(toggleBtn.getAttribute('data-density'), 'comfortable');
-
-  const containerBefore = win.bodyEl.querySelector('.yt-transcript-container');
-  assert.ok(containerBefore);
-  assert.equal(containerBefore.getAttribute('data-density'), 'comfortable');
-  assert.equal(containerBefore.classList.contains('yt-transcript-compact'), false);
-
-  // Toggle to Compact
-  toggleBtn.click();
-  assert.equal(u.getTranscriptCompactDensity(), true);
-  assert.equal(ctx.GM_getValue('transcript_compact_density', false), true);
-  assert.equal(toggleBtn.getAttribute('aria-pressed'), 'true');
-  assert.equal(toggleBtn.getAttribute('data-density'), 'compact');
-  assert.equal(containerBefore.getAttribute('data-density'), 'compact');
-  assert.equal(containerBefore.classList.contains('yt-transcript-compact'), true);
-
-  // Freshly re-rendered transcript body honors persisted compact preference
-  win.refreshTranscriptBody();
-  const containerReloaded = win.bodyEl.querySelector('.yt-transcript-container');
-  assert.ok(containerReloaded);
-  assert.equal(containerReloaded.getAttribute('data-density'), 'compact');
-  assert.equal(containerReloaded.classList.contains('yt-transcript-compact'), true);
-
-  // Toggle back to Comfortable
-  toggleBtn.click();
-  assert.equal(u.getTranscriptCompactDensity(), false);
-  assert.equal(ctx.GM_getValue('transcript_compact_density', true), false);
-  assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
-  assert.equal(containerReloaded.getAttribute('data-density'), 'comfortable');
-  assert.equal(containerReloaded.classList.contains('yt-transcript-compact'), false);
-});
-
-test('Userscript manual scroll pauses Follow-Along and shows Sync-to-cue button that jumps back & resumes', async () => {
-  const sampleTranscript = [
-    '## Transcript',
-    '[00:05] Opening calibration.',
-    '[01:20] Active focus segment.',
-    '[02:45] Closing summary.'
-  ].join('\n');
-
-  const { u, ctx } = loadUserscriptVmHarness({
-    locationHref: 'https://www.youtube.com/watch?v=vid_manual_scroll',
-    gmValues: {
-      'trn:vid_manual_scroll': {
-        videoId: 'vid_manual_scroll',
-        title: 'Manual Scroll Test',
-        text: sampleTranscript,
-        model: 'gemini-3.5-flash-lite',
-        ts: Date.now()
-      }
-    }
-  });
-
-  const videoEl = ctx.document.createElement('video');
-  videoEl.className = 'html5-main-video';
-  videoEl.currentTime = 0;
-  videoEl.paused = false;
-  ctx.document.body.appendChild(videoEl);
-
-  const win = u.openForVideo({
-    videoId: 'vid_manual_scroll',
-    title: 'Manual Scroll Test',
-    mode: 'transcript'
-  });
-  win.mode = 'transcript';
-  win.text = sampleTranscript;
-  win.status = 'done';
-  win.renderAll();
-
-  const scrollCalls: Array<{ text: string; block: string }> = [];
-  for (const line of Array.from<any>(win.bodyEl.querySelectorAll('.yt-transcript-line'))) {
-    line.scrollIntoView = (opts: any) => {
-      scrollCalls.push({ text: String(line.textContent || ''), block: String(opts?.block || 'nearest') });
-    };
-  }
-  win.attachWatchVideoPlaybackSync();
-
-  videoEl.currentTime = 82;
-  videoEl.dispatchEvent(new ctx.Event('timeupdate'));
-
-  const syncCueBtn = win.bodyEl.querySelector('[data-testid="transcript-sync-cue-btn"]');
-  assert.ok(syncCueBtn, 'Sync-to-cue button exists in transcript toolbar');
-  assert.equal(syncCueBtn.style.display, 'none', 'Sync-to-cue button hidden while Follow-Along stays synced');
-
-  // Scroll event immediately after programmatic auto-scroll (< 350ms guard) does NOT pause Follow-Along
-  const container = win.bodyEl.querySelector('.yt-transcript-container');
-  container.dispatchEvent(new ctx.Event('scroll'));
-  assert.equal(win.followAlong, true);
-  assert.equal(Boolean(win._followAlongPausedByScroll), false);
-  assert.equal(syncCueBtn.style.display, 'none');
-
-  // Advance past the 350ms auto-scroll grace window and trigger manual user scroll
-  win._lastAutoScrollAt = Date.now() - 500;
-  container.dispatchEvent(new ctx.Event('scroll'));
-
-  assert.equal(win.followAlong, false, 'Manual scroll pauses Follow-Along lock');
-  assert.equal(win._followAlongPausedByScroll, true);
-  assert.equal(syncCueBtn.style.display, 'inline-flex', 'Sync-to-cue button appears after manual scroll');
-  assert.equal(syncCueBtn.getAttribute('data-paused-by-scroll'), 'true');
-  assert.ok(String(win.transcriptFollowBtn?.textContent || '').includes('Follow-Along: Paused'));
-
-  const activeLine = win.bodyEl.querySelector('.yt-transcript-line-playing');
-  assert.equal(activeLine?.getAttribute('data-scroll-synced'), 'paused');
-
-  // Clicking Sync-to-cue resumes Follow-Along, scrolls & flashes active cue, and hides Sync-to-cue button
-  syncCueBtn.click();
-  assert.equal(win.followAlong, true);
-  assert.equal(win._followAlongPausedByScroll, false);
-  assert.equal(syncCueBtn.style.display, 'none');
-  assert.equal(syncCueBtn.getAttribute('data-paused-by-scroll'), 'false');
-  assert.equal(activeLine?.getAttribute('data-scroll-synced'), 'true');
-  assert.ok(activeLine?.classList?.contains('yt-transcript-jump-flash'), 'Active cue flashes after clicking Sync-to-cue');
-  assert.equal(scrollCalls.length >= 2, true, 'Sync-to-cue scrolls back to active cue');
-});

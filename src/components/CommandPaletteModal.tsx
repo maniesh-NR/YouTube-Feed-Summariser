@@ -7,6 +7,7 @@ import {
   type CommandPaletteItem,
   type CommandPalettePrefs
 } from '../utils/userscript-helpers';
+import { splitTextByHighlightTokens } from '../utils/helpers/command-palette';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface CommandPaletteModalProps {
@@ -25,6 +26,21 @@ export const CommandPaletteModal: Component<CommandPaletteModalProps> = (props) 
   const [activeIndex, setActiveIndex] = createSignal(0);
   let inputRef: HTMLInputElement | undefined;
   let dialogRef: HTMLDivElement | undefined;
+
+  const renderHighlighted = (text: string) => (
+    <For each={splitTextByHighlightTokens(text, query())}>
+      {(seg) => (
+        <Show when={seg.match} fallback={seg.text}>
+          <mark
+            data-testid="cmd-palette-highlight"
+            class="rounded-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] px-0.5 font-semibold"
+          >
+            {seg.text}
+          </mark>
+        </Show>
+      )}
+    </For>
+  );
 
   const focusTrap = useFocusTrap({
     isOpen: () => props.open,
@@ -109,6 +125,12 @@ export const CommandPaletteModal: Component<CommandPaletteModalProps> = (props) 
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
+      if (query().length > 0) {
+        setQuery('');
+        setActiveIndex(0);
+        inputRef?.focus();
+        return;
+      }
       props.onClose();
     }
   };
@@ -164,15 +186,19 @@ export const CommandPaletteModal: Component<CommandPaletteModalProps> = (props) 
             <Show when={query()}>
               <button
                 type="button"
+                data-testid="command-palette-search-clear-btn"
+                title="Clear search (Esc)"
+                aria-keyshortcuts="Escape"
                 onClick={() => {
                   setQuery('');
                   setActiveIndex(0);
                   inputRef?.focus();
                 }}
                 aria-label="Clear command search"
-                class="p-1 rounded-md text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)]"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] shrink-0 yt-cmd-palette-search-clear-btn"
               >
-                <X class="w-3.5 h-3.5" />
+                <X class="w-3.5 h-3.5" aria-hidden="true" />
+                <kbd class="hidden sm:inline font-mono text-[9px] opacity-80">Esc</kbd>
               </button>
             </Show>
             <span class="text-[10px] font-mono tabular-nums text-[var(--md-sys-color-on-surface-variant)] shrink-0" aria-live="polite">
@@ -264,16 +290,16 @@ export const CommandPaletteModal: Component<CommandPaletteModalProps> = (props) 
                             >
                               <div class="min-w-0 flex-1">
                                 <div class="flex items-center gap-2 min-w-0">
-                                  <span class="text-xs font-semibold truncate">{item.title}</span>
+                                  <span class="text-xs font-semibold truncate">{renderHighlighted(item.title)}</span>
                                   <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--md-sys-color-surface-container-highest)]/80 text-[var(--md-sys-color-on-surface-variant)] shrink-0">
                                     {COMMAND_PALETTE_CATEGORY_LABELS[item.category]}
                                   </span>
                                 </div>
-                                <div class="text-[11px] opacity-80 truncate mt-0.5">{item.description}</div>
+                                <div class="text-[11px] opacity-80 truncate mt-0.5">{renderHighlighted(item.description)}</div>
                               </div>
                               <Show when={item.shortcut}>
                                 <kbd class="px-1.5 py-0.5 rounded-md border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] text-[10px] font-mono text-[var(--md-sys-color-on-surface-variant)] shrink-0">
-                                  {item.shortcut}
+                                  {renderHighlighted(item.shortcut!)}
                                 </kbd>
                               </Show>
                             </button>
@@ -310,7 +336,7 @@ export const CommandPaletteModal: Component<CommandPaletteModalProps> = (props) 
           <div class="px-4 py-2 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
             <div class="flex items-center gap-2">
               <Command class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Use ↑/↓ to navigate, Enter to run, Esc to close</span>
+              <span>Use ↑/↓ to navigate, Enter to run, Esc to clear or close</span>
             </div>
             <button
               type="button"

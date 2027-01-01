@@ -15,10 +15,14 @@ import {
 } from 'lucide-solid';
 import {
   buildPodcastExportFilename,
+  computePodcastCategoryCounts,
+  extractPodcastTopics,
   filterPodcastEpisodeTurns,
   formatPodcastEpisodeJson,
   formatPodcastEpisodeMarkdown,
   resolveVoiceInputCapability,
+  type PodcastTurnCategory,
+  type PodcastTurnSortOrder,
   type VoiceInputEngine
 } from '../utils/userscript-helpers';
 import { PodcastWaveformVisualizer } from './PodcastWaveformVisualizer';
@@ -29,7 +33,11 @@ import type { PodcastStudioPanelProps } from './podcast-studio/types';
 
 export const PodcastStudioPanel: Component<PodcastStudioPanelProps> = (props) => {
   const [turnSearchQuery, setTurnSearchQuery] = createSignal('');
+  const [activeSearchMatchIdx, setActiveSearchMatchIdx] = createSignal(0);
+  const [categoryFilter, setCategoryFilter] = createSignal<PodcastTurnCategory>('all');
   const [speakerFilter, setSpeakerFilter] = createSignal('all');
+  const [topicFilter, setTopicFilter] = createSignal('all');
+  const [sortBy, setSortBy] = createSignal<PodcastTurnSortOrder>('chronological');
   const voiceInputEngine = (): VoiceInputEngine => props.voiceInputEngine ?? 'browser';
   const hasSpeechRecognition = () =>
     typeof window !== 'undefined' &&
@@ -62,12 +70,35 @@ export const PodcastStudioPanel: Component<PodcastStudioPanelProps> = (props) =>
     return 'Configure hosts and generate your roundtable audio overview.';
   });
 
+  const availableTopics = createMemo(() => extractPodcastTopics(props.episode?.turns));
+  const categoryCounts = createMemo(() => computePodcastCategoryCounts(props.episode?.turns));
+
   const filteredTurns = createMemo(() =>
     filterPodcastEpisodeTurns(props.episode?.turns, {
       query: turnSearchQuery(),
-      speaker: speakerFilter()
+      category: categoryFilter(),
+      speaker: speakerFilter(),
+      topic: topicFilter(),
+      sortBy: sortBy()
     })
   );
+
+  const handleStepSearchMatch = (delta: number) => {
+    const total = filteredTurns().matchCount;
+    if (total <= 0) return;
+    const nextIdx = (activeSearchMatchIdx() + delta + total) % total;
+    setActiveSearchMatchIdx(nextIdx);
+    const targetTurnIdx = filteredTurns().matches[nextIdx]?.index;
+    if (typeof targetTurnIdx === 'number' && typeof document !== 'undefined') {
+      queueMicrotask(() => {
+        const card = document.querySelector(`.yt-podcast-turn[data-turn-idx="${targetTurnIdx}"]`);
+        if (card && typeof (card as HTMLElement).scrollIntoView === 'function') {
+          const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+          try { (card as HTMLElement).scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' }); } catch {}
+        }
+      });
+    }
+  };
 
   const uniqueSpeakers = createMemo(() => {
     const names = new Set<string>();
@@ -375,10 +406,26 @@ export const PodcastStudioPanel: Component<PodcastStudioPanelProps> = (props) =>
                 episode={ep()}
                 safeIdx={safeIdx()}
                 turnSearchQuery={turnSearchQuery()}
-                onChangeSearchQuery={setTurnSearchQuery}
+                onChangeSearchQuery={(q) => {
+                  setTurnSearchQuery(q);
+                  setActiveSearchMatchIdx(0);
+                }}
+                activeSearchMatchIdx={activeSearchMatchIdx()}
+                onStepSearchMatch={handleStepSearchMatch}
+                categoryFilter={categoryFilter()}
+                onChangeCategoryFilter={(c) => {
+                  setCategoryFilter(c);
+                  setActiveSearchMatchIdx(0);
+                }}
+                categoryCounts={categoryCounts()}
                 speakerFilter={speakerFilter()}
                 onChangeSpeakerFilter={setSpeakerFilter}
+                topicFilter={topicFilter()}
+                onChangeTopicFilter={setTopicFilter}
+                sortBy={sortBy()}
+                onChangeSortBy={setSortBy}
                 uniqueSpeakers={uniqueSpeakers()}
+                availableTopics={availableTopics()}
                 hasUserQuestions={hasUserQuestions()}
                 filteredTurns={filteredTurns()}
                 onPlayFromTurn={props.onPlayFromTurn}

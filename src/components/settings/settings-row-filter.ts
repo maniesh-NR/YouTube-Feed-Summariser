@@ -1,8 +1,66 @@
 import {
   SETTINGS_CATEGORY_SEARCH_KEYWORDS,
   evaluateSettingsSectionSearch,
+  splitTextByHighlightTokens,
   tokenizeSettingsSearch
 } from '../../utils/userscript-helpers';
+
+const SETTINGS_MARK_CLASS =
+  'rounded-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] px-0.5 font-semibold';
+
+function clearSettingsHighlights(container: HTMLElement) {
+  const marks = container.querySelectorAll('mark[data-testid="settings-search-highlight"]');
+  const parents = new Set<Node>();
+  for (let i = 0; i < marks.length; i++) {
+    const m = marks[i];
+    const parent = m.parentNode;
+    if (!parent) continue;
+    parents.add(parent);
+    parent.replaceChild(document.createTextNode(m.textContent || ''), m);
+  }
+  parents.forEach((p) => {
+    if (typeof (p as HTMLElement).normalize === 'function') (p as HTMLElement).normalize();
+  });
+}
+
+function highlightSettingsTextInElement(root: HTMLElement, rawQ: string) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      const tag = parent.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'MARK' || tag === 'OPTION') {
+        return NodeFilter.FILTER_REJECT;
+      }
+      if (parent.closest('.yt-settings-row-hidden')) return NodeFilter.FILTER_REJECT;
+      return node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    }
+  });
+  const textNodes: Text[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    textNodes.push(current as Text);
+    current = walker.nextNode();
+  }
+  for (const textNode of textNodes) {
+    const value = textNode.nodeValue || '';
+    const segs = splitTextByHighlightTokens(value, rawQ);
+    if (!segs.some((s) => s.match)) continue;
+    const frag = document.createDocumentFragment();
+    for (const seg of segs) {
+      if (seg.match) {
+        const mark = document.createElement('mark');
+        mark.setAttribute('data-testid', 'settings-search-highlight');
+        mark.className = SETTINGS_MARK_CLASS;
+        mark.textContent = seg.text;
+        frag.appendChild(mark);
+      } else {
+        frag.appendChild(document.createTextNode(seg.text));
+      }
+    }
+    textNode.parentNode?.replaceChild(frag, textNode);
+  }
+}
 
 export function extractSettingsElementSearchText(el: HTMLElement): string {
   const attrs: string[] = [];
@@ -30,6 +88,8 @@ export function applySettingsRowDomFilter(
   if (!container) return null;
   const tokens = tokenizeSettingsSearch(rawQ);
   const sections = Array.from(container.querySelectorAll('[data-settings-cat]')) as HTMLElement[];
+
+  clearSettingsHighlights(container);
 
   if (tokens.length === 0) {
     for (const sec of sections) {
@@ -99,6 +159,7 @@ export function applySettingsRowDomFilter(
     if (res.showSection) {
       visibleSections += 1;
       totalMatchedRows += res.matchedRowCount;
+      highlightSettingsTextInElement(sec, rawQ);
     }
   }
 

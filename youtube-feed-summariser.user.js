@@ -1769,6 +1769,7 @@
     );
   }
 
+
   function iconRewind(size = 14) {
     return hSvg(
       'svg',
@@ -2264,6 +2265,93 @@
       });
     }
     return blocks;
+  }
+
+  function buildReadabilitySectionCopyText(blocks, headingIndex) {
+    if (!Array.isArray(blocks) || headingIndex < 0 || headingIndex >= blocks.length) return '';
+    const heading = blocks[headingIndex];
+    if (!heading || heading.type !== 'heading') return '';
+    const chunks = [{ kind: 'block', text: `## ${String(heading.text || '').trim()}` }];
+    for (let i = headingIndex + 1; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b) continue;
+      if (b.type === 'heading') break;
+      const rawText = String(b.text || '').trim();
+      if (b.type === 'subheading') {
+        chunks.push({ kind: 'block', text: `### ${rawText}` });
+      } else if (b.type === 'bullet') {
+        chunks.push({ kind: 'list', text: `- ${rawText}` });
+      } else if (b.type === 'numbered') {
+        chunks.push({ kind: 'list', text: `${b.number || 1}. ${rawText}` });
+      } else if (b.type === 'transcript_line' || b.type === 'tx') {
+        const ts = String(b.ts || '').trim();
+        chunks.push({ kind: 'list', text: ts ? `${ts} ${rawText}`.trim() : rawText });
+      } else if (b.type === 'frame') {
+        chunks.push({ kind: 'block', text: `[Frame ${String(b.ts || '00:00').trim()}] ${rawText}` });
+      } else if (b.type === 'img' || b.type === 'image') {
+        chunks.push({ kind: 'block', text: `[Visual] ${rawText}` });
+      } else if (rawText) {
+        chunks.push({ kind: 'block', text: rawText });
+      }
+    }
+    let out = '';
+    for (let i = 0; i < chunks.length; i++) {
+      const cur = chunks[i];
+      if (!cur.text) continue;
+      out = i === 0 ? cur.text : out + (cur.kind === 'list' && chunks[i - 1].kind === 'list' ? '\n' : '\n\n') + cur.text;
+    }
+    return out.trim();
+  }
+
+  function extractReadabilitySections(blocks) {
+    if (!Array.isArray(blocks) || blocks.length === 0) return [];
+    const sections = [];
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b || b.type !== 'heading') continue;
+      const label = String(b.text || '').trim();
+      if (!label) continue;
+      sections.push({ index: i, text: label, id: `yt-rd-sec-${i}` });
+    }
+    return sections;
+  }
+
+  function computeReadabilityScrollProgress(metrics) {
+    const scrollHeight = Number(metrics?.scrollHeight) || 0;
+    const clientHeight = Number(metrics?.clientHeight) || 0;
+    const scrollTop = Math.max(0, Number(metrics?.scrollTop) || 0);
+    if (scrollHeight <= 0 || clientHeight <= 0) return 0;
+    const maxScroll = scrollHeight - clientHeight;
+    if (maxScroll <= 1) return 100;
+    return Math.max(0, Math.min(100, Math.round((scrollTop / maxScroll) * 100)));
+  }
+
+  function buildFilteredTranscriptCopyText(rawText, query = '', options = {}) {
+    const activeText = formatMathSymbolsInText(String(rawText || ''));
+    const filterOnly = Boolean(options?.filterOnly);
+    const hidePromos = Boolean(options?.hidePromos);
+    const q = String(query || '').trim();
+    const qLower = q.toLowerCase();
+    const kept = [];
+    for (const rawLine of activeText.split('\n')) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      const isHeading = trimmed.startsWith('#');
+      if (hidePromos && !isHeading && isSponsorOrPromoLine(trimmed)) continue;
+      if (qLower && (filterOnly || !isHeading)) {
+        const matched = typeof splitTextByHighlightTokens === 'function'
+          ? splitTextByHighlightTokens(trimmed, q).some((seg) => seg.match)
+          : trimmed.toLowerCase().includes(qLower);
+        if (!matched) continue;
+      } else if (!qLower && isHeading) {
+        kept.push(trimmed);
+        continue;
+      }
+      if (!qLower || !isHeading || filterOnly) {
+        kept.push(trimmed);
+      }
+    }
+    return { text: kept.join('\n'), lineCount: kept.length };
   }
 
   function formatAsExportText(win) {
@@ -3398,6 +3486,7 @@
     }
   }
 
+
   function cleanTextForSpeech(text, opts = {}) {
     if (!text) return '';
     const skipSilence = opts && typeof opts.skipSilence === 'boolean' ? opts.skipSilence : true;
@@ -4303,6 +4392,119 @@
     return insights;
   }
 
+  function escapeRegexLiteral(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function sanitizeSpokenTurnText(raw, hostNames) {
+    let cleaned = formatMathSymbolsInText(String(raw || ''))
+      .replace(/\[\[(?:FRAME|IMG|GEN|IMAGE)[^\]]*\]\]/gi, '')
+      .replace(/^\s*\[?\s*(?:\*{1,2})?[A-Za-z][A-Za-z0-9 _.-]{0,28}(?:\*{1,2})?\s*\]?\s*:\s*/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const names = Array.isArray(hostNames)
+      ? hostNames.map((n) => String(n || '').trim()).filter(Boolean)
+      : [];
+    const escapedNames = names.map(escapeRegexLiteral).filter(Boolean);
+    if (escapedNames.length > 0) {
+      const alt = escapedNames.join('|');
+      const selfIntroRe = new RegExp(
+        `^(?:(?:hey|hi|hello|okay|ok|well|so|yeah|yes|right),?\\s+)?(?:(?:this\\s+is|i['’]?m|it['’]?s|i\\s+am|speaking\\s+as)\\s+(?:${alt})|(?:${alt})\\s+(?:here|speaking))[,:;!—–\\-.\\s]+`,
+        'i'
+      );
+      for (let pass = 0; pass < 2; pass++) {
+        const next = cleaned.replace(selfIntroRe, '').trim();
+        if (!next || next === cleaned) break;
+        cleaned = next;
+      }
+      const repeatedLabelRe = new RegExp(`^\\s*\\[?(?:${alt})\\]?\\s*[:\\-—]+\\s*`, 'i');
+      cleaned = cleaned.replace(repeatedLabelRe, '').trim();
+    }
+
+    return cleaned.replace(/\s+/g, ' ').trim();
+  }
+
+  function parsePodcastScriptResponse(rawText, hosts, options = {}) {
+    const safeHosts = Array.isArray(hosts) && hosts.length >= 2 ? hosts : buildDefaultPodcastHosts(2);
+    const hostNames = safeHosts.map((h) => h.name);
+    const raw = String(rawText || '').trim();
+    const defaultTitle = options.episodeTitle || 'Audio Deep Dive';
+
+    if (!raw) {
+      return { title: defaultTitle, turns: [] };
+    }
+
+    let jsonCandidate = raw;
+    const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
+    if (fenced) {
+      jsonCandidate = fenced[1].trim();
+    } else {
+      const firstBrace = raw.indexOf('{');
+      const lastBrace = raw.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        jsonCandidate = raw.slice(firstBrace, lastBrace + 1);
+      }
+    }
+
+    try {
+      const parsed = JSON.parse(jsonCandidate);
+      const rawTurns = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.turns) ? parsed.turns : null;
+      if (rawTurns && rawTurns.length > 0) {
+        const turns = [];
+        rawTurns.forEach((item, idx) => {
+          const text = sanitizeSpokenTurnText(item?.text || item?.line || item?.content || '', hostNames);
+          if (!text) return;
+          const host = matchPodcastHost(item?.speaker || item?.host || '', safeHosts, idx);
+          const tsSec =
+            typeof item?.timestampSec === 'number' && Number.isFinite(item.timestampSec)
+              ? Math.max(0, Math.floor(item.timestampSec))
+              : extractTimestampSecFromText(item?.text || '');
+          turns.push({
+            id: `pod_turn_${idx + 1}_${Date.now().toString(36)}`,
+            speaker: host.name,
+            role: host.role,
+            voiceName: host.voiceName,
+            pitch: host.pitch,
+            text,
+            isResponse: Boolean(options.markAsResponse),
+            timestampSec: tsSec
+          });
+        });
+        if (turns.length > 0) {
+          return {
+            title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : defaultTitle,
+            turns
+          };
+        }
+      }
+    } catch (_) {}
+
+    const turns = [];
+    const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      if (line.startsWith('{') || line.startsWith('}') || line.startsWith('```')) continue;
+      const m = /^\[?([A-Za-z][A-Za-z0-9 _.-]{0,28})\]?\s*:\s*(.+)$/.exec(line.replace(/\*\*/g, ''));
+      const rawSpeaker = m ? m[1] : '';
+      const rawSpeech = m ? m[2] : line;
+      const cleanSpeech = sanitizeSpokenTurnText(rawSpeech, hostNames);
+      if (!cleanSpeech || cleanSpeech.length < 4) continue;
+      const host = matchPodcastHost(rawSpeaker, safeHosts, turns.length);
+      turns.push({
+        id: `pod_turn_${turns.length + 1}`,
+        speaker: host.name,
+        role: host.role,
+        voiceName: host.voiceName,
+        pitch: host.pitch,
+        text: cleanSpeech,
+        isResponse: Boolean(options.markAsResponse),
+        timestampSec: extractTimestampSecFromText(cleanSpeech)
+      });
+    }
+
+    return { title: defaultTitle, turns };
+  }
+
   function buildDeterministicPodcastEpisode(options = {}) {
     const hosts =
       Array.isArray(options.hosts) && options.hosts.length >= 2
@@ -4916,6 +5118,54 @@
     return 'bars';
   }
 
+  function splicePodcastInteractionTurns(turns, insertAfterIndex, userTurn, responseTurns) {
+    const safeTurns = Array.isArray(turns) ? turns.slice() : [];
+    const validIdx =
+      Number.isFinite(insertAfterIndex) && insertAfterIndex >= 0 && insertAfterIndex < safeTurns.length
+        ? Math.floor(insertAfterIndex)
+        : safeTurns.length - 1;
+    const insertAt = validIdx + 1;
+    const inserted = [userTurn, ...(Array.isArray(responseTurns) ? responseTurns : [])];
+    safeTurns.splice(insertAt, 0, ...inserted);
+    return {
+      nextTurns: safeTurns,
+      firstResponseIndex: Array.isArray(responseTurns) && responseTurns.length > 0 ? insertAt + 1 : insertAt
+    };
+  }
+
+  function buildGeminiMultiSpeakerTtsBody(turns, hosts) {
+    const safeHosts = Array.isArray(hosts) && hosts.length >= 2 ? hosts : buildDefaultPodcastHosts(2);
+    const primaryTwo = safeHosts.slice(0, 2);
+    const parts = (turns || []).slice(0, 6).map((t, i) => {
+      const matched = matchPodcastHost(t.speaker, safeHosts, i);
+      const assigned = primaryTwo.find((h) => h.name === matched.name) || primaryTwo[i % 2];
+      return {
+        text: `${assigned.name}: ${String(t.text || '').trim()}`,
+        speechMetadata: {
+          speaker: assigned.name,
+          style: matched.style || assigned.style
+        }
+      };
+    });
+
+    return {
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          multiSpeakerVoiceConfig: {
+            speakerVoiceConfigs: primaryTwo.map((h) => ({
+              speaker: h.name,
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: h.voiceName }
+              }
+            }))
+          }
+        }
+      }
+    };
+  }
+
   function renderMultiSpeakerWaveformPresetCanvas(options = {}) {
     const ctx = options.ctx;
     if (!ctx) return;
@@ -5054,53 +5304,174 @@
     return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
   }
 
+  const PODCAST_TURN_SORT_OPTIONS = [
+    { value: 'chronological', label: 'Chronological' },
+    { value: 'reverse', label: 'Newest first' },
+    { value: 'speaker', label: 'Speaker (A–Z)' },
+    { value: 'topic', label: 'Topic (A–Z)' },
+    { value: 'timestamp', label: 'Timestamp' }
+  ];
+
+  const PODCAST_TURN_CATEGORY_OPTIONS = [
+    { value: 'all', label: 'All' },
+    { value: 'hosts', label: 'Host Dialogue' },
+    { value: 'qa', label: 'Listener Q&A' },
+    { value: 'timestamped', label: 'Timestamped' }
+  ];
+
+  const PODCAST_TOPIC_STOPWORDS = new Set([
+    'about', 'above', 'across', 'after', 'again', 'against', 'along', 'already', 'also',
+    'always', 'among', 'another', 'around', 'because', 'become', 'becomes', 'before',
+    'behind', 'being', 'below', 'between', 'both', 'bring', 'built', 'cannot', 'could',
+    'does', 'doing', 'done', 'down', 'during', 'each', 'early', 'either', 'else', 'even',
+    'ever', 'every', 'first', 'from', 'full', 'further', 'getting', 'give', 'given',
+    'going', 'good', 'great', 'happens', 'have', 'having', 'here', 'high', 'however',
+    'into', 'itself', 'just', 'keep', 'kind', 'know', 'large', 'last', 'later', 'least',
+    'less', 'like', 'likely', 'line', 'little', 'long', 'look', 'made', 'make', 'makes',
+    'many', 'maybe', 'mean', 'means', 'might', 'more', 'most', 'much', 'must', 'name',
+    'near', 'need', 'needs', 'never', 'next', 'none', 'nothing', 'often', 'once', 'only',
+    'open', 'other', 'others', 'over', 'part', 'parts', 'people', 'point', 'pretty',
+    'quite', 'rather', 'real', 'really', 'right', 'same', 'saying', 'says', 'second',
+    'seem', 'seems', 'seen', 'several', 'should', 'show', 'shows', 'side', 'since',
+    'small', 'some', 'something', 'sometimes', 'start', 'still', 'such', 'sure', 'take',
+    'takes', 'talk', 'talking', 'tell', 'than', 'that', 'their', 'them', 'then', 'there',
+    'these', 'they', 'thing', 'things', 'think', 'this', 'those', 'though', 'through',
+    'time', 'today', 'together', 'told', 'took', 'toward', 'turn', 'turns', 'under',
+    'until', 'upon', 'used', 'using', 'very', 'video', 'want', 'ways', 'well', 'were',
+    'what', 'when', 'where', 'which', 'while', 'will', 'with', 'within', 'without',
+    'word', 'work', 'works', 'would', 'year', 'years', 'your', 'yours'
+  ]);
+
+  function normalizePodcastTurnSortOrder(raw) {
+    const v = String(raw || '').trim().toLowerCase();
+    return v === 'reverse' || v === 'newest' ? 'reverse' : v === 'speaker' ? 'speaker' : v === 'topic' ? 'topic' : v === 'timestamp' || v === 'time' ? 'timestamp' : 'chronological';
+  }
+  function normalizePodcastTurnCategory(raw) {
+    const v = String(raw || '').trim().toLowerCase();
+    return v === 'hosts' || v === 'host' ? 'hosts' : v === 'qa' || v === 'user' || v === 'listener' ? 'qa' : v === 'timestamped' || v === 'timestamps' || v === 'timed' ? 'timestamped' : 'all';
+  }
+  function computePodcastCategoryCounts(turns) {
+    const list = Array.isArray(turns) ? turns : [];
+    let hosts = 0, qa = 0, timestamped = 0;
+    for (const turn of list) {
+      if (!turn) continue;
+      if (turn.isUser || turn.isResponse) qa += 1; else hosts += 1;
+      if (typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec)) timestamped += 1;
+    }
+    return [
+      { value: 'all', label: 'All', count: list.length },
+      { value: 'hosts', label: 'Host Dialogue', count: hosts },
+      { value: 'qa', label: 'Listener Q&A', count: qa },
+      { value: 'timestamped', label: 'Timestamped', count: timestamped }
+    ];
+  }
+  function splitPodcastTextByQuery(text, query) {
+    const source = String(text == null ? '' : text), q = String(query == null ? '' : query).trim();
+    if (!source || !q) return [{ text: source, match: false }];
+    const srcLower = source.toLowerCase(), qLower = q.toLowerCase(), segments = [];
+    let cursor = 0;
+    while (cursor < source.length) {
+      const idx = srcLower.indexOf(qLower, cursor);
+      if (idx === -1) { segments.push({ text: source.slice(cursor), match: false }); break; }
+      if (idx > cursor) segments.push({ text: source.slice(cursor, idx), match: false });
+      segments.push({ text: source.slice(idx, idx + q.length), match: true });
+      cursor = idx + q.length;
+    }
+    return segments.length > 0 ? segments : [{ text: source, match: false }];
+  }
+  function formatPodcastTopicLabel(key) {
+    const clean = String(key || '').trim();
+    return clean ? clean.split(/[\s_-]+/).filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ') : '';
+  }
+  function tokenizePodcastTopicText(text) {
+    const matches = String(text || '').toLowerCase().match(/[a-z][a-z0-9'-]{3,}/g) || [];
+    const tokens = [];
+    for (const raw of matches) {
+      const clean = raw.replace(/^['-]+|['-]+$/g, '');
+      if (clean.length >= 4 && !PODCAST_TOPIC_STOPWORDS.has(clean)) tokens.push(clean);
+    }
+    return tokens;
+  }
+  function extractPodcastTopics(turns, maxTopics = 8) {
+    const list = Array.isArray(turns) ? turns : [];
+    if (list.length === 0) return [];
+    const limit = Math.max(1, Math.min(20, Math.floor(maxTopics || 8)));
+    const explicitCounts = new Map();
+    for (const turn of list) {
+      const rawTopic = turn ? String(turn.topic || '').trim() : '';
+      if (!rawTopic) continue;
+      const key = rawTopic.toLowerCase(), prev = explicitCounts.get(key);
+      if (prev) prev.count += 1; else explicitCounts.set(key, { label: rawTopic, count: 1 });
+    }
+    if (explicitCounts.size > 0) {
+      return Array.from(explicitCounts.entries())
+        .map(([topic, meta]) => ({ topic, label: meta.label, count: meta.count }))
+        .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)).slice(0, limit);
+    }
+    const docFreq = new Map(), termFreq = new Map();
+    for (const turn of list) {
+      if (!turn || !turn.text) continue;
+      const seen = new Set();
+      for (const tok of tokenizePodcastTopicText(turn.text)) {
+        termFreq.set(tok, (termFreq.get(tok) || 0) + 1);
+        if (!seen.has(tok)) { seen.add(tok); docFreq.set(tok, (docFreq.get(tok) || 0) + 1); }
+      }
+    }
+    const allEntries = Array.from(docFreq.entries()).map(([topic, count]) => ({
+      topic, label: formatPodcastTopicLabel(topic), count, totalFreq: termFreq.get(topic) || count
+    }));
+    const multiTurn = allEntries.filter((item) => item.count >= 2);
+    return (multiTurn.length >= 2 ? multiTurn : allEntries)
+      .sort((a, b) => b.count - a.count || b.totalFreq - a.totalFreq || b.topic.length - a.topic.length || a.label.localeCompare(b.label))
+      .slice(0, limit).map(({ topic, label, count }) => ({ topic, label, count }));
+  }
+  function resolvePodcastTurnTopic(turn, topicOptions = []) {
+    if (!turn) return '';
+    const explicit = String(turn.topic || '').trim();
+    if (explicit) return explicit;
+    const textLower = String(turn.text || '').toLowerCase();
+    if (!textLower || !Array.isArray(topicOptions) || topicOptions.length === 0) return '';
+    for (const opt of topicOptions) { if (opt && opt.topic && textLower.includes(opt.topic)) return opt.label; }
+    return '';
+  }
   function filterPodcastEpisodeTurns(turns, options = {}) {
     const list = Array.isArray(turns) ? turns : [];
     const q = String(options.query || '').trim().toLowerCase();
-    const speakerRaw = String(options.speaker || 'all').trim();
-    const speakerLower = speakerRaw.toLowerCase();
-    const onlyUserQa = Boolean(options.onlyUserQa);
+    const speakerLower = String(options.speaker || 'all').trim().toLowerCase();
+    const topicLower = String(options.topic || 'all').trim().toLowerCase();
+    const category = normalizePodcastTurnCategory(options.category);
+    const onlyUserQa = Boolean(options.onlyUserQa), sortBy = normalizePodcastTurnSortOrder(options.sortBy);
     const hasSpeakerFilter = speakerLower !== '' && speakerLower !== 'all';
-    const hasActiveFilter = Boolean(q) || hasSpeakerFilter || onlyUserQa;
-
-    if (!hasActiveFilter) {
-      return {
-        matches: list.map((turn, index) => ({ turn, index })),
-        totalCount: list.length,
-        matchCount: list.length,
-        hasActiveFilter: false
-      };
-    }
-
-    const matches = [];
+    const hasTopicFilter = topicLower !== '' && topicLower !== 'all';
+    const hasActiveFilter = Boolean(q) || hasSpeakerFilter || hasTopicFilter || category !== 'all' || onlyUserQa;
+    const topicOptions = extractPodcastTopics(list), matches = [];
     for (let i = 0; i < list.length; i++) {
       const turn = list[i];
       if (!turn) continue;
+      const resolvedTopic = resolvePodcastTurnTopic(turn, topicOptions);
       if (onlyUserQa && !turn.isUser && !turn.isResponse) continue;
-      if (hasSpeakerFilter) {
-        if (speakerLower === '__user__') {
-          if (!turn.isUser && !turn.isResponse) continue;
-        } else if (String(turn.speaker || '').toLowerCase() !== speakerLower) {
-          continue;
-        }
-      }
+      if (category === 'hosts' && (turn.isUser || turn.isResponse)) continue;
+      if (category === 'qa' && !turn.isUser && !turn.isResponse) continue;
+      if (category === 'timestamped' && (typeof turn.timestampSec !== 'number' || !Number.isFinite(turn.timestampSec))) continue;
+      if (hasSpeakerFilter && (speakerLower === '__user__' ? (!turn.isUser && !turn.isResponse) : String(turn.speaker || '').toLowerCase() !== speakerLower)) continue;
+      if (hasTopicFilter && String(turn.topic || '').trim().toLowerCase() !== topicLower && resolvedTopic.toLowerCase() !== topicLower && !String(turn.text || '').toLowerCase().includes(topicLower)) continue;
       if (q) {
-        const tsLabel =
-          typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec)
-            ? formatPodcastTurnTsForHelper(turn.timestampSec)
-            : '';
-        const haystack = `${turn.speaker || ''} ${turn.role || ''} ${turn.text || ''} ${tsLabel}`.toLowerCase();
-        if (!haystack.includes(q)) continue;
+        const tsLabel = typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec) ? formatPodcastTurnTsForHelper(turn.timestampSec) : '';
+        if (!`${turn.speaker || ''} ${turn.role || ''} ${turn.text || ''} ${resolvedTopic} ${tsLabel}`.toLowerCase().includes(q)) continue;
       }
-      matches.push({ turn, index: i });
+      matches.push({ turn, index: i, topic: resolvedTopic });
     }
-
-    return {
-      matches,
-      totalCount: list.length,
-      matchCount: matches.length,
-      hasActiveFilter: true
-    };
+    if (sortBy === 'reverse') matches.sort((a, b) => b.index - a.index);
+    else if (sortBy === 'speaker') matches.sort((a, b) => String(a.turn.speaker || '').localeCompare(String(b.turn.speaker || '')) || a.index - b.index);
+    else if (sortBy === 'topic') matches.sort((a, b) => (a.topic && !b.topic ? -1 : !a.topic && b.topic ? 1 : (a.topic || '').localeCompare(b.topic || '') || a.index - b.index));
+    else if (sortBy === 'timestamp') {
+      matches.sort((a, b) => {
+        const hasA = typeof a.turn.timestampSec === 'number' && Number.isFinite(a.turn.timestampSec);
+        const hasB = typeof b.turn.timestampSec === 'number' && Number.isFinite(b.turn.timestampSec);
+        return hasA && !hasB ? -1 : !hasA && hasB ? 1 : hasA && hasB && a.turn.timestampSec !== b.turn.timestampSec ? a.turn.timestampSec - b.turn.timestampSec : a.index - b.index;
+      });
+    }
+    return { matches, totalCount: list.length, matchCount: matches.length, hasActiveFilter, hasActiveSort: sortBy !== 'chronological', sortBy, category };
   }
 
   function buildPodcastExportFilename(title, ext = 'md') {
@@ -6574,6 +6945,7 @@
     return `Imported ★ turns: ${parts.join(', ')}${already > 0 ? ` (${already} already starred)` : ''}`;
   }
 
+
   function buildTranslatePrompt(text, targetLanguage, mode = 'summary') {
     const lang = normalizeOutputLanguage(targetLanguage);
     const clipped = String(text || '').slice(0, 60000);
@@ -7067,6 +7439,7 @@ ${clipped}
       kind: c.kind
     }));
   }
+
 
   function buildBestFrameDecisionBody(options = {}) {
     const opts = options || {};
@@ -8154,6 +8527,7 @@ ${clipped}
     ).catch((err) => logAsyncUiError('applyPairedAiThumbnailForWatchPage', err));
     return aiTitle;
   }
+
 
   async function toggleWatchPageTitle(titleScope) {
     if (!titleScope) return;
@@ -9524,7 +9898,6 @@ ${clipped}
     return countUniqueCachedVideoIds([], Object.keys(cleanIndex));
   }
 
-
   function shouldDeferBackgroundAltTitleFetch(options) {
     const opts = options || {};
     if (opts.hasCachedAltTitle || opts.hasTranscriptInMemoryOrMock || opts.isExplicitCall) {
@@ -10274,6 +10647,17 @@ ${clipped}
     return { action: 'none' };
   }
 
+  function formatHistorySearchCountBadge(opts) {
+    const filtered = Math.max(0, Math.floor(Number(opts?.filteredCount) || 0));
+    const total = Math.max(filtered, Math.floor(Number(opts?.totalCount) || 0));
+    if (!opts?.isFiltering) {
+      return `${total} saved`;
+    }
+    if (filtered === 0) {
+      return '0 matches';
+    }
+    return `${filtered} of ${total}`;
+  }
 
   // --- COMMAND PALETTE & KEYBOARD SHORTCUTS OVERLAY HELPERS ---
   const COMMAND_PALETTE_CATEGORY_LABELS = Object.freeze({
@@ -10421,6 +10805,32 @@ ${clipped}
     return order
       .map((scope) => ({ scope, items: map.get(scope) || [] }))
       .filter((group) => group.items.length > 0);
+  }
+
+  function filterKeyboardShortcutGroups(groups, rawQuery) {
+    const list = Array.isArray(groups) ? groups : [];
+    const q = String(rawQuery || '').trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    if (tokens.length === 0) {
+      return list
+        .filter((g) => g && Array.isArray(g.items) && g.items.length > 0)
+        .map((g) => ({ scope: g.scope, items: g.items.slice() }));
+    }
+    const out = [];
+    for (const group of list) {
+      if (!group || !Array.isArray(group.items)) continue;
+      const scopeLower = String(group.scope || '').toLowerCase();
+      const matched = group.items.filter((entry) => {
+        if (!entry) return false;
+        const keysText = Array.isArray(entry.keys) ? entry.keys.join(' ').toLowerCase() : '';
+        const haystack = `${scopeLower} ${String(entry.action || '').toLowerCase()} ${keysText}`;
+        return tokens.every((tok) => haystack.includes(tok));
+      });
+      if (matched.length > 0) {
+        out.push({ scope: group.scope, items: matched });
+      }
+    }
+    return out;
   }
 
   const COMMAND_PALETTE_MAX_RECENT = 5;
@@ -10689,7 +11099,71 @@ ${clipped}
     return `${secs} ${secs === 1 ? 'section' : 'sections'}`;
   }
 
+  function splitTextByHighlightTokens(text, rawQuery) {
+    const source = String(text ?? '');
+    if (!source) return [];
+    const q = String(rawQuery || '').trim().toLowerCase();
+    const tokens = Array.from(new Set(q ? q.split(/\s+/).filter(Boolean) : []));
+    if (tokens.length === 0) return [{ text: source, match: false }];
+    const lower = source.toLowerCase();
+    const ranges = [];
+    for (const tok of tokens) {
+      let from = 0;
+      while (from < lower.length) {
+        const idx = lower.indexOf(tok, from);
+        if (idx === -1) break;
+        ranges.push([idx, idx + tok.length]);
+        from = idx + tok.length;
+      }
+    }
+    if (ranges.length === 0) return [{ text: source, match: false }];
+    ranges.sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : b[1] - a[1]));
+    const merged = [];
+    for (const r of ranges) {
+      const prev = merged[merged.length - 1];
+      if (prev && r[0] <= prev[1]) {
+        if (r[1] > prev[1]) prev[1] = r[1];
+      } else {
+        merged.push([r[0], r[1]]);
+      }
+    }
+    const out = [];
+    let cursor = 0;
+    for (const r of merged) {
+      if (r[0] > cursor) out.push({ text: source.slice(cursor, r[0]), match: false });
+      out.push({ text: source.slice(r[0], r[1]), match: true });
+      cursor = r[1];
+    }
+    if (cursor < source.length) out.push({ text: source.slice(cursor), match: false });
+    return out;
+  }
 
+  function formatShortcutCopyText(entry) {
+    if (!entry) return '';
+    const action = String(entry.action || '').trim();
+    const keys = Array.isArray(entry.keys)
+      ? entry.keys.map((k) => String(k || '').trim()).filter(Boolean)
+      : [];
+    const keysText = keys.join(' + ');
+    if (action && keysText) return `${action} (${keysText})`;
+    return action || keysText;
+  }
+
+  function formatAllShortcutGroupsCopyText(groups) {
+    const list = Array.isArray(groups) ? groups : [];
+    const blocks = [];
+    for (const group of list) {
+      if (!group || !Array.isArray(group.items) || group.items.length === 0) continue;
+      const lines = group.items
+        .map((entry) => formatShortcutCopyText(entry))
+        .filter(Boolean)
+        .map((line) => `- ${line}`);
+      if (lines.length === 0) continue;
+      const heading = String(group.scope || '').trim();
+      blocks.push(heading ? `${heading}\n${lines.join('\n')}` : lines.join('\n'));
+    }
+    return blocks.join('\n\n');
+  }
 
   // --- Custom Summary Prompt Templates & Quick Presets (Zero-Drift Parity) ---
   const MAX_CUSTOM_PROMPT_TEMPLATES = 24;
@@ -11410,6 +11884,7 @@ ${clipped}
     return { settings: out, appliedKeys };
   }
 
+
   function buildSettingsExportPayload(settingsInput, options) {
     const includeKeys = Boolean(options && options.includeApiKeys);
     const safeInput = stripUnsafeObjectKeys(settingsInput || {}) || {};
@@ -11864,6 +12339,7 @@ ${clipped}
     const joined = sections.join('\n\n').trim();
     return joined.length > cap ? joined.slice(0, cap).trim() : (joined || normalized.slice(0, cap).trim());
   }
+
 
   const DIALOGUE_OPENER_RE =
     /^(?:(?:hey|hi|hello|yo|what'?s\s+up)(?:\s+(?:everyone|everybody|guys|folks|there|y'?all|all))?|welcome\s+back(?:\s+to\s+[^.!?,:;]+)?|welcome\s+(?:everyone|everybody|guys|folks)(?:\s+to\s+[^.!?,:;]+)?|good\s+(?:morning|afternoon|evening)(?:\s+(?:everyone|guys))?|alright(?:\s+(?:guys|everyone|folks|so))?|okay\s+so|so\s+yeah|you\s+know\s+what|before\s+we\s+(?:begin|start|get\s+started|jump\s+in|dive\s+in)[^.!?]*|don'?t\s+forget\s+to\s+(?:like|subscribe|hit\s+the\s+bell)[^.!?]*|if\s+you\s+(?:enjoy(?:ed)?|like(?:d)?)\s+(?:this|the)\s+video[^.!?]*|let'?s\s+(?:jump|dive|get)\s+(?:right\s+|straight\s+)?in(?:to\s+it)?)[,!.\s—–-]*/i;
@@ -12500,6 +12976,118 @@ ${clipped}
     return resolved.length > 0 ? resolved : orderedBase;
   }
 
+  function extractWatchMetadataFromHtml(html) {
+    const src = String(html || '');
+    const empty = {
+      title: '',
+      shortDescription: '',
+      author: '',
+      lengthSeconds: 0,
+      keywords: [],
+      visitorData: '',
+      innertubeApiKey: '',
+      clientVersion: '',
+      isAiGenerated: false
+    };
+    if (!src) return empty;
+
+    const visitorData = /"VISITOR_DATA"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
+    const innertubeApiKey = /"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
+    const clientVersion = /"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
+    let isAiGenerated = isWatchHtmlTaggedAiGenerated(src);
+
+    let title = '';
+    let shortDescription = '';
+    let author = '';
+    let lengthSeconds = 0;
+    let keywords = [];
+
+    const vdMarker = /"videoDetails"\s*:\s*\{/g;
+    let vdMatch;
+    while ((vdMatch = vdMarker.exec(src)) !== null) {
+      const startBrace = vdMatch.index + vdMatch[0].length - 1;
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      let endBrace = -1;
+      for (let i = startBrace; i < src.length && i < startBrace + 150000; i++) {
+        const ch = src[i];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            endBrace = i;
+            break;
+          }
+        }
+      }
+      if (endBrace !== -1) {
+        try {
+          const parsed = JSON.parse(src.slice(startBrace, endBrace + 1));
+          if (parsed && typeof parsed === 'object') {
+            title = decodeBasicEntities(String(parsed.title || '').trim());
+            shortDescription = decodeBasicEntities(String(parsed.shortDescription || '').trim());
+            author = decodeBasicEntities(String(parsed.author || '').trim());
+            lengthSeconds = Math.max(0, Number(parsed.lengthSeconds) || 0);
+            keywords = Array.isArray(parsed.keywords)
+              ? parsed.keywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 15)
+              : [];
+            if (parsed.containsSyntheticMedia === true || parsed.isAiGenerated === true) {
+              isAiGenerated = true;
+            }
+            if (title || shortDescription || author) break;
+          }
+        } catch (_) {
+          continue;
+        }
+      }
+    }
+
+    if (!shortDescription) {
+      const metaDesc =
+        /<meta[^>]+(?:name|property)=["'](?:og:description|description)["'][^>]+content=["']([^"']*)["']/i.exec(src)?.[1] ||
+        /<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["'](?:og:description|description)["']/i.exec(src)?.[1] ||
+        '';
+      shortDescription = decodeBasicEntities(metaDesc.trim());
+    }
+
+    if (!title) {
+      const metaTitle =
+        /<meta[^>]+(?:name|property)=["'](?:og:title|title)["'][^>]+content=["']([^"']*)["']/i.exec(src)?.[1] ||
+        /<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["'](?:og:title|title)["']/i.exec(src)?.[1] ||
+        '';
+      title = decodeBasicEntities(metaTitle.trim());
+    }
+
+    return {
+      title,
+      shortDescription,
+      author,
+      lengthSeconds,
+      keywords,
+      visitorData,
+      innertubeApiKey,
+      clientVersion,
+      isAiGenerated
+    };
+  }
+
+  function extractGeminiNonThoughtText(parts) {
+    if (!Array.isArray(parts)) return '';
+    return parts
+      .filter((p) => p && !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('')
+      .trim();
+  }
+
   function parseStoryboardSpecString(specStr) {
     const raw = String(specStr || '').trim();
     if (!raw || !raw.includes('|')) return null;
@@ -13006,6 +13594,96 @@ ${clipped}
     return enabled;
   }
 
+  const TRANSCRIPT_FONT_SIZE_STEPS = [11, 12, 13, 14, 16];
+
+  function normalizeTranscriptFontSize(raw) {
+    const num = typeof raw === 'number' ? raw : parseInt(String(raw ?? ''), 10);
+    if (!Number.isFinite(num)) return 12;
+    let nearest = 12;
+    let minDiff = Infinity;
+    for (const step of TRANSCRIPT_FONT_SIZE_STEPS) {
+      const diff = Math.abs(step - num);
+      if (diff < minDiff) {
+        minDiff = diff;
+        nearest = step;
+      }
+    }
+    return nearest;
+  }
+
+  function stepTranscriptFontSize(current, delta) {
+    const norm = normalizeTranscriptFontSize(current);
+    const idx = TRANSCRIPT_FONT_SIZE_STEPS.indexOf(norm);
+    const dir = delta >= 0 ? 1 : -1;
+    const nextIdx = Math.max(0, Math.min(TRANSCRIPT_FONT_SIZE_STEPS.length - 1, idx + dir));
+    return TRANSCRIPT_FONT_SIZE_STEPS[nextIdx];
+  }
+
+  function getTranscriptFontSize() {
+    return normalizeTranscriptFontSize(GM_getValue('transcript_font_size', 12));
+  }
+
+  function setTranscriptFontSize(val) {
+    const safe = normalizeTranscriptFontSize(val);
+    safeGmSet('transcript_font_size', safe, { retryWithEviction: false });
+    return safe;
+  }
+
+  function resolveTranscriptFontShortcutAction(eventLike) {
+    if (!eventLike || eventLike.ctrlKey || eventLike.metaKey || eventLike.altKey) return null;
+    const target = eventLike.target;
+    if (target) {
+      const tag = String(target.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return null;
+    }
+    const key = String(eventLike.key || '');
+    if (key === '-' || key === '_') return 'dec';
+    if (key === '+' || key === '=') return 'inc';
+    if (key === '0') return 'reset';
+    return null;
+  }
+
+  function computeTranscriptReadingProgress(input) {
+    if (!input) return { percent: 0, source: 'none' };
+    const scrollTop = Math.max(0, Number(input.scrollTop) || 0);
+    const scrollHeight = Math.max(0, Number(input.scrollHeight) || 0);
+    const clientHeight = Math.max(0, Number(input.clientHeight) || 0);
+    const maxScroll = Math.max(0, scrollHeight - clientHeight);
+    if (maxScroll > 4 && scrollTop > 0) {
+      return { percent: Math.max(0, Math.min(100, Math.round((scrollTop / maxScroll) * 100))), source: 'scroll' };
+    }
+    const totalCues = Math.max(0, Math.floor(Number(input.totalCues) || 0));
+    const activeCueIndex = Number.isFinite(input.activeCueIndex) ? Number(input.activeCueIndex) : -1;
+    if (totalCues > 0 && activeCueIndex >= 0) {
+      const ratio = totalCues === 1 ? 1 : (activeCueIndex + 1) / totalCues;
+      return { percent: Math.max(0, Math.min(100, Math.round(ratio * 100))), source: 'playback' };
+    }
+    return maxScroll > 4 ? { percent: 0, source: 'scroll' } : { percent: 0, source: 'none' };
+  }
+
+  function resolveTranscriptProgressScrubTarget(input) {
+    if (!input) return { ratio: 0, percent: 0, scrollTop: 0, cueIndex: -1, cue: null, tooltipLabel: '0%' };
+    const rawRatio = Number(input.ratio);
+    const ratio = Number.isFinite(rawRatio) ? Math.max(0, Math.min(1, rawRatio)) : 0;
+    const percent = Math.round(ratio * 100);
+    const scrollHeight = Math.max(0, Number(input.scrollHeight) || 0);
+    const clientHeight = Math.max(0, Number(input.clientHeight) || 0);
+    const scrollTop = Math.round(ratio * Math.max(0, scrollHeight - clientHeight));
+    const cues = Array.isArray(input.cues) ? input.cues : [];
+    if (cues.length === 0) return { ratio, percent, scrollTop, cueIndex: -1, cue: null, tooltipLabel: `${percent}%` };
+    const cueIndex = Math.max(0, Math.min(cues.length - 1, ratio >= 1 ? cues.length - 1 : Math.floor(ratio * cues.length)));
+    const rawCue = cues[cueIndex];
+    const cue = {
+      lineIndex: Number.isFinite(rawCue?.lineIndex) ? Number(rawCue.lineIndex) : cueIndex,
+      tsStr: String(rawCue?.tsStr || ''),
+      startSec: Number.isFinite(rawCue?.startSec) ? Number(rawCue.startSec) : 0,
+      text: String(rawCue?.text || '').replace(/\s+/g, ' ').trim()
+    };
+    const snippet = cue.text.length > 44 ? `${cue.text.slice(0, 41)}...` : cue.text;
+    const prefix = cue.tsStr ? `${cue.tsStr} ` : `${percent}% `;
+    return { ratio, percent, scrollTop, cueIndex, cue, tooltipLabel: snippet ? `${prefix}${snippet}` : (cue.tsStr || `${percent}%`) };
+  }
+
   function setTranslatedTranscriptEnabled(val) {
     const enabled = Boolean(val);
     safeGmSet('translated_transcript_enabled', enabled, { retryWithEviction: false });
@@ -13113,6 +13791,7 @@ ${clipped}
     }
     return enabled;
   }
+
 
   function getPodMeta() {
     const raw = safeGmGet('pod_meta', null);
@@ -13640,6 +14319,7 @@ ${clipped}
       segmentStartedAt: isPlaying ? nowMs : 0
     };
   }
+
 
   function resolveVoiceResultLifecycle(options = {}) {
     const transcript = String(options?.transcript || '').trim();
@@ -14192,6 +14872,7 @@ ${clipped}
     }
   }
 
+
   function getVoiceInputEngine() {
     return normalizeVoiceInputEngine(GM_getValue('voice_input_engine', 'browser'));
   }
@@ -14742,6 +15423,7 @@ ${clipped}
   let decisionCoordinatorEpoch = 0;
   let decisionCoordinatorLastTransientReason = '';
   let decisionCoordinatorConsecutiveTransientFailures = 0;
+
 
   function createInvalidDecisionResponseError(reason = 'Invalid or incomplete Decisions API response') {
     const err = new Error(reason);
@@ -15335,6 +16017,7 @@ ${clipped}
       })
       .catch((err) => logAsyncUiError('compareDeArrowWithDecisionModel(watch)', err));
   }
+
 
   function apiError(status, text) {
     let parsed = null;
@@ -16283,6 +16966,7 @@ ${clipped}
     throw new Error('Transcript endpoint markers not found in watch page');
   }
 
+
   function muteAndPauseMediaEl(mediaEl) {
     if (!mediaEl) return;
     try {
@@ -16735,6 +17419,61 @@ ${clipped}
     return childrenMd;
   }
 
+  function findYouTubeAskTargetButton(doc) {
+    const selectors = [
+      '#top-level-buttons-computed .you-chat-entrypoint-button button',
+      '#flexible-item-buttons .you-chat-entrypoint-button button',
+      'yt-video-description-youchat-section-view-model .you-chat-entrypoint-button button',
+      'yt-video-description-youchat-section-view-model button',
+      '.you-chat-entrypoint-button button',
+      'button[aria-label="Ask" i]',
+      'button[aria-label="Ask questions" i]',
+      'button[aria-label*="Ask" i]',
+      '[aria-label*="Ask" i] button'
+    ];
+    for (const sel of selectors) {
+      const buttons = Array.from(doc.querySelectorAll(sel));
+      for (const b of buttons) {
+        if (b.closest('.html5-video-player')) continue;
+        if (b.offsetWidth > 0 || b.offsetHeight > 0 || b.getClientRects().length > 0) {
+          return b;
+        }
+      }
+    }
+    const fallbackBtns = Array.from(doc.querySelectorAll('.you-chat-entrypoint-button button, button[aria-label*="Ask" i]'));
+    for (const b of fallbackBtns) {
+      if (!b.closest('.html5-video-player')) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  function findYouTubeAskAnswerNode(doc, promptLead, baselineItems, questionSentTime) {
+    const items = Array.from(doc.querySelectorAll('you-chat-item-view-model, .chat-item'));
+    let qIdx = items.findIndex((it) => it.textContent.includes(promptLead));
+    if (qIdx === -1 && Date.now() - questionSentTime > 8000) {
+      qIdx = baselineItems >= 0 ? baselineItems : 0;
+    }
+
+    const answerItems = qIdx >= 0 ? items.slice(qIdx + 1) : items;
+    let ansNode = null;
+    for (let i = answerItems.length - 1; i >= 0; i--) {
+      const mdDiv = answerItems[i].querySelector('markdown-div, .markdown-content');
+      if (mdDiv) {
+        ansNode = mdDiv;
+        break;
+      }
+    }
+
+    if (!ansNode && answerItems.length > 0) {
+      ansNode = answerItems[answerItems.length - 1];
+    }
+
+    const isBusy = doc.querySelector('yt-item-section-renderer[data-target-id="youchat_messages_section"][aria-busy="true"]');
+    return { ansNode, isBusy };
+  }
+
   async function runYouTubeAsk(videoId, prompt, { isSummary = true, signal = null, onPhase = null } = {}) {
     if (signal?.aborted) {
       throw createAbortError('Ask job was cancelled');
@@ -16811,7 +17550,6 @@ ${clipped}
           const doc = iframe.contentDocument || iframe.contentWindow?.document;
           if (!doc) return;
 
-          // Mute and pause any video/audio playing in helper frame
           silenceWatchDocumentMedia(iframe.contentWindow, doc);
 
           const elapsed = Date.now() - startTime;
@@ -16827,7 +17565,6 @@ ${clipped}
               return;
             }
 
-            // Check if engagement panel is already open and visible in the page
             const existingPanel = doc.querySelector(
               'ytd-engagement-panel-section-list-renderer[target-id="PAyouchat"][visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]'
             );
@@ -16838,45 +17575,7 @@ ${clipped}
               return;
             }
 
-            // Inspect element matchers from YouTube feeds and watch page:
-            // 1. Below video in action bar (#top-level-buttons-computed .you-chat-entrypoint-button button)
-            // 2. In video description section (yt-video-description-youchat-section-view-model .you-chat-entrypoint-button button)
-            // 3. Flexible buttons container, aria-label="Ask" or aria-label="Ask questions"
-            const selectors = [
-              '#top-level-buttons-computed .you-chat-entrypoint-button button',
-              '#flexible-item-buttons .you-chat-entrypoint-button button',
-              'yt-video-description-youchat-section-view-model .you-chat-entrypoint-button button',
-              'yt-video-description-youchat-section-view-model button',
-              '.you-chat-entrypoint-button button',
-              'button[aria-label="Ask" i]',
-              'button[aria-label="Ask questions" i]',
-              'button[aria-label*="Ask" i]',
-              '[aria-label*="Ask" i] button'
-            ];
-            let targetBtn = null;
-            for (const sel of selectors) {
-              const buttons = Array.from(doc.querySelectorAll(sel));
-              for (const b of buttons) {
-                if (b.closest('.html5-video-player')) continue; // Skip hidden player decoy!
-                if (b.offsetWidth > 0 || b.offsetHeight > 0 || b.getClientRects().length > 0) {
-                  targetBtn = b;
-                  break;
-                }
-              }
-              if (targetBtn) break;
-            }
-
-            if (!targetBtn) {
-              // check if one inside ytd-watch-metadata or description
-              const fallbackBtns = Array.from(doc.querySelectorAll('.you-chat-entrypoint-button button, button[aria-label*="Ask" i]'));
-              for (const b of fallbackBtns) {
-                if (!b.closest('.html5-video-player')) {
-                  targetBtn = b;
-                  break;
-                }
-              }
-            }
-
+            const targetBtn = findYouTubeAskTargetButton(doc);
             if (targetBtn && !askBtnClicked) {
               targetBtn.click();
               askBtnClicked = true;
@@ -16918,7 +17617,6 @@ ${clipped}
 
             if (!ta) return;
 
-            // Check if question appeared
             const promptLead = prompt.slice(0, 40);
             const currentItems = Array.from(doc.querySelectorAll('you-chat-item-view-model, .chat-item'));
             const questionItem = currentItems.find((it) => it.textContent.includes(promptLead));
@@ -16955,7 +17653,6 @@ ${clipped}
               return;
             }
 
-            // If sendEvents delay passed after typing and not sent, try input events
             if (Date.now() - (baselineTime + 1200) > CONFIG.askSendEventsMs && sentMethod === 'typing') {
               sentMethod = 'events';
               try {
@@ -16974,13 +17671,11 @@ ${clipped}
               return;
             }
 
-            // Try enter keydown
             if (Date.now() - (baselineTime + 1200) > CONFIG.askSendEnterMs && sentMethod === 'events') {
               sentMethod = 'enter';
               ta.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', code: 'Enter', keyCode: 13 }));
             }
 
-            // Try form submit event (NEVER requestSubmit!)
             if (Date.now() - (baselineTime + 1200) > CONFIG.askSendSubmitMs && sentMethod === 'enter' && !formSubmitted) {
               sentMethod = 'submit';
               formSubmitted = true;
@@ -16989,7 +17684,6 @@ ${clipped}
               }
             }
 
-            // Try forced click
             if (Date.now() - (baselineTime + 1200) > CONFIG.askSendForcedClickMs && sentMethod === 'submit') {
               sentMethod = 'forced_click';
               if (sendBtn) {
@@ -16999,7 +17693,6 @@ ${clipped}
               }
             }
 
-            // For summary, try chips
             if (Date.now() - (baselineTime + 1200) > CONFIG.askSendChipsMs && isSummary && sentMethod === 'forced_click') {
               sentMethod = 'chips';
               const chips = Array.from(doc.querySelectorAll('button.ytwYouChatChipsDataChip, .chat-chip, yt-chip-cloud-chip-renderer button'));
@@ -17009,7 +17702,6 @@ ${clipped}
               }
             }
 
-            // Timeout send ladder
             if (Date.now() - (baselineTime + 1200) > CONFIG.askSendTimeoutMs) {
               const diag = buildSafeAskSendTimeoutDiagnostic({
                 tried: sentMethod,
@@ -17035,28 +17727,12 @@ ${clipped}
               return;
             }
 
-            const items = Array.from(doc.querySelectorAll('you-chat-item-view-model, .chat-item'));
-            const promptLead = prompt.slice(0, 40);
-            let qIdx = items.findIndex((it) => it.textContent.includes(promptLead));
-            if (qIdx === -1 && Date.now() - questionSentTime > 8000) {
-              qIdx = baselineItems >= 0 ? baselineItems : 0;
-            }
-
-            const answerItems = qIdx >= 0 ? items.slice(qIdx + 1) : items;
-            let ansNode = null;
-            for (let i = answerItems.length - 1; i >= 0; i--) {
-              const mdDiv = answerItems[i].querySelector('markdown-div, .markdown-content');
-              if (mdDiv) {
-                ansNode = mdDiv;
-                break;
-              }
-            }
-
-            if (!ansNode && answerItems.length > 0) {
-              ansNode = answerItems[answerItems.length - 1];
-            }
-
-            const isBusy = doc.querySelector('yt-item-section-renderer[data-target-id="youchat_messages_section"][aria-busy="true"]');
+            const { ansNode, isBusy } = findYouTubeAskAnswerNode(
+              doc,
+              prompt.slice(0, 40),
+              baselineItems,
+              questionSentTime
+            );
 
             if (ansNode) {
               const currentText = ansNode.innerText || ansNode.textContent || '';
@@ -18750,6 +19426,7 @@ Return JSON with exact placement instructions:
         }
       }
 
+
       // Gemini Pipeline (with Map-Reduce chapter chunking when >45 min transcript)
       let answerText = '';
       let usedModel = win.modelId;
@@ -19650,6 +20327,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
     buildTranscriptPrompt() {
       return `Watch this YouTube video (titled "${this.title}") and produce a complete, accurate transcript of everything spoken, in the original language(s). Markdown; new paragraph per speaker/topic change starting with [MM:SS] ([H:MM:SS] after an hour); label speakers only if >1 voice; do not summarize/paraphrase/skip; mention significant non-speech audio in italics in brackets only when it matters; never invent words or timestamps.`;
     }
+
 
     onDone(expectedJob = null) {
       if (this.closed) return;
@@ -20883,6 +21561,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       }
     }
 
+
     buildHeader() {
       const header = h('div', { className: 'yt-win-header', title: 'Drag header to move window' });
       const titleCol = h('div', { className: 'yt-win-title-col' });
@@ -21120,6 +21799,26 @@ Only report what is actually said or shown. Never invent details, quotes, timest
         iconClose(20)
       );
 
+      const shortcutsBtn = h(
+        'button',
+        {
+          className: 'yt-win-btn yt-win-shortcuts-btn',
+          title: 'Keyboard shortcuts (?)',
+          'aria-label': 'Keyboard shortcuts',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': 'false',
+          'data-testid': 'win-shortcuts-btn',
+          onclick: (e) => {
+            e.stopPropagation();
+            if (typeof toggleWindowShortcutsPopover === 'function') {
+              toggleWindowShortcutsPopover(this, shortcutsBtn);
+            }
+          }
+        },
+        '?'
+      );
+      this.headerShortcutsBtn = shortcutsBtn;
+
       btnGroup.appendChild(readabilityBtn);
       btnGroup.appendChild(settingsBtn);
       btnGroup.appendChild(exportBtn);
@@ -21127,6 +21826,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       btnGroup.appendChild(copyUrlBtn);
       btnGroup.appendChild(openUrlBtn);
       btnGroup.appendChild(overflowBtn);
+      btnGroup.appendChild(shortcutsBtn);
       btnGroup.appendChild(minBtn);
       btnGroup.appendChild(closeBtn);
 
@@ -23143,6 +23843,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
       if (!this.closed) this.updateTtsUI();
     }
 
+
     stepTtsRate(dir) {
       const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
       const curIdx = rates.findIndex((r) => Math.abs(r - this.ttsRate) < 0.05);
@@ -24074,6 +24775,7 @@ Only report what is actually said or shown. Never invent details, quotes, timest
 
       return wrap;
     }
+
 
     updateComposerUsageMeter() {
       if (!this.composerUsageMeterEl) return null;
@@ -25253,6 +25955,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       this.renderBody();
     }
 
+
     ensureFollowUpBranchesLoaded() {
       if (!Array.isArray(this.followUpBranches)) {
         this.followUpBranches = readFollowUpBranches(this.videoId);
@@ -26103,8 +26806,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           if (this.mode === 'transcript') {
             const searchBar = this.buildTranscriptSearch();
             this.bodyEl.appendChild(searchBar);
+            if (typeof this.buildTranscriptProgressBar === 'function') {
+              this.bodyEl.appendChild(this.buildTranscriptProgressBar());
+            }
             const transcriptEl = this.buildTranscriptBody();
             this.bodyEl.appendChild(transcriptEl);
+            this.syncTranscriptReadingProgress?.(transcriptEl);
           } else {
             const displaySummaryText = this.opts.img
               ? ensureFallbackVisualMarkers(activeDisplayText, 3)
@@ -26256,9 +26963,19 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
           const threadActions = h('div', { className: 'yt-thread-header-actions' });
           const threadSearchBar = h('div', { className: 'yt-thread-search-bar' });
+          const clearThreadSearch = () => {
+            this.threadSearchQuery = '';
+            this.threadMatchIdx = 0;
+            threadSearchInput.value = '';
+            this.applyFollowUpThreadHighlights(thread);
+            if (typeof threadSearchInput.focus === 'function') {
+              try { threadSearchInput.focus(); } catch (_) {}
+            }
+          };
           const threadSearchInput = h('input', {
             type: 'text',
             className: 'yt-thread-search-input',
+            'data-testid': 'followup-search-input',
             'aria-label': 'Search follow-up conversation',
             placeholder: 'Find in Q&A…',
             value: this.threadSearchQuery || '',
@@ -26274,19 +26991,23 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               } else if (e.key === 'Escape' && (this.threadSearchQuery || '').trim()) {
                 e.preventDefault();
                 e.stopPropagation();
-                this.threadSearchQuery = '';
-                this.threadMatchIdx = 0;
-                threadSearchInput.value = '';
-                this.applyFollowUpThreadHighlights(thread);
+                clearThreadSearch();
               }
             }
           });
-          const threadCountBadge = h('span', { className: 'yt-thread-search-count' }, '');
+          threadSearchInput._ytaisClearSearch = clearThreadSearch;
+          const threadCountBadge = h('span', {
+            className: 'yt-thread-search-count',
+            'data-testid': 'followup-search-count',
+            'aria-live': 'polite',
+            style: this.threadSearchQuery ? 'display:inline-flex;' : 'display:none;'
+          }, '');
           const threadPrevBtn = h(
             'button',
             {
               type: 'button',
               className: 'yt-transcript-nav-btn yt-thread-search-prev-btn',
+              'data-testid': 'followup-search-prev-btn',
               title: 'Previous match (Shift+Enter)',
               'aria-label': 'Previous follow-up match',
               disabled: true,
@@ -26299,6 +27020,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             {
               type: 'button',
               className: 'yt-transcript-nav-btn yt-thread-search-next-btn',
+              'data-testid': 'followup-search-next-btn',
               title: 'Next match (Enter)',
               'aria-label': 'Next follow-up match',
               disabled: true,
@@ -26311,16 +27033,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             {
               type: 'button',
               className: 'yt-transcript-clear-btn yt-thread-search-clear-btn',
-              title: 'Clear follow-up search',
+              'data-testid': 'followup-search-clear-btn',
+              'aria-keyshortcuts': 'Escape',
+              title: 'Clear search (Esc)',
               'aria-label': 'Clear follow-up search',
               style: this.threadSearchQuery ? 'display:flex;' : 'display:none;',
-              onclick: () => {
-                this.threadSearchQuery = '';
-                this.threadMatchIdx = 0;
-                threadSearchInput.value = '';
-                this.applyFollowUpThreadHighlights(thread);
-                threadSearchInput.focus();
-              }
+              onclick: clearThreadSearch
             },
             iconClose(12)
           );
@@ -27026,7 +27744,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             } else {
               this.jumpTranscriptMatch(1);
             }
-          } else if (e.key === 'Escape') {
+          } else if (e.key === 'Escape' && (this.transcriptSearchQuery || input.value)) {
+            e.preventDefault?.();
+            e.stopPropagation?.();
             this.transcriptSearchQuery = '';
             input.value = '';
             this.clearBtnVisible();
@@ -27039,8 +27759,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       const clearBtn = h(
         'button',
         {
+          type: 'button',
           className: 'yt-transcript-clear-btn',
-          title: 'Clear search',
+          'data-testid': 'transcript-search-clear-btn',
+          'aria-keyshortcuts': 'Escape',
+          'aria-label': 'Clear transcript search',
+          title: 'Clear search (Esc)',
           style: this.transcriptSearchQuery ? 'display:flex;' : 'display:none;',
           onclick: () => {
             this.transcriptSearchQuery = '';
@@ -27336,6 +28060,45 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         h('span', {}, 'Copy')
       );
 
+      const initialFilteredCopy = typeof buildFilteredTranscriptCopyText === 'function'
+        ? buildFilteredTranscriptCopyText(
+            (this.translationActive && this.translatedText) ? this.translatedText : (this.text || ''),
+            this.transcriptSearchQuery || '',
+            { filterOnly: Boolean(this.transcriptFilterOnly), hidePromos: Boolean(this.transcriptHideSponsors) }
+          )
+        : { text: '', lineCount: 0 };
+      const showInitialFilteredCopy = Boolean(String(this.transcriptSearchQuery || '').trim() || this.transcriptHideSponsors);
+      const copyFilteredBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-sec-btn yt-transcript-copy-filtered-btn',
+          'data-testid': 'transcript-copy-filtered-btn',
+          title: `Copy ${initialFilteredCopy.lineCount} filtered transcript line${initialFilteredCopy.lineCount === 1 ? '' : 's'} to clipboard`,
+          'aria-label': `Copy ${initialFilteredCopy.lineCount} filtered transcript lines to clipboard`,
+          disabled: initialFilteredCopy.lineCount === 0,
+          style: showInitialFilteredCopy ? 'display:inline-flex;' : 'display:none;',
+          onclick: () => {
+            const activeTxText = (this.translationActive && this.translatedText) ? this.translatedText : (this.text || '');
+            const res = buildFilteredTranscriptCopyText(activeTxText, this.transcriptSearchQuery || '', {
+              filterOnly: Boolean(this.transcriptFilterOnly),
+              hidePromos: Boolean(this.transcriptHideSponsors)
+            });
+            if (!res.lineCount) {
+              showGlobalToast('No filtered transcript lines to copy');
+              return;
+            }
+            copyTextSafely(res.text);
+            const msg = `Copied ${res.lineCount} filtered transcript line${res.lineCount === 1 ? '' : 's'}`;
+            showGlobalToast(msg);
+            announceLive(msg);
+          }
+        },
+        iconCopy(12),
+        h('span', { className: 'yt-transcript-copy-filtered-label' }, `Copy filtered (${initialFilteredCopy.lineCount})`)
+      );
+      this.transcriptCopyFilteredBtn = copyFilteredBtn;
+
       const exportSrtBtn = h(
         'button',
         {
@@ -27462,6 +28225,98 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
       this.transcriptSpeedGroup = speedGroup;
 
+      if (typeof this.transcriptFontSize !== 'number') {
+        this.transcriptFontSize = getTranscriptFontSize();
+      }
+      const initialTxFontSize = normalizeTranscriptFontSize(this.transcriptFontSize);
+      const fontDecBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-transcript-font-btn yt-transcript-font-dec-btn',
+          'data-testid': 'transcript-font-dec',
+          'aria-label': 'Decrease transcript font size',
+          title: initialTxFontSize <= 11 ? 'Minimum transcript font size (11px)' : 'Decrease transcript font size (A- or - key; 0 resets)',
+          disabled: initialTxFontSize <= 11,
+          onclick: () => this.stepTranscriptFontSize(-1)
+        },
+        'A-'
+      );
+      const initialStepIdx = Math.max(1, TRANSCRIPT_FONT_SIZE_STEPS.indexOf(initialTxFontSize) + 1);
+      const fontSizeLabel = h(
+        'span',
+        {
+          className: 'yt-transcript-font-size-label',
+          'data-testid': 'transcript-font-size-label',
+          'aria-live': 'polite'
+        },
+        `${initialTxFontSize}px`
+      );
+      const fontScaleDots = TRANSCRIPT_FONT_SIZE_STEPS.map((step, i) =>
+        h('span', {
+          className: `yt-transcript-font-scale-dot${step <= initialTxFontSize ? ' filled' : ''}${step === initialTxFontSize ? ' current' : ''}`,
+          'data-step-size': String(step),
+          style: `height:${3 + i}px;`
+        })
+      );
+      const fontScale = h(
+        'span',
+        {
+          className: 'yt-transcript-font-scale',
+          'data-testid': 'transcript-font-scale',
+          'data-step': String(initialStepIdx),
+          role: 'meter',
+          'aria-label': 'Transcript text size scale',
+          'aria-valuemin': '11',
+          'aria-valuemax': '16',
+          'aria-valuenow': String(initialTxFontSize)
+        },
+        ...fontScaleDots
+      );
+      const fontReadout = h(
+        'div',
+        {
+          className: 'yt-transcript-font-readout',
+          'data-changing': 'false'
+        },
+        fontSizeLabel,
+        fontScale
+      );
+      const fontIncBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-transcript-font-btn yt-transcript-font-inc-btn',
+          'data-testid': 'transcript-font-inc',
+          'aria-label': 'Increase transcript font size',
+          title: initialTxFontSize >= 16 ? 'Maximum transcript font size (16px)' : 'Increase transcript font size (A+ or + key; 0 resets)',
+          disabled: initialTxFontSize >= 16,
+          onclick: () => this.stepTranscriptFontSize(1)
+        },
+        'A+'
+      );
+      const fontGroup = h(
+        'div',
+        {
+          className: 'yt-transcript-font-group',
+          role: 'group',
+          'aria-label': 'Transcript font size',
+          'data-contrast': 'high',
+          'data-changing': 'false',
+          'data-last-dir': ''
+        },
+        fontDecBtn,
+        fontReadout,
+        fontIncBtn
+      );
+      this.transcriptFontGroup = fontGroup;
+      this.transcriptFontReadout = fontReadout;
+      this.transcriptFontScale = fontScale;
+      this.transcriptFontScaleDots = fontScaleDots;
+      this.transcriptFontDecBtn = fontDecBtn;
+      this.transcriptFontIncBtn = fontIncBtn;
+      this.transcriptFontSizeLabel = fontSizeLabel;
+
       bar.appendChild(inputWrap);
       bar.appendChild(countBadge);
       bar.appendChild(statsBadge);
@@ -27472,13 +28327,174 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       bar.appendChild(filterToggle);
       bar.appendChild(hideSponsorsBtn);
       bar.appendChild(densityBtn);
+      bar.appendChild(fontGroup);
       bar.appendChild(followBtn);
       bar.appendChild(syncCueBtn);
       bar.appendChild(copyBtn);
+      bar.appendChild(copyFilteredBtn);
       bar.appendChild(exportSrtBtn);
       bar.appendChild(exportVttBtn);
 
       return bar;
+    }
+
+
+    stepTranscriptFontSize(delta) {
+      const current = typeof this.transcriptFontSize === 'number' ? this.transcriptFontSize : getTranscriptFontSize();
+      const next = stepTranscriptFontSize(current, delta);
+      const dir = delta < 0 ? 'dec' : delta > 0 ? 'inc' : '';
+      return this.setTranscriptFontSize(next, dir);
+    }
+
+    setTranscriptFontSize(size, dir = '') {
+      const prev = typeof this.transcriptFontSize === 'number' ? this.transcriptFontSize : getTranscriptFontSize();
+      const safe = setTranscriptFontSize(size);
+      const pulseDir = dir || (safe < prev ? 'dec' : safe > prev ? 'inc' : '');
+      this.transcriptFontSize = safe;
+      const stepIdx = Math.max(1, TRANSCRIPT_FONT_SIZE_STEPS.indexOf(safe) + 1);
+      if (this.transcriptFontSizeLabel) {
+        this.transcriptFontSizeLabel.textContent = `${safe}px`;
+      }
+      if (this.transcriptFontScale) {
+        this.transcriptFontScale.setAttribute('data-step', String(stepIdx));
+        this.transcriptFontScale.setAttribute('aria-valuenow', String(safe));
+      }
+      if (Array.isArray(this.transcriptFontScaleDots)) {
+        this.transcriptFontScaleDots.forEach((dot) => {
+          const stepSize = Number(dot.getAttribute('data-step-size'));
+          dot.classList.toggle('filled', stepSize <= safe);
+          dot.classList.toggle('current', stepSize === safe);
+        });
+      }
+      if (this.transcriptFontDecBtn) {
+        this.transcriptFontDecBtn.disabled = safe <= 11;
+        this.transcriptFontDecBtn.title = safe <= 11 ? 'Minimum transcript font size (11px)' : 'Decrease transcript font size (A- or - key; 0 resets)';
+      }
+      if (this.transcriptFontIncBtn) {
+        this.transcriptFontIncBtn.disabled = safe >= 16;
+        this.transcriptFontIncBtn.title = safe >= 16 ? 'Maximum transcript font size (16px)' : 'Increase transcript font size (A+ or + key; 0 resets)';
+      }
+      const container = this.bodyEl?.querySelector('.yt-transcript-container');
+      if (container) {
+        for (const step of TRANSCRIPT_FONT_SIZE_STEPS) {
+          container.classList.remove(`yt-tx-fs-${step}`);
+        }
+        container.classList.add(`yt-tx-fs-${safe}`);
+        container.setAttribute('data-font-size', String(safe));
+        container.setAttribute('data-changing', 'true');
+        container.classList.add('yt-tx-fs-changing');
+      }
+      this.transcriptFontGroup?.setAttribute?.('data-changing', 'true');
+      this.transcriptFontGroup?.setAttribute?.('data-last-dir', pulseDir);
+      this.transcriptFontReadout?.setAttribute?.('data-changing', 'true');
+      if (this._txFontPulseTimer) clearTimeout(this._txFontPulseTimer);
+      this._txFontPulseTimer = setTimeout(() => {
+        this.transcriptFontGroup?.setAttribute?.('data-changing', 'false');
+        this.transcriptFontGroup?.setAttribute?.('data-last-dir', '');
+        this.transcriptFontReadout?.setAttribute?.('data-changing', 'false');
+        container?.setAttribute?.('data-changing', 'false');
+        container?.classList?.remove?.('yt-tx-fs-changing');
+      }, 260);
+      const msg = `Transcript font size: ${safe}px`;
+      showGlobalToast(msg);
+      announceLive(msg);
+      return safe;
+    }
+
+    buildTranscriptProgressBar() {
+      const fill = h('div', { className: 'yt-transcript-progress-fill', style: 'width:0%;' });
+      const tooltip = h('div', { className: 'yt-transcript-progress-tooltip', role: 'tooltip', 'data-testid': 'transcript-progress-tooltip', style: 'display:none;left:0%;' }, '');
+      const getRatioFromClientX = (clientX) => {
+        const rect = bar.getBoundingClientRect?.();
+        if (!rect || rect.width <= 0) return 0;
+        return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      };
+      const showTooltip = (ratio) => {
+        const container = this.bodyEl?.querySelector?.('.yt-transcript-container');
+        const target = resolveTranscriptProgressScrubTarget({ ratio, cues: this.transcriptCues || [], scrollHeight: container?.scrollHeight || 0, clientHeight: container?.clientHeight || 0 });
+        tooltip.textContent = target.tooltipLabel;
+        tooltip.style.display = 'block';
+        tooltip.style.left = `${Math.max(10, Math.min(90, target.percent))}%`;
+        bar.setAttribute('aria-valuetext', target.tooltipLabel);
+      };
+      const hideTooltip = () => { tooltip.style.display = 'none'; };
+      const bar = h(
+        'div',
+        {
+          className: 'yt-transcript-progress-track', role: 'progressbar', tabindex: '0',
+          'aria-label': 'Transcript reading progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0',
+          'data-testid': 'transcript-progress-bar', title: 'Click or use arrow keys to scrub transcript progress',
+          onclick: (e) => this.scrubTranscriptProgressToRatio(getRatioFromClientX(e?.clientX || 0)),
+          onmousemove: (e) => showTooltip(getRatioFromClientX(e?.clientX || 0)),
+          onmouseleave: hideTooltip,
+          onkeydown: (e) => {
+            const cur = (Number(bar.getAttribute('aria-valuenow')) || 0) / 100;
+            let next = null;
+            if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(1, cur + 0.05);
+            else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, cur - 0.05);
+            else if (e.key === 'Home') next = 0;
+            else if (e.key === 'End') next = 1;
+            if (next === null) return;
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            this.scrubTranscriptProgressToRatio(next);
+          }
+        },
+        h('div', { className: 'yt-transcript-progress-rail' }, fill),
+        tooltip
+      );
+      const label = h('span', { className: 'yt-transcript-progress-label', 'data-testid': 'transcript-progress-label', title: 'Transcript reading progress (click bar to scrub; -, +, 0 resize text)' }, 'Start 0%');
+      const wrap = h('div', { className: 'yt-transcript-progress-wrap', 'data-testid': 'transcript-progress-wrap', 'data-progress-source': 'none' }, bar, label);
+      this.transcriptProgressWrap = wrap; this.transcriptProgressBar = bar;
+      this.transcriptProgressFill = fill; this.transcriptProgressTooltip = tooltip; this.transcriptProgressLabel = label;
+      return wrap;
+    }
+
+    scrubTranscriptProgressToRatio(ratio) {
+      const container = this.bodyEl?.querySelector?.('.yt-transcript-container');
+      const cues = Array.isArray(this.transcriptCues) ? this.transcriptCues : [];
+      const target = resolveTranscriptProgressScrubTarget({ ratio, cues, scrollHeight: container?.scrollHeight || 0, clientHeight: container?.clientHeight || 0 });
+      if (container) container.scrollTop = target.scrollTop;
+      const cueObj = target.cueIndex >= 0 ? cues[target.cueIndex] : null;
+      if (cueObj) {
+        if (cueObj.tsStr && typeof seekYouTubePlayer === 'function') seekYouTubePlayer(cueObj.startSec);
+        if (cueObj.lineEl) {
+          cueObj.lineEl.classList?.add?.('yt-transcript-jump-flash');
+          if (this._txJumpFlashTimer) clearTimeout(this._txJumpFlashTimer);
+          this._txJumpFlashTimer = setTimeout(() => cueObj.lineEl?.classList?.remove?.('yt-transcript-jump-flash'), 1200);
+          try {
+            const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+            cueObj.lineEl.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+          } catch (_) {}
+        }
+      }
+      if (this.transcriptProgressBar) {
+        this.transcriptProgressBar.setAttribute('aria-valuenow', String(target.percent));
+        this.transcriptProgressBar.setAttribute('aria-valuetext', target.tooltipLabel);
+      }
+      if (this.transcriptProgressWrap) this.transcriptProgressWrap.setAttribute('data-progress-source', cueObj ? 'playback' : 'scroll');
+      if (this.transcriptProgressFill?.style) {
+        if (typeof this.transcriptProgressFill.style.setProperty === 'function') this.transcriptProgressFill.style.setProperty('width', `${target.percent}%`);
+        else this.transcriptProgressFill.style.width = `${target.percent}%`;
+      }
+      if (this.transcriptProgressLabel) this.transcriptProgressLabel.textContent = `${cueObj ? 'Cue' : 'Scroll'} ${target.percent}%`;
+      return target;
+    }
+
+    syncTranscriptReadingProgress(containerEl) {
+      const container = containerEl || this.bodyEl?.querySelector?.('.yt-transcript-container');
+      if (!this.transcriptProgressBar || !this.transcriptProgressFill) return { percent: 0, source: 'none' };
+      const cues = Array.isArray(this.transcriptCues) ? this.transcriptCues : [];
+      const activeCue = this.currentPlaybackCue || this.currentSpeakingCue || null;
+      const activeCueIndex = activeCue ? cues.findIndex((c) => c && (c.startSec === activeCue.startSec || c.lineIndex === activeCue.lineIndex)) : -1;
+      const progress = computeTranscriptReadingProgress({ scrollTop: container?.scrollTop || 0, scrollHeight: container?.scrollHeight || 0, clientHeight: container?.clientHeight || 0, activeCueIndex, totalCues: cues.length });
+      this.transcriptProgressBar.setAttribute('aria-valuenow', String(progress.percent));
+      if (this.transcriptProgressWrap) this.transcriptProgressWrap.setAttribute('data-progress-source', progress.source);
+      if (this.transcriptProgressFill.style) {
+        if (typeof this.transcriptProgressFill.style.setProperty === 'function') this.transcriptProgressFill.style.setProperty('width', `${progress.percent}%`);
+        else this.transcriptProgressFill.style.width = `${progress.percent}%`;
+      }
+      if (this.transcriptProgressLabel) this.transcriptProgressLabel.textContent = `${progress.source === 'scroll' ? 'Scroll' : progress.source === 'playback' ? 'Cue' : 'Start'} ${progress.percent}%`;
+      return progress;
     }
 
     setTranscriptSpeedRate(speed) {
@@ -27536,10 +28552,24 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       if (typeof this.transcriptCompactDensity !== 'boolean') {
         this.transcriptCompactDensity = getTranscriptCompactDensity();
       }
+      if (typeof this.transcriptFontSize !== 'number') {
+        this.transcriptFontSize = getTranscriptFontSize();
+      }
       const isCompactDensity = Boolean(this.transcriptCompactDensity);
+      const txFontSize = normalizeTranscriptFontSize(this.transcriptFontSize);
       const container = h('div', {
-        className: `yt-markdown-body yt-transcript-container${isCompactDensity ? ' yt-transcript-compact' : ''}`,
-        'data-density': isCompactDensity ? 'compact' : 'comfortable'
+        className: `yt-markdown-body yt-transcript-container yt-tx-fs-${txFontSize}${isCompactDensity ? ' yt-transcript-compact' : ''}`,
+        'data-density': isCompactDensity ? 'compact' : 'comfortable',
+        'data-font-size': String(txFontSize),
+        tabindex: '-1',
+        onkeydown: (e) => {
+          const action = typeof resolveTranscriptFontShortcutAction === 'function' ? resolveTranscriptFontShortcutAction(e) : null;
+          if (!action) return;
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          if (action === 'dec') this.stepTranscriptFontSize(-1);
+          else if (action === 'inc') this.stepTranscriptFontSize(1);
+          else this.setTranscriptFontSize(12, (this.transcriptFontSize || 12) > 12 ? 'dec' : 'inc');
+        }
       });
       this.transcriptMarks = [];
       this.transcriptCues = [];
@@ -27547,6 +28577,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       const onManualScroll = () => {
         if (this.closed || this.mode !== 'transcript') return;
+        this.syncTranscriptReadingProgress?.(container);
         if (this.followAlong === false || this._followAlongPausedByScroll) return;
         if (!this.hasActiveTranscriptCue?.()) return;
         if (Date.now() - (this._lastAutoScrollAt || 0) < 350) return;
@@ -27582,7 +28613,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
         // In filter-only mode, skip non-matching lines (unless it's the main header)
         if (this.transcriptFilterOnly && queryLower) {
-          if (!trimmed.toLowerCase().includes(queryLower) && !trimmed.startsWith('## Transcript')) {
+          const hasMatch = typeof splitTextByHighlightTokens === 'function'
+            ? splitTextByHighlightTokens(trimmed, query).some((seg) => seg.match)
+            : trimmed.toLowerCase().includes(queryLower);
+          if (!hasMatch && !trimmed.startsWith('## Transcript')) {
             continue;
           }
         }
@@ -27773,6 +28807,22 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         const stats = computeTranscriptStats(visibleLinesForStats.join('\n'));
         this.transcriptStatsEl.textContent = stats.label;
       }
+      if (this.transcriptCopyFilteredBtn) {
+        const showFilteredCopy = Boolean(query || hidePromos);
+        const filteredCopy = typeof buildFilteredTranscriptCopyText === 'function'
+          ? buildFilteredTranscriptCopyText(activeTxText, query, {
+              filterOnly: Boolean(this.transcriptFilterOnly),
+              hidePromos
+            })
+          : { text: '', lineCount: 0 };
+        this.transcriptCopyFilteredBtn.style.display = showFilteredCopy ? 'inline-flex' : 'none';
+        this.transcriptCopyFilteredBtn.disabled = filteredCopy.lineCount === 0;
+        const lbl = this.transcriptCopyFilteredBtn.querySelector?.('.yt-transcript-copy-filtered-label');
+        if (lbl) lbl.textContent = `Copy filtered (${filteredCopy.lineCount})`;
+        const labelPlural = filteredCopy.lineCount === 1 ? '' : 's';
+        this.transcriptCopyFilteredBtn.title = `Copy ${filteredCopy.lineCount} filtered transcript line${labelPlural} to clipboard`;
+        this.transcriptCopyFilteredBtn.setAttribute?.('aria-label', `Copy ${filteredCopy.lineCount} filtered transcript lines to clipboard`);
+      }
 
       // Update match count badge
       const total = this.transcriptMarks.length;
@@ -27800,30 +28850,26 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       return container;
     }
 
+
     appendTranscriptHighlightedText(parent, text, query) {
       if (!query) {
         parent.appendChild(document.createTextNode(text));
         return;
       }
-      const lower = text.toLowerCase();
-      const qLower = query.toLowerCase();
-      let start = 0;
-      let idx = lower.indexOf(qLower, start);
-
-      while (idx !== -1) {
-        if (idx > start) {
-          parent.appendChild(document.createTextNode(text.slice(start, idx)));
+      const segs = typeof splitTextByHighlightTokens === 'function'
+        ? splitTextByHighlightTokens(text, query)
+        : [{ text: String(text ?? ''), match: false }];
+      for (const seg of segs) {
+        if (seg.match) {
+          const mark = h('mark', {
+            className: 'yt-transcript-highlight',
+            'data-testid': 'transcript-search-highlight'
+          }, seg.text);
+          parent.appendChild(mark);
+          this.transcriptMarks.push(mark);
+        } else {
+          parent.appendChild(document.createTextNode(seg.text));
         }
-        const matchText = text.slice(idx, idx + query.length);
-        const mark = h('mark', { className: 'yt-transcript-highlight' }, matchText);
-        parent.appendChild(mark);
-        this.transcriptMarks.push(mark);
-        start = idx + query.length;
-        idx = lower.indexOf(qLower, start);
-      }
-
-      if (start < text.length) {
-        parent.appendChild(document.createTextNode(text.slice(start)));
       }
     }
 
@@ -27864,7 +28910,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         const qLen = qLower.length;
         const targets = rootEl.querySelectorAll('.yt-turn-user-text, .yt-ans-bubble .yt-markdown-body');
         for (const targetRoot of targets) {
-          const walker = document.createTreeWalker(targetRoot, NodeFilter.SHOW_TEXT, null);
+          const showText = typeof NodeFilter !== 'undefined' ? NodeFilter.SHOW_TEXT : 4;
+          const walker = document.createTreeWalker(targetRoot, showText, null);
           const textNodes = [];
           let curNode;
           while ((curNode = walker.nextNode())) {
@@ -27883,7 +28930,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               if (idx > pos) {
                 frag.appendChild(document.createTextNode(val.slice(pos, idx)));
               }
-              const mark = h('mark', { className: 'yt-thread-highlight' }, val.slice(idx, idx + qLen));
+              const mark = h('mark', { className: 'yt-thread-highlight', 'data-testid': 'followup-search-highlight' }, val.slice(idx, idx + qLen));
               frag.appendChild(mark);
               this.threadMarks.push(mark);
               pos = idx + qLen;
@@ -27910,6 +28957,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
       if (this.threadSearchCountEl) {
         this.threadSearchCountEl.textContent = resolveFollowUpSearchSummary(this.threadMatchIdx, total, query);
+        this.threadSearchCountEl.style.display = query ? 'inline-flex' : 'none';
+        this.threadSearchCountEl.classList?.toggle?.('active', Boolean(query && total > 0));
+        this.threadSearchCountEl.classList?.toggle?.('empty', Boolean(query && total === 0));
       }
       if (this.threadSearchPrevBtn) this.threadSearchPrevBtn.disabled = total === 0;
       if (this.threadSearchNextBtn) this.threadSearchNextBtn.disabled = total === 0;
@@ -27930,11 +28980,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         }
       }
       if (this.threadSearchCountEl) {
-        this.threadSearchCountEl.textContent = resolveFollowUpSearchSummary(
-          this.threadMatchIdx,
-          total,
-          this.threadSearchQuery || ''
-        );
+        const q = String(this.threadSearchQuery || '').trim();
+        this.threadSearchCountEl.textContent = resolveFollowUpSearchSummary(this.threadMatchIdx, total, q);
+        this.threadSearchCountEl.style.display = q ? 'inline-flex' : 'none';
+        this.threadSearchCountEl.classList?.toggle?.('active', Boolean(q && total > 0));
+        this.threadSearchCountEl.classList?.toggle?.('empty', Boolean(q && total === 0));
       }
     }
 
@@ -28473,121 +29523,158 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
     }
 
-    buildPodcastTurnCard(turn, idx, curIdx) {
+    buildPodcastTurnCard(turn, idx, curIdx, topicLabel = '', isActiveMatch = false) {
       const hostMeta = this.podcastHosts.find((hItem) => hItem.name === turn.speaker);
       const accent = turn.isUser ? 'var(--md-sys-color-primary, #3ea6ff)' : hostMeta?.color || '#38bdf8';
-      const isInteractive = !turn.isUser;
+      const q = String(this.podcastTurnSearchQuery || '').trim();
+      const mkHighlight = (tag, attrs, rawText) => {
+        const node = h(tag, attrs);
+        const segs = typeof splitPodcastTextByQuery === 'function' ? splitPodcastTextByQuery(rawText, q) : [{ text: rawText, match: false }];
+        segs.forEach((seg) => node.appendChild(seg.match ? h('mark', { className: 'yt-podcast-search-mark', 'data-testid': 'podcast-search-highlight' }, seg.text) : document.createTextNode(seg.text)));
+        return node;
+      };
       const isActive = idx === curIdx;
-      const tsSuffix =
-        typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec)
-          ? ` at ${formatSecondsToTimestamp(turn.timestampSec)}`
-          : '';
+      const isSpkFiltered = turn.isUser ? this.podcastSpeakerFilter === '__user__' : String(this.podcastSpeakerFilter || '').toLowerCase() === String(turn.speaker || '').toLowerCase();
+      const tsSuffix = typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec) ? ` at ${formatSecondsToTimestamp(turn.timestampSec)}` : '';
       const turnAttrs = {
-        className: `yt-podcast-turn ${isActive ? 'active' : ''} ${turn.isUser ? 'yt-podcast-turn-user' : ''} ${turn.isResponse ? 'yt-podcast-turn-reply' : ''}`,
+        className: `yt-podcast-turn ${isActive ? 'active' : ''} ${isActiveMatch ? 'yt-podcast-search-active-match' : ''} ${turn.isUser ? 'yt-podcast-turn-user' : ''} ${turn.isResponse ? 'yt-podcast-turn-reply' : ''}`,
         'data-turn-idx': String(idx),
         'data-speaker': turn.speaker,
+        'data-topic': topicLabel ? topicLabel.toLowerCase() : null,
+        'data-active-match': isActiveMatch ? 'true' : null,
         'aria-current': isActive ? 'true' : null
       };
-      if (isInteractive) {
+      if (!turn.isUser) {
         turnAttrs.role = 'button';
         turnAttrs.tabindex = '0';
         turnAttrs['aria-label'] = `Play turn ${idx + 1} by ${turn.speaker}${tsSuffix}`;
-        turnAttrs.onclick = () => {
-          this.podcastActiveTurnIdx = idx;
-          this.playPodcastFromTurn(idx);
-        };
+        turnAttrs.onclick = () => { this.podcastActiveTurnIdx = idx; this.playPodcastFromTurn(idx); };
         turnAttrs.onkeydown = (e) => {
           if (e.target !== e.currentTarget) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            this.podcastActiveTurnIdx = idx;
-            this.playPodcastFromTurn(idx);
-          }
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.podcastActiveTurnIdx = idx; this.playPodcastFromTurn(idx); }
         };
       }
       const turnCard = h('div', turnAttrs);
+      const spkBtn = mkHighlight('button', {
+        type: 'button',
+        className: `yt-podcast-turn-speaker yt-podcast-speaker-quick-btn${isSpkFiltered ? ' active' : ''}`,
+        style: `color:${accent};`,
+        'aria-pressed': isSpkFiltered ? 'true' : 'false',
+        title: isSpkFiltered ? 'Clear speaker filter' : `Filter dialogue to ${turn.speaker}`,
+        onclick: (e) => {
+          e.stopPropagation();
+          this.podcastSpeakerFilter = isSpkFiltered ? 'all' : (turn.isUser ? '__user__' : turn.speaker);
+          this.podcastActiveSearchMatchIdx = 0;
+          const spkEl = this.bodyEl?.querySelector('.yt-podcast-speaker-filter');
+          if (spkEl) spkEl.value = this.podcastSpeakerFilter;
+          this.refreshPodcastDialogueList();
+        }
+      }, turn.speaker);
       const turnHead = h(
         'div',
         { className: 'yt-podcast-turn-head' },
-        h(
-          'span',
-          { className: 'yt-podcast-turn-speaker', style: `color:${accent};` },
-          turn.speaker
-        ),
-        h('span', { className: 'yt-podcast-turn-role' }, turn.role)
+        spkBtn,
+        mkHighlight('span', { className: 'yt-podcast-turn-role' }, turn.role),
+        ...(topicLabel ? [mkHighlight('span', { className: 'yt-podcast-turn-topic' }, topicLabel)] : [])
       );
       if (typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec)) {
         const tsLabel = formatSecondsToTimestamp(turn.timestampSec);
-        turnHead.appendChild(
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'yt-ts-link yt-podcast-ts-jump',
-              'aria-label': `Jump video to ${tsLabel}`,
-              onclick: (e) => {
-                e.stopPropagation();
-                this.seekPlayer(turn.timestampSec);
-              }
-            },
-            `[${tsLabel}]`
-          )
-        );
+        turnHead.appendChild(h('button', {
+          type: 'button', className: 'yt-ts-link yt-podcast-ts-jump', 'aria-label': `Jump video to ${tsLabel}`,
+          onclick: (e) => { e.stopPropagation(); this.seekPlayer(turn.timestampSec); }
+        }, `[${tsLabel}]`));
       }
-      const turnBody = h('div', { className: 'yt-podcast-turn-text' }, turn.text);
       turnCard.appendChild(turnHead);
-      turnCard.appendChild(turnBody);
+      turnCard.appendChild(mkHighlight('div', { className: 'yt-podcast-turn-text' }, turn.text));
       return turnCard;
     }
 
+    stepPodcastSearchMatch(delta) {
+      const state = this.getFilteredPodcastTurnsState();
+      if (!state.matchCount) return;
+      this.podcastActiveSearchMatchIdx = ((this.podcastActiveSearchMatchIdx || 0) + delta + state.matchCount) % state.matchCount;
+      this.refreshPodcastDialogueList();
+      const targetIdx = state.matches[this.podcastActiveSearchMatchIdx]?.index;
+      const card = typeof targetIdx === 'number' ? this.bodyEl?.querySelector(`.yt-podcast-turn[data-turn-idx="${targetIdx}"]`) : null;
+      if (card && typeof card.scrollIntoView === 'function') {
+        const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        try { card.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' }); } catch (_) {}
+      }
+    }
+
+    resetPodcastFilters() {
+      this.podcastTurnSearchQuery = '';
+      this.podcastCategoryFilter = 'all';
+      this.podcastSpeakerFilter = 'all';
+      this.podcastTopicFilter = 'all';
+      this.podcastSortOrder = 'chronological';
+      this.podcastActiveSearchMatchIdx = 0;
+      const setVal = (sel, val) => { const el = this.bodyEl?.querySelector(sel); if (el) el.value = val; };
+      setVal('.yt-podcast-search-input', '');
+      setVal('.yt-podcast-speaker-filter', 'all');
+      setVal('.yt-podcast-topic-filter', 'all');
+      setVal('.yt-podcast-sort-select', 'chronological');
+      this.refreshPodcastDialogueList();
+      const inputEl = this.bodyEl?.querySelector('.yt-podcast-search-input');
+      if (inputEl && typeof inputEl.focus === 'function') { try { inputEl.focus(); } catch (_) {} }
+    }
+
     buildPodcastTurnFilterEmptyEl() {
-      const resetBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'yt-sec-btn yt-podcast-export-btn',
-          onclick: () => {
-            this.podcastTurnSearchQuery = '';
-            this.podcastSpeakerFilter = 'all';
-            const inputEl = this.bodyEl?.querySelector('.yt-podcast-search-input');
-            if (inputEl) inputEl.value = '';
-            const selectEl = this.bodyEl?.querySelector('.yt-podcast-speaker-filter');
-            if (selectEl) selectEl.value = 'all';
-            this.refreshPodcastDialogueList();
-            if (inputEl && typeof inputEl.focus === 'function') {
-              try { inputEl.focus(); } catch (_) {}
-            }
-          }
-        },
-        'Reset filters'
-      );
-      return h(
-        'div',
-        { className: 'yt-podcast-search-empty', role: 'status' },
-        h('div', {}, 'No dialogue turns match your current search or speaker filter.'),
-        resetBtn
+      return h('div', { className: 'yt-podcast-search-empty', role: 'status' },
+        h('div', {}, 'No dialogue turns match your current search, category, speaker, or topic filter.'),
+        h('button', { type: 'button', className: 'yt-sec-btn yt-podcast-export-btn', onclick: () => this.resetPodcastFilters() }, 'Reset filters')
       );
     }
 
     getFilteredPodcastTurnsState() {
       const turns = Array.isArray(this.podcastEpisode?.turns) ? this.podcastEpisode.turns : [];
-      const query = this.podcastTurnSearchQuery || '';
-      const speaker = this.podcastSpeakerFilter || 'all';
-      return filterPodcastEpisodeTurns(turns, { query, speaker });
+      return filterPodcastEpisodeTurns(turns, {
+        query: this.podcastTurnSearchQuery || '',
+        category: this.podcastCategoryFilter || 'all',
+        speaker: this.podcastSpeakerFilter || 'all',
+        topic: this.podcastTopicFilter || 'all',
+        sortBy: this.podcastSortOrder || 'chronological'
+      });
     }
 
     syncPodcastSearchMeta(filterState) {
       if (!this.bodyEl) return;
       const countEl = this.bodyEl.querySelector('.yt-podcast-search-count');
-      if (countEl) {
-        countEl.textContent = filterState.hasActiveFilter
-          ? `${filterState.matchCount} of ${filterState.totalCount}`
-          : `${filterState.totalCount} turn${filterState.totalCount === 1 ? '' : 's'}`;
-      }
+      if (countEl) countEl.textContent = filterState.hasActiveFilter ? `${filterState.matchCount} of ${filterState.totalCount}` : `${filterState.totalCount} turn${filterState.totalCount === 1 ? '' : 's'}`;
       const clearBtn = this.bodyEl.querySelector('.yt-podcast-search-clear');
-      if (clearBtn) {
-        clearBtn.style.display = this.podcastTurnSearchQuery ? 'inline-flex' : 'none';
+      if (clearBtn) clearBtn.style.display = this.podcastTurnSearchQuery ? 'inline-flex' : 'none';
+      const resetBtn = this.bodyEl.querySelector('.yt-podcast-filter-reset-btn');
+      if (resetBtn) resetBtn.style.display = filterState.hasActiveFilter || filterState.hasActiveSort ? 'inline-flex' : 'none';
+      const hasQuery = Boolean(String(this.podcastTurnSearchQuery || '').trim());
+      const navEl = this.bodyEl.querySelector('.yt-podcast-match-nav');
+      if (navEl) {
+        navEl.style.display = hasQuery ? 'inline-flex' : 'none';
+        navEl.classList?.toggle?.('empty', hasQuery && filterState.matchCount === 0);
+        const navLabel = navEl.querySelector('.yt-podcast-match-nav-label');
+        if (navLabel) {
+          navLabel.textContent = filterState.matchCount > 0
+            ? `${((this.podcastActiveSearchMatchIdx || 0) % filterState.matchCount) + 1}/${filterState.matchCount}`
+            : '0/0';
+        }
+        const prevBtn = navEl.querySelector('[data-testid="podcast-match-prev"]');
+        const nextBtn = navEl.querySelector('[data-testid="podcast-match-next"]');
+        if (prevBtn) prevBtn.disabled = filterState.matchCount === 0;
+        if (nextBtn) nextBtn.disabled = filterState.matchCount === 0;
       }
+      const activeCat = String(this.podcastCategoryFilter || 'all').toLowerCase();
+      (this.bodyEl.querySelectorAll?.('.yt-podcast-category-pill') || []).forEach((pill) => {
+        const on = String(pill.getAttribute('data-category') || '').toLowerCase() === activeCat;
+        pill.classList?.toggle?.('active', on);
+        pill.setAttribute?.('aria-pressed', on ? 'true' : 'false');
+      });
+      const activeTopic = String(this.podcastTopicFilter || 'all').toLowerCase();
+      (this.bodyEl.querySelectorAll?.('.yt-podcast-topic-chip') || []).forEach((chip) => {
+        const on = activeTopic !== 'all' && String(chip.getAttribute('data-topic') || '').toLowerCase() === activeTopic;
+        chip.classList?.toggle?.('active', on);
+        chip.setAttribute?.('aria-pressed', on ? 'true' : 'false');
+      });
+      const topEl = this.bodyEl.querySelector('.yt-podcast-topic-filter');
+      if (topEl) topEl.value = this.podcastTopicFilter || 'all';
     }
 
     refreshPodcastDialogueList() {
@@ -28597,13 +29684,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       const filterState = this.getFilteredPodcastTurnsState();
       this.syncPodcastSearchMeta(filterState);
       clearEl(listEl);
-      if (filterState.matches.length === 0) {
-        listEl.appendChild(this.buildPodcastTurnFilterEmptyEl());
-        return;
-      }
+      if (filterState.matches.length === 0) { listEl.appendChild(this.buildPodcastTurnFilterEmptyEl()); return; }
       const curIdx = this.podcastActiveTurnIdx || 0;
-      filterState.matches.forEach(({ turn, index }) => {
-        listEl.appendChild(this.buildPodcastTurnCard(turn, index, curIdx));
+      const hasQuery = Boolean(String(this.podcastTurnSearchQuery || '').trim());
+      const activePos = filterState.matchCount > 0 ? (this.podcastActiveSearchMatchIdx || 0) % filterState.matchCount : -1;
+      filterState.matches.forEach(({ turn, index, topic }, pos) => {
+        listEl.appendChild(this.buildPodcastTurnCard(turn, index, curIdx, topic || '', hasQuery && pos === activePos));
       });
     }
 
@@ -28613,15 +29699,12 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       if (!listEl) return;
       const filterState = this.getFilteredPodcastTurnsState();
       this.syncPodcastSearchMeta(filterState);
-      const startIdx = Math.max(0, fromIdx);
-      const newMatches = filterState.matches.filter((m) => m.index >= startIdx);
+      const newMatches = filterState.matches.filter((m) => m.index >= Math.max(0, fromIdx));
       if (newMatches.length === 0) return;
       const emptyEl = listEl.querySelector('.yt-podcast-search-empty');
       if (emptyEl && typeof emptyEl.remove === 'function') emptyEl.remove();
       const curIdx = this.podcastActiveTurnIdx || 0;
-      newMatches.forEach(({ turn, index }) => {
-        listEl.appendChild(this.buildPodcastTurnCard(turn, index, curIdx));
-      });
+      newMatches.forEach(({ turn, index, topic }) => { listEl.appendChild(this.buildPodcastTurnCard(turn, index, curIdx, topic || '', false)); });
     }
 
     async exportPodcastScript(format = 'md') {
@@ -29844,6 +30927,11 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       qaBar.appendChild(askBtn);
       wrap.appendChild(qaBar);
 
+      return this.buildPodcastSearchAndDialogueSection(wrap, ep, curIdx);
+    }
+
+
+    buildPodcastSearchAndDialogueSection(wrap, ep, curIdx) {
       // 4. Dialogue Script Search, Speaker Filter & Interactive Q&A Feed
       const initialFilterState = this.getFilteredPodcastTurnsState();
       const speakerNames = [];
@@ -29854,6 +30942,15 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       });
       const hasUserQa = ep.turns.some((t) => t && (t.isUser || t.isResponse));
 
+      const clearPodcastSearch = () => {
+        this.podcastTurnSearchQuery = '';
+        this.podcastActiveSearchMatchIdx = 0;
+        searchInput.value = '';
+        this.refreshPodcastDialogueList();
+        if (typeof searchInput.focus === 'function') {
+          try { searchInput.focus(); } catch (_) {}
+        }
+      };
       const searchInput = h('input', {
         type: 'text',
         className: 'yt-podcast-search-input',
@@ -29862,37 +30959,78 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         'aria-label': 'Search podcast dialogue turns',
         oninput: (e) => {
           this.podcastTurnSearchQuery = e.target.value;
+          this.podcastActiveSearchMatchIdx = 0;
           this.refreshPodcastDialogueList();
         },
         onkeydown: (e) => {
           if (e.key === 'Escape' && this.podcastTurnSearchQuery) {
             e.preventDefault();
-            this.podcastTurnSearchQuery = '';
-            searchInput.value = '';
-            this.refreshPodcastDialogueList();
+            e.stopPropagation();
+            clearPodcastSearch();
+          } else if (e.key === 'Enter' && String(this.podcastTurnSearchQuery || '').trim()) {
+            e.preventDefault();
+            this.stepPodcastSearchMatch(e.shiftKey ? -1 : 1);
           }
         }
       });
+      searchInput._ytaisClearSearch = clearPodcastSearch;
 
       const clearSearchBtn = h(
         'button',
         {
           type: 'button',
           className: 'yt-podcast-search-clear',
-          title: 'Clear search',
+          'data-testid': 'podcast-search-clear-btn',
+          'aria-keyshortcuts': 'Escape',
+          title: 'Clear search (Esc)',
           'aria-label': 'Clear dialogue search',
           style: this.podcastTurnSearchQuery ? 'display:inline-flex;' : 'display:none;',
-          onclick: () => {
-            this.podcastTurnSearchQuery = '';
-            searchInput.value = '';
-            this.refreshPodcastDialogueList();
-            if (typeof searchInput.focus === 'function') {
-              try { searchInput.focus(); } catch (_) {}
-            }
-          }
+          onclick: clearPodcastSearch
         },
         '×'
       );
+
+      const hasInitialQuery = Boolean(String(this.podcastTurnSearchQuery || '').trim());
+      const hasInitialMatches = initialFilterState.matchCount > 0;
+      const initialActivePos = hasInitialMatches
+        ? ((this.podcastActiveSearchMatchIdx || 0) % initialFilterState.matchCount)
+        : -1;
+      const matchNav = h(
+        'div',
+        {
+          className: `yt-podcast-match-nav${hasInitialQuery && !hasInitialMatches ? ' empty' : ''}`,
+          'data-testid': 'podcast-match-nav',
+          role: 'group',
+          'aria-label': 'Jump between matching turns',
+          style: hasInitialQuery ? 'display:inline-flex;' : 'display:none;'
+        },
+        h('span', {
+          className: 'yt-podcast-match-nav-label',
+          'data-testid': 'podcast-match-nav-label',
+          'aria-live': 'polite'
+        },
+          hasInitialMatches ? `${initialActivePos + 1}/${initialFilterState.matchCount}` : '0/0'
+        ),
+        h('button', {
+          type: 'button',
+          className: 'yt-podcast-match-nav-btn',
+          'data-testid': 'podcast-match-prev',
+          'aria-label': 'Previous matching turn',
+          title: 'Previous match (Shift+Enter)',
+          disabled: !hasInitialMatches,
+          onclick: () => this.stepPodcastSearchMatch(-1)
+        }, '‹'),
+        h('button', {
+          type: 'button',
+          className: 'yt-podcast-match-nav-btn',
+          'data-testid': 'podcast-match-next',
+          'aria-label': 'Next matching turn',
+          title: 'Next match (Enter)',
+          disabled: !hasInitialMatches,
+          onclick: () => this.stepPodcastSearchMatch(1)
+        }, '›')
+      );
+      matchNav.style.display = hasInitialQuery ? 'inline-flex' : 'none';
 
       const activeSpeaker = this.podcastSpeakerFilter || 'all';
       const speakerSelect = h(
@@ -29902,6 +31040,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           'aria-label': 'Filter dialogue by speaker',
           onchange: (e) => {
             this.podcastSpeakerFilter = e.target.value;
+            this.podcastActiveSearchMatchIdx = 0;
             this.refreshPodcastDialogueList();
           }
         },
@@ -29914,37 +31053,180 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           : [])
       );
 
+      const availableTopics = typeof extractPodcastTopics === 'function' ? extractPodcastTopics(ep.turns) : [];
+      const activeTopic = String(this.podcastTopicFilter || 'all').toLowerCase();
+      const topicSelect = availableTopics.length > 0
+        ? h(
+            'select',
+            {
+              className: 'yt-select yt-podcast-topic-filter',
+              'aria-label': 'Filter dialogue by topic',
+              'data-testid': 'podcast-topic-filter',
+              onchange: (e) => {
+                this.podcastTopicFilter = e.target.value;
+                this.podcastActiveSearchMatchIdx = 0;
+                this.refreshPodcastDialogueList();
+              }
+            },
+            h('option', { value: 'all', selected: activeTopic === 'all' }, 'All topics'),
+            ...availableTopics.map((item) =>
+              h('option', { value: item.topic, selected: activeTopic === item.topic }, `${item.label} (${item.count})`)
+            )
+          )
+        : null;
+
+      const sortOptions = Array.isArray(PODCAST_TURN_SORT_OPTIONS)
+        ? PODCAST_TURN_SORT_OPTIONS
+        : [
+            { value: 'chronological', label: 'Chronological' },
+            { value: 'reverse', label: 'Newest first' },
+            { value: 'speaker', label: 'Speaker (A–Z)' },
+            { value: 'topic', label: 'Topic (A–Z)' },
+            { value: 'timestamp', label: 'Timestamp' }
+          ];
+      const activeSort = this.podcastSortOrder || 'chronological';
+      const sortSelect = h(
+        'select',
+        {
+          className: 'yt-select yt-podcast-sort-select',
+          'aria-label': 'Sort podcast dialogue turns',
+          'data-testid': 'podcast-sort-select',
+          onchange: (e) => {
+            this.podcastSortOrder = e.target.value;
+            this.podcastActiveSearchMatchIdx = 0;
+            this.refreshPodcastDialogueList();
+          }
+        },
+        ...sortOptions.map((opt) =>
+          h('option', { value: opt.value, selected: activeSort === opt.value }, opt.label)
+        )
+      );
+
       const searchCount = h(
         'span',
-        { className: 'yt-podcast-search-count', 'aria-live': 'polite' },
+        {
+          className: 'yt-podcast-search-count',
+          'data-testid': 'podcast-search-count',
+          'aria-live': 'polite'
+        },
         initialFilterState.hasActiveFilter
           ? `${initialFilterState.matchCount} of ${initialFilterState.totalCount}`
           : `${initialFilterState.totalCount} turn${initialFilterState.totalCount === 1 ? '' : 's'}`
       );
 
-      const searchBar = h(
+      const resetFilterBtn = h(
+        'button',
+        {
+          type: 'button',
+          className: 'yt-podcast-filter-reset-btn',
+          'data-testid': 'podcast-filter-reset',
+          'aria-label': 'Reset podcast filters and sort order',
+          style: initialFilterState.hasActiveFilter || initialFilterState.hasActiveSort ? 'display:inline-flex;' : 'display:none;',
+          onclick: () => this.resetPodcastFilters()
+        },
+        'Reset'
+      );
+
+      const filterControlsRow = h(
         'div',
-        { className: 'yt-podcast-search-bar', role: 'search', 'aria-label': 'Search podcast dialogue' },
+        { className: 'yt-podcast-filter-row' },
         searchInput,
         clearSearchBtn,
+        matchNav,
         speakerSelect,
-        searchCount
+        ...(topicSelect ? [topicSelect] : []),
+        sortSelect,
+        searchCount,
+        resetFilterBtn
       );
+
+      const searchBar = h(
+        'div',
+        { className: 'yt-podcast-search-bar', role: 'search', 'aria-label': 'Search, filter, and sort podcast dialogue' },
+        filterControlsRow
+      );
+
+      const activeCategory = typeof normalizePodcastTurnCategory === 'function'
+        ? normalizePodcastTurnCategory(this.podcastCategoryFilter)
+        : (this.podcastCategoryFilter || 'all');
+      const categoryCounts = typeof computePodcastCategoryCounts === 'function'
+        ? computePodcastCategoryCounts(ep.turns)
+        : [];
+      const visibleCategories = categoryCounts.filter((c) => c.value === 'all' || c.count > 0 || c.value === activeCategory);
+      if (visibleCategories.length > 0) {
+        const catPillsRow = h(
+          'div',
+          {
+            className: 'yt-podcast-category-pills',
+            'data-testid': 'podcast-category-pills',
+            role: 'group',
+            'aria-label': 'Quick filter by turn category'
+          },
+          ...visibleCategories.map((cat) => {
+            const isCatActive = activeCategory === cat.value;
+            return h(
+              'button',
+              {
+                type: 'button',
+                className: `yt-podcast-category-pill${isCatActive ? ' active' : ''}`,
+                'data-category': cat.value,
+                'data-testid': `podcast-category-pill-${cat.value}`,
+                'aria-pressed': isCatActive ? 'true' : 'false',
+                onclick: () => {
+                  const cur = String(this.podcastCategoryFilter || 'all').toLowerCase();
+                  this.podcastCategoryFilter = cur === cat.value && cat.value !== 'all' ? 'all' : cat.value;
+                  this.podcastActiveSearchMatchIdx = 0;
+                  this.refreshPodcastDialogueList();
+                }
+              },
+              `${cat.label} ${cat.count}`
+            );
+          })
+        );
+        searchBar.appendChild(catPillsRow);
+      }
+
+      if (availableTopics.length > 0) {
+        const chipsRow = h(
+          'div',
+          { className: 'yt-podcast-topic-chips', role: 'group', 'aria-label': 'Quick filter by discussion topic' },
+          h('span', { className: 'yt-podcast-topic-chips-label' }, 'Topics'),
+          ...availableTopics.map((item) => {
+            const isChipActive = activeTopic !== 'all' && activeTopic === item.topic;
+            return h(
+              'button',
+              {
+                type: 'button',
+                className: `yt-podcast-topic-chip ${isChipActive ? 'active' : ''}`,
+                'data-topic': item.topic,
+                'aria-pressed': isChipActive ? 'true' : 'false',
+                onclick: () => {
+                  const cur = String(this.podcastTopicFilter || 'all').toLowerCase();
+                  this.podcastTopicFilter = cur === item.topic ? 'all' : item.topic;
+                  this.podcastActiveSearchMatchIdx = 0;
+                  this.refreshPodcastDialogueList();
+                }
+              },
+              `${item.label} ${item.count}`
+            );
+          })
+        );
+        searchBar.appendChild(chipsRow);
+      }
       wrap.appendChild(searchBar);
 
       const dialogueList = h('div', { className: 'yt-podcast-dialogue-list' });
       if (initialFilterState.matches.length === 0) {
         dialogueList.appendChild(this.buildPodcastTurnFilterEmptyEl());
       } else {
-        initialFilterState.matches.forEach(({ turn, index }) => {
-          dialogueList.appendChild(this.buildPodcastTurnCard(turn, index, curIdx));
+        initialFilterState.matches.forEach(({ turn, index, topic }, pos) => {
+          dialogueList.appendChild(this.buildPodcastTurnCard(turn, index, curIdx, topic || '', hasInitialQuery && pos === initialActivePos));
         });
       }
       wrap.appendChild(dialogueList);
 
       return wrap;
     }
-
 
     onModeOrSourceChanged() {
       this.stopTts();
@@ -30283,6 +31565,16 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         h('span', {}, '.md')
       );
 
+      const progressPctBadge = h(
+        'span',
+        {
+          className: 'yt-readability-progress-pct',
+          'data-testid': 'readability-progress-pct',
+          title: 'Reading scroll progress'
+        },
+        '0% read'
+      );
+
       bar.appendChild(exitBtn);
       bar.appendChild(h('div', { className: 'yt-readability-divider' }));
       bar.appendChild(syncBtn);
@@ -30293,10 +31585,37 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       bar.appendChild(sizeGroup);
       bar.appendChild(h('div', { className: 'yt-spacer' }));
       bar.appendChild(statsBadge);
+      bar.appendChild(progressPctBadge);
       bar.appendChild(exportQuickBtn);
       bar.appendChild(exportMdBtn);
       bar.appendChild(exportJsonBtn);
       wrap.appendChild(bar);
+
+      const progressFill = h('div', {
+        className: 'yt-readability-progress-fill',
+        'data-testid': 'readability-progress-bar',
+        style: 'width:0%;'
+      });
+      const progressTrack = h('div', { className: 'yt-readability-progress-track' }, progressFill);
+      wrap.appendChild(progressTrack);
+
+      const updateProgress = () => {
+        const scroller = this.bodyEl && this.bodyEl.scrollHeight > (this.bodyEl.clientHeight || 0) ? this.bodyEl : wrap;
+        const pct = computeReadabilityScrollProgress({
+          scrollTop: scroller.scrollTop || 0,
+          scrollHeight: scroller.scrollHeight || 0,
+          clientHeight: scroller.clientHeight || 0
+        });
+        progressFill.style.width = `${pct}%`;
+        progressPctBadge.textContent = `${pct}% read`;
+      };
+      this._updateReadabilityScrollProgress = updateProgress;
+      wrap.addEventListener?.('scroll', updateProgress, { passive: true });
+      if (this.bodyEl && !this.bodyEl._ytReadabilityScrollBound) {
+        this.bodyEl._ytReadabilityScrollBound = true;
+        this.bodyEl.addEventListener?.('scroll', () => this._updateReadabilityScrollProgress?.(), { passive: true });
+      }
+      requestAnimationFrame?.(updateProgress);
 
       // 2. Reading Content (Centered typography layout)
       const content = h('div', {
@@ -30330,69 +31649,174 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       editorialHeader.appendChild(editorialMeta);
       content.appendChild(editorialHeader);
 
-      // Clean Editorial Blocks + Visual Cards (when Images & diagrams enabled)
-      const renderEditorialTextSegment = (textSegment) => {
-        const blocks = parseCleanEditorialBlocks(textSegment);
-        let curList = null;
+      this.renderReadabilityContent(content);
 
-        for (const b of blocks) {
-          if (b.type === 'heading') {
-            if (curList) { content.appendChild(curList); curList = null; }
-            const h2 = h('h2', { className: 'yt-readability-h2' }, b.text);
-            content.appendChild(h2);
-          } else if (b.type === 'subheading') {
-            if (curList) { content.appendChild(curList); curList = null; }
-            const h3 = h('h3', { className: 'yt-readability-h3' });
-            const tsMatch = /^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*(.*)$/.exec(b.text);
-            if (tsMatch) {
-              const tsStr = b.text.slice(0, b.text.indexOf(']') + 1);
-              const rest = b.text.slice(tsStr.length).trim();
-              const parts = tsStr.slice(1, -1).split(':').map(Number);
-              let sec = 0;
-              if (parts.length === 3) sec = parts[0] * 3600 + parts[1] * 60 + parts[2];
-              else sec = parts[0] * 60 + parts[1];
+      content.appendChild(
+        this.buildResponseRatingBar({
+          targetType: this.mode === 'transcript' ? 'transcript' : 'summary',
+          targetId: 'main',
+          label: this.mode === 'transcript' ? 'Was this transcript accurate?' : 'Rate this summary'
+        })
+      );
 
-              const link = h(
-                'a',
-                {
-                  className: 'yt-readability-ts',
-                  title: `Play video at ${tsStr}`,
-                  onclick: (e) => {
-                    e.preventDefault();
-                    this.seekPlayer(sec);
-                  }
-                },
-                tsStr
-              );
-              h3.appendChild(link);
-              h3.appendChild(document.createTextNode(' ' + rest));
-            } else {
-              h3.textContent = b.text;
-            }
-            content.appendChild(h3);
-          } else if (b.type === 'bullet') {
-            if (!curList || curList.tagName !== 'UL') {
-              if (curList) content.appendChild(curList);
-              curList = h('ul', { className: 'yt-readability-ul' });
-            }
-            const li = h('li', { className: 'yt-readability-li' }, b.text);
-            curList.appendChild(li);
-          } else if (b.type === 'numbered') {
-            if (!curList || curList.tagName !== 'OL') {
-              if (curList) content.appendChild(curList);
-              curList = h('ol', { className: 'yt-readability-ol' });
-            }
-            const li = h('li', { className: 'yt-readability-li' }, b.text);
-            curList.appendChild(li);
-          } else if (b.type === 'transcript_line') {
-            if (curList) { content.appendChild(curList); curList = null; }
-            const lineEl = h('div', { className: 'yt-readability-tx-line' });
-            const parts = b.ts.slice(1, -1).split(':').map(Number);
-            let sec = 0;
-            if (parts.length === 3) sec = parts[0] * 3600 + parts[1] * 60 + parts[2];
-            else sec = parts[0] * 60 + parts[1];
+      wrap.appendChild(content);
+      return wrap;
+    }
 
-            const tsLink = h(
+    renderReadabilityContent(content) {
+      const sourceForReader = this.mode === 'summary' && this.opts.img
+        ? ensureFallbackVisualMarkers(this.text || '', 3)
+        : (this.text || '');
+      const readerSegments = this.mode === 'summary' && this.opts.img
+        ? tokenizeSummaryTextWithVisuals(sourceForReader)
+        : [{ kind: 'markdown', text: sourceForReader }];
+
+      const editorialBlocks = [];
+      for (const seg of readerSegments) {
+        if (seg.kind === 'markdown') {
+          editorialBlocks.push(...parseCleanEditorialBlocks(seg.text));
+        } else if (seg.kind === 'frame') {
+          editorialBlocks.push({ type: 'frame', text: seg.caption || '', ts: seg.tsStr || '', seconds: seg.seconds });
+        } else if (seg.kind === 'img') {
+          editorialBlocks.push({ type: 'img', text: seg.caption || '', terms: seg.terms || '' });
+        } else if (seg.kind === 'image' && this.images && this.images['i' + seg.index]) {
+          editorialBlocks.push({ type: 'image', text: seg.caption || '', index: seg.index });
+        }
+      }
+
+      const sections = typeof extractReadabilitySections === 'function' ? extractReadabilitySections(editorialBlocks) : [];
+      if (sections.length > 0) {
+        const tocBar = h('nav', {
+          className: 'yt-readability-toc-bar',
+          'data-testid': 'readability-toc-bar',
+          'aria-label': 'Jump to summary section'
+        });
+        tocBar.appendChild(h('span', { className: 'yt-readability-toc-label' }, 'Sections'));
+        const tocBtns = [];
+        sections.forEach((sec) => {
+          const tocBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-readability-toc-item',
+              'data-testid': 'readability-toc-item',
+              'data-sec-idx': String(sec.index),
+              onclick: () => {
+                tocBtns.forEach((b) => {
+                  const active = b === tocBtn;
+                  b.classList?.toggle?.('active', active);
+                  if (active) b.setAttribute('aria-current', 'true');
+                  else b.removeAttribute?.('aria-current');
+                });
+                const target = content.querySelector(`[data-readability-sec="${sec.index}"]`);
+                if (target && typeof target.scrollIntoView === 'function') {
+                  const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+                  try {
+                    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+                  } catch (_) {}
+                }
+              }
+            },
+            sec.text
+          );
+          tocBtns.push(tocBtn);
+          tocBar.appendChild(tocBtn);
+        });
+        content.appendChild(tocBar);
+      }
+
+      let curList = null;
+      const flushList = () => {
+        if (curList) {
+          content.appendChild(curList);
+          curList = null;
+        }
+      };
+
+      for (let bIdx = 0; bIdx < editorialBlocks.length; bIdx++) {
+        const b = editorialBlocks[bIdx];
+        if (b.type === 'heading') {
+          flushList();
+          const h2Row = h('div', { className: 'yt-readability-h2-row', 'data-readability-sec': String(bIdx) });
+          const h2 = h('h2', { className: 'yt-readability-h2' }, b.text);
+          const copyPayload = buildReadabilitySectionCopyText(editorialBlocks, bIdx);
+          const copyBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'yt-readability-copy-section-btn',
+              'data-testid': 'readability-copy-section-btn',
+              title: `Copy section "${b.text}"`,
+              'aria-label': `Copy ${b.text} section`,
+              onclick: (e) => {
+                e.stopPropagation();
+                if (!copyPayload) return;
+                copyTextSafely(copyPayload);
+                clearEl(copyBtn);
+                copyBtn.appendChild(iconCheck(12));
+                copyBtn.appendChild(h('span', {}, 'Copied'));
+                copyBtn.classList.add('copied');
+                setTimeout(() => {
+                  if (!copyBtn.isConnected) return;
+                  clearEl(copyBtn);
+                  copyBtn.appendChild(iconCopy(12));
+                  copyBtn.appendChild(h('span', {}, 'Copy'));
+                  copyBtn.classList.remove('copied');
+                }, 1600);
+              }
+            },
+            iconCopy(12),
+            h('span', {}, 'Copy')
+          );
+          h2Row.appendChild(h2);
+          h2Row.appendChild(copyBtn);
+          content.appendChild(h2Row);
+        } else if (b.type === 'subheading') {
+          flushList();
+          const h3 = h('h3', { className: 'yt-readability-h3' });
+          const tsMatch = /^\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]\s*(.*)$/.exec(b.text);
+          if (tsMatch) {
+            const tsStr = b.text.slice(0, b.text.indexOf(']') + 1);
+            const rest = b.text.slice(tsStr.length).trim();
+            const parts = tsStr.slice(1, -1).split(':').map(Number);
+            const sec = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+            const link = h(
+              'a',
+              {
+                className: 'yt-readability-ts',
+                title: `Play video at ${tsStr}`,
+                onclick: (e) => {
+                  e.preventDefault();
+                  this.seekPlayer(sec);
+                }
+              },
+              tsStr
+            );
+            h3.appendChild(link);
+            h3.appendChild(document.createTextNode(' ' + rest));
+          } else {
+            h3.textContent = b.text;
+          }
+          content.appendChild(h3);
+        } else if (b.type === 'bullet') {
+          if (!curList || curList.tagName !== 'UL') {
+            flushList();
+            curList = h('ul', { className: 'yt-readability-ul' });
+          }
+          curList.appendChild(h('li', { className: 'yt-readability-li' }, b.text));
+        } else if (b.type === 'numbered') {
+          if (!curList || curList.tagName !== 'OL') {
+            flushList();
+            curList = h('ol', { className: 'yt-readability-ol' });
+          }
+          curList.appendChild(h('li', { className: 'yt-readability-li' }, b.text));
+        } else if (b.type === 'transcript_line') {
+          flushList();
+          const lineEl = h('div', { className: 'yt-readability-tx-line' });
+          const parts = b.ts.slice(1, -1).split(':').map(Number);
+          const sec = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+          lineEl.appendChild(
+            h(
               'a',
               {
                 className: 'yt-readability-ts',
@@ -30403,48 +31827,30 @@ Now answer this follow-up question about the video, accurately and concisely: ${
                 }
               },
               b.ts
-            );
-            lineEl.appendChild(tsLink);
-            lineEl.appendChild(document.createTextNode(' ' + b.text));
-            content.appendChild(lineEl);
-          } else {
-            if (curList) { content.appendChild(curList); curList = null; }
-            const p = h('p', { className: 'yt-readability-p' }, b.text);
-            content.appendChild(p);
-          }
-        }
-        if (curList) content.appendChild(curList);
-      };
-
-      const sourceForReader = this.mode === 'summary' && this.opts.img
-        ? ensureFallbackVisualMarkers(this.text || '', 3)
-        : (this.text || '');
-      const readerSegments = this.mode === 'summary' && this.opts.img
-        ? tokenizeSummaryTextWithVisuals(sourceForReader)
-        : [{ kind: 'markdown', text: sourceForReader }];
-
-      for (const seg of readerSegments) {
-        if (seg.kind === 'markdown') {
-          renderEditorialTextSegment(seg.text);
-        } else if (seg.kind === 'frame') {
+            )
+          );
+          lineEl.appendChild(document.createTextNode(' ' + b.text));
+          content.appendChild(lineEl);
+        } else if (b.type === 'frame') {
+          flushList();
           const card = h('div', { className: 'yt-visual-card yt-frame-card yt-readability-visual-card' });
           const previewBox = h('div', {
             className: 'yt-frame-preview',
-            title: `Play at ${seg.tsStr}`,
-            onclick: () => this.seekPlayer(seg.seconds)
+            title: `Play at ${b.ts}`,
+            onclick: () => this.seekPlayer(b.seconds)
           });
-          const fallbackUrl = getVideoThumbnailFallbackUrl(this.videoId, seg.seconds);
+          const fallbackUrl = getVideoThumbnailFallbackUrl(this.videoId, b.seconds);
           if (fallbackUrl) {
             const img = h('img', {
               src: fallbackUrl,
-              alt: seg.caption,
+              alt: b.text,
               className: 'yt-frame-fallback-img',
               loading: 'lazy'
             });
             previewBox.appendChild(img);
             fetchStoryboardSpec(this.videoId).then((cfg) => {
               if (!cfg) return;
-              const info = getFrameUrlAndOffset(cfg, seg.seconds);
+              const info = getFrameUrlAndOffset(cfg, b.seconds);
               const safeStoryboardUrl = safeExternalUrl(info?.url);
               if (!safeStoryboardUrl) return;
               const probe = new Image();
@@ -30458,55 +31864,55 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               probe.src = safeStoryboardUrl;
             });
           }
-          previewBox.appendChild(h('div', { className: 'yt-frame-badge' }, `▶ ${seg.tsStr}`));
+          previewBox.appendChild(h('div', { className: 'yt-frame-badge' }, `▶ ${b.ts}`));
           card.appendChild(previewBox);
-          card.appendChild(h('div', { className: 'yt-visual-caption' }, seg.caption));
+          card.appendChild(h('div', { className: 'yt-visual-caption' }, b.text));
           content.appendChild(card);
-        } else if (seg.kind === 'img') {
+        } else if (b.type === 'img') {
+          flushList();
           const card = h('div', { className: 'yt-visual-card yt-commons-card yt-readability-visual-card' });
-          const wrap = h('div', { className: 'yt-commons-fallback' });
-          wrap.appendChild(buildCommonsSchematicSvg(seg.caption));
-          card.appendChild(wrap);
-          card.appendChild(h('div', { className: 'yt-visual-caption' }, seg.caption));
+          const wrapEl = h('div', { className: 'yt-commons-fallback' });
+          wrapEl.appendChild(buildCommonsSchematicSvg(b.text));
+          card.appendChild(wrapEl);
+          card.appendChild(h('div', { className: 'yt-visual-caption' }, b.text));
           content.appendChild(card);
-          searchCommons(seg.terms).then((res) => {
-            const asset = resolveCommonsVisualAsset(res, seg.terms);
+          searchCommons(b.terms).then((res) => {
+            const asset = resolveCommonsVisualAsset(res, b.terms);
             if (!asset.ok || !asset.thumbUrl) return;
-            clearEl(wrap);
-            wrap.className = 'yt-commons-img-wrap';
-            wrap.appendChild(
+            clearEl(wrapEl);
+            wrapEl.className = 'yt-commons-img-wrap';
+            wrapEl.appendChild(
               h('img', {
                 src: asset.thumbUrl,
-                alt: seg.caption,
+                alt: b.text,
                 className: 'yt-commons-img',
                 loading: 'lazy',
                 referrerPolicy: 'no-referrer',
                 onerror: () => {
-                  clearEl(wrap);
-                  wrap.className = 'yt-commons-fallback';
-                  wrap.appendChild(buildCommonsSchematicSvg(seg.caption));
+                  clearEl(wrapEl);
+                  wrapEl.className = 'yt-commons-fallback';
+                  wrapEl.appendChild(buildCommonsSchematicSvg(b.text));
                 }
               })
             );
           });
-        } else if (seg.kind === 'image' && this.images && this.images['i' + seg.index]) {
-          const imgData = this.images['i' + seg.index];
-          const preview = resolveImagePreviewState(imgData.url, { caption: seg.caption });
+        } else if (b.type === 'image' && this.images && this.images['i' + b.index]) {
+          flushList();
+          const imgData = this.images['i' + b.index];
+          const preview = resolveImagePreviewState(imgData.url, { caption: b.text });
           const card = h('div', { className: 'yt-visual-card yt-ai-image-card yt-readability-visual-card' });
           if (preview.valid && preview.src) {
             const img = h('img', {
               src: preview.src,
-              alt: seg.caption,
+              alt: b.text,
               className: 'yt-ai-img',
               referrerPolicy: 'no-referrer',
               onerror: () => {
                 clearEl(card);
-                card.appendChild(
-                  h('div', { className: 'yt-ai-image-fallback' }, 'Generated image preview could not be loaded.')
-                );
-                card.appendChild(h('div', { className: 'yt-visual-caption' }, seg.caption));
+                card.appendChild(h('div', { className: 'yt-ai-image-fallback' }, 'Generated image preview could not be loaded.'));
+                card.appendChild(h('div', { className: 'yt-visual-caption' }, b.text));
               },
-              onclick: () => openImageLightbox({ src: preview.src, caption: seg.caption, triggerEl: img })
+              onclick: () => openImageLightbox({ src: preview.src, caption: b.text, triggerEl: img })
             });
             card.appendChild(img);
           } else {
@@ -30518,10 +31924,14 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               )
             );
           }
-          card.appendChild(h('div', { className: 'yt-visual-caption' }, seg.caption));
+          card.appendChild(h('div', { className: 'yt-visual-caption' }, b.text));
           content.appendChild(card);
+        } else {
+          flushList();
+          content.appendChild(h('p', { className: 'yt-readability-p' }, b.text));
         }
       }
+      flushList();
 
       if (this.fact && this.fact.text) {
         const factSec = h('div', { className: 'yt-readability-fact-box' });
@@ -30558,19 +31968,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         }
         content.appendChild(qaSec);
       }
-
-      content.appendChild(
-        this.buildResponseRatingBar({
-          targetType: this.mode === 'transcript' ? 'transcript' : 'summary',
-          targetId: 'main',
-          label: this.mode === 'transcript' ? 'Was this transcript accurate?' : 'Rate this summary'
-        })
-      );
-
-      wrap.appendChild(content);
-      return wrap;
     }
-
 
     openExportMenu(anchorEl) {
       if (this.exportMenuEl) {
@@ -30936,14 +32334,24 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       className: 'yt-settings-search-input',
       placeholder: 'Search settings (e.g. theme, template, dearrow, voice, api key)…',
       'aria-label': 'Search settings',
-      'data-testid': 'settings-search-input'
+      'data-testid': 'settings-search-input',
+      onkeydown: (e) => {
+        if (e.key === 'Escape' && String(searchInput.value || '').trim().length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          clearSettingsSearch();
+        }
+      }
     });
     const searchClearBtn = h(
       'button',
       {
         type: 'button',
         className: 'yt-settings-search-clear-btn',
+        'data-testid': 'settings-search-clear-btn',
         'aria-label': 'Clear settings search',
+        'aria-keyshortcuts': 'Escape',
+        title: 'Clear search (Esc)',
         style: 'display:none;',
         onclick: () => clearSettingsSearch()
       },
@@ -30951,6 +32359,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     );
     const searchCountEl = h('span', {
       className: 'yt-settings-search-count',
+      'data-testid': 'settings-search-count',
       'aria-live': 'polite'
     });
     searchRow.appendChild(searchInput);
@@ -31016,6 +32425,26 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       return `${el.textContent || ''} ${attrs.join(' ')}`;
     }
 
+    function setSettingsElHighlight(el, rawQ) {
+      if (!el) return;
+      if (el._ytaisOrigText === undefined) el._ytaisOrigText = el.textContent || '';
+      const orig = el._ytaisOrigText;
+      const segs = rawQ ? splitTextByHighlightTokens(orig, rawQ) : [];
+      if (!segs.some((s) => s.match)) {
+        clearEl(el);
+        el.textContent = orig;
+        return;
+      }
+      clearEl(el);
+      for (const s of segs) {
+        if (s.match) {
+          el.appendChild(h('mark', { className: 'yt-shortcuts-mark yt-settings-mark', 'data-testid': 'settings-search-highlight' }, s.text));
+        } else {
+          el.appendChild(document.createTextNode(s.text));
+        }
+      }
+    }
+
     function applyCategoryFilter(catId) {
       activeCat = catId;
       for (const btn of tabsBar.querySelectorAll('.yt-settings-tab')) {
@@ -31026,13 +32455,17 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
       const tokens = tokenizeSettingsSearch(settingsSearchQuery);
       const isSearching = tokens.length > 0;
-      searchClearBtn.style.display = isSearching ? 'inline-flex' : 'none';
+      searchClearBtn.style.display = searchInput.value.length > 0 ? 'inline-flex' : 'none';
+      searchCountEl.classList?.toggle?.('active', isSearching);
       if (!isSearching) {
         for (const sec of sectionEls) {
           const secCat = sec.getAttribute('data-settings-cat');
           sec.style.display = catId === 'all' || secCat === catId ? 'flex' : 'none';
           for (const hiddenEl of sec.querySelectorAll('.yt-settings-search-hidden')) {
             hiddenEl.classList.remove('yt-settings-search-hidden');
+          }
+          for (const lbl of sec.querySelectorAll('.yt-settings-group-title, .yt-setting-label')) {
+            setSettingsElHighlight(lbl, '');
           }
         }
         searchEmptyEl.style.display = 'none';
@@ -31052,7 +32485,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           for (let i = 0; i < children.length; i++) {
             const child = children[i];
             if (child.classList?.contains('yt-settings-group-title')) {
-              headerText = child.textContent || '';
+              headerText = child._ytaisOrigText !== undefined ? child._ytaisOrigText : (child.textContent || '');
               continue;
             }
             rowEls.push(child);
@@ -31065,6 +32498,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
           for (let i = 0; i < rowEls.length; i++) {
             const showRow = res.showSection && visibleSet.has(i);
             rowEls[i].classList.toggle('yt-settings-search-hidden', !showRow);
+          }
+          for (const lbl of sec.querySelectorAll('.yt-settings-group-title, .yt-setting-label')) {
+            setSettingsElHighlight(lbl, res.showSection ? settingsSearchQuery : '');
           }
           if (res.showSection) {
             visibleSections += 1;
@@ -31596,6 +33032,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     sumPersonaSel.value = getDefaultSummaryPersona();
     sumPersonaRow.appendChild(sumPersonaSel);
     sumSec.appendChild(sumPersonaRow);
+
 
     // Custom Summary Prompt Templates & Quick Presets
     const tplWrap = h('div', { className: 'yt-template-manager' });
@@ -32702,6 +34139,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     ttsVoiceRow.appendChild(ttsVoiceSel);
     ttsSec.appendChild(ttsVoiceRow);
 
+
     // Voice Design Studio (AI Studio Voice Design custom style prompts)
     const vdCard = h('div', { className: 'yt-voice-design-card' });
     vdCard.appendChild(
@@ -33277,6 +34715,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       'Copy JSON'
     );
 
+
     const applyImportText = (rawText) => {
       const res = importUserscriptSettings(rawText);
       if (res.ok) {
@@ -33651,13 +35090,41 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         if (e.key === 'Escape' && searchInput.value) {
           e.preventDefault();
           e.stopPropagation();
-          searchInput.value = '';
-          filterState.query = '';
-          onRenderList();
+          clearHistorySearchInput();
         }
       }
     });
+    function clearHistorySearchInput() {
+      searchInput.value = '';
+      filterState.query = '';
+      onRenderList();
+      if (typeof searchInput.focus === 'function') {
+        try { searchInput.focus(); } catch (_) {}
+      }
+    }
+    searchInput._ytaisClearSearch = clearHistorySearchInput;
+    const searchClearBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-history-search-clear-btn',
+        'data-testid': 'history-search-clear-btn',
+        'aria-label': 'Clear history search',
+        'aria-keyshortcuts': 'Escape',
+        title: 'Clear search (Esc)',
+        style: 'display:none;',
+        onclick: () => clearHistorySearchInput()
+      },
+      '×'
+    );
+    const searchCountEl = h('span', {
+      className: 'yt-history-search-count',
+      'data-testid': 'history-search-count',
+      'aria-live': 'polite'
+    }, '0 saved');
     searchBar.appendChild(searchInput);
+    searchBar.appendChild(searchClearBtn);
+    searchBar.appendChild(searchCountEl);
 
     const filterBar = h('div', { className: 'yt-history-filter-bar' });
     const modeRow = h('div', { className: 'yt-history-mode-row', role: 'group', 'aria-label': 'Filter history by mode' });
@@ -33851,6 +35318,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     return {
       searchBar,
       searchInput,
+      searchClearBtn,
+      searchCountEl,
       filterBar,
       modeBtns,
       tagBtns,
@@ -34005,6 +35474,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     const {
       searchBar,
       searchInput,
+      searchClearBtn,
+      searchCountEl,
       filterBar,
       modeBtns,
       tagBtns,
@@ -34243,6 +35714,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       dateFormatter,
       HISTORY_MODE_TABS,
       searchInput,
+      searchClearBtn,
+      searchCountEl,
       listContainer,
       modeBtns,
       tagBtns,
@@ -34315,6 +35788,14 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     const item = entry.item;
     const isPinned = Boolean(entry.pinned);
     const isKeyboardActive = entryIdx === listState.activeKeyboardIdx;
+    const rawSearchQuery = String(searchInput?.value || '');
+    const buildHistoryHighlightNodes = (text) => {
+      const segs = splitTextByHighlightTokens(text || '', rawSearchQuery);
+      if (!segs.some((s) => s.match)) return [text || ''];
+      return segs.map((s) =>
+        s.match ? h('mark', { className: 'yt-shortcuts-mark yt-history-mark', 'data-testid': 'history-search-highlight' }, s.text) : s.text
+      );
+    };
     const card = h('div', {
       id: `yt-us-history-card-${item.videoId}`,
       className: `yt-history-card${isPinned ? ' is-pinned' : ''}${isKeyboardActive ? ' is-keyboard-active' : ''}`,
@@ -34370,7 +35851,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             rel: 'noopener noreferrer',
             title: `${item.title} (Open video in new tab)`
           },
-          item.title
+          ...buildHistoryHighlightNodes(item.title)
         )
       : h(
           'span',
@@ -34378,7 +35859,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             className: 'yt-history-item-title',
             title: item.title
           },
-          item.title
+          ...buildHistoryHighlightNodes(item.title)
         );
 
     const metaRow = h('div', { className: 'yt-history-item-meta' });
@@ -34438,14 +35919,18 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 160);
-    const snippetEl = h('div', { className: 'yt-history-snippet' }, snippetText ? `${snippetText}…` : 'Summary ready.');
+    const snippetEl = h(
+      'div',
+      { className: 'yt-history-snippet' },
+      ...(snippetText ? [...buildHistoryHighlightNodes(snippetText), '…'] : ['Summary ready.'])
+    );
 
     infoCol.appendChild(itemTitle);
     infoCol.appendChild(metaRow);
     infoCol.appendChild(snippetEl);
     if (entry.qaSnippet) {
       infoCol.appendChild(
-        h('div', { className: 'yt-history-qa-match' }, `Matched in Q&A: ${entry.qaSnippet}`)
+        h('div', { className: 'yt-history-qa-match' }, 'Matched in Q&A: ', ...buildHistoryHighlightNodes(entry.qaSnippet))
       );
     }
 
@@ -34532,6 +36017,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     return card;
   }
 
+  // --- PREVIOUS SUMMARIES & HISTORY DIALOG (LIST RENDERER) ---
   function createHistoryDialogListRenderer(ctx) {
     const {
       filterState,
@@ -34539,6 +36025,8 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       listState,
       HISTORY_MODE_TABS,
       searchInput,
+      searchClearBtn,
+      searchCountEl,
       listContainer,
       modeBtns,
       tagBtns,
@@ -34626,6 +36114,19 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
 
       resetFiltersBtn.style.display = activeFilters ? '' : 'none';
+      if (searchClearBtn) {
+        searchClearBtn.style.display = String(filterState.query || '').length > 0 ? 'inline-flex' : 'none';
+      }
+      if (searchCountEl) {
+        searchCountEl.textContent = typeof formatHistorySearchCountBadge === 'function'
+          ? formatHistorySearchCountBadge({
+              isFiltering: activeFilters,
+              filteredCount: filteredEntries.length,
+              totalCount: allItems.length
+            })
+          : `${filteredEntries.length} of ${allItems.length}`;
+        searchCountEl.classList?.toggle?.('active', activeFilters);
+      }
 
       subtitle.textContent = activeFilters
         ? `${filteredEntries.length} of ${allItems.length} saved summar${allItems.length === 1 ? 'y' : 'ies'} match`
@@ -35779,14 +37280,37 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       autocapitalize: 'off',
       spellcheck: 'false'
     });
+    const searchClearBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-cmd-palette-search-clear-btn',
+        'data-testid': 'command-palette-search-clear-btn',
+        'aria-label': 'Clear command search',
+        'aria-keyshortcuts': 'Escape',
+        title: 'Clear search (Esc)',
+        style: 'display:none;'
+      },
+      '×'
+    );
     const countEl = h('span', { className: 'yt-cmd-palette-count' }, '');
-    const searchRow = h('div', { className: 'yt-cmd-palette-search' }, searchInput, countEl);
+    const searchRow = h('div', { className: 'yt-cmd-palette-search-row yt-cmd-palette-search' }, searchInput, searchClearBtn, countEl);
     const listEl = h('div', { className: 'yt-cmd-palette-list', role: 'listbox' });
 
     let query = '';
     let activeIndex = 0;
     let filtered = [];
     let prefs = loadUserscriptCommandPalettePrefs();
+
+    const clearCommandSearch = () => {
+      query = '';
+      searchInput.value = '';
+      activeIndex = 0;
+      renderList();
+      try { searchInput.focus(); } catch (_) {}
+    };
+    searchInput._ytaisClearSearch = clearCommandSearch;
+    searchClearBtn.addEventListener('click', clearCommandSearch);
 
     const runItem = (item) => {
       if (!item) return;
@@ -35817,13 +37341,25 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       }
     };
 
+    const buildCmdHighlightNodes = (text) => {
+      const segs = typeof splitTextByHighlightTokens === 'function'
+        ? splitTextByHighlightTokens(text, query)
+        : [{ text: String(text ?? ''), match: false }];
+      return segs.map((seg) => (
+        seg.match
+          ? h('mark', { className: 'yt-shortcuts-mark yt-cmd-palette-mark', 'data-testid': 'cmd-palette-highlight' }, seg.text)
+          : seg.text
+      ));
+    };
+
     const renderList = () => {
       const allItems = getUserscriptCommandPaletteItems();
-      const sectioned = sectionCommandPaletteItems(allItems, prefs, query);
-      filtered = sectioned.flatList;
+      const sectioned = buildCommandPaletteSections(allItems, query, prefs);
+      filtered = sectioned.flatItems;
       const pinnedSet = new Set(prefs.pinnedIds || []);
       if (activeIndex >= filtered.length) activeIndex = Math.max(0, filtered.length - 1);
 
+      searchClearBtn.style.display = query.length > 0 ? 'inline-flex' : 'none';
       countEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'action' : 'actions'}`;
       clearEl(listEl);
 
@@ -35888,10 +37424,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
             h(
               'div',
               { className: 'yt-cmd-palette-item-top' },
-              h('span', { className: 'yt-cmd-palette-item-title' }, item.title),
+              h('span', { className: 'yt-cmd-palette-item-title' }, ...buildCmdHighlightNodes(item.title)),
               h('span', { className: 'yt-cmd-palette-item-cat' }, COMMAND_PALETTE_CATEGORY_LABELS[item.category] || item.category)
             ),
-            h('div', { className: 'yt-cmd-palette-item-desc' }, item.description)
+            h('div', { className: 'yt-cmd-palette-item-desc' }, ...buildCmdHighlightNodes(item.description))
           );
           const btn = h(
             'button',
@@ -35905,7 +37441,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
               onclick: () => runItem(item)
             },
             left,
-            item.shortcut ? h('kbd', { className: 'yt-kbd' }, item.shortcut) : null
+            item.shortcut ? h('kbd', { className: 'yt-kbd' }, ...buildCmdHighlightNodes(item.shortcut)) : null
           );
           const pinBtn = h(
             'button',
@@ -35976,6 +37512,10 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (query.length > 0) {
+          clearCommandSearch();
+          return;
+        }
         close();
       }
     });
@@ -35983,7 +37523,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     const footer = h(
       'div',
       { className: 'yt-cmd-palette-footer' },
-      h('span', {}, '↑/↓ navigate · Enter run · Esc close'),
+      h('span', {}, '↑/↓ navigate · Enter run · Esc clear or close'),
       h(
         'button',
         {
@@ -36023,6 +37563,132 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }, 0);
   }
 
+  function buildHighlightedShortcutNodes(text, rawQuery) {
+    const segs = typeof splitTextByHighlightTokens === 'function'
+      ? splitTextByHighlightTokens(text, rawQuery)
+      : [{ text: String(text ?? ''), match: false }];
+    return segs.map((seg) => (
+      seg.match
+        ? h('mark', { className: 'yt-shortcuts-mark', 'data-testid': 'shortcut-highlight' }, seg.text)
+        : seg.text
+    ));
+  }
+
+  function makeCopyAllShortcutsBtn(getGroups) {
+    let copyAllTimer = null;
+    const btn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-shortcuts-copy-all-btn',
+        'data-testid': 'shortcuts-copy-all-btn',
+        'data-copied': 'false',
+        'aria-label': 'Copy all visible shortcuts',
+        title: 'Copy all visible shortcuts'
+      },
+      'Copy all'
+    );
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation?.();
+      const groups = typeof getGroups === 'function' ? getGroups() : [];
+      const text = typeof formatAllShortcutGroupsCopyText === 'function'
+        ? formatAllShortcutGroupsCopyText(groups)
+        : '';
+      if (!text || typeof copyTextSafely !== 'function') return;
+      Promise.resolve(copyTextSafely(text)).then((ok) => {
+        if (ok === false) return;
+        btn.setAttribute('data-copied', 'true');
+        btn.setAttribute('aria-label', 'Copied all visible shortcuts');
+        btn.classList?.add?.('copied');
+        btn.textContent = 'Copied';
+        if (copyAllTimer) clearTimeout(copyAllTimer);
+        copyAllTimer = setTimeout(() => {
+          btn.setAttribute('data-copied', 'false');
+          btn.setAttribute('aria-label', 'Copy all visible shortcuts');
+          btn.classList?.remove?.('copied');
+          btn.textContent = 'Copy all';
+          copyAllTimer = null;
+        }, 1600);
+      });
+    });
+    return btn;
+  }
+
+  function renderShortcutGroupsInto(container, groups, sectionClass, headingClass, emptyText, emptyTestId, rawQuery) {
+    clearEl(container);
+    if (!groups || groups.length === 0) {
+      container.appendChild(h('p', { className: 'yt-shortcuts-empty', 'data-testid': emptyTestId }, emptyText));
+      return;
+    }
+    groups.forEach((group) => {
+      const list = h('ul', { className: 'yt-shortcuts-list' });
+      group.items.forEach((entry) => {
+        const copyText = typeof formatShortcutCopyText === 'function'
+          ? formatShortcutCopyText(entry)
+          : `${entry.action} (${(entry.keys || []).join(' + ')})`;
+        let copyTimer = null;
+        const copyBtn = h(
+          'button',
+          {
+            type: 'button',
+            className: 'yt-shortcuts-copy-btn',
+            'data-testid': 'shortcut-copy-btn',
+            'data-copied': 'false',
+            'aria-label': `Copy shortcut: ${entry.action}`,
+            title: 'Copy shortcut'
+          },
+          '⧉'
+        );
+        copyBtn.addEventListener('click', (e) => {
+          e.stopPropagation?.();
+          if (!copyText) return;
+          const finish = (ok) => {
+            if (!ok) return;
+            copyBtn.setAttribute('data-copied', 'true');
+            copyBtn.setAttribute('aria-label', `Copied shortcut: ${entry.action}`);
+            copyBtn.setAttribute('title', 'Copied');
+            copyBtn.classList?.add?.('copied');
+            copyBtn.textContent = '✓';
+            if (copyTimer) clearTimeout(copyTimer);
+            copyTimer = setTimeout(() => {
+              copyBtn.setAttribute('data-copied', 'false');
+              copyBtn.setAttribute('aria-label', `Copy shortcut: ${entry.action}`);
+              copyBtn.setAttribute('title', 'Copy shortcut');
+              copyBtn.classList?.remove?.('copied');
+              copyBtn.textContent = '⧉';
+              copyTimer = null;
+            }, 1600);
+          };
+          if (typeof copyTextSafely === 'function') {
+            Promise.resolve(copyTextSafely(copyText)).then((ok) => finish(ok !== false));
+          }
+        });
+        const keyWrap = h(
+          'span',
+          { className: 'yt-shortcuts-keys' },
+          ...entry.keys.map((k) => h('kbd', { className: 'yt-kbd' }, ...buildHighlightedShortcutNodes(k, rawQuery))),
+          copyBtn
+        );
+        list.appendChild(
+          h(
+            'li',
+            { className: 'yt-shortcuts-row' },
+            h('span', { className: 'yt-shortcuts-action' }, ...buildHighlightedShortcutNodes(entry.action, rawQuery)),
+            keyWrap
+          )
+        );
+      });
+      container.appendChild(
+        h(
+          'section',
+          { className: sectionClass, 'aria-label': group.scope },
+          h('h3', { className: headingClass }, ...buildHighlightedShortcutNodes(group.scope, rawQuery)),
+          list
+        )
+      );
+    });
+  }
+
   function openKeyboardShortcutsDialog() {
     if (!ensureHostAndShadow() || !modalsContainer) return;
     closeCommandPaletteDialog();
@@ -36030,6 +37696,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
 
     const prevFocus = typeof getDeepActiveElement === 'function' ? getDeepActiveElement() : null;
     let overlayReg = null;
+    const allGroups = groupKeyboardShortcutsByScope(DEFAULT_KEYBOARD_SHORTCUTS, 'userscript');
 
     const scrim = h('div', {
       className: 'yt-shortcuts-scrim',
@@ -36056,26 +37723,82 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       if (e.target === scrim) close();
     });
 
+    const searchInput = h('input', {
+      type: 'search',
+      className: 'yt-shortcuts-search-input',
+      'data-testid': 'shortcuts-modal-search',
+      'aria-label': 'Filter keyboard shortcuts',
+      placeholder: 'Filter shortcuts, actions, or keys...'
+    });
+    const clearBtn = h('button', {
+      type: 'button',
+      className: 'yt-shortcuts-search-clear',
+      'data-testid': 'shortcuts-modal-search-clear',
+      'aria-keyshortcuts': 'Escape',
+      title: 'Clear search (Esc)',
+      'aria-label': 'Clear shortcut filter',
+      style: 'display:none;'
+    }, '×');
+    const countEl = h('span', { className: 'yt-shortcuts-search-count' });
+    const body = h('div', { className: 'yt-shortcuts-grid' });
+
+    const renderList = () => {
+      const q = String(searchInput.value || '');
+      const filtered = typeof filterKeyboardShortcutGroups === 'function'
+        ? filterKeyboardShortcutGroups(allGroups, q)
+        : allGroups;
+      const total = filtered.reduce((sum, g) => sum + g.items.length, 0);
+      countEl.textContent = `${total} ${total === 1 ? 'shortcut' : 'shortcuts'}`;
+      clearBtn.style.display = q.length > 0 ? 'inline-flex' : 'none';
+      renderShortcutGroupsInto(
+        body,
+        filtered,
+        'yt-shortcuts-section',
+        'yt-shortcuts-scope',
+        `No keyboard shortcuts match "${q.trim()}".`,
+        'shortcuts-modal-empty',
+        q
+      );
+    };
+
+    const clearDlgSearch = () => {
+      searchInput.value = '';
+      renderList();
+      try { searchInput.focus(); } catch (_) {}
+    };
+    searchInput._ytaisClearSearch = clearDlgSearch;
+    searchInput.addEventListener('input', renderList);
+    clearBtn.addEventListener('click', clearDlgSearch);
+
     const dialog = h('div', { className: 'yt-shortcuts-dialog', tabindex: -1 });
     dialog.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (String(searchInput.value || '').trim().length > 0) {
+          searchInput.value = '';
+          renderList();
+          try { searchInput.focus(); } catch (_) {}
+          return;
+        }
         close();
       }
     });
 
-    const closeBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'yt-cmd-palette-icon-btn',
-        'aria-label': 'Close keyboard shortcuts',
-        onclick: close
-      },
-      '×'
-    );
+    const closeBtn = h('button', {
+      type: 'button',
+      className: 'yt-cmd-palette-icon-btn',
+      'aria-label': 'Close keyboard shortcuts',
+      onclick: close
+    }, '×');
 
+    const getFilteredDlgGroups = () => {
+      const q = String(searchInput.value || '');
+      return typeof filterKeyboardShortcutGroups === 'function'
+        ? filterKeyboardShortcutGroups(allGroups, q)
+        : allGroups;
+    };
+    const copyAllDlgBtn = makeCopyAllShortcutsBtn(getFilteredDlgGroups);
     const header = h(
       'div',
       { className: 'yt-shortcuts-header' },
@@ -36085,42 +37808,19 @@ Now answer this follow-up question about the video, accurately and concisely: ${
         h('h2', { className: 'yt-shortcuts-title' }, 'Keyboard Shortcuts'),
         h('p', { className: 'yt-shortcuts-subtitle' }, 'Single-key playback bindings work when a summary window is open outside text inputs.')
       ),
-      closeBtn
+      h('div', { style: 'display:flex;align-items:center;gap:6px;flex-shrink:0;' }, copyAllDlgBtn, closeBtn)
     );
-
-    const body = h('div', { className: 'yt-shortcuts-grid' });
-    const groups = groupKeyboardShortcutsByScope(DEFAULT_KEYBOARD_SHORTCUTS, 'userscript');
-    groups.forEach((group) => {
-      const list = h('ul', { className: 'yt-shortcuts-list' });
-      group.items.forEach((entry) => {
-        const keyWrap = h(
-          'span',
-          { className: 'yt-shortcuts-keys' },
-          ...entry.keys.map((k) => h('kbd', { className: 'yt-kbd' }, k))
-        );
-        list.appendChild(
-          h(
-            'li',
-            { className: 'yt-shortcuts-row' },
-            h('span', { className: 'yt-shortcuts-action' }, entry.action),
-            keyWrap
-          )
-        );
-      });
-      body.appendChild(
-        h(
-          'section',
-          { className: 'yt-shortcuts-section', 'aria-label': group.scope },
-          h('h3', { className: 'yt-shortcuts-scope' }, group.scope),
-          list
-        )
-      );
-    });
+    const searchRow = h(
+      'div',
+      { className: 'yt-shortcuts-search-row' },
+      h('div', { className: 'yt-shortcuts-search-wrap' }, searchInput, clearBtn),
+      countEl
+    );
 
     const footer = h(
       'div',
       { className: 'yt-cmd-palette-footer' },
-      h('span', {}, 'Press Esc to dismiss'),
+      h('span', {}, 'Press Esc to clear filter or dismiss'),
       h(
         'button',
         {
@@ -36135,7 +37835,9 @@ Now answer this follow-up question about the video, accurately and concisely: ${
       )
     );
 
+    renderList();
     dialog.appendChild(header);
+    dialog.appendChild(searchRow);
     dialog.appendChild(body);
     dialog.appendChild(footer);
     scrim.appendChild(dialog);
@@ -36155,8 +37857,150 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
 
     setTimeout(() => {
-      try { closeBtn.focus(); } catch (_) {}
+      try { searchInput.focus(); } catch (_) {}
     }, 0);
+  }
+
+  function closeWindowShortcutsPopover(win) {
+    if (!win) return;
+    if (win._shortcutsPopoverCleanup) {
+      try { win._shortcutsPopoverCleanup(); } catch (_) {}
+      win._shortcutsPopoverCleanup = null;
+    }
+    if (win._shortcutsPopoverEl) {
+      win._shortcutsPopoverEl.remove?.();
+      win._shortcutsPopoverEl = null;
+    }
+    if (win.headerShortcutsBtn) {
+      win.headerShortcutsBtn.classList?.remove?.('active');
+      win.headerShortcutsBtn.setAttribute?.('aria-expanded', 'false');
+    }
+  }
+
+  function toggleWindowShortcutsPopover(win, anchorBtn) {
+    if (!win || !win.windowBox) return false;
+    if (win._shortcutsPopoverEl) {
+      closeWindowShortcutsPopover(win);
+      return false;
+    }
+    const popover = h('div', {
+      className: 'yt-win-shortcuts-popover',
+      role: 'dialog',
+      'aria-label': 'Summary window keyboard shortcuts',
+      'data-testid': 'win-shortcuts-popover',
+      onclick: (e) => e.stopPropagation()
+    });
+    const closeBtn = h('button', {
+      type: 'button',
+      className: 'yt-win-shortcuts-close',
+      'aria-label': 'Close shortcuts popover',
+      onclick: () => {
+        closeWindowShortcutsPopover(win);
+        try { anchorBtn?.focus?.(); } catch (_) {}
+      }
+    }, '×');
+    let currentPopGroups = [];
+    const copyAllPopBtn = makeCopyAllShortcutsBtn(() => currentPopGroups);
+    popover.appendChild(
+      h(
+        'div',
+        { className: 'yt-win-shortcuts-head' },
+        h('div', {}, h('strong', {}, 'Keyboard Shortcuts'), h('span', { className: 'yt-win-shortcuts-sub' }, 'Outside text inputs · Esc closes')),
+        h('div', { style: 'display:flex;align-items:center;gap:4px;flex-shrink:0;' }, copyAllPopBtn, closeBtn)
+      )
+    );
+
+    const searchInput = h('input', {
+      type: 'search',
+      className: 'yt-shortcuts-search-input yt-win-shortcuts-search',
+      'data-testid': 'win-shortcuts-search',
+      'aria-label': 'Filter keyboard shortcuts',
+      placeholder: 'Filter shortcuts or keys...'
+    });
+    const clearBtn = h('button', {
+      type: 'button',
+      className: 'yt-shortcuts-search-clear',
+      'data-testid': 'win-shortcuts-search-clear',
+      'aria-keyshortcuts': 'Escape',
+      title: 'Clear search (Esc)',
+      'aria-label': 'Clear shortcut filter',
+      style: 'display:none;'
+    }, '×');
+    popover.appendChild(h('div', { className: 'yt-shortcuts-search-wrap yt-win-shortcuts-search-wrap' }, searchInput, clearBtn));
+
+    const body = h('div', { className: 'yt-win-shortcuts-body' });
+    const allGroups = [
+      {
+        scope: 'Transcript View',
+        items: [
+          { action: 'Resize transcript font', keys: ['-', '+', '0'] },
+          { action: 'Scrub transcript progress bar', keys: ['←', '→', 'Home', 'End'] }
+        ]
+      },
+      ...groupKeyboardShortcutsByScope(DEFAULT_KEYBOARD_SHORTCUTS, 'userscript')
+    ];
+
+    const renderList = () => {
+      const q = String(searchInput.value || '');
+      const filtered = typeof filterKeyboardShortcutGroups === 'function'
+        ? filterKeyboardShortcutGroups(allGroups, q)
+        : allGroups;
+      currentPopGroups = filtered;
+      copyAllPopBtn.style.display = filtered.length > 0 ? 'inline-flex' : 'none';
+      clearBtn.style.display = q.length > 0 ? 'inline-flex' : 'none';
+      renderShortcutGroupsInto(
+        body,
+        filtered,
+        'yt-win-shortcuts-sec',
+        'yt-win-shortcuts-scope',
+        `No shortcuts match "${q.trim()}".`,
+        'win-shortcuts-empty',
+        q
+      );
+    };
+
+    const clearPopoverSearch = () => {
+      searchInput.value = '';
+      renderList();
+      try { searchInput.focus(); } catch (_) {}
+    };
+    searchInput._ytaisClearSearch = clearPopoverSearch;
+    searchInput.addEventListener('input', renderList);
+    clearBtn.addEventListener('click', clearPopoverSearch);
+
+    renderList();
+    popover.appendChild(body);
+    win.windowBox.appendChild(popover);
+    win._shortcutsPopoverEl = popover;
+    if (anchorBtn) {
+      anchorBtn.classList?.add?.('active');
+      anchorBtn.setAttribute?.('aria-expanded', 'true');
+    }
+    const onDocDown = (e) => {
+      if (popover.contains?.(e.target) || anchorBtn?.contains?.(e.target)) return;
+      closeWindowShortcutsPopover(win);
+    };
+    const onDocKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (String(searchInput.value || '').trim().length > 0) {
+          searchInput.value = '';
+          renderList();
+          try { searchInput.focus(); } catch (_) {}
+          return;
+        }
+        closeWindowShortcutsPopover(win);
+        try { anchorBtn?.focus?.(); } catch (_) {}
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onDocKey, true);
+    win._shortcutsPopoverCleanup = () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onDocKey, true);
+    };
+    return true;
   }
 
   // --- ALTERNATIVE TITLES FOR FEED THUMBNAILS (§16) ---
@@ -36261,6 +38105,7 @@ Now answer this follow-up question about the video, accurately and concisely: ${
     }
     return '';
   }
+
 
   async function generateAlternativeTitle(videoId, originalTitle = '', options = {}) {
     if (!videoId) return null;
@@ -37380,6 +39225,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     }
   }
 
+
   function getCardThumbnailContainer(card) {
     if (!card || typeof card.querySelector !== 'function') return null;
     return (
@@ -38146,7 +39992,6 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       musicIcon.title = 'Music video (exempt from title replacement) — Click to manually generate AI summary title';
     }
   }
-
 
   async function applyAiTitleToCard(
     card,
@@ -39060,6 +40905,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     syncWatchPageAiMadeBadge();
     syncWatchPageTitle();
   }
+
 
   const FEED_CSS = `
     .yt-alt-title-btn {
@@ -40492,18 +42338,25 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: rgba(255, 255, 255, 0.14);
     border-color: var(--yt-accent-border, rgba(56, 189, 248, 0.5));
   }
+
   .yt-podcast-search-bar {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+    flex-direction: column;
+    gap: 7px;
     padding: 8px 10px;
     border-radius: 10px;
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.1);
   }
+  .yt-podcast-filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
   .yt-podcast-search-input {
-    flex: 1 1 180px;
+    flex: 1 1 160px;
     min-width: 0;
     background: rgba(0, 0, 0, 0.35);
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -40536,17 +42389,83 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: rgba(255, 255, 255, 0.16);
     color: #fff;
   }
-  .yt-podcast-speaker-filter {
+  .yt-podcast-speaker-filter,
+  .yt-podcast-topic-filter,
+  .yt-podcast-sort-select {
     font-size: 11px;
     padding: 4px 7px;
-    max-width: 145px;
+    max-width: 148px;
+  }
+  .yt-podcast-filter-reset-btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .yt-podcast-filter-reset-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+  }
+  .yt-podcast-topic-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .yt-podcast-topic-chips-label {
+    font-size: 10px;
+    font-weight: 600;
+    color: #94a3b8;
+    padding-right: 2px;
+  }
+  .yt-podcast-topic-chip {
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(0, 0, 0, 0.28);
+    color: #cbd5e1;
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .yt-podcast-topic-chip:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .yt-podcast-topic-chip.active {
+    background: var(--md-sys-color-primary, #38bdf8);
+    color: #0f172a;
+    border-color: var(--md-sys-color-primary, #38bdf8);
+    font-weight: 700;
+  }
+  .yt-podcast-turn-topic {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    color: #bae6fd;
+    border: 1px solid rgba(56, 189, 248, 0.28);
   }
   .yt-podcast-search-count {
     font-size: 11px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
-    color: #94a3b8;
+    color: #cbd5e1;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    padding: 2px 8px;
     white-space: nowrap;
+    margin-left: auto;
   }
   .yt-podcast-search-empty {
     display: flex;
@@ -40564,6 +42483,8 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-podcast-export-btn:focus-visible,
   .yt-podcast-preset-btn:focus-visible,
   .yt-podcast-search-clear:focus-visible,
+  .yt-podcast-filter-reset-btn:focus-visible,
+  .yt-podcast-topic-chip:focus-visible,
   .yt-podcast-host-preview-btn:focus-visible {
     outline: 2px solid var(--md-sys-color-primary, #3ea6ff);
     outline-offset: 2px;
@@ -40669,6 +42590,54 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     color: #7dd3fc;
     border: 1px solid rgba(56, 189, 248, 0.35);
     width: fit-content;
+  }
+  .yt-podcast-category-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .yt-podcast-category-pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.05);
+    color: #cbd5e1; font-size: 11px; font-weight: 600; cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+  .yt-podcast-category-pill:hover { background: rgba(255, 255, 255, 0.12); color: #f8fafc; }
+  .yt-podcast-category-pill.active {
+    background: var(--md-sys-color-primary, #3ea6ff);
+    border-color: var(--md-sys-color-primary, #3ea6ff); color: #0b1120;
+  }
+  .yt-podcast-match-nav {
+    display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px; border-radius: 999px;
+    border: 1px solid rgba(250, 204, 21, 0.45); background: rgba(250, 204, 21, 0.12);
+    color: #fde047; font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .yt-podcast-match-nav.empty {
+    border-color: rgba(148, 163, 184, 0.3); background: rgba(148, 163, 184, 0.1); color: #94a3b8;
+  }
+  .yt-podcast-match-nav-label { padding: 0 4px; font-weight: 700; }
+  .yt-podcast-match-nav-btn {
+    border: none; background: transparent; color: inherit; font-size: 13px; line-height: 1;
+    padding: 1px 5px; border-radius: 999px; cursor: pointer;
+  }
+  .yt-podcast-match-nav-btn:hover:not(:disabled) { background: rgba(250, 204, 21, 0.22); }
+  .yt-podcast-match-nav-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .yt-podcast-search-mark {
+    background: rgba(250, 204, 21, 0.34); color: #fef9c3; border-radius: 3px; padding: 0 2px;
+    box-shadow: inset 0 -1px 0 rgba(250, 204, 21, 0.75);
+    transition: background 150ms ease, color 150ms ease;
+  }
+  .yt-podcast-search-active-match {
+    border-color: rgba(250, 204, 21, 0.85) !important; box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.28);
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+  .yt-podcast-search-active-match .yt-podcast-search-mark { background: rgba(250, 204, 21, 0.88); color: #0b1120; }
+  .yt-podcast-speaker-quick-btn {
+    background: transparent; border: none; padding: 0; cursor: pointer; border-radius: 4px; text-align: left;
+  }
+  .yt-podcast-speaker-quick-btn:hover { text-decoration: underline; }
+  .yt-podcast-speaker-quick-btn.active { text-decoration: underline; text-underline-offset: 2px; }
+  .yt-podcast-category-pill:focus-visible,
+  .yt-podcast-match-nav-btn:focus-visible,
+  .yt-podcast-speaker-quick-btn:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary, #3ea6ff); outline-offset: 2px;
   }
   .yt-win-title-col {
     flex: 1;
@@ -41003,6 +42972,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     border-radius: 1.5px;
     transition: height 0.08s ease;
   }
+
   .yt-tts-volume-wrap {
     display: inline-flex;
     align-items: center;
@@ -41449,9 +43419,166 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     color: var(--md-sys-color-primary, #3ea6ff);
     font-weight: 600;
   }
+  @keyframes yt-tx-fs-pulse {
+    0% { box-shadow: 0 0 0 2px var(--md-sys-color-primary, #3ea6ff); transform: scale(1.06); }
+    100% { box-shadow: 0 0 0 0 transparent; transform: scale(1); }
+  }
+  .yt-transcript-font-group {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    overflow: hidden;
+    transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+  }
+  .yt-transcript-font-group:focus-within,
+  .yt-transcript-font-group[data-changing="true"] {
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+    box-shadow: 0 0 0 2px rgba(62, 166, 255, 0.35);
+  }
+  .yt-transcript-font-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 7px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    color: #f8fafc;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: background 160ms ease, color 160ms ease, transform 120ms ease, opacity 160ms ease;
+    user-select: none;
+  }
+  .yt-transcript-font-btn:hover:not(:disabled) {
+    background: rgba(62, 166, 255, 0.28);
+    color: #fff;
+  }
+  .yt-transcript-font-btn:active:not(:disabled) {
+    transform: scale(0.93);
+  }
+  .yt-transcript-font-btn:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary, #3ea6ff);
+    outline-offset: -2px;
+  }
+  .yt-transcript-font-btn:disabled {
+    color: #94a3b8;
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+  .yt-transcript-font-readout {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 2px 7px;
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.22));
+    color: #e0f2fe;
+    border-left: 1px solid rgba(255, 255, 255, 0.18);
+    border-right: 1px solid rgba(255, 255, 255, 0.18);
+    transition: background 180ms ease, color 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    user-select: none;
+  }
+  .yt-transcript-font-readout[data-changing="true"] {
+    background: var(--md-sys-color-primary, #3ea6ff);
+    color: #0b1120;
+    animation: yt-tx-fs-pulse 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .yt-transcript-font-group[data-last-dir="dec"] .yt-transcript-font-dec-btn,
+  .yt-transcript-font-group[data-last-dir="inc"] .yt-transcript-font-inc-btn {
+    background: var(--md-sys-color-primary, #3ea6ff);
+    color: #0b1120;
+    transform: scale(0.96);
+  }
+  .yt-transcript-font-size-label {
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+  .yt-transcript-font-scale {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 7px;
+  }
+  .yt-transcript-font-scale-dot {
+    display: inline-block;
+    width: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.32);
+    transition: background 180ms ease, opacity 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .yt-transcript-font-scale-dot.filled {
+    background: currentColor;
+    opacity: 1;
+  }
+  .yt-transcript-font-scale-dot.current {
+    transform: scaleY(1.18);
+  }
+  .yt-transcript-container {
+    transition: border-color 220ms ease, box-shadow 220ms ease;
+  }
+  .yt-transcript-container.yt-tx-fs-changing {
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+    box-shadow: 0 0 0 2px rgba(62, 166, 255, 0.25);
+  }
+  .yt-transcript-container .yt-transcript-line {
+    transition: font-size 180ms cubic-bezier(0.22, 1, 0.36, 1), line-height 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .yt-transcript-container.yt-tx-fs-11 .yt-transcript-line { font-size: 11px; line-height: 1.45; }
+  .yt-transcript-container.yt-tx-fs-12 .yt-transcript-line { font-size: 12px; line-height: 1.5; }
+  .yt-transcript-container.yt-tx-fs-13 .yt-transcript-line { font-size: 13px; line-height: 1.55; }
+  .yt-transcript-container.yt-tx-fs-14 .yt-transcript-line { font-size: 14px; line-height: 1.58; }
+  .yt-transcript-container.yt-tx-fs-16 .yt-transcript-line { font-size: 16px; line-height: 1.62; }
+  .yt-transcript-progress-wrap {
+    position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 2px 6px;
+  }
+  .yt-transcript-progress-track {
+    position: relative; flex: 1; height: 10px; display: flex; align-items: center; cursor: pointer;
+    border-radius: 999px; background: transparent;
+  }
+  .yt-transcript-progress-track:focus-visible { outline: 2px solid var(--md-sys-color-primary, #3ea6ff); outline-offset: 2px; }
+  .yt-transcript-progress-rail {
+    width: 100%; height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden;
+  }
+  .yt-transcript-progress-fill {
+    height: 100%; border-radius: 999px; background: var(--md-sys-color-primary, #3ea6ff);
+    transition: width 150ms ease-out;
+  }
+  .yt-transcript-progress-tooltip {
+    position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); pointer-events: none;
+    padding: 3px 7px; border-radius: 6px; background: #1e293b; color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; z-index: 30;
+  }
+  .yt-transcript-progress-label {
+    font-size: 10px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums; color: #cbd5e1; white-space: nowrap;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .yt-transcript-font-group,
+    .yt-transcript-font-btn,
+    .yt-transcript-font-readout,
+    .yt-transcript-font-scale-dot,
+    .yt-transcript-progress-fill,
+    .yt-transcript-container,
+    .yt-transcript-container .yt-transcript-line {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+
   .yt-transcript-hide-sponsors-btn,
   .yt-transcript-density-btn,
   .yt-transcript-copy-btn,
+  .yt-transcript-copy-filtered-btn,
   .yt-transcript-export-srt-btn,
   .yt-transcript-export-vtt-btn {
     display: inline-flex;
@@ -41468,9 +43595,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     white-space: nowrap;
     transition: background 0.15s, color 0.15s;
   }
+  .yt-transcript-copy-filtered-btn {
+    background: var(--yt-accent-tint, rgba(62, 166, 255, 0.16));
+    border-color: var(--yt-accent-border, rgba(62, 166, 255, 0.45));
+    color: var(--md-sys-color-primary, #3ea6ff);
+  }
+  .yt-transcript-copy-filtered-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
   .yt-transcript-hide-sponsors-btn:hover,
   .yt-transcript-density-btn:hover,
   .yt-transcript-copy-btn:hover,
+  .yt-transcript-copy-filtered-btn:hover:not(:disabled),
   .yt-transcript-export-srt-btn:hover,
   .yt-transcript-export-vtt-btn:hover {
     background: rgba(255, 255, 255, 0.12);
@@ -42371,6 +44508,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     align-items: center;
     gap: 8px;
   }
+
   .yt-confirm-dialog-scrim {
     z-index: 2147482900;
     padding: 20px;
@@ -42815,6 +44953,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-template-status.is-error {
     color: #f87171;
   }
+
   .yt-composer-wrap {
     padding: var(--yt-ui-density-pad, 10px) 16px;
     border-top: 1px solid rgba(255,255,255,0.08);
@@ -42947,11 +45086,26 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     color: #8e9299;
   }
   .yt-thread-search-count {
-    font-size: 10.5px;
+    font-size: 10px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
-    color: #a1a1aa;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #d4d4d8;
     white-space: nowrap;
+  }
+  .yt-thread-search-count.active {
+    background: rgba(62, 166, 255, 0.18);
+    border-color: rgba(62, 166, 255, 0.45);
+    color: #bae6fd;
+  }
+  .yt-thread-search-count.empty {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.4);
+    color: #fca5a5;
   }
   .yt-thread-highlight {
     background: #fde047;
@@ -43139,6 +45293,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     opacity: 0.5;
     cursor: default;
   }
+
   .yt-key-dialog-box {
     background: var(--md-sys-color-surface-container-low, #191c22);
     color: var(--md-sys-color-on-surface, #e2e2e9);
@@ -43196,9 +45351,19 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-settings-search-count {
     font-size: 10px;
     font-family: monospace;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+    background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.06));
     color: var(--md-sys-color-on-surface-variant, #c3c6cf);
     white-space: nowrap;
     flex-shrink: 0;
+  }
+  .yt-settings-search-count.active {
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.2));
+    color: var(--md-sys-color-on-primary-container, #dbeafe);
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+    font-weight: 600;
   }
   .yt-settings-search-empty {
     display: flex;
@@ -43634,6 +45799,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   .yt-history-search-bar {
     display: flex;
     align-items: center;
+    gap: 6px;
     background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.05));
     border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
     border-radius: 10px;
@@ -43642,12 +45808,45 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   }
   .yt-history-search-input {
     flex: 1;
+    min-width: 0;
     background: transparent;
     border: none;
     outline: none;
     color: var(--md-sys-color-on-surface, #fff);
     padding: 8px 6px;
     font-size: 13px;
+  }
+  .yt-history-search-clear-btn {
+    background: transparent;
+    border: none;
+    color: var(--md-sys-color-on-surface-variant, #c3c6cf);
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 15px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+  .yt-history-search-clear-btn:hover {
+    color: var(--md-sys-color-on-surface, #fff);
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .yt-history-search-count {
+    font-size: 10px;
+    font-family: monospace;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.04));
+    color: var(--md-sys-color-on-surface-variant, #c3c6cf);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .yt-history-search-count.active {
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.2));
+    color: var(--md-sys-color-on-primary-container, #dbeafe);
+    border-color: var(--md-sys-color-primary, #3ea6ff);
+    font-weight: 600;
   }
   .yt-history-filter-bar {
     display: flex;
@@ -43734,6 +45933,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     padding: 4px 10px !important;
     border-radius: 999px !important;
   }
+
   .yt-history-list {
     display: flex;
     flex-direction: column;
@@ -44270,7 +46470,69 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     margin: 0;
   }
 
-  /* --- Readability Themes (System, Light, Sepia, Dark) --- */
+
+  /* --- Readability Section Copy Header & Themes (System, Light, Sepia, Dark) --- */
+  .yt-readability-h2-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 36px 0 14px 0;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .yt-readability-h2-row .yt-readability-h2 {
+    margin: 0;
+    padding-bottom: 0;
+    border-bottom: none;
+    flex: 1;
+    min-width: 0;
+  }
+  .yt-readability-copy-section-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #d4d4d8;
+    font-size: 11px;
+    font-weight: 500;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .yt-readability-copy-section-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+  .yt-readability-copy-section-btn.copied {
+    color: #4ade80;
+    border-color: rgba(74, 222, 128, 0.45);
+  }
+  .yt-readability-container.theme-light .yt-readability-h2-row,
+  .yt-window-box.yt-theme-light .yt-readability-container .yt-readability-h2-row {
+    border-bottom-color: #e1ded5 !important;
+  }
+  .yt-readability-container.theme-light .yt-readability-copy-section-btn,
+  .yt-window-box.yt-theme-light .yt-readability-copy-section-btn {
+    background: #ffffff !important;
+    border-color: #d0d7de !important;
+    color: #1f2328 !important;
+  }
+  .yt-readability-container.theme-sepia .yt-readability-h2-row,
+  .yt-window-box.yt-theme-sepia .yt-readability-container .yt-readability-h2-row {
+    border-bottom-color: #d8c8a6 !important;
+  }
+  .yt-readability-container.theme-sepia .yt-readability-copy-section-btn,
+  .yt-window-box.yt-theme-sepia .yt-readability-copy-section-btn {
+    background: #efe5cd !important;
+    border-color: #d8c8a6 !important;
+    color: #433422 !important;
+  }
+
   /* Light Theme */
   .yt-readability-container.theme-light,
   .yt-window-box.yt-theme-light .yt-readability-container {
@@ -44520,12 +46782,105 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     .yt-readability-container.theme-system .yt-readability-h2 {
       color: #0f1419 !important;
     }
+    .yt-readability-container.theme-system .yt-readability-h2-row {
+      border-bottom-color: #e1ded5 !important;
+    }
+    .yt-readability-container.theme-system .yt-readability-copy-section-btn {
+      background: #ffffff !important;
+      border-color: #d0d7de !important;
+      color: #1f2328 !important;
+    }
     .yt-readability-container.theme-system .yt-readability-p,
     .yt-readability-container.theme-system .yt-readability-li {
       color: #24292f !important;
     }
   }
-
+  .yt-readability-progress-track {
+    position: sticky;
+    top: 46px;
+    z-index: 19;
+    width: 100%;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.1);
+    flex-shrink: 0;
+  }
+  .yt-readability-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--md-sys-color-primary, #3ea6ff);
+    transition: width 0.15s ease;
+  }
+  .yt-readability-progress-pct {
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #d4d4d8;
+    font-variant-numeric: tabular-nums;
+  }
+  .yt-readability-toc-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 8px 10px;
+    margin: 0 0 18px 0;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .yt-readability-toc-label {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #a1a1aa;
+    margin-right: 4px;
+    flex-shrink: 0;
+  }
+  .yt-readability-toc-item {
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e4e4e7;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .yt-readability-toc-item.active {
+    background: var(--md-sys-color-primary, #3ea6ff);
+    color: var(--md-sys-color-on-primary, #001d35);
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .yt-readability-container.theme-light .yt-readability-toc-bar,
+  .yt-readability-container.theme-light .yt-readability-toc-item,
+  .yt-readability-container.theme-light .yt-readability-progress-pct {
+    background: #ffffff !important;
+    border-color: #d0d7de !important;
+    color: #1f2328 !important;
+  }
+  .yt-readability-container.theme-light .yt-readability-toc-item.active {
+    background: #0969da !important;
+    color: #ffffff !important;
+  }
+  .yt-readability-container.theme-sepia .yt-readability-toc-bar,
+  .yt-readability-container.theme-sepia .yt-readability-toc-item,
+  .yt-readability-container.theme-sepia .yt-readability-progress-pct {
+    background: #efe5cd !important;
+    border-color: #d8c8a6 !important;
+    color: #433422 !important;
+  }
+  .yt-readability-container.theme-sepia .yt-readability-toc-item.active {
+    background: #7a4d10 !important;
+    color: #ffffff !important;
+  }
   /* Export Popover Dropdown */
   .yt-export-popover {
     position: absolute;
@@ -44586,6 +46941,144 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     color: var(--md-sys-color-on-surface-variant);
     margin-top: 1px;
   }
+  .yt-win-shortcuts-btn {
+    font-size: 12px;
+    font-weight: 700;
+    min-width: 26px;
+    justify-content: center;
+  }
+  .yt-win-shortcuts-btn.active {
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.22));
+    color: var(--md-sys-color-on-primary-container, #d3e4ff);
+  }
+  .yt-win-shortcuts-popover {
+    position: absolute;
+    top: 48px;
+    right: 12px;
+    z-index: 65;
+    width: 310px;
+    max-width: calc(100% - 24px);
+    max-height: 65%;
+    overflow-y: auto;
+    background: var(--md-sys-color-surface-container-high, #1f2229);
+    color: var(--md-sys-color-on-surface, #e2e2e9);
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
+    border-radius: 14px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72);
+    padding: 12px;
+    animation: ytPopIn 0.14s ease-out;
+  }
+  .yt-win-shortcuts-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .yt-win-shortcuts-head strong {
+    display: block;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--md-sys-color-primary, #a3c9ff);
+  }
+  .yt-win-shortcuts-sub {
+    display: block;
+    font-size: 10px;
+    color: var(--md-sys-color-on-surface-variant, #a8b0bf);
+  }
+  .yt-win-shortcuts-close {
+    background: transparent;
+    border: none;
+    color: inherit;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+  .yt-win-shortcuts-close:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .yt-win-shortcuts-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .yt-win-shortcuts-scope {
+    margin: 0 0 4px 0;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--md-sys-color-on-surface-variant, #a8b0bf);
+  }
+  .yt-shortcuts-search-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 18px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .yt-shortcuts-search-wrap {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+  }
+  .yt-win-shortcuts-search-wrap {
+    margin-bottom: 8px;
+  }
+  .yt-shortcuts-search-input {
+    width: 100%;
+    padding: 6px 26px 6px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.18));
+    background: var(--md-sys-color-surface-container, #171a21);
+    color: var(--md-sys-color-on-surface, #e2e2e9);
+    font-size: 12px;
+    outline: none;
+  }
+  .yt-shortcuts-search-input:focus {
+    border-color: var(--md-sys-color-primary, #a3c9ff);
+  }
+  .yt-shortcuts-search-clear {
+    position: absolute;
+    right: 6px;
+    background: transparent;
+    border: none;
+    color: var(--md-sys-color-on-surface-variant, #a8b0bf);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 999px;
+    align-items: center;
+    justify-content: center;
+  }
+  .yt-shortcuts-search-clear:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--md-sys-color-on-surface, #e2e2e9);
+  }
+  .yt-shortcuts-search-count {
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface-variant, #a8b0bf);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .yt-shortcuts-empty {
+    margin: 0;
+    padding: 16px 8px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--md-sys-color-on-surface-variant, #a8b0bf);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .yt-win-shortcuts-popover { animation: none; }
+  }
+
   /* Material You Light Theme Overrides (applied when host has .yt-ui-light) */
   :host(.yt-ui-light) .yt-window-box,
   :host(.yt-ui-light) .yt-key-dialog-box,
@@ -44808,6 +47301,35 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     background: var(--md-sys-color-primary-container);
     color: var(--md-sys-color-on-primary-container);
   }
+  :host(.yt-ui-light) .yt-transcript-font-group {
+    background: var(--md-sys-color-surface-container-high);
+    border-color: var(--md-sys-color-outline);
+  }
+  :host(.yt-ui-light) .yt-transcript-font-btn {
+    color: var(--md-sys-color-on-surface);
+  }
+  :host(.yt-ui-light) .yt-transcript-font-btn:hover:not(:disabled) {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+  :host(.yt-ui-light) .yt-transcript-font-readout {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :host(.yt-ui-light) .yt-transcript-font-readout[data-changing="true"] {
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+  }
+  :host(.yt-ui-light) .yt-transcript-font-size-label {
+    color: inherit;
+  }
+  :host(.yt-ui-light) .yt-transcript-font-scale-dot {
+    background: var(--md-sys-color-outline);
+  }
+  :host(.yt-ui-light) .yt-transcript-font-scale-dot.filled {
+    background: currentColor;
+  }
   :host(.yt-ui-light) .yt-transcript-switch-track {
     background: var(--md-sys-color-outline-variant);
   }
@@ -44926,66 +47448,41 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
   :host(.yt-ui-light) .yt-win-btn {
     color: var(--md-sys-color-on-surface);
   }
-  :host(.yt-ui-light) .yt-podcast-turn {
-    background: var(--md-sys-color-surface);
-    border-color: var(--md-sys-color-outline-variant);
-    color: var(--md-sys-color-on-surface);
-  }
-  :host(.yt-ui-light) .yt-podcast-player-card {
-    background: var(--md-sys-color-primary-container);
-    border-color: var(--md-sys-color-primary);
-    color: var(--md-sys-color-on-primary-container);
-  }
+  :host(.yt-ui-light) .yt-podcast-turn { background: var(--md-sys-color-surface); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface); }
+  :host(.yt-ui-light) .yt-podcast-topic-chip,
+  :host(.yt-ui-light) .yt-podcast-category-pill,
+  :host(.yt-ui-light) .yt-podcast-filter-reset-btn { background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface-variant); border-color: var(--md-sys-color-outline-variant); }
+  :host(.yt-ui-light) .yt-podcast-topic-chip.active,
+  :host(.yt-ui-light) .yt-podcast-category-pill.active { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); border-color: var(--md-sys-color-primary); }
+  :host(.yt-ui-light) .yt-podcast-match-nav { background: #fef9c3; border-color: #ca8a04; color: #713f12; }
+  :host(.yt-ui-light) .yt-podcast-search-mark { background: #fde047; color: #1c1917; box-shadow: inset 0 -1px 0 #a16207; }
+  :host(.yt-ui-light) .yt-podcast-search-active-match { border-color: #ca8a04 !important; box-shadow: 0 0 0 2px rgba(202, 138, 4, 0.25); }
+  :host(.yt-ui-light) .yt-podcast-search-active-match .yt-podcast-search-mark { background: #facc15; color: #09090b; }
+  :host(.yt-ui-light) .yt-transcript-font-group[data-last-dir="dec"] .yt-transcript-font-dec-btn,
+  :host(.yt-ui-light) .yt-transcript-font-group[data-last-dir="inc"] .yt-transcript-font-inc-btn { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+  :host(.yt-ui-light) .yt-transcript-progress-rail { background: var(--md-sys-color-surface-container-highest); }
+  :host(.yt-ui-light) .yt-transcript-progress-tooltip { background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface); border-color: var(--md-sys-color-outline-variant); }
+  :host(.yt-ui-light) .yt-transcript-progress-label { color: var(--md-sys-color-on-surface-variant); }
+  :host(.yt-ui-light) .yt-podcast-turn-topic { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-color: var(--md-sys-color-outline-variant); }
+  :host(.yt-ui-light) .yt-podcast-player-card { background: var(--md-sys-color-primary-container); border-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary-container); }
   :host(.yt-ui-light) .yt-podcast-now-playing,
   :host(.yt-ui-light) .yt-chapter-ts,
-  :host(.yt-ui-light) .yt-ts-link {
-    color: var(--md-sys-color-primary);
-  }
-  :host(.yt-ui-light) .yt-dock-btn {
-    color: inherit;
-  }
-  :host(.yt-ui-light) .yt-dock-history-title {
-    color: var(--md-sys-color-primary);
-  }
-  :host(.yt-ui-light) .yt-accent-swatch {
-    border-color: rgba(25, 28, 32, 0.2);
-  }
-  :host(.yt-ui-light) .yt-accent-swatch.active {
-    border-color: #191c20;
-  }
-  :host(.yt-ui-light) .yt-visual-card {
-    background: var(--md-sys-color-surface-container-low);
-    border-color: var(--md-sys-color-outline-variant);
-  }
+  :host(.yt-ui-light) .yt-ts-link { color: var(--md-sys-color-primary); }
+  :host(.yt-ui-light) .yt-dock-btn { color: inherit; }
+  :host(.yt-ui-light) .yt-dock-history-title { color: var(--md-sys-color-primary); }
+  :host(.yt-ui-light) .yt-accent-swatch { border-color: rgba(25, 28, 32, 0.2); }
+  :host(.yt-ui-light) .yt-accent-swatch.active { border-color: #191c20; }
+  :host(.yt-ui-light) .yt-visual-card { background: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant); }
   :host(.yt-ui-light) .yt-visual-caption,
-  :host(.yt-ui-light) .yt-fact-status-line {
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  :host(.yt-ui-light) .yt-fact-box {
-    background: #eef7ee;
-    border-color: #a5d6a7;
-    color: var(--md-sys-color-on-surface);
-  }
-  :host(.yt-ui-light) .yt-fact-header {
-    color: #1b5e20;
-  }
-  :host(.yt-ui-light) .yt-fact-model-badge {
-    background: #d7ecd8;
-    color: #1b5e20;
-  }
-  :host(.yt-ui-light) .yt-fact-box.yt-fact-error {
-    background: #ffebee;
-    border-color: #ef9a9a;
-  }
+  :host(.yt-ui-light) .yt-fact-status-line { color: var(--md-sys-color-on-surface-variant); }
+  :host(.yt-ui-light) .yt-fact-box { background: #eef7ee; border-color: #a5d6a7; color: var(--md-sys-color-on-surface); }
+  :host(.yt-ui-light) .yt-fact-header { color: #1b5e20; }
+  :host(.yt-ui-light) .yt-fact-model-badge { background: #d7ecd8; color: #1b5e20; }
+  :host(.yt-ui-light) .yt-fact-box.yt-fact-error { background: #ffebee; border-color: #ef9a9a; }
   :host(.yt-ui-light) .yt-fact-box.yt-fact-error .yt-fact-header,
-  :host(.yt-ui-light) .yt-fact-error-msg {
-    color: #b71c1c;
-  }
+  :host(.yt-ui-light) .yt-fact-error-msg { color: #b71c1c; }
   :host(.yt-ui-light) .yt-fact-box.yt-fact-off,
-  :host(.yt-ui-light) .yt-fact-box.yt-fact-pending {
-    background: var(--md-sys-color-surface-container-low);
-    border-color: var(--md-sys-color-outline-variant);
-  }
+  :host(.yt-ui-light) .yt-fact-box.yt-fact-pending { background: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant); }
 
   /* Command Palette & Keyboard Shortcuts Overlay */
   .yt-cmd-palette-scrim,
@@ -45356,6 +47853,32 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       transition: none !important;
     }
   }
+  .yt-shortcuts-mark {
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.28));
+    color: var(--md-sys-color-on-primary-container, #e6f2ff);
+    border-radius: 3px;
+    padding: 0 2px;
+    font-weight: 600;
+  }
+  .yt-shortcuts-copy-btn {
+    display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+    border-radius: 5px; border: 1px solid transparent; background: transparent; color: #94a3b8;
+    font-size: 11px; line-height: 1; cursor: pointer; flex-shrink: 0; transition: background 140ms ease, color 140ms ease;
+  }
+  .yt-shortcuts-copy-btn:hover { background: rgba(255, 255, 255, 0.1); color: #f8fafc; }
+  .yt-shortcuts-copy-btn.copied { background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.24)); color: var(--md-sys-color-on-primary-container, #7dd3fc); }
+  .yt-shortcuts-copy-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary, #3ea6ff); outline-offset: 2px; }
+  :host(.yt-ui-light) .yt-shortcuts-copy-btn { color: var(--md-sys-color-on-surface-variant); }
+  :host(.yt-ui-light) .yt-shortcuts-copy-btn:hover { color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container-highest); }
+  @media (prefers-reduced-motion: reduce) { .yt-shortcuts-copy-btn, .yt-shortcuts-copy-all-btn { transition: none !important; } }
+  .yt-shortcuts-copy-all-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: #e2e8f0; font-size: 11px; font-weight: 500; cursor: pointer; flex-shrink: 0; transition: background 140ms ease, color 140ms ease; }
+  .yt-shortcuts-copy-all-btn:hover { background: rgba(255,255,255,0.14); color: #fff; }
+  .yt-shortcuts-copy-all-btn.copied { background: var(--md-sys-color-primary-container, rgba(62,166,255,0.24)); color: var(--md-sys-color-on-primary-container, #7dd3fc); border-color: transparent; }
+  .yt-shortcuts-copy-all-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary, #3ea6ff); outline-offset: 2px; }
+  :host(.yt-ui-light) .yt-shortcuts-copy-all-btn { color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container-highest); border-color: var(--md-sys-color-outline-variant); }
+  .yt-cmd-palette-search-clear-btn { background: transparent; border: none; color: #94a3b8; cursor: pointer; padding: 2px 6px; border-radius: 6px; font-size: 15px; line-height: 1; flex-shrink: 0; }
+  .yt-cmd-palette-search-clear-btn:hover { color: #fff; background: rgba(255,255,255,0.1); }
+  .yt-cmd-palette-search-clear-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary, #3ea6ff); outline-offset: 2px; }
   `;
 
   function ensureHostAndShadow() {
@@ -45472,9 +47995,14 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
             const deepActive = getDeepActiveElement();
             if (
               !e.isComposing &&
-              deepActive?.classList?.contains('yt-settings-search-input') &&
-              String(deepActive.value || '').trim().length > 0 &&
-              typeof deepActive._ytaisClearSearch === 'function'
+              String(deepActive?.value || '').length > 0 &&
+              typeof deepActive?._ytaisClearSearch === 'function' &&
+              (deepActive.classList?.contains('yt-settings-search-input') ||
+                deepActive.classList?.contains('yt-history-search-input') ||
+                deepActive.classList?.contains('yt-cmd-palette-input') ||
+                deepActive.classList?.contains('yt-shortcuts-search-input') ||
+                deepActive.classList?.contains('yt-podcast-search-input') ||
+                deepActive.classList?.contains('yt-thread-search-input'))
             ) {
               e.preventDefault();
               e.stopImmediatePropagation();
@@ -46722,6 +49250,10 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
     closeActiveConfirmDialog,
     renderMarkdownToDom,
     domToMarkdown,
+    buildReadabilitySectionCopyText,
+    extractReadabilitySections,
+    computeReadabilityScrollProgress,
+    buildFilteredTranscriptCopyText,
       TEST_BOOTSTRAP_CONFIG_ALLOWLIST,
       resolveTestBootstrapConfig,
       redactSensitiveLogText,
@@ -46806,6 +49338,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       filterHistoryItems,
       stepHistorySelectionIndex,
       resolveHistoryKeyboardNavAction,
+      formatHistorySearchCountBadge,
       MAX_PINNED_HISTORY_IDS,
       normalizePinnedHistoryIds,
       togglePinnedHistoryId,
@@ -46832,6 +49365,14 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       PODCAST_HOST_ROLE_PRESETS,
       PODCAST_VOICE_PITCH_PRESETS,
       nearestPodcastVoicePitchPreset,
+      PODCAST_TURN_CATEGORY_OPTIONS,
+      PODCAST_TURN_SORT_OPTIONS,
+      normalizePodcastTurnCategory,
+      normalizePodcastTurnSortOrder,
+      computePodcastCategoryCounts,
+      splitPodcastTextByQuery,
+      extractPodcastTopics,
+      resolvePodcastTurnTopic,
       filterPodcastEpisodeTurns,
       buildPodcastExportFilename,
       formatPodcastEpisodeMarkdown,
@@ -46862,6 +49403,7 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       formatSettingsSearchSummary,
       openCommandPaletteDialog,
       openKeyboardShortcutsDialog,
+      formatAllShortcutGroupsCopyText,
       formatSrtTimestamp,
       formatVttTimestamp,
       formatTranscriptAsSrt,
@@ -46871,6 +49413,14 @@ Original Title: "${originalTitle || watchMeta?.title || ''}"${metaHeaderLines ? 
       setTranscriptHideSponsors,
       getTranscriptCompactDensity,
       setTranscriptCompactDensity,
+      TRANSCRIPT_FONT_SIZE_STEPS,
+      normalizeTranscriptFontSize,
+      stepTranscriptFontSize,
+      getTranscriptFontSize,
+      setTranscriptFontSize,
+      resolveTranscriptFontShortcutAction,
+      computeTranscriptReadingProgress,
+      resolveTranscriptProgressScrubTarget,
       hasGenuineHarnessBinding: () => hasGenuineHarnessBinding,
       appliedTestConfig: Object.freeze({
         appliedKeys: Object.freeze([...appliedTestBootstrap.appliedKeys]),

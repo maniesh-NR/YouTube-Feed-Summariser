@@ -9,32 +9,15 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   computeTieredOverlayZIndex,
   resolveOverlayAriaAttrs,
-  rankBrowserSpeechVoices,
-  normalizeAccentColorHex,
-  hexToColorWheelPoint,
-  colorWheelPointToHex,
   formatSettingsSearchSummary,
   tokenizeSettingsSearch
 } from '../utils/userscript-helpers';
-import { AppearanceTabSection } from './settings/AppearanceTabSection';
-import { SummariesTabSection } from './settings/SummariesTabSection';
-import { TitlesTabSection } from './settings/TitlesTabSection';
-import { PodcastTabSection } from './settings/PodcastTabSection';
-import { TranscriptTtsTabSection } from './settings/TranscriptTtsTabSection';
-import { HistoryTabSection } from './settings/HistoryTabSection';
+import { SettingsSectionsList } from './settings/SettingsSectionsList';
 import { applySettingsRowDomFilter } from './settings/settings-row-filter';
-import { KeysModelsTabSection } from './settings/KeysModelsTabSection';
 import {
-  BUILTIN_SUMMARY_MODELS,
   SETTINGS_RESIZE_HANDLES,
   type SettingsModalProps
 } from './settings/settings-modal-types';
-import {
-  copySettingsPayload,
-  downloadSettingsPayload,
-  formatImportSettingsStatus,
-  type TransferStatus
-} from './settings/settings-transfer';
 import {
   AI_VOICE_OPTIONS,
   SETTINGS_CATEGORIES,
@@ -51,24 +34,9 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
   const [searchQuery, setSearchQuery] = createSignal('');
   const [matchedSectionCount, setMatchedSectionCount] = createSignal<number>(SETTINGS_CATEGORIES.length - 1);
   const [matchedRowCount, setMatchedRowCount] = createSignal<number>(0);
-  const [newRuleChannel, setNewRuleChannel] = createSignal('');
-  const [newRuleAction, setNewRuleAction] = createSignal<'exempt' | 'force_ai'>('exempt');
-  const [newKeyName, setNewKeyName] = createSignal('');
-  const [newKeyValue, setNewKeyValue] = createSignal('');
-  const [newCustomModel, setNewCustomModel] = createSignal('');
-  const [newVoiceName, setNewVoiceName] = createSignal('');
-  const [newVoiceBase, setNewVoiceBase] = createSignal('Kore');
-  const [newVoiceStylePrompt, setNewVoiceStylePrompt] = createSignal('');
-  const [hexDraft, setHexDraft] = createSignal<string | null>(null);
-  const [includeApiKeysInExport, setIncludeApiKeysInExport] = createSignal(false);
-  const [showPasteImportBox, setShowPasteImportBox] = createSignal(false);
-  const [pasteImportText, setPasteImportText] = createSignal('');
-  const [transferStatus, setTransferStatus] = createSignal<TransferStatus | null>(null);
-  const wheelRef = ({ current: null } as { current: HTMLDivElement | null });
   const scrollBodyRef = ({ current: null } as { current: HTMLDivElement | null });
   const searchInputRef = ({ current: null } as { current: HTMLInputElement | null });
   const tabsBarRef = ({ current: null } as { current: HTMLDivElement | null });
-  const importFileInputRef = ({ current: null } as { current: HTMLInputElement | null });
   const transferCardRef = ({ current: null } as { current: HTMLDivElement | null });
   const modalBoxRef = ({ current: null } as { current: HTMLDivElement | null });
 
@@ -85,50 +53,7 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
       ) as HTMLElement | null
   });
 
-  const rankedBrowserVoices = createMemo(
-    () => rankBrowserSpeechVoices(props.browserVoices)
-  );
 
-  const triggerDownloadSettings = () => {
-    if (!props.onBuildExportPayload) return;
-    setTransferStatus(downloadSettingsPayload(props.onBuildExportPayload(includeApiKeysInExport())));
-  };
-
-  const triggerCopyExportJson = async () => {
-    if (!props.onBuildExportPayload) return;
-    setTransferStatus(await copySettingsPayload(props.onBuildExportPayload(includeApiKeysInExport())));
-  };
-
-  const handleApplyImportRaw = (rawText: string) => {
-    if (!props.onImportSettingsJson) return;
-    const result = props.onImportSettingsJson(rawText);
-    setTransferStatus(formatImportSettingsStatus(result));
-    if (result.ok) {
-      setPasteImportText('');
-      setShowPasteImportBox(false);
-    }
-  };
-
-  const normalizedAccent = createMemo(() => (normalizeAccentColorHex(props.uiAccentColor)));
-  const wheelPoint = createMemo(() => (hexToColorWheelPoint(normalizedAccent() || '#93C5FD')));
-  const pickAccentAtClientPos = (clientX: number, clientY: number) => {
-    const el = wheelRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const r = Math.min(rect.width, rect.height) / 2;
-    let nx = (clientX - cx) / r;
-    let ny = (clientY - cy) / r;
-    const dist = Math.hypot(nx, ny);
-    if (dist > 1) {
-      nx /= dist;
-      ny /= dist;
-    }
-    setHexDraft(null);
-    props.onChangeUiAccentColor(colorWheelPointToHex(nx, ny, 76));
-  };
 
   const hasSearchQuery = createMemo(() => tokenizeSettingsSearch(searchQuery()).length > 0);
   const showSection = (cat: SettingsCategory) =>
@@ -195,8 +120,6 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
     btn?.focus();
   };
 
-  const allSummaryModels = createMemo(() => (Array.from(new Set([...BUILTIN_SUMMARY_MODELS, ...props.customModels, props.defaultSummaryModel]))));
-  const isVideoPage = createMemo(() => (props.currentSimPage.startsWith('/watch') || props.currentSimPage.startsWith('/shorts') || props.currentSimPage.startsWith('/live')));
 
   const tieredSettingsZ = createMemo(() => (computeTieredOverlayZIndex('settings_modal', Math.max(0, props.zIndex - 100), 'simulator')));
   const settingsAria = resolveOverlayAriaAttrs('settings_modal', 'simulator');
@@ -331,17 +254,24 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
             <button
               type="button"
               onClick={handleClearSearch}
+              title="Clear search (Esc)"
+              aria-keyshortcuts="Escape"
               aria-label="Clear settings search"
               data-testid="settings-search-clear-btn"
-              class="p-1 rounded-md text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] yt-settings-search-clear-btn"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] shrink-0 yt-settings-search-clear-btn"
             >
-              <X class="w-3.5 h-3.5" />
+              <X class="w-3.5 h-3.5" aria-hidden="true" />
+              <kbd class="hidden sm:inline font-mono text-[9px] opacity-80">Esc</kbd>
             </button>
           </Show>
           <span
             aria-live="polite"
             data-testid="settings-search-count"
-            class="text-[10px] font-mono tabular-nums text-[var(--md-sys-color-on-surface-variant)] shrink-0 yt-settings-search-count"
+            class={`px-2 py-0.5 rounded-full border text-[10px] font-mono tabular-nums shrink-0 transition-colors yt-settings-search-count ${
+              hasSearchQuery()
+                ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 font-semibold active'
+                : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)]'
+            }`}
           >
             {formatSettingsSearchSummary({
               isSearching: hasSearchQuery(),
@@ -405,190 +335,11 @@ export const SettingsModal: Component<SettingsModalProps> = (props) => {
               </button>
             </div>
           </Show>
-          {/* 1. Appearance & Formatting */}
-          {showSection('appearance') && (
-            <AppearanceTabSection
-              appThemeMode={props.appThemeMode}
-              effectiveTheme={props.effectiveTheme}
-              onSetAppThemeMode={props.onSetAppThemeMode}
-              uiAccentColor={props.uiAccentColor}
-              onChangeUiAccentColor={props.onChangeUiAccentColor}
-              uiFormatting={props.uiFormatting}
-              onChangeUiFormatting={props.onChangeUiFormatting}
-              genFormatting={props.genFormatting}
-              onChangeGenFormatting={props.onChangeGenFormatting}
-              onResetFormattingDefaults={props.onResetFormattingDefaults}
-              defaultReadabilityTheme={props.defaultReadabilityTheme}
-              onSetDefaultReadabilityTheme={props.onSetDefaultReadabilityTheme}
-              defaultSyncYouTubeTheme={props.defaultSyncYouTubeTheme}
-              onSetDefaultSyncYouTubeTheme={props.onSetDefaultSyncYouTubeTheme}
-              wheelRef={wheelRef}
-              pickAccentAtClientPos={pickAccentAtClientPos}
-              hexDraft={hexDraft()}
-              setHexDraft={setHexDraft}
-              normalizedAccent={normalizedAccent()}
-              wheelPoint={wheelPoint()}
-            />
-          )}
-
-          {/* 2. Video Summaries */}
-          {showSection('summaries') && (
-            <SummariesTabSection
-              defaultSummaryModel={props.defaultSummaryModel}
-              onSetDefaultSummaryModel={props.onSetDefaultSummaryModel}
-              defaultSummarySource={props.defaultSummarySource}
-              onSetDefaultSummarySource={props.onSetDefaultSummarySource}
-              summaryPersona={props.summaryPersona}
-              onSetSummaryPersona={props.onSetSummaryPersona}
-              outputLanguage={props.outputLanguage}
-              onSetOutputLanguage={props.onSetOutputLanguage}
-              autoStartSummary={props.autoStartSummary}
-              onSetAutoStartSummary={props.onSetAutoStartSummary}
-              summaryDefaults={props.summaryDefaults}
-              onChangeSummaryDefaults={props.onChangeSummaryDefaults}
-              allSummaryModels={allSummaryModels()}
-              decisionCoordinatorEnabled={props.decisionCoordinatorEnabled}
-              onSetDecisionCoordinatorEnabled={props.onSetDecisionCoordinatorEnabled}
-              decisionCoordinatorSessionUnavailable={props.decisionCoordinatorSessionUnavailable}
-              onRestoreDecisionCoordinatorSession={props.onRestoreDecisionCoordinatorSession}
-              translateModel={props.translateModel}
-              onSetTranslateModel={props.onSetTranslateModel}
-              translateTargetLang={props.translateTargetLang}
-              onSetTranslateTargetLang={props.onSetTranslateTargetLang}
-              liveFollowUpModel={props.liveFollowUpModel}
-              onSetLiveFollowUpModel={props.onSetLiveFollowUpModel}
-              customPromptTemplates={props.customPromptTemplates}
-              onSetCustomPromptTemplates={props.onSetCustomPromptTemplates}
-              activePromptTemplateId={props.activePromptTemplateId}
-              onSetActivePromptTemplateId={props.onSetActivePromptTemplateId}
-            />
-          )}
-
-          {/* 3. Video Title Generation */}
-          {showSection('titles') && (
-            <TitlesTabSection
-              altTitleMode={props.altTitleMode}
-              onSetAltTitleMode={props.onSetAltTitleMode}
-              channelTitleRules={props.channelTitleRules}
-              onSetChannelTitleRule={props.onSetChannelTitleRule}
-              onClearCachedTitles={props.onClearCachedTitles}
-              newRuleChannel={newRuleChannel()}
-              setNewRuleChannel={setNewRuleChannel}
-              newRuleAction={newRuleAction()}
-              setNewRuleAction={setNewRuleAction}
-            />
-          )}
-
-          {/* 4. Podcast Generation */}
-          {showSection('podcast') && (
-            <PodcastTabSection
-              defaultPodcastHostCount={props.defaultPodcastHostCount}
-              onSetDefaultPodcastHostCount={props.onSetDefaultPodcastHostCount}
-              defaultPodcastHosts={props.defaultPodcastHosts}
-              onUpdateDefaultPodcastHost={props.onUpdateDefaultPodcastHost}
-              podcastSynthesisMode={props.podcastSynthesisMode}
-              onSetPodcastSynthesisMode={props.onSetPodcastSynthesisMode}
-              defaultPodcastRate={props.defaultPodcastRate}
-              onSetDefaultPodcastRate={props.onSetDefaultPodcastRate}
-              continueAudioOnMinimize={props.continueAudioOnMinimize}
-              onSetContinueAudioOnMinimize={props.onSetContinueAudioOnMinimize}
-            />
-          )}
-
-          {/* 5. Transcription & TTS */}
-          {showSection('transcript_tts') && (
-            <TranscriptTtsTabSection
-              voiceInputEngine={props.voiceInputEngine}
-              onSetVoiceInputEngine={props.onSetVoiceInputEngine}
-              transcribeModel={props.transcribeModel}
-              onSetTranscribeModel={props.onSetTranscribeModel}
-              translatedTranscriptEnabled={props.translatedTranscriptEnabled}
-              onSetTranslatedTranscriptEnabled={props.onSetTranslatedTranscriptEnabled}
-              translateModel={props.translateModel}
-              onSetTranslateModel={props.onSetTranslateModel}
-              translateTargetLang={props.translateTargetLang}
-              onSetTranslateTargetLang={props.onSetTranslateTargetLang}
-              selectedTtsModel={props.selectedTtsModel}
-              onSetSelectedTtsModel={props.onSetSelectedTtsModel}
-              defaultTtsVoice={props.defaultTtsVoice}
-              onSetDefaultTtsVoice={props.onSetDefaultTtsVoice}
-              browserVoices={props.browserVoices}
-              rankedBrowserVoices={rankedBrowserVoices()}
-              defaultTtsRate={props.defaultTtsRate}
-              onSetDefaultTtsRate={props.onSetDefaultTtsRate}
-              defaultTtsPitch={props.defaultTtsPitch}
-              onSetDefaultTtsPitch={props.onSetDefaultTtsPitch}
-              defaultTtsVolume={props.defaultTtsVolume}
-              onSetDefaultTtsVolume={props.onSetDefaultTtsVolume}
-              liveFollowUpModel={props.liveFollowUpModel}
-              onSetLiveFollowUpModel={props.onSetLiveFollowUpModel}
-              customVoiceProfiles={props.customVoiceProfiles}
-              onAddCustomVoiceProfile={props.onAddCustomVoiceProfile}
-              onDeleteCustomVoiceProfile={props.onDeleteCustomVoiceProfile}
-              followAlong={props.followAlong}
-              onToggleFollowAlong={props.onToggleFollowAlong}
-              defaultSkipSilence={props.defaultSkipSilence}
-              onSetDefaultSkipSilence={props.onSetDefaultSkipSilence}
-              continueAudioOnMinimize={props.continueAudioOnMinimize}
-              onSetContinueAudioOnMinimize={props.onSetContinueAudioOnMinimize}
-              newVoiceName={newVoiceName()}
-              setNewVoiceName={setNewVoiceName}
-              newVoiceBase={newVoiceBase()}
-              setNewVoiceBase={setNewVoiceBase}
-              newVoiceStylePrompt={newVoiceStylePrompt()}
-              setNewVoiceStylePrompt={setNewVoiceStylePrompt}
-            />
-          )}
-
-          {/* 6. History & Lower-Right Dock */}
-          {showSection('history') && (
-            <HistoryTabSection
-              showHistoryBottomTab={props.showHistoryBottomTab}
-              onSetShowHistoryBottomTab={props.onSetShowHistoryBottomTab}
-              historyTabVisibility={props.historyTabVisibility}
-              onSetHistoryTabVisibility={props.onSetHistoryTabVisibility}
-              historyPageScope={props.historyPageScope}
-              onSetHistoryPageScope={props.onSetHistoryPageScope}
-              currentSimPage={props.currentSimPage}
-              onSetCurrentSimPage={props.onSetCurrentSimPage}
-              isVideoPage={isVideoPage()}
-              closedSummariesCount={props.closedSummariesCount}
-              onClearAllHistory={props.onClearAllHistory}
-            />
-          )}
-
-          {/* 7. API Keys & Custom Models */}
-          {showSection('keys') && (
-            <KeysModelsTabSection
-              apiKeys={props.apiKeys}
-              onAddApiKey={props.onAddApiKey}
-              onRenameApiKey={props.onRenameApiKey}
-              onDeleteApiKey={props.onDeleteApiKey}
-              customModels={props.customModels}
-              onAddCustomModel={props.onAddCustomModel}
-              onRemoveCustomModel={props.onRemoveCustomModel}
-              onRefreshModels={props.onRefreshModels}
-              onResetAllSettings={props.onResetAllSettings}
-              newKeyName={newKeyName()}
-              setNewKeyName={setNewKeyName}
-              newKeyValue={newKeyValue()}
-              setNewKeyValue={setNewKeyValue}
-              newCustomModel={newCustomModel()}
-              setNewCustomModel={setNewCustomModel}
-              includeApiKeysInExport={includeApiKeysInExport()}
-              setIncludeApiKeysInExport={setIncludeApiKeysInExport}
-              showPasteImportBox={showPasteImportBox()}
-              setShowPasteImportBox={setShowPasteImportBox}
-              pasteImportText={pasteImportText()}
-              setPasteImportText={setPasteImportText}
-              transferStatus={transferStatus()}
-              triggerDownloadSettings={triggerDownloadSettings}
-              triggerCopyExportJson={triggerCopyExportJson}
-              handleApplyImportRaw={handleApplyImportRaw}
-              importFileInputRef={importFileInputRef}
-              transferCardRef={transferCardRef}
-            />
-          )}
+          <SettingsSectionsList
+            modalProps={props}
+            showSection={showSection}
+            transferCardRef={transferCardRef}
+          />
         </div>
 
         {/* Footer */}

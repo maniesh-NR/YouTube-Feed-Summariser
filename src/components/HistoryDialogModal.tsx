@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
+import { For, Show, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
 import { Clock, GripVertical, SlidersHorizontal, X } from 'lucide-solid';
 import {
   computeTieredOverlayZIndex,
@@ -7,10 +7,8 @@ import {
   filterHistoryItems,
   hasActiveHistoryFilters,
   resolveHistoryBulkTargets,
-  resolveHistoryKeyboardNavAction,
   safeWatchUrl,
   sortHistoryEntriesWithPins,
-  stepHistorySelectionIndex,
   type HistoryModeFilter,
   type HistorySortOrder,
   type HistoryTagId
@@ -20,6 +18,7 @@ import { HistoryDialogCard } from './HistoryDialogCard';
 import { HistoryFilterToolbar } from './history-dialog/HistoryFilterToolbar';
 import { HistoryBatchBar } from './history-dialog/HistoryBatchBar';
 import { HISTORY_RESIZE_HANDLES, type HistoryDialogModalProps } from './history-dialog/types';
+import { useHistoryDialogFocusAndKeys } from './history-dialog/useHistoryDialogFocusAndKeys';
 
 export type { HistoryDialogModalProps };
 
@@ -31,7 +30,6 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
   const [selectedTags, setSelectedTags] = createSignal<HistoryTagId[]>([]);
   const [sortBy, setSortBy] = createSignal<HistorySortOrder>('newest');
   const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
-  const [activeKeyboardIdx, setActiveKeyboardIdx] = createSignal<number>(0);
   const cardRefs = new Map<string, HTMLDivElement>();
 
   const enrichedSummaries = createMemo(() => {
@@ -90,31 +88,6 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
   const filterSignature = createMemo(
     () => `${q()}|${modeFilter()}|${personaFilter()}|${selectedTags().join(',')}|${sortBy()}`
   );
-  let lastFilterSig = '';
-  createEffect(() => {
-    const len = filtered().length;
-    const sig = filterSignature();
-    const isOpen = props.historyOpen;
-    if (!isOpen) return;
-    if (sig !== lastFilterSig) {
-      lastFilterSig = sig;
-      setActiveKeyboardIdx(len > 0 ? 0 : -1);
-      return;
-    }
-    const cur = activeKeyboardIdx();
-    if (len === 0) {
-      if (cur !== -1) setActiveKeyboardIdx(-1);
-    } else if (cur < 0) {
-      setActiveKeyboardIdx(0);
-    } else if (cur >= len) {
-      setActiveKeyboardIdx(len - 1);
-    }
-  });
-  const activeKeyboardItem = createMemo(() => {
-    const list = filtered();
-    const idx = activeKeyboardIdx();
-    return idx >= 0 && idx < list.length ? list[idx] : null;
-  });
 
   const toggleSelectOne = (id: string) => {
     setSelectedIds((prev) =>
@@ -153,8 +126,6 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
 
   let searchInputEl: HTMLInputElement | undefined;
   let batchStatusTimer: ReturnType<typeof setTimeout> | null = null;
-  let wasOpen = false;
-  let openerEl: HTMLElement | null = null;
 
   const [batchStatus, setBatchStatus] = createSignal<string | null>(null);
 
@@ -177,98 +148,18 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
     batchStatusTimer = setTimeout(() => setBatchStatus(null), 2600);
   };
 
-  createEffect(() => {
-    const open = props.historyOpen;
-    if (open && !wasOpen) {
-      wasOpen = true;
-      lastFilterSig = filterSignature();
-      setActiveKeyboardIdx(filtered().length > 0 ? 0 : -1);
-      openerEl =
-        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      const raf = requestAnimationFrame(() => {
-        try {
-          searchInputEl?.focus();
-        } catch {}
-      });
-      onCleanup(() => cancelAnimationFrame(raf));
-    } else if (!open && wasOpen) {
-      wasOpen = false;
-      const opener = openerEl;
-      openerEl = null;
-      requestAnimationFrame(() => {
-        if (
-          document.querySelector(
-            '.yt-settings-dialog-scrim, [data-testid="sim-confirm-dialog-scrim"], .yt-image-lightbox-scrim'
-          )
-        ) {
-          return;
-        }
-        const activeEl = document.activeElement as HTMLElement | null;
-        if (activeEl && activeEl !== document.body && activeEl.closest('.yt-floating-window')) {
-          return;
-        }
-        if (opener && opener.isConnected && typeof opener.focus === 'function') {
-          try {
-            opener.focus();
-            return;
-          } catch {}
-        }
-        const fallback = document.querySelector(
-          '.yt-window-focused, .yt-floating-window, .yt-dock-history-tab, [data-ytais-launcher="true"]'
-        ) as HTMLElement | null;
-        if (fallback && fallback.isConnected && typeof fallback.focus === 'function') {
-          try {
-            fallback.focus();
-          } catch {}
-        }
-      });
-    }
+  const { activeKeyboardIdx, activeKeyboardItem, handleHistoryKeyDown } = useHistoryDialogFocusAndKeys({
+    historyOpen: () => props.historyOpen,
+    filtered,
+    filterSignature,
+    getSearchInputEl: () => searchInputEl,
+    cardRefs,
+    onReopenSummary: props.onReopenSummary
   });
 
   const tieredHistoryZ = () =>
     computeTieredOverlayZIndex('history', Math.max(0, props.historyZIndex - 80), 'simulator');
   const historyAria = resolveOverlayAriaAttrs('history', 'simulator');
-
-  const handleHistoryKeyDown = (e: KeyboardEvent) => {
-    const targetEl = e.target as HTMLElement | null;
-    const action = resolveHistoryKeyboardNavAction({
-      key: e.key,
-      ctrlKey: e.ctrlKey,
-      metaKey: e.metaKey,
-      altKey: e.altKey,
-      shiftKey: e.shiftKey,
-      isComposing: e.isComposing,
-      defaultPrevented: e.defaultPrevented,
-      targetTagName: targetEl?.tagName || '',
-      targetInputType: (targetEl as HTMLInputElement | null)?.type || '',
-      isGripOrResizeTarget: Boolean(targetEl?.closest?.('.yt-win-drag-grip, .yt-resize-handle'))
-    });
-    const list = filtered();
-    if (action.action === 'move') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (list.length === 0) return;
-      const nextIdx = stepHistorySelectionIndex(activeKeyboardIdx(), list.length, action.delta);
-      setActiveKeyboardIdx(nextIdx);
-      const nextItem = list[nextIdx];
-      if (nextItem) {
-        try {
-          cardRefs.get(nextItem.id)?.scrollIntoView?.({ block: 'nearest' });
-        } catch {}
-      }
-      return;
-    }
-    if (action.action === 'activate') {
-      const idx = activeKeyboardIdx();
-      const targetItem = idx >= 0 && idx < list.length ? list[idx] : null;
-      if (!targetItem) return;
-      e.preventDefault();
-      e.stopPropagation();
-      props.onReopenSummary(targetItem);
-    }
-  };
 
   return (
     <Show when={props.historyOpen}>
@@ -381,6 +272,7 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
           anyFilterActive={anyFilterActive()}
           resetAllFilters={resetAllFilters}
           filteredCount={filtered().length}
+          totalCount={props.closedSummaries.length}
           allVisibleSelected={allVisibleSelected()}
           toggleSelectAllVisible={toggleSelectAllVisible}
           selectedCount={bulkTargets().selectedCount}
@@ -428,6 +320,7 @@ export const HistoryDialogModal: Component<HistoryDialogModalProps> = (props) =>
                     entry={entry}
                     isSelected={validSelectedIdSet().has(item.id)}
                     isKeyboardActive={entryIdx() === activeKeyboardIdx()}
+                    searchQuery={props.historySearch}
                     safeWatchUrl={safeWatchUrl}
                     onRegisterCardRef={(id, el) => {
                       if (el) {

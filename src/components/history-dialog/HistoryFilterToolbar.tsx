@@ -4,6 +4,7 @@ import {
   HISTORY_FILTER_TAGS,
   HISTORY_SORT_OPTIONS,
   SUMMARY_PERSONA_PRESETS,
+  formatHistorySearchCountBadge,
   normalizeHistorySortOrder,
   type HistoryFacetCounts,
   type HistoryModeFilter,
@@ -29,6 +30,7 @@ interface HistoryFilterToolbarProps {
   anyFilterActive: boolean;
   resetAllFilters: () => void;
   filteredCount: number;
+  totalCount?: number;
   allVisibleSelected: boolean;
   toggleSelectAllVisible: () => void;
   selectedCount: number;
@@ -39,34 +41,62 @@ interface HistoryFilterToolbarProps {
 }
 
 export const HistoryFilterToolbar: Component<HistoryFilterToolbarProps> = (props) => {
+  let localInputEl: HTMLInputElement | undefined;
   return (
     <div class="px-5 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] space-y-2.5">
-      <div class="relative flex items-center">
-        <Search class="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] absolute left-3.5 pointer-events-none" />
+      <div class="flex items-center gap-2 bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] focus-within:border-[var(--md-sys-color-primary)] rounded-full px-3.5 py-1.5 yt-history-search-bar">
+        <Search class="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] shrink-0 pointer-events-none" aria-hidden="true" />
         <input
-          ref={(el) => props.setSearchInputRef(el)}
+          ref={(el) => {
+            localInputEl = el;
+            props.setSearchInputRef(el);
+          }}
           type="text"
           value={props.historySearch}
           onInput={(e) => props.setHistorySearch(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && props.historySearch) {
+              e.preventDefault();
+              e.stopPropagation();
+              props.setHistorySearch('');
+            }
+          }}
           aria-label="Search saved summary history"
           aria-controls="yt-sim-history-listbox"
           aria-activedescendant={
             props.activeKeyboardItemId ? `yt-history-card-${props.activeKeyboardItemId}` : undefined
           }
           placeholder="Search titles, channels, summaries, or Q&A..."
-          class="w-full bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-full pl-9 pr-8 py-2 text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-history-search-input"
+          class="flex-1 min-w-0 bg-transparent text-xs text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:outline-none yt-history-search-input"
         />
         <Show when={props.historySearch}>
           <button
             type="button"
-            onClick={() => props.setHistorySearch('')}
-            class="absolute right-3 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer"
-            title="Clear search"
+            data-testid="history-search-clear-btn"
+            aria-keyshortcuts="Escape"
+            onClick={() => {
+              props.setHistorySearch('');
+              localInputEl?.focus();
+            }}
+            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] cursor-pointer shrink-0 yt-history-search-clear-btn"
+            title="Clear search (Esc)"
             aria-label="Clear history search"
           >
-            <X class="w-3.5 h-3.5" />
+            <X class="w-3.5 h-3.5" aria-hidden="true" />
+            <kbd class="hidden sm:inline font-mono text-[9px] opacity-80">Esc</kbd>
           </button>
         </Show>
+        <span
+          aria-live="polite"
+          data-testid="history-search-count"
+          class={`px-2 py-0.5 rounded-full text-[10px] font-mono tabular-nums shrink-0 border transition-colors yt-history-search-count ${
+            props.anyFilterActive
+              ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40 font-semibold active'
+              : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)]'
+          }`}
+        >
+          {formatHistorySearchCountBadge({ isFiltering: props.anyFilterActive, filteredCount: props.filteredCount, totalCount: props.totalCount ?? props.filteredCount })}
+        </span>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] yt-history-filter-bar">
@@ -113,9 +143,7 @@ export const HistoryFilterToolbar: Component<HistoryFilterToolbarProps> = (props
                   }`}
                 >
                   {tagDef.label}
-                  <Show when={count() > 0}>
-                    <span class="ml-1 opacity-80">({count()})</span>
-                  </Show>
+                  <Show when={count() > 0}><span class="ml-1 opacity-80">({count()})</span></Show>
                 </button>
               );
             }}
@@ -131,10 +159,7 @@ export const HistoryFilterToolbar: Component<HistoryFilterToolbarProps> = (props
             <For each={Object.values(SUMMARY_PERSONA_PRESETS)}>
               {(preset) => (
                 <option value={preset.id}>
-                  {preset.shortLabel}
-                  {props.facetCounts.personas[preset.id]
-                    ? ` (${props.facetCounts.personas[preset.id]})`
-                    : ''}
+                  {preset.shortLabel}{props.facetCounts.personas[preset.id] ? ` (${props.facetCounts.personas[preset.id]})` : ''}
                 </option>
               )}
             </For>
@@ -147,9 +172,7 @@ export const HistoryFilterToolbar: Component<HistoryFilterToolbarProps> = (props
             aria-label="Sort history entries"
             class="bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] rounded-lg px-2 py-1 text-[11px] text-[var(--md-sys-color-on-surface)] focus:outline-none focus:border-[var(--md-sys-color-primary)] yt-history-sort-select cursor-pointer"
           >
-            <For each={HISTORY_SORT_OPTIONS}>
-              {(opt) => <option value={opt.id}>{opt.label}</option>}
-            </For>
+            <For each={HISTORY_SORT_OPTIONS}>{(opt) => <option value={opt.id}>{opt.label}</option>}</For>
           </select>
 
           <Show when={props.anyFilterActive}>
@@ -178,10 +201,7 @@ export const HistoryFilterToolbar: Component<HistoryFilterToolbarProps> = (props
               {props.allVisibleSelected ? 'Deselect All' : `Select All (${props.filteredCount})`}
             </button>
             <Show when={props.selectedCount > 0}>
-              <span
-                data-testid="history-selected-count"
-                class="text-[var(--md-sys-color-primary)] font-semibold tabular-nums"
-              >
+              <span data-testid="history-selected-count" class="text-[var(--md-sys-color-primary)] font-semibold tabular-nums">
                 {props.selectedCount} selected
               </span>
               <button
@@ -198,10 +218,7 @@ export const HistoryFilterToolbar: Component<HistoryFilterToolbarProps> = (props
             <button
               type="button"
               data-testid="history-bulk-delete-btn"
-              onClick={(e) => {
-                const targetIds = props.bulkTargets.map((item) => item.id);
-                props.onBulkDelete(targetIds, e.currentTarget);
-              }}
+              onClick={(e) => props.onBulkDelete(props.bulkTargets.map((item) => item.id), e.currentTarget)}
               class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] border border-[var(--md-sys-color-error)]/40 hover:opacity-90 font-semibold cursor-pointer whitespace-nowrap yt-history-bulk-delete-btn"
             >
               <Trash2 class="w-3.5 h-3.5" />

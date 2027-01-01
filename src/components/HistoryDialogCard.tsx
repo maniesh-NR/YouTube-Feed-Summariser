@@ -3,6 +3,7 @@ import { ExternalLink, Pin, X } from 'lucide-solid';
 import {
   HISTORY_FILTER_TAGS,
   SUMMARY_PERSONA_PRESETS,
+  splitTextByHighlightTokens,
   type HistoryTagId
 } from '../utils/userscript-helpers';
 import { getLocalThumbnailDataUri, type HistoryItem } from './SimulatorTypes';
@@ -22,6 +23,7 @@ export interface HistoryDialogCardProps {
   entry: HistoryDialogCardEntry;
   isSelected: boolean;
   isKeyboardActive: boolean;
+  searchQuery?: string;
   safeWatchUrl: (id: string) => string | null;
   onRegisterCardRef: (id: string, el: HTMLDivElement | undefined) => void;
   onToggleSelect: (id: string) => void;
@@ -36,6 +38,27 @@ export const HistoryDialogCard: Component<HistoryDialogCardProps> = (props) => {
   const personaLabel = () => {
     const p = item().persona;
     return p ? SUMMARY_PERSONA_PRESETS[p]?.shortLabel || p : '';
+  };
+  const renderHighlighted = (text: string) => {
+    const q = props.searchQuery || '';
+    const segments = splitTextByHighlightTokens(text, q);
+    if (!q.trim() || (segments.length <= 1 && !segments[0]?.match)) return text;
+    return (
+      <For each={segments}>
+        {(seg) =>
+          seg.match ? (
+            <mark
+              data-testid="history-search-highlight"
+              class="rounded-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] px-0.5 font-semibold"
+            >
+              {seg.text}
+            </mark>
+          ) : (
+            <>{seg.text}</>
+          )
+        }
+      </For>
+    );
   };
 
   onCleanup(() => {
@@ -94,7 +117,7 @@ export const HistoryDialogCard: Component<HistoryDialogCardProps> = (props) => {
               class="font-medium text-xs text-[var(--md-sys-color-on-surface)] truncate block yt-history-item-title"
               title={item().title}
             >
-              {item().title}
+              {renderHighlighted(item().title)}
             </span>
           }
         >
@@ -106,7 +129,7 @@ export const HistoryDialogCard: Component<HistoryDialogCardProps> = (props) => {
               class="font-medium text-xs text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-primary)] truncate block transition-colors yt-history-item-title"
               title={`${item().title} (Open video in new tab)`}
             >
-              {item().title}
+              {renderHighlighted(item().title)}
             </a>
           )}
         </Show>
@@ -151,11 +174,11 @@ export const HistoryDialogCard: Component<HistoryDialogCardProps> = (props) => {
           </For>
         </div>
         <p class="text-[11px] text-[var(--md-sys-color-on-surface-variant)] line-clamp-1 mt-1 yt-history-snippet">
-          {item().summary.replace(/[#*`]/g, '').slice(0, 140)}...
+          {renderHighlighted(item().summary.replace(/[#*`]/g, '').slice(0, 140))}...
         </p>
         <Show when={props.entry.qaSnippet}>
           <p class="text-[11px] text-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/40 border border-[var(--md-sys-color-primary)]/25 rounded-md px-2 py-0.5 mt-1 line-clamp-1 yt-history-qa-match">
-            Matched in Q&amp;A: {props.entry.qaSnippet}
+            Matched in Q&amp;A: {renderHighlighted(props.entry.qaSnippet || '')}
           </p>
         </Show>
       </div>

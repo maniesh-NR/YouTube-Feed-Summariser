@@ -1,34 +1,12 @@
-import { Show, Suspense, createMemo, createSignal, lazy, onCleanup, type Component } from 'solid-js';
+import { Show, Suspense, lazy, type Component } from 'solid-js';
 import { Pause, Play, ShieldAlert } from 'lucide-solid';
-import {
-  SUMMARY_PERSONA_PRESETS,
-  applyAiMadePrefix,
-  buildLongVideoTranscriptChunks,
-  computeTranslatedTranscriptTtsProgress,
-  extractSummaryChapters,
-  formatMathSymbolsInText,
-  normalizePodcastWaveformPreset,
-  parseTimestampToSeconds,
-  resolveSummaryPersonaInstruction,
-  resolveSummaryWindowDisplayTitle,
-  resolveVoiceInputCapability,
-  safeWatchUrl,
-  type PodcastWaveformPreset,
-  type SummaryChapter
-} from '../utils/userscript-helpers';
-import type { FactCheckData } from './SimulatorTypes';
-
 import { SummaryWindowHeader } from './summary-window/SummaryWindowHeader';
 import { SummaryWindowToolbar } from './summary-window/SummaryWindowToolbar';
 import { SummaryContentSection } from './summary-window/SummaryContentSection';
 import { FollowUpComposer } from './summary-window/FollowUpComposer';
 import { SummaryImageLightbox } from './summary-window/SummaryImageLightbox';
 import { RESIZE_HANDLE_META } from './summary-window/resize-handles';
-import {
-  clearChapterJumpHighlight,
-  scrollToChapterSection,
-  type ChapterJumpHighlightState
-} from './summary-window/chapter-jump';
+import { useFloatingWindowState } from './summary-window/useFloatingWindowState';
 import type { FloatingSummaryWindowProps } from './summary-window/types';
 
 const LazyReadabilityModal = lazy(() =>
@@ -43,162 +21,8 @@ const LazyFollowUpThreadSection = lazy(() =>
 export type { FloatingSummaryWindowProps };
 
 export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (props) => {
-  const safeVideoWatchUrl = () => safeWatchUrl(props.video.id);
-  const hasSpeechRecognition =
-    typeof window !== 'undefined' &&
-    Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
-  const voiceCapability = createMemo(() =>
-    resolveVoiceInputCapability({
-      engine: props.voiceInputEngine ?? 'browser',
-      hasSpeechRecognition
-    })
-  );
-  const isShowingTranslation = createMemo(() =>
-    Boolean((props.translationEntry ?? null)?.showTranslated && (props.translationEntry ?? null)?.text)
-  );
-  const activeSummaryText = createMemo(() =>
-    props.winState.mode === 'summary' && isShowingTranslation()
-      ? (props.translationEntry ?? null)!.text
-      : props.video.summary
-  );
-  const activeTranscriptText = createMemo(() =>
-    props.winState.mode === 'transcript' && isShowingTranslation()
-      ? (props.translationEntry ?? null)!.text
-      : props.video.transcript
-  );
-  const contentText = createMemo(() =>
-    props.winState.mode === 'summary' ? activeSummaryText() : activeTranscriptText()
-  );
-  const personaPreset = createMemo(() => SUMMARY_PERSONA_PRESETS[props.persona]);
-  const effectiveSystemInstruction = createMemo(() =>
-    resolveSummaryPersonaInstruction(props.persona, props.transcriptMode)
-  );
-
-  const [lightboxImage, setLightboxImage] = createSignal<{ src: string; caption: string } | null>(null);
-  const lightboxTriggerRef = { current: null as HTMLElement | null };
-
-  const openLightbox = (payload: { src: string; caption: string }) => {
-    lightboxTriggerRef.current =
-      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    setLightboxImage(payload);
-  };
-
-  const closeLightbox = (restoreFocus = true) => {
-    setLightboxImage(null);
-    if (!restoreFocus) return;
-    const triggerEl = lightboxTriggerRef.current;
-    lightboxTriggerRef.current = null;
-    requestAnimationFrame(() => {
-      if (triggerEl && triggerEl.isConnected && typeof triggerEl.focus === 'function') {
-        try {
-          triggerEl.focus();
-          return;
-        } catch {}
-      }
-      const fallback = document.querySelector(
-        '.yt-window-focused, .yt-floating-window, [data-ytais-launcher="true"]'
-      ) as HTMLElement | null;
-      if (fallback && fallback.isConnected && typeof fallback.focus === 'function') {
-        try {
-          fallback.focus();
-        } catch {}
-      }
-    });
-  };
-
-  const resolvedAiTitle = createMemo(() =>
-    props.video.aiTitle
-      ? applyAiMadePrefix(props.video.aiTitle, Boolean(props.video.isAiGenerated))
-      : props.video.aiTitle
-  );
-  const headerTitleState = createMemo(() =>
-    resolveSummaryWindowDisplayTitle({
-      mode: props.headerTitleMode ?? 'ai',
-      aiTitle: resolvedAiTitle(),
-      originalTitle: props.video.originalTitle || props.video.title,
-      fallbackTitle: props.video.title
-    })
-  );
-  const activeFactCheck = createMemo<FactCheckData | null | undefined>(() =>
-    props.factCheckResult !== undefined
-      ? props.factCheckResult
-      : (props.autoFactCheck ?? true)
-      ? props.video.factCheck
-      : null
-  );
-  const totalDurationSec = createMemo(() => parseTimestampToSeconds(props.video.duration || '0:00'));
-  const chapters = createMemo(() => extractSummaryChapters(props.video.summary, [], totalDurationSec()));
-  const activeTtsSec = createMemo<number | null>(() => {
-    if (props.tts.status === 'idle' || !props.activeTtsTs) return null;
-    const sec = parseTimestampToSeconds(props.activeTtsTs);
-    return Number.isFinite(sec) ? sec : null;
-  });
-  const chunkPlan = createMemo(() =>
-    buildLongVideoTranscriptChunks(props.video.transcript, {
-      chapters: chapters(),
-      totalDurationSec: totalDurationSec()
-    })
-  );
-
-  const [localPodcastWaveformPreset, setLocalPodcastWaveformPreset] = createSignal<PodcastWaveformPreset>(
-    typeof window !== 'undefined'
-      ? normalizePodcastWaveformPreset(localStorage.getItem('yt_podcast_waveform_preset'))
-      : 'bars'
-  );
-  const activePodcastWaveformPreset = createMemo<PodcastWaveformPreset>(() =>
-    props.podcastWaveformPreset ?? localPodcastWaveformPreset()
-  );
-  const handleSetPodcastWaveformPreset = (preset: PodcastWaveformPreset) => {
-    const next = normalizePodcastWaveformPreset(preset);
-    setLocalPodcastWaveformPreset(next);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('yt_podcast_waveform_preset', next);
-      } catch (_) {}
-    }
-    props.onChangePodcastWaveformPreset?.(next);
-  };
-
   let winBodyRef: HTMLDivElement | undefined;
-  const chapterJumpState: ChapterJumpHighlightState = { timer: null, lastEl: null };
-  onCleanup(() => clearChapterJumpHighlight(chapterJumpState));
-
-  const jumpToChapterSection = (ch: SummaryChapter) => {
-    props.onSeekTimestamp(ch.tsStr, ch.startSec);
-    requestAnimationFrame(() =>
-      scrollToChapterSection({
-        body: winBodyRef,
-        chapter: ch,
-        mode: props.winState.mode,
-        activeTranscriptText: activeTranscriptText(),
-        state: chapterJumpState
-      })
-    );
-  };
-  const translatedTtsProgress = createMemo(() =>
-    computeTranslatedTranscriptTtsProgress({
-      mode: props.winState.mode,
-      translationActive: isShowingTranslation(),
-      translatedText: activeTranscriptText(),
-      ttsStatus: props.tts.status,
-      activeLineIndex: props.activeTtsLine,
-      activeTimestamp: props.activeTtsTs,
-      targetLanguage:
-        (props.translationEntry ?? null)?.targetLanguage || (props.translateTargetLang ?? 'Spanish'),
-      skipSilence: props.skipSilence
-    })
-  );
-
-  const renderFormattedText = (raw: string) => {
-    const mathClean = formatMathSymbolsInText(raw);
-    if (props.genFormatting.richFormatting) return mathClean;
-    return mathClean
-      .replace(/^#{1,6}\s+/gm, '')
-      .replace(/\*\*([^*]+)\*\*/g, '$1')
-      .replace(/`([^`]+)`/g, '$1');
-  };
+  const s = useFloatingWindowState(props, () => winBodyRef);
 
   return (
     <div
@@ -247,7 +71,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
         <div
           data-toast-video-id={props.video.id}
           class={`absolute ${
-            translatedTtsProgress().visible ? 'top-[104px]' : 'top-20'
+            s.translatedTtsProgress().visible ? 'top-[104px]' : 'top-20'
           } left-1/2 -translate-x-1/2 z-50 bg-[var(--md-sys-color-on-surface)] text-[var(--md-sys-color-surface)] text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-2xl border border-[var(--md-sys-color-outline-variant)] backdrop-blur-md flex items-center gap-1.5 pointer-events-none yt-tts-toast`}
         >
           {props.toast.message}
@@ -257,12 +81,12 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
       {/* Draggable Header */}
       <SummaryWindowHeader
         channel={props.video.channel}
-        safeVideoWatchUrl={safeVideoWatchUrl()}
+        safeVideoWatchUrl={s.safeVideoWatchUrl()}
         adaptive={props.adaptive}
-        headerTitleState={headerTitleState()}
-        personaShortLabel={personaPreset().shortLabel}
+        headerTitleState={s.headerTitleState()}
+        personaShortLabel={s.personaPreset().shortLabel}
         ttsStatus={props.tts.status}
-        translatedTtsProgress={translatedTtsProgress()}
+        translatedTtsProgress={s.translatedTtsProgress()}
         readabilityMode={props.readabilityMode}
         exportMenuOpen={props.exportMenuOpen}
         headerOverflowOpen={props.headerOverflowOpen}
@@ -338,7 +162,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
             winSource={props.winState.source}
             selectedModel={props.selectedModel}
             persona={props.persona}
-            personaDescription={personaPreset().description}
+            personaDescription={s.personaPreset().description}
             customPromptTemplates={props.customPromptTemplates}
             activePromptTemplateId={props.activePromptTemplateId}
             onSelectPromptTemplate={props.onSelectPromptTemplate}
@@ -346,7 +170,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
             simAskFailure={props.simAskFailure}
             transcriptMode={props.transcriptMode}
             hasPodcastEpisode={Boolean(props.podcastEpisode)}
-            contentText={contentText()}
+            contentText={s.contentText()}
             tts={props.tts}
             currentVol={props.currentVol}
             currentPitch={props.currentPitch}
@@ -355,7 +179,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
             browserVoices={props.browserVoices}
             customVoiceProfiles={props.customVoiceProfiles ?? []}
             preferredLanguage={
-              isShowingTranslation() && props.translationEntry ? props.translationEntry.targetLanguage : 'en'
+              s.isShowingTranslation() && props.translationEntry ? props.translationEntry.targetLanguage : 'en'
             }
             ttsModel={props.ttsModel ?? 'gemini-3.8-flash-tts'}
             activeTtsTs={props.activeTtsTs}
@@ -438,7 +262,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
             <SummaryContentSection
               videoId={props.video.id}
               videoTitle={props.video.title}
-              safeVideoWatchUrl={safeVideoWatchUrl()}
+              safeVideoWatchUrl={s.safeVideoWatchUrl()}
               adaptive={props.adaptive}
               winMode={props.winState.mode}
               closedSummariesCount={props.closedSummariesCount}
@@ -446,20 +270,20 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               isTranslating={props.isTranslating ?? false}
               translatingTargetLang={props.translatingTargetLang ?? ''}
               translationEntry={props.translationEntry ?? null}
-              isShowingTranslation={isShowingTranslation()}
+              isShowingTranslation={s.isShowingTranslation()}
               translatedTranscriptEnabled={props.translatedTranscriptEnabled ?? false}
               decisionCoordinatorEnabled={props.decisionCoordinatorEnabled ?? true}
               decisionCoordinatorSessionUnavailable={props.decisionCoordinatorSessionUnavailable ?? false}
               transcriptMode={props.transcriptMode}
-              personaLabel={personaPreset().label}
-              personaDescription={personaPreset().description}
-              effectiveSystemInstruction={effectiveSystemInstruction()}
+              personaLabel={s.personaPreset().label}
+              personaDescription={s.personaPreset().description}
+              effectiveSystemInstruction={s.effectiveSystemInstruction()}
               altTitlesEnabled={props.altTitlesEnabled}
-              chapters={chapters()}
-              totalDurationSec={totalDurationSec()}
-              activeTtsSec={activeTtsSec()}
-              isLongVideoChunked={chunkPlan().isLongVideoChunked}
-              chunkCount={chunkPlan().chunks.length}
+              chapters={s.chapters()}
+              totalDurationSec={s.totalDurationSec()}
+              activeTtsSec={s.activeTtsSec()}
+              isLongVideoChunked={s.chunkPlan().isLongVideoChunked}
+              chunkCount={s.chunkPlan().chunks.length}
               activeSeek={props.activeSeek}
               simPlaybackPlaying={props.simPlaybackPlaying}
               followAlong={props.followAlong}
@@ -467,12 +291,12 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               showFactCheck={props.showFactCheck ?? true}
               showSources={props.showSources ?? true}
               factModel={props.factModel ?? ''}
-              activeFactCheck={activeFactCheck()}
+              activeFactCheck={s.activeFactCheck()}
               simFactCheckUnavailable={props.simFactCheckUnavailable ?? false}
               isRunningFactCheck={props.isRunningFactCheck ?? false}
-              activeSummaryText={activeSummaryText()}
-              activeTranscriptText={activeTranscriptText()}
-              renderFormattedText={renderFormattedText}
+              activeSummaryText={s.activeSummaryText()}
+              activeTranscriptText={s.activeTranscriptText()}
+              renderFormattedText={s.renderFormattedText}
               isRichFormatting={props.genFormatting.richFormatting}
               transcriptSearchQuery={props.transcriptSearchQuery}
               transcriptFilterOnly={props.transcriptFilterOnly}
@@ -491,8 +315,8 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               podcastPlaybackStatus={props.podcastPlaybackStatus}
               podcastActiveTurnIdx={props.podcastActiveTurnIdx}
               podcastRate={props.podcastRate}
-              podcastWaveformPreset={activePodcastWaveformPreset()}
-              onChangePodcastWaveformPreset={handleSetPodcastWaveformPreset}
+              podcastWaveformPreset={s.activePodcastWaveformPreset()}
+              onChangePodcastWaveformPreset={s.handleSetPodcastWaveformPreset}
               podcastQaDraft={props.podcastQaDraft}
               voiceInputEngine={props.voiceInputEngine ?? 'browser'}
               onToggleReadabilityMode={props.onToggleReadabilityMode}
@@ -507,7 +331,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               onSetAltTitlesEnabled={props.onSetAltTitlesEnabled}
               onSeekTimestamp={props.onSeekTimestamp}
               onToggleSimPlayback={props.onToggleSimPlayback}
-              onJumpToChapter={jumpToChapterSection}
+              onJumpToChapter={s.jumpToChapterSection}
               onToggleSimFactCheckUnavailable={props.onToggleSimFactCheckUnavailable}
               onRerunFactCheck={props.onRerunFactCheck}
               onToggleSummaryOpt={props.onToggleSummaryOpt}
@@ -543,7 +367,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
                   responseRatings={props.responseRatings}
                   openRatingNoteKey={props.openRatingNoteKey}
                   setOpenRatingNoteKey={props.setOpenRatingNoteKey}
-                  renderFormattedText={renderFormattedText}
+                  renderFormattedText={s.renderFormattedText}
                   onRateResponse={props.onRateResponse}
                   onShowToast={props.onShowToast}
                   onSeekTimestamp={props.onSeekTimestamp}
@@ -552,7 +376,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
                   onStepTurnVersion={props.onStepTurnVersion}
                   onDeleteTurn={props.onDeleteTurn}
                   onClearChatHistory={props.onClearChatHistory}
-                  onOpenLightbox={openLightbox}
+                  onOpenLightbox={s.openLightbox}
                 />
               </Suspense>
             </Show>
@@ -573,7 +397,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
               composerGMaps={props.composerGMaps}
               isRecordingVoice={props.isRecordingVoice}
               isAnsweringFollowUp={props.isAnsweringFollowUp}
-              voiceCapability={voiceCapability()}
+              voiceCapability={s.voiceCapability()}
               onRetryFollowUpError={props.onRetryFollowUpError}
               onTryNextFollowUpModel={props.onTryNextFollowUpModel}
               onResetModelCooldowns={props.onResetModelCooldowns}
@@ -592,7 +416,7 @@ export const FloatingSummaryWindow: Component<FloatingSummaryWindowProps> = (pro
         </>
       )}
 
-      <SummaryImageLightbox image={lightboxImage()} onClose={closeLightbox} />
+      <SummaryImageLightbox image={s.lightboxImage()} onClose={s.closeLightbox} />
     </div>
   );
 };

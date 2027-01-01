@@ -1,11 +1,10 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
 import {
   Check,
   Columns3,
   Copy,
   Filter,
   GitCompareArrows,
-  Shield,
   SlidersHorizontal
 } from 'lucide-solid';
 import {
@@ -25,8 +24,10 @@ import {
 import { copyTextWithFallback } from '../utils/clipboard';
 import { TitleRuleSandbox } from './TitleRuleSandbox';
 import type { MockVideo } from './SimulatorTypes';
-import { CHANNEL_RULE_OPTIONS, formatComparisonPct } from './title-comparison/constants';
+import { formatComparisonPct } from './title-comparison/constants';
+import { TitleComparisonDiffView } from './title-comparison/TitleComparisonDiffView';
 import { TitleComparisonHeader } from './title-comparison/TitleComparisonHeader';
+import { TitleComparisonTraceBar } from './title-comparison/TitleComparisonTraceBar';
 import { TitleDiffCard } from './title-comparison/TitleDiffCard';
 import { TitleSideBySideGrid } from './title-comparison/TitleSideBySideGrid';
 import { useFocusTrap } from '../hooks/useFocusTrap';
@@ -255,73 +256,11 @@ export const TitleComparisonModal: Component<TitleComparisonModalProps> = (props
             </Show>
 
             <Show when={hasVisibleMatch() && viewMode() !== 'sandbox'}>
-              {(() => {
-                const vid = () => activeVideo()!;
-                const m = () => metrics()!;
-                return (
-                  <div
-                    data-testid="title-comparison-trace"
-                    class="rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                  >
-                    <div class="space-y-1">
-                      <div class="flex items-center gap-2 flex-wrap text-xs">
-                        <span class="font-semibold text-[var(--md-sys-color-primary)] uppercase tracking-wider text-[11px]">
-                          Active Winner: {m().effectiveDisplayMode.toUpperCase()}
-                        </span>
-                        <span
-                          class="hidden sm:inline text-[var(--md-sys-color-on-surface-variant)]"
-                          aria-hidden="true"
-                        >
-                          ·
-                        </span>
-                        <span class="text-[var(--md-sys-color-on-surface-variant)]">
-                          DeArrow Verdict:{' '}
-                          <strong class="text-[var(--md-sys-color-on-surface)]">
-                            {m().dearrowVerdict === 'format_copy'
-                              ? 'Format-only copy'
-                              : m().dearrowVerdict === 'substantive_rewrite'
-                              ? 'Substantive rewrite'
-                              : 'Unavailable'}
-                          </strong>
-                        </span>
-                      </div>
-                      <p class="text-xs text-[var(--md-sys-color-on-surface-variant)]">
-                        {m().decisionReason}
-                      </p>
-                    </div>
-
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <span class="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)]">
-                        <Shield class="w-3.5 h-3.5" />
-                        Channel rule:
-                      </span>
-                      <div
-                        role="group"
-                        aria-label={`Channel rule for ${vid().channel}`}
-                        class="inline-flex items-center rounded-full bg-[var(--md-sys-color-surface-container-high)] p-0.5 border border-[var(--md-sys-color-outline-variant)]"
-                      >
-                        <For each={CHANNEL_RULE_OPTIONS}>
-                          {(opt) => (
-                            <button
-                              type="button"
-                              data-compare-rule-option={opt.id}
-                              aria-pressed={m().channelRule === opt.id}
-                              onClick={() => props.onSetChannelTitleRule(vid().channel, opt.id)}
-                              class={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                                m().channelRule === opt.id
-                                  ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-semibold'
-                                  : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
+              <TitleComparisonTraceBar
+                channelName={activeVideo()!.channel}
+                metrics={metrics()!}
+                onSetChannelTitleRule={props.onSetChannelTitleRule}
+              />
             </Show>
 
             {/* View Switcher */}
@@ -443,44 +382,11 @@ export const TitleComparisonModal: Component<TitleComparisonModalProps> = (props
             </Show>
 
             <Show when={viewMode() === 'diff' && diffMetrics() && metrics()}>
-              <div data-testid="title-comparison-diff-view" class="space-y-3">
-                <div class="flex flex-wrap items-center gap-3 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
-                  <span class="inline-block px-1.5 py-0.5 rounded bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] line-through font-medium">
-                    Removed
-                  </span>
-                  <span class="inline-block px-1.5 py-0.5 rounded bg-[var(--md-sys-color-success-container)] text-[var(--md-sys-color-on-success-container)] font-medium">
-                    Added
-                  </span>
-                  <span class="inline-block px-1.5 py-0.5 rounded border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)]">
-                    Kept
-                  </span>
-                </div>
-                <TitleDiffCard
-                  testId="diff-orig-dearrow"
-                  label="Creator Original → DeArrow Crowd"
-                  similarity={metrics()!.origVsDearrowSimilarity}
-                  diff={diffMetrics()!.origToDearrow}
-                  emptyMessage={
-                    props.dearrowSimulated
-                      ? 'No DeArrow crowd title submitted for this video.'
-                      : 'DeArrow simulation is currently turned off.'
-                  }
-                />
-                <TitleDiffCard
-                  testId="diff-orig-ai"
-                  label="Creator Original → AI Summary Title"
-                  similarity={metrics()!.origVsAiSimilarity}
-                  diff={diffMetrics()!.origToAi}
-                  emptyMessage="No cached AI title available for this video."
-                />
-                <TitleDiffCard
-                  testId="diff-dearrow-ai"
-                  label="DeArrow Crowd → AI Summary Title"
-                  similarity={metrics()!.dearrowVsAiSimilarity}
-                  diff={diffMetrics()!.dearrowToAi}
-                  emptyMessage="Requires both DeArrow and AI titles to diff."
-                />
-              </div>
+              <TitleComparisonDiffView
+                metrics={metrics()!}
+                diffMetrics={diffMetrics()!}
+                dearrowSimulated={props.dearrowSimulated}
+              />
             </Show>
 
             <Show when={viewMode() === 'side_by_side' && hasVisibleMatch()}>

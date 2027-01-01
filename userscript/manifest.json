@@ -21,11 +21,19 @@
     },
     {
       "path": "userscript/src/02a1-dom-helpers-and-icons.js",
-      "lineCount": 537
+      "lineCount": 281
+    },
+    {
+      "path": "userscript/src/02a1b-icons-extended.js",
+      "lineCount": 257
     },
     {
       "path": "userscript/src/02a2-math-formatting-and-editorial.js",
-      "lineCount": 410
+      "lineCount": 240
+    },
+    {
+      "path": "userscript/src/02a2b-editorial-and-export-formatting.js",
+      "lineCount": 257
     },
     {
       "path": "userscript/src/02b1a-chapters-and-chunking.js",
@@ -37,35 +45,43 @@
     },
     {
       "path": "userscript/src/02b2a-pdf-speech-and-subtitles.js",
-      "lineCount": 519
+      "lineCount": 269
+    },
+    {
+      "path": "userscript/src/02b2a2-speech-cleaning-and-subtitles.js",
+      "lineCount": 251
     },
     {
       "path": "userscript/src/02b2b-followup-metrics-and-batch-export.js",
-      "lineCount": 445
+      "lineCount": 134
+    },
+    {
+      "path": "userscript/src/02b2c-batch-summary-export.js",
+      "lineCount": 311
     },
     {
       "path": "userscript/src/03a1a-podcast-script-generation.js",
-      "lineCount": 208
+      "lineCount": 322
     },
     {
       "path": "userscript/src/03a1b-podcast-host-prompts.js",
-      "lineCount": 320
+      "lineCount": 321
     },
     {
       "path": "userscript/src/03a2a-podcast-turns-and-waveforms.js",
-      "lineCount": 291
+      "lineCount": 340
     },
     {
       "path": "userscript/src/03a2b-podcast-audio-export.js",
-      "lineCount": 277
+      "lineCount": 399
     },
     {
       "path": "userscript/src/03b1a-storage-persistence-and-keys.js",
-      "lineCount": 288
+      "lineCount": 328
     },
     {
       "path": "userscript/src/03b1b-theme-customization-and-palettes.js",
-      "lineCount": 262
+      "lineCount": 304
     },
     {
       "path": "userscript/src/03b2a-models-tts-and-voice-profiles.js",
@@ -73,19 +89,35 @@
     },
     {
       "path": "userscript/src/03b2b-followup-branches-stars-and-search.js",
-      "lineCount": 536
+      "lineCount": 316
+    },
+    {
+      "path": "userscript/src/03b2b2-translate-live-and-decision-builders.js",
+      "lineCount": 221
     },
     {
       "path": "userscript/src/04a1-frames-and-themes.js",
-      "lineCount": 563
+      "lineCount": 274
+    },
+    {
+      "path": "userscript/src/04a1b-frame-decision-and-themes.js",
+      "lineCount": 299
     },
     {
       "path": "userscript/src/04a2a-titles-personas-and-watch-title.js",
-      "lineCount": 483
+      "lineCount": 308
+    },
+    {
+      "path": "userscript/src/04a2a2-ai-made-and-watch-title-helpers.js",
+      "lineCount": 173
     },
     {
       "path": "userscript/src/04a2b-watch-revert-and-thumbnails.js",
-      "lineCount": 515
+      "lineCount": 306
+    },
+    {
+      "path": "userscript/src/04a2b2-watch-title-toggle-and-thumbnails.js",
+      "lineCount": 210
     },
     {
       "path": "userscript/src/04b1a-alt-titles-drafts-and-history-prefs.js",
@@ -97,7 +129,11 @@
     },
     {
       "path": "userscript/src/04b2a-cache-index-rw-and-clear.js",
-      "lineCount": 451
+      "lineCount": 267
+    },
+    {
+      "path": "userscript/src/04b2a2-cache-clear-and-listings.js",
+      "lineCount": 182
     },
     {
       "path": "userscript/src/04b2b-dearrow-title-formatting-and-state.js",
@@ -105,11 +141,19 @@
     },
     {
       "path": "userscript/src/04c-history-search-and-tags.js",
-      "lineCount": 490
+      "lineCount": 327
+    },
+    {
+      "path": "userscript/src/04c2-history-pins-sort-and-nav.js",
+      "lineCount": 172
     },
     {
       "path": "userscript/src/04d-command-palette-and-shortcuts.js",
-      "lineCount": 416
+      "lineCount": 292
+    },
+    {
+      "path": "userscript/src/04d2-template-commands-and-settings-search.js",
+      "lineCount": 212
     },
     {
       "path": "userscript/src/04e-prompt-templates.js",
@@ -117,39 +161,67 @@
     },
     {
       "path": "userscript/src/05a-settings-export-and-sanitization.js",
-      "lineCount": 535
+      "lineCount": 315
+    },
+    {
+      "path": "userscript/src/05a2-settings-io-and-chat-backup.js",
+      "lineCount": 221
     },
     {
       "path": "userscript/src/05b1-transcript-extract-and-title-heuristics.js",
-      "lineCount": 542
+      "lineCount": 235
+    },
+    {
+      "path": "userscript/src/05b1b-title-scoring-and-heuristics.js",
+      "lineCount": 308
     },
     {
       "path": "userscript/src/05b2a-alt-title-models-and-metadata.js",
-      "lineCount": 326
+      "lineCount": 439
     },
     {
       "path": "userscript/src/05b2b-alt-title-visual-context.js",
-      "lineCount": 299
+      "lineCount": 300
     },
     {
       "path": "userscript/src/05c-cache-prefs-and-podcast-store.js",
-      "lineCount": 543
+      "lineCount": 405
+    },
+    {
+      "path": "userscript/src/05c2-podcast-store-and-prefs.js",
+      "lineCount": 239
     },
     {
       "path": "userscript/src/05d1-tts-playback-and-voice-helpers.js",
-      "lineCount": 552
+      "lineCount": 289
+    },
+    {
+      "path": "userscript/src/05d1b-voice-shortcuts-and-offsets.js",
+      "lineCount": 264
     },
     {
       "path": "userscript/src/05d2-url-security-media-and-settings-io.js",
-      "lineCount": 577
+      "lineCount": 288
+    },
+    {
+      "path": "userscript/src/05d2b-voice-prefs-and-settings-io.js",
+      "lineCount": 290
     },
     {
       "path": "userscript/src/05e1-async-abort-models-and-decisions.js",
-      "lineCount": 545
+      "lineCount": 262
+    },
+    {
+      "path": "userscript/src/05e1b-decision-coordinator-and-raw.js",
+      "lineCount": 284
     },
     {
       "path": "userscript/src/05e2-dearrow-decisions-and-gemini-raw.js",
-      "lineCount": 553
+      "lineCount": 310
+    },
+    {
+      "path": "userscript/src/05e2b-gemini-raw-api.js",
+      "lineCount": 244
     },
     {
       "path": "userscript/src/05f-storyboard-frames-and-commons.js",
@@ -157,15 +229,27 @@
     },
     {
       "path": "userscript/src/05g1-transcript-fetch-routes.js",
-      "lineCount": 586
+      "lineCount": 265
+    },
+    {
+      "path": "userscript/src/05g1b-transcript-route-b-and-loader.js",
+      "lineCount": 322
     },
     {
       "path": "userscript/src/05g2-youtube-ask-provider.js",
-      "lineCount": 493
+      "lineCount": 179
     },
     {
-      "path": "userscript/src/06a1-markdown-dom-renderer.js",
-      "lineCount": 616
+      "path": "userscript/src/05g2b-youtube-ask-runner.js",
+      "lineCount": 274
+    },
+    {
+      "path": "userscript/src/06a1a-markdown-inline-and-tables.js",
+      "lineCount": 376
+    },
+    {
+      "path": "userscript/src/06a1b-markdown-block-and-visual-renderer.js",
+      "lineCount": 240
     },
     {
       "path": "userscript/src/06a2-factcheck-and-visual-coordinator.js",
@@ -173,11 +257,19 @@
     },
     {
       "path": "userscript/src/06b1-tts-translate-and-ai-images.js",
-      "lineCount": 453
+      "lineCount": 267
+    },
+    {
+      "path": "userscript/src/06b1b-ai-images-generation.js",
+      "lineCount": 186
     },
     {
       "path": "userscript/src/06b2-fallback-policy-and-producer.js",
-      "lineCount": 599
+      "lineCount": 323
+    },
+    {
+      "path": "userscript/src/06b2b-producer-gemini-pipeline.js",
+      "lineCount": 277
     },
     {
       "path": "userscript/src/07a1a-overlay-manager-and-focus-trap.js",
@@ -185,7 +277,11 @@
     },
     {
       "path": "userscript/src/07a1b-window-constructor-and-core-jobs.js",
-      "lineCount": 606
+      "lineCount": 363
+    },
+    {
+      "path": "userscript/src/07a1c-window-core-jobs-and-actions.js",
+      "lineCount": 246
     },
     {
       "path": "userscript/src/07a2a1-window-dock-bounds-and-lifecycle.js",
@@ -197,7 +293,11 @@
     },
     {
       "path": "userscript/src/07a2b-window-header-and-title-controls.js",
-      "lineCount": 481
+      "lineCount": 160
+    },
+    {
+      "path": "userscript/src/07a2b2-window-header-dom-and-progress.js",
+      "lineCount": 341
     },
     {
       "path": "userscript/src/07b1a-window-toolbar-and-options-row.js",
@@ -205,11 +305,15 @@
     },
     {
       "path": "userscript/src/07b1b-window-tts-controls-and-voices.js",
-      "lineCount": 443
+      "lineCount": 283
+    },
+    {
+      "path": "userscript/src/07b1b2-window-tts-setters-and-voices.js",
+      "lineCount": 160
     },
     {
       "path": "userscript/src/07b2a1-window-tts-cue-highlight-and-timers.js",
-      "lineCount": 282
+      "lineCount": 373
     },
     {
       "path": "userscript/src/07b2a2-window-tts-start-pause-and-stop.js",
@@ -217,7 +321,11 @@
     },
     {
       "path": "userscript/src/07b2b-window-tts-seek-waveform-and-ui.js",
-      "lineCount": 560
+      "lineCount": 266
+    },
+    {
+      "path": "userscript/src/07b2b2-window-tts-waveform-and-controls.js",
+      "lineCount": 295
     },
     {
       "path": "userscript/src/07c1a-window-advanced-panel-and-selects.js",
@@ -225,7 +333,11 @@
     },
     {
       "path": "userscript/src/07c1b-window-composer-and-incremental-sync.js",
-      "lineCount": 519
+      "lineCount": 299
+    },
+    {
+      "path": "userscript/src/07c1b2-window-usage-meter-and-incremental-sync.js",
+      "lineCount": 221
     },
     {
       "path": "userscript/src/07c2a1-window-live-session-and-voice.js",
@@ -237,11 +349,19 @@
     },
     {
       "path": "userscript/src/07c2b-window-followup-turns-branches-and-translate.js",
-      "lineCount": 525
+      "lineCount": 282
     },
     {
-      "path": "userscript/src/07d1a-window-body-core-and-modes.js",
-      "lineCount": 626
+      "path": "userscript/src/07c2b2-window-followup-branches-stars-and-translate.js",
+      "lineCount": 244
+    },
+    {
+      "path": "userscript/src/07d1a1-window-body-signature-and-states.js",
+      "lineCount": 366
+    },
+    {
+      "path": "userscript/src/07d1a2-window-body-chapters-and-translate.js",
+      "lineCount": 264
     },
     {
       "path": "userscript/src/07d1b1-window-body-factcheck-and-thread-bar.js",
@@ -252,12 +372,24 @@
       "lineCount": 420
     },
     {
-      "path": "userscript/src/07d2a-window-ratings-and-transcript-search.js",
-      "lineCount": 485
+      "path": "userscript/src/07d2a1-window-ratings-and-transcript-search-bar.js",
+      "lineCount": 368
+    },
+    {
+      "path": "userscript/src/07d2a2-window-transcript-actions-and-speed.js",
+      "lineCount": 304
+    },
+    {
+      "path": "userscript/src/07d2a2b-window-transcript-font-progress-speed.js",
+      "lineCount": 194
     },
     {
       "path": "userscript/src/07d2b-window-transcript-body-and-speech.js",
-      "lineCount": 464
+      "lineCount": 297
+    },
+    {
+      "path": "userscript/src/07d2b2-window-transcript-search-and-speech.js",
+      "lineCount": 208
     },
     {
       "path": "userscript/src/07e1a1-window-podcast-hosts-and-prefetch.js",
@@ -265,7 +397,11 @@
     },
     {
       "path": "userscript/src/07e1a2-window-podcast-script-and-turns.js",
-      "lineCount": 465
+      "lineCount": 256
+    },
+    {
+      "path": "userscript/src/07e1a2b-window-podcast-cards-and-export.js",
+      "lineCount": 232
     },
     {
       "path": "userscript/src/07e1b1-window-podcast-audio-player.js",
@@ -273,11 +409,19 @@
     },
     {
       "path": "userscript/src/07e1b2-window-podcast-waveform-and-voice.js",
-      "lineCount": 367
+      "lineCount": 366
     },
     {
-      "path": "userscript/src/07e2-window-podcast-ui.js",
-      "lineCount": 624
+      "path": "userscript/src/07e2a-window-podcast-setup-and-player.js",
+      "lineCount": 359
+    },
+    {
+      "path": "userscript/src/07e2b-window-podcast-waveform-and-search.js",
+      "lineCount": 165
+    },
+    {
+      "path": "userscript/src/07e2c-window-podcast-search-controls.js",
+      "lineCount": 297
     },
     {
       "path": "userscript/src/07f1-window-mode-and-theme-sync.js",
@@ -285,7 +429,11 @@
     },
     {
       "path": "userscript/src/07f2-window-readability-view.js",
-      "lineCount": 459
+      "lineCount": 218
+    },
+    {
+      "path": "userscript/src/07f2b-window-readability-content.js",
+      "lineCount": 288
     },
     {
       "path": "userscript/src/07f3-window-exports-and-render-all.js",
@@ -300,8 +448,12 @@
       "lineCount": 363
     },
     {
+      "path": "userscript/src/08a1b0-settings-dialog-summaries-core.js",
+      "lineCount": 85
+    },
+    {
       "path": "userscript/src/08a1b1-settings-dialog-summaries-and-templates.js",
-      "lineCount": 513
+      "lineCount": 427
     },
     {
       "path": "userscript/src/08a1b2-settings-dialog-language-and-titles.js",
@@ -309,11 +461,19 @@
     },
     {
       "path": "userscript/src/08a2a-settings-dialog-podcast-tts-and-history.js",
-      "lineCount": 535
+      "lineCount": 253
+    },
+    {
+      "path": "userscript/src/08a2a2-settings-dialog-voice-design-and-history.js",
+      "lineCount": 283
     },
     {
       "path": "userscript/src/08a2b-settings-dialog-keys-and-transfer.js",
-      "lineCount": 514
+      "lineCount": 293
+    },
+    {
+      "path": "userscript/src/08a2b2-settings-dialog-import-and-reset.js",
+      "lineCount": 222
     },
     {
       "path": "userscript/src/08b1a1-dock-fullscreen-and-history-tab.js",
@@ -325,11 +485,19 @@
     },
     {
       "path": "userscript/src/08b1b-history-dialog-list-and-cards.js",
-      "lineCount": 418
+      "lineCount": 241
+    },
+    {
+      "path": "userscript/src/08b1b2-history-dialog-renderer.js",
+      "lineCount": 203
     },
     {
       "path": "userscript/src/08b2-menus-lightbox-and-confirm.js",
-      "lineCount": 474
+      "lineCount": 240
+    },
+    {
+      "path": "userscript/src/08b2b-lightbox-and-confirm.js",
+      "lineCount": 240
     },
     {
       "path": "userscript/src/08b3-launcher-and-feed-menu.js",
@@ -337,27 +505,47 @@
     },
     {
       "path": "userscript/src/08c1-command-palette-modal.js",
-      "lineCount": 453
+      "lineCount": 240
+    },
+    {
+      "path": "userscript/src/08c1b-command-palette-dialog.js",
+      "lineCount": 240
     },
     {
       "path": "userscript/src/08c2-keyboard-shortcuts-dialog.js",
-      "lineCount": 135
+      "lineCount": 381
+    },
+    {
+      "path": "userscript/src/09a1a-alt-titles-helpers.js",
+      "lineCount": 103
     },
     {
       "path": "userscript/src/09a1-alt-titles-generation.js",
-      "lineCount": 504
+      "lineCount": 400
     },
     {
       "path": "userscript/src/09a2a-dearrow-formatting-and-thumbnails.js",
-      "lineCount": 472
+      "lineCount": 240
+    },
+    {
+      "path": "userscript/src/09a2a2-card-channel-and-dearrow-dom.js",
+      "lineCount": 240
     },
     {
       "path": "userscript/src/09a2b-dearrow-dom-inspection-and-sync.js",
-      "lineCount": 522
+      "lineCount": 246
+    },
+    {
+      "path": "userscript/src/09a2b2-dearrow-thumbnail-overlays.js",
+      "lineCount": 277
     },
     {
       "path": "userscript/src/09b1a-feed-cards-and-rules.js",
-      "lineCount": 491
+      "lineCount": 320
+    },
+    {
+      "path": "userscript/src/09b1a2-feed-title-text-and-revert.js",
+      "lineCount": 168
     },
     {
       "path": "userscript/src/09b1b-feed-ai-titles-and-refresh.js",
@@ -369,7 +557,11 @@
     },
     {
       "path": "userscript/src/09b2b-feed-mutations-and-css.js",
-      "lineCount": 503
+      "lineCount": 124
+    },
+    {
+      "path": "userscript/src/09b2b2-feed-styles-and-injection.js",
+      "lineCount": 378
     },
     {
       "path": "userscript/src/10a1a-styles-tokens-dock-and-floating-shell.js",
@@ -381,47 +573,91 @@
     },
     {
       "path": "userscript/src/10a2-styles-podcast-studio.js",
-      "lineCount": 490
+      "lineCount": 313
+    },
+    {
+      "path": "userscript/src/10a2b-styles-podcast-filters-and-turns.js",
+      "lineCount": 292
     },
     {
       "path": "userscript/src/10a3a-styles-toolbar-and-tts-controls.js",
-      "lineCount": 597
+      "lineCount": 334
     },
     {
-      "path": "userscript/src/10a3b-styles-toast-and-transcript.js",
-      "lineCount": 561
+      "path": "userscript/src/10a3a2-styles-tts-sliders-and-rates.js",
+      "lineCount": 264
+    },
+    {
+      "path": "userscript/src/10a3b1-styles-toast-and-transcript-bar.js",
+      "lineCount": 338
+    },
+    {
+      "path": "userscript/src/10a3b1b-styles-transcript-toolbar-buttons.js",
+      "lineCount": 185
+    },
+    {
+      "path": "userscript/src/10a3b2-styles-chapters-and-transcript-lines.js",
+      "lineCount": 261
     },
     {
       "path": "userscript/src/10b1a-styles-controls-visuals-and-lightbox.js",
-      "lineCount": 476
+      "lineCount": 240
+    },
+    {
+      "path": "userscript/src/10b1a2-styles-markdown-visuals-and-lightbox.js",
+      "lineCount": 240
     },
     {
       "path": "userscript/src/10b1b-styles-confirm-factcheck-and-thread.js",
-      "lineCount": 444
+      "lineCount": 268
+    },
+    {
+      "path": "userscript/src/10b1b2-styles-branch-and-templates.js",
+      "lineCount": 176
     },
     {
       "path": "userscript/src/10b2a-styles-composer-and-settings.js",
-      "lineCount": 585
+      "lineCount": 325
+    },
+    {
+      "path": "userscript/src/10b2a2-styles-settings-and-accent.js",
+      "lineCount": 261
     },
     {
       "path": "userscript/src/10b2b-styles-dialogs-and-history.js",
-      "lineCount": 582
+      "lineCount": 335
+    },
+    {
+      "path": "userscript/src/10b2b2-styles-history-cards-and-footer.js",
+      "lineCount": 248
     },
     {
       "path": "userscript/src/10c1-styles-readability-and-exports.js",
-      "lineCount": 604
+      "lineCount": 289
+    },
+    {
+      "path": "userscript/src/10c1b-styles-exports-and-popovers.js",
+      "lineCount": 295
+    },
+    {
+      "path": "userscript/src/10c1b2-styles-export-menu-and-shortcuts.js",
+      "lineCount": 198
     },
     {
       "path": "userscript/src/10c2a-styles-light-theme-palette.js",
-      "lineCount": 377
+      "lineCount": 405
     },
     {
       "path": "userscript/src/10c2b-styles-command-palette-and-shadow.js",
-      "lineCount": 404
+      "lineCount": 422
     },
     {
-      "path": "userscript/src/11a-events-sync-and-commands.js",
-      "lineCount": 624
+      "path": "userscript/src/11a1-keyboard-and-escape-events.js",
+      "lineCount": 283
+    },
+    {
+      "path": "userscript/src/11a2-cross-tab-sync-and-commands.js",
+      "lineCount": 341
     },
     {
       "path": "userscript/src/11b1-migration-and-init.js",
@@ -429,11 +665,11 @@
     },
     {
       "path": "userscript/src/11b2-test-surface-core.js",
-      "lineCount": 314
+      "lineCount": 317
     },
     {
       "path": "userscript/src/11b3-test-surface-extended.js",
-      "lineCount": 316
+      "lineCount": 336
     }
   ]
 }

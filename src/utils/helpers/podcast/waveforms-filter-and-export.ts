@@ -305,23 +305,26 @@ export function nearestPodcastVoicePitchPreset(rawPitch: unknown): { label: stri
   );
 }
 
-export interface PodcastTurnFilterOptions {
-  query?: string;
-  speaker?: string;
-  onlyUserQa?: boolean;
-}
-
-export interface PodcastTurnFilterMatch {
-  turn: PodcastTurn;
-  index: number;
-}
-
-export interface PodcastTurnFilterResult {
-  matches: PodcastTurnFilterMatch[];
-  totalCount: number;
-  matchCount: number;
-  hasActiveFilter: boolean;
-}
+export {
+  PODCAST_TURN_CATEGORY_OPTIONS,
+  PODCAST_TURN_SORT_OPTIONS,
+  computePodcastCategoryCounts,
+  extractPodcastTopics,
+  filterPodcastEpisodeTurns,
+  normalizePodcastTurnCategory,
+  normalizePodcastTurnSortOrder,
+  resolvePodcastTurnTopic,
+  splitPodcastTextByQuery,
+  type HighlightSegment,
+  type PodcastCategoryCountOption,
+  type PodcastTopicOption,
+  type PodcastTurnCategory,
+  type PodcastTurnFilterMatch,
+  type PodcastTurnFilterOptions,
+  type PodcastTurnFilterResult,
+  type PodcastTurnSortOption,
+  type PodcastTurnSortOrder
+} from './filter-and-sort';
 
 function formatPodcastTurnTsForHelper(sec: number): string {
   const total = Math.max(0, Math.floor(sec));
@@ -332,58 +335,6 @@ function formatPodcastTurnTsForHelper(sec: number): string {
     return `${hrs}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
   }
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-}
-
-export function filterPodcastEpisodeTurns(
-  turns: PodcastTurn[] | null | undefined,
-  options: PodcastTurnFilterOptions = {}
-): PodcastTurnFilterResult {
-  const list = Array.isArray(turns) ? turns : [];
-  const q = String(options.query || '').trim().toLowerCase();
-  const speakerRaw = String(options.speaker || 'all').trim();
-  const speakerLower = speakerRaw.toLowerCase();
-  const onlyUserQa = Boolean(options.onlyUserQa);
-  const hasSpeakerFilter = speakerLower !== '' && speakerLower !== 'all';
-  const hasActiveFilter = Boolean(q) || hasSpeakerFilter || onlyUserQa;
-
-  if (!hasActiveFilter) {
-    return {
-      matches: list.map((turn, index) => ({ turn, index })),
-      totalCount: list.length,
-      matchCount: list.length,
-      hasActiveFilter: false
-    };
-  }
-
-  const matches: PodcastTurnFilterMatch[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const turn = list[i];
-    if (!turn) continue;
-    if (onlyUserQa && !turn.isUser && !turn.isResponse) continue;
-    if (hasSpeakerFilter) {
-      if (speakerLower === '__user__') {
-        if (!turn.isUser && !turn.isResponse) continue;
-      } else if (String(turn.speaker || '').toLowerCase() !== speakerLower) {
-        continue;
-      }
-    }
-    if (q) {
-      const tsLabel =
-        typeof turn.timestampSec === 'number' && Number.isFinite(turn.timestampSec)
-          ? formatPodcastTurnTsForHelper(turn.timestampSec)
-          : '';
-      const haystack = `${turn.speaker || ''} ${turn.role || ''} ${turn.text || ''} ${tsLabel}`.toLowerCase();
-      if (!haystack.includes(q)) continue;
-    }
-    matches.push({ turn, index: i });
-  }
-
-  return {
-    matches,
-    totalCount: list.length,
-    matchCount: matches.length,
-    hasActiveFilter: true
-  };
 }
 
 export function buildPodcastExportFilename(title: string, ext: 'md' | 'json' = 'md'): string {

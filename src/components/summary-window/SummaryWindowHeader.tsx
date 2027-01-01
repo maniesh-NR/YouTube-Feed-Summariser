@@ -24,6 +24,7 @@ import {
   SummaryHeaderLayoutPopover,
   SummaryHeaderOverflowMenu
 } from './SummaryHeaderMenus';
+import { SummaryHeaderShortcutsPopover } from './SummaryHeaderShortcutsPopover';
 
 interface HeaderTitleState {
   mode: SummaryWindowTitleMode;
@@ -399,6 +400,8 @@ export const SummaryWindowHeader: Component<SummaryWindowHeaderProps> = (props) 
             onTile={handleTile}
           />
         </Show>
+
+        <SummaryHeaderShortcutsPopover />
 
         <button
           type="button"

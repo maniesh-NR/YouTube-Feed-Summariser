@@ -206,3 +206,116 @@
     }
     return insights;
   }
+
+  function escapeRegexLiteral(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function sanitizeSpokenTurnText(raw, hostNames) {
+    let cleaned = formatMathSymbolsInText(String(raw || ''))
+      .replace(/\[\[(?:FRAME|IMG|GEN|IMAGE)[^\]]*\]\]/gi, '')
+      .replace(/^\s*\[?\s*(?:\*{1,2})?[A-Za-z][A-Za-z0-9 _.-]{0,28}(?:\*{1,2})?\s*\]?\s*:\s*/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const names = Array.isArray(hostNames)
+      ? hostNames.map((n) => String(n || '').trim()).filter(Boolean)
+      : [];
+    const escapedNames = names.map(escapeRegexLiteral).filter(Boolean);
+    if (escapedNames.length > 0) {
+      const alt = escapedNames.join('|');
+      const selfIntroRe = new RegExp(
+        `^(?:(?:hey|hi|hello|okay|ok|well|so|yeah|yes|right),?\\s+)?(?:(?:this\\s+is|i['’]?m|it['’]?s|i\\s+am|speaking\\s+as)\\s+(?:${alt})|(?:${alt})\\s+(?:here|speaking))[,:;!—–\\-.\\s]+`,
+        'i'
+      );
+      for (let pass = 0; pass < 2; pass++) {
+        const next = cleaned.replace(selfIntroRe, '').trim();
+        if (!next || next === cleaned) break;
+        cleaned = next;
+      }
+      const repeatedLabelRe = new RegExp(`^\\s*\\[?(?:${alt})\\]?\\s*[:\\-—]+\\s*`, 'i');
+      cleaned = cleaned.replace(repeatedLabelRe, '').trim();
+    }
+
+    return cleaned.replace(/\s+/g, ' ').trim();
+  }
+
+  function parsePodcastScriptResponse(rawText, hosts, options = {}) {
+    const safeHosts = Array.isArray(hosts) && hosts.length >= 2 ? hosts : buildDefaultPodcastHosts(2);
+    const hostNames = safeHosts.map((h) => h.name);
+    const raw = String(rawText || '').trim();
+    const defaultTitle = options.episodeTitle || 'Audio Deep Dive';
+
+    if (!raw) {
+      return { title: defaultTitle, turns: [] };
+    }
+
+    let jsonCandidate = raw;
+    const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
+    if (fenced) {
+      jsonCandidate = fenced[1].trim();
+    } else {
+      const firstBrace = raw.indexOf('{');
+      const lastBrace = raw.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        jsonCandidate = raw.slice(firstBrace, lastBrace + 1);
+      }
+    }
+
+    try {
+      const parsed = JSON.parse(jsonCandidate);
+      const rawTurns = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.turns) ? parsed.turns : null;
+      if (rawTurns && rawTurns.length > 0) {
+        const turns = [];
+        rawTurns.forEach((item, idx) => {
+          const text = sanitizeSpokenTurnText(item?.text || item?.line || item?.content || '', hostNames);
+          if (!text) return;
+          const host = matchPodcastHost(item?.speaker || item?.host || '', safeHosts, idx);
+          const tsSec =
+            typeof item?.timestampSec === 'number' && Number.isFinite(item.timestampSec)
+              ? Math.max(0, Math.floor(item.timestampSec))
+              : extractTimestampSecFromText(item?.text || '');
+          turns.push({
+            id: `pod_turn_${idx + 1}_${Date.now().toString(36)}`,
+            speaker: host.name,
+            role: host.role,
+            voiceName: host.voiceName,
+            pitch: host.pitch,
+            text,
+            isResponse: Boolean(options.markAsResponse),
+            timestampSec: tsSec
+          });
+        });
+        if (turns.length > 0) {
+          return {
+            title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : defaultTitle,
+            turns
+          };
+        }
+      }
+    } catch (_) {}
+
+    const turns = [];
+    const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      if (line.startsWith('{') || line.startsWith('}') || line.startsWith('```')) continue;
+      const m = /^\[?([A-Za-z][A-Za-z0-9 _.-]{0,28})\]?\s*:\s*(.+)$/.exec(line.replace(/\*\*/g, ''));
+      const rawSpeaker = m ? m[1] : '';
+      const rawSpeech = m ? m[2] : line;
+      const cleanSpeech = sanitizeSpokenTurnText(rawSpeech, hostNames);
+      if (!cleanSpeech || cleanSpeech.length < 4) continue;
+      const host = matchPodcastHost(rawSpeaker, safeHosts, turns.length);
+      turns.push({
+        id: `pod_turn_${turns.length + 1}`,
+        speaker: host.name,
+        role: host.role,
+        voiceName: host.voiceName,
+        pitch: host.pitch,
+        text: cleanSpeech,
+        isResponse: Boolean(options.markAsResponse),
+        timestampSec: extractTimestampSecFromText(cleanSpeech)
+      });
+    }
+
+    return { title: defaultTitle, turns };
+  }

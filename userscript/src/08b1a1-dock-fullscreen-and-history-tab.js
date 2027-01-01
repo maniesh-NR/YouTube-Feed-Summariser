@@ -150,13 +150,41 @@
         if (e.key === 'Escape' && searchInput.value) {
           e.preventDefault();
           e.stopPropagation();
-          searchInput.value = '';
-          filterState.query = '';
-          onRenderList();
+          clearHistorySearchInput();
         }
       }
     });
+    function clearHistorySearchInput() {
+      searchInput.value = '';
+      filterState.query = '';
+      onRenderList();
+      if (typeof searchInput.focus === 'function') {
+        try { searchInput.focus(); } catch (_) {}
+      }
+    }
+    searchInput._ytaisClearSearch = clearHistorySearchInput;
+    const searchClearBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'yt-history-search-clear-btn',
+        'data-testid': 'history-search-clear-btn',
+        'aria-label': 'Clear history search',
+        'aria-keyshortcuts': 'Escape',
+        title: 'Clear search (Esc)',
+        style: 'display:none;',
+        onclick: () => clearHistorySearchInput()
+      },
+      '×'
+    );
+    const searchCountEl = h('span', {
+      className: 'yt-history-search-count',
+      'data-testid': 'history-search-count',
+      'aria-live': 'polite'
+    }, '0 saved');
     searchBar.appendChild(searchInput);
+    searchBar.appendChild(searchClearBtn);
+    searchBar.appendChild(searchCountEl);
 
     const filterBar = h('div', { className: 'yt-history-filter-bar' });
     const modeRow = h('div', { className: 'yt-history-mode-row', role: 'group', 'aria-label': 'Filter history by mode' });
@@ -350,6 +378,8 @@
     return {
       searchBar,
       searchInput,
+      searchClearBtn,
+      searchCountEl,
       filterBar,
       modeBtns,
       tagBtns,

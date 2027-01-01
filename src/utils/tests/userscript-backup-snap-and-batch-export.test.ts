@@ -110,7 +110,11 @@ test('133. One-click Copy Markdown Bundle quick action works across Userscript a
     ? fs.readdirSync(summaryWindowDir).map((f) => fs.readFileSync(path.join(summaryWindowDir, f), 'utf8')).join('\n')
     : '';
   const winSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/FloatingSummaryWindow.tsx'), 'utf8') + '\n' + summaryWindowFiles;
-  const readSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ReadabilityModal.tsx'), 'utf8');
+  const readabilityDir = path.resolve(process.cwd(), 'src/components/readability');
+  const readabilityFiles = fs.existsSync(readabilityDir)
+    ? fs.readdirSync(readabilityDir).map((f) => fs.readFileSync(path.join(readabilityDir, f), 'utf8')).join('\n')
+    : '';
+  const readSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ReadabilityModal.tsx'), 'utf8') + '\n' + readabilityFiles;
 
   assert.match(userscriptSrc, /async function copyMarkdownBundle\s*\(/);
   assert.match(userscriptSrc, /yt-export-item yt-export-copy-md-btn/);

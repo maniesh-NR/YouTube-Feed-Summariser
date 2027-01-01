@@ -324,3 +324,115 @@
 
     return resolved.length > 0 ? resolved : orderedBase;
   }
+
+  function extractWatchMetadataFromHtml(html) {
+    const src = String(html || '');
+    const empty = {
+      title: '',
+      shortDescription: '',
+      author: '',
+      lengthSeconds: 0,
+      keywords: [],
+      visitorData: '',
+      innertubeApiKey: '',
+      clientVersion: '',
+      isAiGenerated: false
+    };
+    if (!src) return empty;
+
+    const visitorData = /"VISITOR_DATA"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
+    const innertubeApiKey = /"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
+    const clientVersion = /"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([^"]+)"/.exec(src)?.[1] || '';
+    let isAiGenerated = isWatchHtmlTaggedAiGenerated(src);
+
+    let title = '';
+    let shortDescription = '';
+    let author = '';
+    let lengthSeconds = 0;
+    let keywords = [];
+
+    const vdMarker = /"videoDetails"\s*:\s*\{/g;
+    let vdMatch;
+    while ((vdMatch = vdMarker.exec(src)) !== null) {
+      const startBrace = vdMatch.index + vdMatch[0].length - 1;
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      let endBrace = -1;
+      for (let i = startBrace; i < src.length && i < startBrace + 150000; i++) {
+        const ch = src[i];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            endBrace = i;
+            break;
+          }
+        }
+      }
+      if (endBrace !== -1) {
+        try {
+          const parsed = JSON.parse(src.slice(startBrace, endBrace + 1));
+          if (parsed && typeof parsed === 'object') {
+            title = decodeBasicEntities(String(parsed.title || '').trim());
+            shortDescription = decodeBasicEntities(String(parsed.shortDescription || '').trim());
+            author = decodeBasicEntities(String(parsed.author || '').trim());
+            lengthSeconds = Math.max(0, Number(parsed.lengthSeconds) || 0);
+            keywords = Array.isArray(parsed.keywords)
+              ? parsed.keywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 15)
+              : [];
+            if (parsed.containsSyntheticMedia === true || parsed.isAiGenerated === true) {
+              isAiGenerated = true;
+            }
+            if (title || shortDescription || author) break;
+          }
+        } catch (_) {
+          continue;
+        }
+      }
+    }
+
+    if (!shortDescription) {
+      const metaDesc =
+        /<meta[^>]+(?:name|property)=["'](?:og:description|description)["'][^>]+content=["']([^"']*)["']/i.exec(src)?.[1] ||
+        /<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["'](?:og:description|description)["']/i.exec(src)?.[1] ||
+        '';
+      shortDescription = decodeBasicEntities(metaDesc.trim());
+    }
+
+    if (!title) {
+      const metaTitle =
+        /<meta[^>]+(?:name|property)=["'](?:og:title|title)["'][^>]+content=["']([^"']*)["']/i.exec(src)?.[1] ||
+        /<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["'](?:og:title|title)["']/i.exec(src)?.[1] ||
+        '';
+      title = decodeBasicEntities(metaTitle.trim());
+    }
+
+    return {
+      title,
+      shortDescription,
+      author,
+      lengthSeconds,
+      keywords,
+      visitorData,
+      innertubeApiKey,
+      clientVersion,
+      isAiGenerated
+    };
+  }
+
+  function extractGeminiNonThoughtText(parts) {
+    if (!Array.isArray(parts)) return '';
+    return parts
+      .filter((p) => p && !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('')
+      .trim();
+  }

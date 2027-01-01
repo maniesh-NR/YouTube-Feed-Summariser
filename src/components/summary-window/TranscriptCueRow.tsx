@@ -1,6 +1,7 @@
 import { type Component, type JSX } from 'solid-js';
 import { Copy, Play, Volume2 } from 'lucide-solid';
 import { TimestampText } from '../TimestampText';
+import { splitTextByHighlightTokens } from '../../utils/helpers/command-palette';
 
 export interface TranscriptMatchSpan {
   lineIdx: number;
@@ -30,6 +31,8 @@ export interface TranscriptCueRowProps {
 
 export const TranscriptCueRow: Component<TranscriptCueRowProps> = (props) => {
   const isHighlighted = () => props.isTtsSpeaking || props.isSeekTarget;
+  const hasLineSearchMatch = () =>
+    Boolean(props.query) && props.matches.some((m) => m.lineIdx === props.originalIdx);
 
   const rowClass = () => {
     const densityPad = props.compactDensity
@@ -40,45 +43,40 @@ export const TranscriptCueRow: Component<TranscriptCueRowProps> = (props) => {
       tone = `${props.isSeekTarget ? 'yt-transcript-line-playing ' : ''}yt-transcript-line-speaking bg-[var(--md-sys-color-primary-container)]/50 border-[var(--md-sys-color-primary)]/50 text-[var(--md-sys-color-on-surface)] font-semibold`;
     } else if (props.isFlashed) {
       tone = 'yt-transcript-jump-flash bg-[var(--md-sys-color-primary-container)]/40 border-[var(--md-sys-color-primary)]/60';
-    } else if (props.query && props.line.toLowerCase().includes(props.query.toLowerCase())) {
+    } else if (hasLineSearchMatch()) {
       tone = 'border-transparent bg-[var(--md-sys-color-surface-container-high)]/60';
     }
     return `yt-transcript-line flex items-start gap-2 transition-colors border ${densityPad} ${tone}`;
   };
 
   const renderHighlightedParts = (): JSX.Element[] => {
-    const line = props.line;
-    const qLower = props.query.toLowerCase();
-    const lineLower = line.toLowerCase();
+    const segs = splitTextByHighlightTokens(props.line, props.query);
     const parts: JSX.Element[] = [];
-    let lastIdx = 0;
+    let offset = 0;
 
-    while (lastIdx < line.length) {
-      const foundIdx = lineLower.indexOf(qLower, lastIdx);
-      if (foundIdx === -1) {
-        parts.push(line.slice(lastIdx));
-        break;
+    for (const seg of segs) {
+      if (seg.match) {
+        const globalMatchIdx = props.matches.findIndex(
+          (m) => m.lineIdx === props.originalIdx && m.start === offset
+        );
+        const isActive = globalMatchIdx !== -1 && globalMatchIdx === props.curActiveMatchIdx;
+        parts.push(
+          <mark
+            data-testid="transcript-search-highlight"
+            data-active={isActive ? 'true' : 'false'}
+            class={`yt-transcript-highlight rounded px-1 py-0.5 transition-all ${
+              isActive
+                ? 'active bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-bold ring-2 ring-[var(--md-sys-color-primary)]/40 shadow-xs'
+                : 'bg-[var(--md-sys-color-warning-container)] text-[var(--md-sys-color-on-warning-container)] font-medium'
+            }`}
+          >
+            {seg.text}
+          </mark>
+        );
+      } else {
+        parts.push(seg.text);
       }
-      if (foundIdx > lastIdx) {
-        parts.push(line.slice(lastIdx, foundIdx));
-      }
-      const globalMatchIdx = props.matches.findIndex(
-        (m) => m.lineIdx === props.originalIdx && m.start === foundIdx
-      );
-      const isActive = globalMatchIdx === props.curActiveMatchIdx;
-
-      parts.push(
-        <mark
-          class={`rounded px-1 py-0.5 transition-all ${
-            isActive
-              ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-bold ring-2 ring-[var(--md-sys-color-primary)]/40 shadow-xs'
-              : 'bg-[var(--md-sys-color-warning-container)] text-[var(--md-sys-color-on-warning-container)] font-medium'
-          }`}
-        >
-          {line.slice(foundIdx, foundIdx + qLower.length)}
-        </mark>
-      );
-      lastIdx = foundIdx + qLower.length;
+      offset += seg.text.length;
     }
 
     return parts;

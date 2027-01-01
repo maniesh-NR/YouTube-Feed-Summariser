@@ -1,0 +1,238 @@
+  function getPodMeta() {
+    const raw = safeGmGet('pod_meta', null);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { entryBytes: {}, invalidationSeq: 0, repairedAt: 0, migratedAt: 0 };
+    }
+    return {
+      entryBytes: raw.entryBytes && typeof raw.entryBytes === 'object' && !Array.isArray(raw.entryBytes) ? Object.assign({}, raw.entryBytes) : {},
+      invalidationSeq: typeof raw.invalidationSeq === 'number' && Number.isFinite(raw.invalidationSeq) ? raw.invalidationSeq : 0,
+      repairedAt: typeof raw.repairedAt === 'number' && Number.isFinite(raw.repairedAt) ? raw.repairedAt : 0,
+      migratedAt: typeof raw.migratedAt === 'number' && Number.isFinite(raw.migratedAt) ? raw.migratedAt : 0
+    };
+  }
+
+  function getPodcastIndex() {
+    return normalizeIndexMap(safeGmGet('pod_index', {}));
+  }
+
+  function reconcilePodcastIndex(options = {}) {
+    const rawIdx = safeGmGet('pod_index', null);
+    const meta = getPodMeta();
+    const allKeys = Array.isArray(options.allStorageKeys) ? options.allStorageKeys : safeGmList();
+    const openIds = getActiveProtectedWindowIds();
+    const index = {};
+    const entryBytes = {};
+    const prevIdx = normalizeIndexMap(rawIdx);
+    const protectedKeys = new Set();
+
+    for (const k of new Set([...Object.keys(prevIdx).map((vid) => 'pod:' + vid), ...allKeys.filter((k) => k.startsWith('pod:'))])) {
+      if (!k.startsWith('pod:')) continue;
+      const vid = k.slice(4);
+      if (!vid) continue;
+      const rawEp = safeGmGet(k, null);
+      const norm = normalizeLegacyPodcastEpisode(rawEp, vid);
+      if (!norm.episode) continue;
+      const ts = prevIdx[vid] > 0 ? prevIdx[vid] : normalizeTimestampValue(norm.episode.updatedAt, 0);
+      index[vid] = ts;
+      entryBytes[vid] = estimateSerializedBytes(k, rawEp);
+      if (classifyPodcastRetention(norm.episode, openIds.has(vid)) !== 'regenerable') {
+        protectedKeys.add(vid);
+      }
+    }
+
+    const ev = planBoundedEviction({
+      index,
+      entryBytes,
+      maxEntries: MAX_PODCAST_CACHE,
+      maxBytes: PODCAST_MAX_BYTES,
+      protectedKeys,
+      defaultEntryBytes: 8192
+    });
+    for (const oldVid of ev.evicted) {
+      safeGmDelete('pod:' + oldVid);
+    }
+    safeGmSet('pod_index', ev.kept, { retryWithEviction: false });
+    safeGmSet('pod_meta', Object.assign({}, meta, {
+      entryBytes: ev.keptBytesMap,
+      repairedAt: Date.now()
+    }), { retryWithEviction: false });
+    return {
+      index: ev.kept,
+      entryBytes: ev.keptBytesMap,
+      keptBytes: ev.keptBytes,
+      evicted: ev.evicted,
+      status: ev.status
+    };
+  }
+
+  function readPodcastEpisode(videoId) {
+    if (!videoId) return null;
+    const raw = safeGmGet('pod:' + videoId, null);
+    const norm = normalizeLegacyPodcastEpisode(raw, videoId);
+    return norm.episode;
+  }
+
+  function writePodcastEpisode(videoId, episode, writeOpts = {}) {
+    if (!videoId || !episode) return { ok: false, reason: 'invalid_input' };
+    if (isCacheWriteSuppressed(videoId, writeOpts.expectedCacheEpoch, writeOpts.expectedVideoEpoch)) {
+      return { ok: false, skipped: true, reason: 'invalidated_during_flight' };
+    }
+    const norm = normalizeLegacyPodcastEpisode(episode, videoId);
+    if (!norm.episode) return { ok: false, reason: 'invalid_episode' };
+    const now = Date.now();
+    const nextRecord = Object.assign({}, norm.episode, {
+      episodeId: norm.episode.episodeId,
+      updatedAt: now
+    });
+    const key = 'pod:' + videoId;
+    const approxBytes = estimateSerializedBytes(key, nextRecord);
+    const hasUserContent = hasPodcastUserInteractions(nextRecord);
+    if (approxBytes > MAX_PODCAST_ENTRY_BYTES && !hasUserContent) {
+      debugWarn('[YTAIS] Podcast episode exceeds per-entry cache limit; kept in window memory only for', redactSensitiveLogText(videoId));
+      if (typeof showGlobalToast === 'function' && !writeOpts.silentQuotaToast) {
+        showGlobalToast('Podcast kept in open window (too large for persistent cache).');
+      }
+      return { ok: false, reason: 'oversized_entry', bytes: approxBytes };
+    }
+
+    const writeRes = safeGmSet(key, nextRecord, { excludeVideoId: videoId });
+    if (!writeRes.ok) {
+      if (typeof showGlobalToast === 'function' && !writeOpts.silentQuotaToast) {
+        showGlobalToast('Podcast kept in open window (persistent storage full).');
+      }
+      return { ok: false, reason: writeRes.reason || 'storage_error', error: writeRes.error };
+    }
+
+    const rawPodIdx = safeGmGet('pod_index', null);
+    let podIdx = normalizeIndexMap(rawPodIdx);
+    const podMeta = getPodMeta();
+    let entryBytesMap = Object.assign({}, podMeta.entryBytes || {});
+    if (rawPodIdx === null || typeof rawPodIdx !== 'object' || Array.isArray(rawPodIdx)) {
+      for (const k of safeGmList()) {
+        if (!k.startsWith('pod:')) continue;
+        const vid = k.slice(4);
+        if (!vid || vid === videoId || vid in podIdx) continue;
+        const prevEp = safeGmGet(k, null);
+        const prevNorm = normalizeLegacyPodcastEpisode(prevEp, vid);
+        if (prevNorm.episode) {
+          podIdx[vid] = normalizeTimestampValue(prevNorm.episode.updatedAt, 0);
+          entryBytesMap[vid] = estimateSerializedBytes(k, prevEp);
+        }
+      }
+    }
+    podIdx[videoId] = now;
+    entryBytesMap[videoId] = approxBytes;
+
+    const totalPodCount = Object.keys(podIdx).length;
+    let totalPodBytes = 0;
+    for (const k of Object.keys(podIdx)) {
+      totalPodBytes += entryBytesMap[k] || 8192;
+    }
+
+    let evStatus = 'ok';
+    let evictedList = [];
+    if (totalPodCount > MAX_PODCAST_CACHE || totalPodBytes > PODCAST_MAX_BYTES) {
+      const openIds = getActiveProtectedWindowIds();
+      const protectedSet = new Set();
+      for (const vid of Object.keys(podIdx)) {
+        if (vid === videoId) continue;
+        if (openIds.has(vid)) {
+          protectedSet.add(vid);
+          continue;
+        }
+        const existingEp = safeGmGet('pod:' + vid, null);
+        if (classifyPodcastRetention(existingEp, false) !== 'regenerable') {
+          protectedSet.add(vid);
+        }
+      }
+      const ev = planBoundedEviction({
+        index: podIdx,
+        entryBytes: entryBytesMap,
+        maxEntries: MAX_PODCAST_CACHE,
+        maxBytes: PODCAST_MAX_BYTES,
+        protectedKeys: protectedSet,
+        skipKeys: [videoId],
+        defaultEntryBytes: 8192
+      });
+      for (const oldVid of ev.evicted) {
+        safeGmDelete('pod:' + oldVid);
+      }
+      podIdx = ev.kept;
+      entryBytesMap = ev.keptBytesMap;
+      evStatus = ev.status;
+      evictedList = ev.evicted;
+      if (evStatus === 'all_protected') {
+        debugWarn('[YTAIS] Podcast storage exceeds target cap because all remaining episodes contain user Q&A or belong to open windows.');
+      }
+    }
+
+    safeGmSet('pod_index', podIdx, { retryWithEviction: false });
+    safeGmSet('pod_meta', Object.assign({}, podMeta, { entryBytes: entryBytesMap }), { retryWithEviction: false });
+    return {
+      ok: true,
+      bytes: approxBytes,
+      status: evStatus,
+      evictedCount: evictedList.length
+    };
+  }
+
+  function getDefaultPodcastHostCount() {
+    return normalizePodcastHostCount(GM_getValue('podcast_host_count', CONFIG.podcastDefaultHostCount));
+  }
+
+  function setDefaultPodcastHostCount(count) {
+    const safe = normalizePodcastHostCount(count);
+    safeGmSet('podcast_host_count', safe, { retryWithEviction: false });
+    return safe;
+  }
+
+  function getPodcastDefaultRate() {
+    const val = GM_getValue('podcast_default_rate', 1.0);
+    return typeof val === 'number' && Number.isFinite(val) ? Math.max(0.75, Math.min(2.0, val)) : 1.0;
+  }
+
+  function setPodcastDefaultRate(r) {
+    const val = typeof r === 'number' && Number.isFinite(r) ? Math.max(0.75, Math.min(2.0, Math.round(r * 100) / 100)) : 1.0;
+    safeGmSet('podcast_default_rate', val, { retryWithEviction: false });
+    return val;
+  }
+
+  function normalizePodcastSynthesisMode(val) {
+    const s = String(val || '').trim().toLowerCase();
+    if (s === 'webspeech' || s === 'browser') return 'webspeech';
+    return 'gemini_tts';
+  }
+
+  function getPodcastSynthesisMode() {
+    return normalizePodcastSynthesisMode(GM_getValue('podcast_synthesis_mode', 'gemini_tts'));
+  }
+
+  function setPodcastSynthesisMode(mode) {
+    const norm = normalizePodcastSynthesisMode(mode);
+    safeGmSet('podcast_synthesis_mode', norm, { retryWithEviction: false });
+    return norm;
+  }
+
+  function getDefaultPodcastHostsConfig() {
+    const raw = GM_getValue('podcast_default_hosts', null);
+    return buildDefaultPodcastHosts(getDefaultPodcastHostCount(), Array.isArray(raw) ? raw : undefined);
+  }
+
+  function setDefaultPodcastHostsConfig(hosts) {
+    const normalized = buildDefaultPodcastHosts(
+      Array.isArray(hosts) && hosts.length >= 2 ? hosts.length : getDefaultPodcastHostCount(),
+      hosts
+    );
+    safeGmSet('podcast_default_hosts', normalized, { retryWithEviction: false });
+    return normalized;
+  }
+
+  function getPodcastWaveformPreset() {
+    return normalizePodcastWaveformPreset(GM_getValue('podcast_waveform_preset', 'bars'));
+  }
+
+  function setPodcastWaveformPreset(preset) {
+    const safe = normalizePodcastWaveformPreset(preset);
+    safeGmSet('podcast_waveform_preset', safe, { retryWithEviction: false });
+    return safe;
+  }

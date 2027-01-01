@@ -23,7 +23,9 @@ export interface ChatMessageSearchBarProps {
   onJumpToCrossThreadHit: (threadId: string, msgId: string) => void;
 }
 
-export const ChatMessageSearchBar: Component<ChatMessageSearchBarProps> = (props) => (
+export const ChatMessageSearchBar: Component<ChatMessageSearchBarProps> = (props) => {
+  let localInputEl: HTMLInputElement | undefined;
+  return (
   <>
     <div
       data-testid="chat-msg-search-bar"
@@ -33,7 +35,10 @@ export const ChatMessageSearchBar: Component<ChatMessageSearchBarProps> = (props
         <div class="relative flex-1 min-w-0">
           <Search class="w-3 h-3 text-[var(--md-sys-color-on-surface-variant)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            ref={(el) => props.setInputRef(el)}
+            ref={(el) => {
+              localInputEl = el;
+              props.setInputRef(el);
+            }}
             type="text"
             data-testid="chat-msg-search-input"
             value={props.query}
@@ -119,12 +124,21 @@ export const ChatMessageSearchBar: Component<ChatMessageSearchBarProps> = (props
         <button
           type="button"
           data-testid="chat-msg-search-clear-btn"
-          onClick={() => props.onClearOrClose()}
-          title={props.query.trim() ? 'Clear search text' : 'Close message search'}
+          aria-keyshortcuts="Escape"
+          onClick={() => {
+            if (props.query.trim()) {
+              props.onClearOrClose();
+              localInputEl?.focus();
+            } else {
+              props.onClearOrClose();
+            }
+          }}
+          title={props.query.trim() ? 'Clear search (Esc)' : 'Close message search (Esc)'}
           aria-label={props.query.trim() ? 'Clear message search' : 'Close message search'}
-          class="p-1 rounded-lg text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer shrink-0"
+          class="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)] cursor-pointer shrink-0"
         >
           <X class="w-3.5 h-3.5" />
+          <kbd class="hidden sm:inline font-mono text-[9px] opacity-80">Esc</kbd>
         </button>
       </div>
       <div class="flex items-center justify-between gap-2">
@@ -164,8 +178,8 @@ export const ChatMessageSearchBar: Component<ChatMessageSearchBarProps> = (props
         </div>
         <span class="font-mono tabular-nums text-[10px] text-[var(--md-sys-color-on-surface-variant)] whitespace-nowrap">
           {props.searchScope === 'all'
-            ? `${props.threadsCount} ${props.threadsCount === 1 ? 'thread' : 'threads'}`
-            : 'Alt+Shift+M'}
+            ? `${props.threadsCount} ${props.threadsCount === 1 ? 'thread' : 'threads'} · Esc clear`
+            : 'Alt+Shift+M · Esc clear'}
         </span>
       </div>
     </div>
@@ -179,4 +193,5 @@ export const ChatMessageSearchBar: Component<ChatMessageSearchBarProps> = (props
       </Suspense>
     </Show>
   </>
-);
+  );
+};

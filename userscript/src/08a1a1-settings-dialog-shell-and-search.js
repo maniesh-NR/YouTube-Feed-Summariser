@@ -150,14 +150,24 @@
       className: 'yt-settings-search-input',
       placeholder: 'Search settings (e.g. theme, template, dearrow, voice, api key)…',
       'aria-label': 'Search settings',
-      'data-testid': 'settings-search-input'
+      'data-testid': 'settings-search-input',
+      onkeydown: (e) => {
+        if (e.key === 'Escape' && String(searchInput.value || '').trim().length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          clearSettingsSearch();
+        }
+      }
     });
     const searchClearBtn = h(
       'button',
       {
         type: 'button',
         className: 'yt-settings-search-clear-btn',
+        'data-testid': 'settings-search-clear-btn',
         'aria-label': 'Clear settings search',
+        'aria-keyshortcuts': 'Escape',
+        title: 'Clear search (Esc)',
         style: 'display:none;',
         onclick: () => clearSettingsSearch()
       },
@@ -165,6 +175,7 @@
     );
     const searchCountEl = h('span', {
       className: 'yt-settings-search-count',
+      'data-testid': 'settings-search-count',
       'aria-live': 'polite'
     });
     searchRow.appendChild(searchInput);
@@ -230,6 +241,26 @@
       return `${el.textContent || ''} ${attrs.join(' ')}`;
     }
 
+    function setSettingsElHighlight(el, rawQ) {
+      if (!el) return;
+      if (el._ytaisOrigText === undefined) el._ytaisOrigText = el.textContent || '';
+      const orig = el._ytaisOrigText;
+      const segs = rawQ ? splitTextByHighlightTokens(orig, rawQ) : [];
+      if (!segs.some((s) => s.match)) {
+        clearEl(el);
+        el.textContent = orig;
+        return;
+      }
+      clearEl(el);
+      for (const s of segs) {
+        if (s.match) {
+          el.appendChild(h('mark', { className: 'yt-shortcuts-mark yt-settings-mark', 'data-testid': 'settings-search-highlight' }, s.text));
+        } else {
+          el.appendChild(document.createTextNode(s.text));
+        }
+      }
+    }
+
     function applyCategoryFilter(catId) {
       activeCat = catId;
       for (const btn of tabsBar.querySelectorAll('.yt-settings-tab')) {
@@ -240,13 +271,17 @@
       }
       const tokens = tokenizeSettingsSearch(settingsSearchQuery);
       const isSearching = tokens.length > 0;
-      searchClearBtn.style.display = isSearching ? 'inline-flex' : 'none';
+      searchClearBtn.style.display = searchInput.value.length > 0 ? 'inline-flex' : 'none';
+      searchCountEl.classList?.toggle?.('active', isSearching);
       if (!isSearching) {
         for (const sec of sectionEls) {
           const secCat = sec.getAttribute('data-settings-cat');
           sec.style.display = catId === 'all' || secCat === catId ? 'flex' : 'none';
           for (const hiddenEl of sec.querySelectorAll('.yt-settings-search-hidden')) {
             hiddenEl.classList.remove('yt-settings-search-hidden');
+          }
+          for (const lbl of sec.querySelectorAll('.yt-settings-group-title, .yt-setting-label')) {
+            setSettingsElHighlight(lbl, '');
           }
         }
         searchEmptyEl.style.display = 'none';
@@ -266,7 +301,7 @@
           for (let i = 0; i < children.length; i++) {
             const child = children[i];
             if (child.classList?.contains('yt-settings-group-title')) {
-              headerText = child.textContent || '';
+              headerText = child._ytaisOrigText !== undefined ? child._ytaisOrigText : (child.textContent || '');
               continue;
             }
             rowEls.push(child);
@@ -279,6 +314,9 @@
           for (let i = 0; i < rowEls.length; i++) {
             const showRow = res.showSection && visibleSet.has(i);
             rowEls[i].classList.toggle('yt-settings-search-hidden', !showRow);
+          }
+          for (const lbl of sec.querySelectorAll('.yt-settings-group-title, .yt-setting-label')) {
+            setSettingsElHighlight(lbl, res.showSection ? settingsSearchQuery : '');
           }
           if (res.showSection) {
             visibleSections += 1;

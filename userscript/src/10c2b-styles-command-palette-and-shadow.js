@@ -367,6 +367,32 @@
       transition: none !important;
     }
   }
+  .yt-shortcuts-mark {
+    background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.28));
+    color: var(--md-sys-color-on-primary-container, #e6f2ff);
+    border-radius: 3px;
+    padding: 0 2px;
+    font-weight: 600;
+  }
+  .yt-shortcuts-copy-btn {
+    display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+    border-radius: 5px; border: 1px solid transparent; background: transparent; color: #94a3b8;
+    font-size: 11px; line-height: 1; cursor: pointer; flex-shrink: 0; transition: background 140ms ease, color 140ms ease;
+  }
+  .yt-shortcuts-copy-btn:hover { background: rgba(255, 255, 255, 0.1); color: #f8fafc; }
+  .yt-shortcuts-copy-btn.copied { background: var(--md-sys-color-primary-container, rgba(62, 166, 255, 0.24)); color: var(--md-sys-color-on-primary-container, #7dd3fc); }
+  .yt-shortcuts-copy-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary, #3ea6ff); outline-offset: 2px; }
+  :host(.yt-ui-light) .yt-shortcuts-copy-btn { color: var(--md-sys-color-on-surface-variant); }
+  :host(.yt-ui-light) .yt-shortcuts-copy-btn:hover { color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container-highest); }
+  @media (prefers-reduced-motion: reduce) { .yt-shortcuts-copy-btn, .yt-shortcuts-copy-all-btn { transition: none !important; } }
+  .yt-shortcuts-copy-all-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: #e2e8f0; font-size: 11px; font-weight: 500; cursor: pointer; flex-shrink: 0; transition: background 140ms ease, color 140ms ease; }
+  .yt-shortcuts-copy-all-btn:hover { background: rgba(255,255,255,0.14); color: #fff; }
+  .yt-shortcuts-copy-all-btn.copied { background: var(--md-sys-color-primary-container, rgba(62,166,255,0.24)); color: var(--md-sys-color-on-primary-container, #7dd3fc); border-color: transparent; }
+  .yt-shortcuts-copy-all-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary, #3ea6ff); outline-offset: 2px; }
+  :host(.yt-ui-light) .yt-shortcuts-copy-all-btn { color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container-highest); border-color: var(--md-sys-color-outline-variant); }
+  .yt-cmd-palette-search-clear-btn { background: transparent; border: none; color: #94a3b8; cursor: pointer; padding: 2px 6px; border-radius: 6px; font-size: 15px; line-height: 1; flex-shrink: 0; }
+  .yt-cmd-palette-search-clear-btn:hover { color: #fff; background: rgba(255,255,255,0.1); }
+  .yt-cmd-palette-search-clear-btn:focus-visible { outline: 2px solid var(--md-sys-color-primary, #3ea6ff); outline-offset: 2px; }
   `;
 
   function ensureHostAndShadow() {

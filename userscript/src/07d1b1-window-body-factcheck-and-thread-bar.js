@@ -131,9 +131,19 @@
 
           const threadActions = h('div', { className: 'yt-thread-header-actions' });
           const threadSearchBar = h('div', { className: 'yt-thread-search-bar' });
+          const clearThreadSearch = () => {
+            this.threadSearchQuery = '';
+            this.threadMatchIdx = 0;
+            threadSearchInput.value = '';
+            this.applyFollowUpThreadHighlights(thread);
+            if (typeof threadSearchInput.focus === 'function') {
+              try { threadSearchInput.focus(); } catch (_) {}
+            }
+          };
           const threadSearchInput = h('input', {
             type: 'text',
             className: 'yt-thread-search-input',
+            'data-testid': 'followup-search-input',
             'aria-label': 'Search follow-up conversation',
             placeholder: 'Find in Q&A…',
             value: this.threadSearchQuery || '',
@@ -149,19 +159,23 @@
               } else if (e.key === 'Escape' && (this.threadSearchQuery || '').trim()) {
                 e.preventDefault();
                 e.stopPropagation();
-                this.threadSearchQuery = '';
-                this.threadMatchIdx = 0;
-                threadSearchInput.value = '';
-                this.applyFollowUpThreadHighlights(thread);
+                clearThreadSearch();
               }
             }
           });
-          const threadCountBadge = h('span', { className: 'yt-thread-search-count' }, '');
+          threadSearchInput._ytaisClearSearch = clearThreadSearch;
+          const threadCountBadge = h('span', {
+            className: 'yt-thread-search-count',
+            'data-testid': 'followup-search-count',
+            'aria-live': 'polite',
+            style: this.threadSearchQuery ? 'display:inline-flex;' : 'display:none;'
+          }, '');
           const threadPrevBtn = h(
             'button',
             {
               type: 'button',
               className: 'yt-transcript-nav-btn yt-thread-search-prev-btn',
+              'data-testid': 'followup-search-prev-btn',
               title: 'Previous match (Shift+Enter)',
               'aria-label': 'Previous follow-up match',
               disabled: true,
@@ -174,6 +188,7 @@
             {
               type: 'button',
               className: 'yt-transcript-nav-btn yt-thread-search-next-btn',
+              'data-testid': 'followup-search-next-btn',
               title: 'Next match (Enter)',
               'aria-label': 'Next follow-up match',
               disabled: true,
@@ -186,16 +201,12 @@
             {
               type: 'button',
               className: 'yt-transcript-clear-btn yt-thread-search-clear-btn',
-              title: 'Clear follow-up search',
+              'data-testid': 'followup-search-clear-btn',
+              'aria-keyshortcuts': 'Escape',
+              title: 'Clear search (Esc)',
               'aria-label': 'Clear follow-up search',
               style: this.threadSearchQuery ? 'display:flex;' : 'display:none;',
-              onclick: () => {
-                this.threadSearchQuery = '';
-                this.threadMatchIdx = 0;
-                threadSearchInput.value = '';
-                this.applyFollowUpThreadHighlights(thread);
-                threadSearchInput.focus();
-              }
+              onclick: clearThreadSearch
             },
             iconClose(12)
           );
